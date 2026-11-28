@@ -213,13 +213,34 @@ class _WebPageState extends State<WebPage> {
     );
   }
 
+  /// 系统返回：地址条 → 网页历史 → 退出浏览器。
+  void _handleSystemBack() {
+    final state = _tabs[_active].key.currentState;
+    if (state != null && state.isAddressBarOpen) {
+      state.closeAddressBarForBack();
+      return;
+    }
+    if (state != null && state.canGoBackNow) {
+      unawaited(state.goBackForBack());
+      return;
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return IndexedStack(
-      // 每页都是 Scaffold，必须拿到紧约束，否则会被压成内容高度。
-      sizing: StackFit.expand,
-      index: _active.clamp(0, _tabs.length - 1),
-      children: [for (final tab in _tabs) _buildTab(tab)],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleSystemBack();
+      },
+      child: IndexedStack(
+        // 每页都是 Scaffold，必须拿到紧约束，否则会被压成内容高度。
+        sizing: StackFit.expand,
+        index: _active.clamp(0, _tabs.length - 1),
+        children: [for (final tab in _tabs) _buildTab(tab)],
+      ),
     );
   }
 }

@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
+import 'package:gstore/core/webview/web_favicon_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
@@ -169,6 +170,7 @@ img, video, picture, canvas, svg, iframe {
         if (mounted) unawaited(_installUserScript(_rawUrl));
       });
     }
+    unawaited(WebFaviconStore.instance.load());
     WebUserScriptStore.instance.load().then((_) {
       if (!mounted) return;
       setState(() {
@@ -228,6 +230,19 @@ img, video, picture, canvas, svg, iframe {
   String get currentTitle => _displayTitle;
 
   bool get isShowingHome => _atHome;
+
+  /// 系统返回：先关地址条，再退网页历史，最后才退出浏览器。
+  bool get isAddressBarOpen => _addressVisible;
+
+  bool get canGoBackNow => _canGoBack;
+
+  void closeAddressBarForBack() {
+    if (_addressVisible) _closeAddressBar();
+  }
+
+  Future<void> goBackForBack() async {
+    await _controller?.goBack();
+  }
 
   /// 切换标签前抓一张缩略图；隐藏的 WebView 抓不到图，所以只在可见时调用。
   Future<Uint8List?> captureThumbnail() async {
@@ -400,6 +415,35 @@ img, video, picture, canvas, svg, iframe {
     );
   }
 
+  /// 分批抓 favicon（每次 3 个并发），抓到后推给主页替换首字母块。
+  Future<void> _warmFavicons(List<String> hosts) async {
+    const batchSize = 3;
+    for (var start = 0; start < hosts.length; start += batchSize) {
+      final end =
+          start + batchSize > hosts.length ? hosts.length : start + batchSize;
+      await Future.wait([
+        for (final host in hosts.sublist(start, end)) _warmFavicon(host),
+      ]);
+    }
+  }
+
+  Future<void> _warmFavicon(String host) async {
+    if (!WebFaviconStore.instance.needsFetch(host)) return;
+    final ok = await WebFaviconStore.instance.fetch(host);
+    if (!ok || !mounted) return;
+    final icon = WebFaviconStore.instance.dataUriFor(host);
+    final controller = _controller;
+    if (icon == null || controller == null) return;
+    try {
+      await controller.evaluateJavascript(
+        source: 'window.__gstoreHome && window.__gstoreHome.setIcon('
+            '${jsonEncode(host)}, ${jsonEncode(icon)});',
+      );
+    } catch (_) {
+      // 页面已经切走：忽略。
+    }
+  }
+
   /// 主页拉取的数据：常用网站（按 host 聚合历史）+ 书签 + 主题 + 引擎名。
   Map<String, Object?> _homeData() {
     if (!mounted) return const {};
@@ -421,11 +465,18 @@ img, video, picture, canvas, svg, iframe {
           'title': entry.title,
           'host': entry.host,
         };
+    final shortcuts = [for (final host in hosts.take(8)) latest[host]!];
+    // 没缓存的图标后台补抓，抓到一张就推一张给页面。
+    unawaited(_warmFavicons([for (final entry in shortcuts) entry.host]));
     return {
       'engine': kSearchEngineLabels[_settings.searchEngine] ?? '必应',
       'placeholder': '搜索或输入网址',
       'shortcuts': [
-        for (final host in hosts.take(8)) item(latest[host]!),
+        for (final entry in shortcuts)
+          {
+            ...item(entry),
+            'icon': WebFaviconStore.instance.dataUriFor(entry.host),
+          },
       ],
       'bookmarks': [
         for (final entry in WebBrowserStore.instance.bookmarks.take(8))

@@ -424,3 +424,15 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
 - 设置页返回时重新加载用户脚本，管理页里刚启用的脚本会立刻反映到导航头。
 - 用户脚本单文件上限从 1MB 放宽到 **8MB**（解析与抓取两处），真实脚本超过 1MB
   的情况不少；再大的话建议后续改成落文件而不是 SharedPreferences。
+
+### 主页 favicon 缓存 / 系统返回（2026-11-29）
+
+- `WebFaviconStore`：按 host 抓 `https://host/favicon.ico`，校验 `content-type`
+  （缺失时看文件头）后落盘 `ApplicationSupport/web_favicons/<fnv>.bin`，索引放
+  prefs；正缓存 7 天、失败缓存 1 天，`www.` 前缀归一化共用一份。
+- 主页不再直连站点取图标：Dart 命中缓存后以 data URI 下发，页面用
+  `item.icon` 渲染；没命中的每批 3 个并发补抓，抓到就
+  `__gstoreHome.setIcon(host, dataUri)` 替换首字母块。
+- 系统返回改为页面历史优先：`PopScope(canPop: false)` + 手动分发。
+  地址条开着先关地址条；否则 `canGoBack` 就 `goBack`；都没有才退出浏览器。
+  底部「后退」按钮和系统返回现在语义一致。

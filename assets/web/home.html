@@ -239,19 +239,14 @@
       function makeTile(item) {
         var btn = document.createElement('button');
         btn.className = 'tile';
+        btn.dataset.host = item.host || '';
         btn.setAttribute('aria-label', item.title || item.host);
         var icon = document.createElement('span');
         icon.className = 'icon';
         icon.style.background = cssColor(item.host);
         icon.textContent = letter(item.host);
-        if (item.host) {
-          var img = document.createElement('img');
-          img.loading = 'lazy';
-          img.alt = '';
-          img.src = 'https://' + item.host + '/favicon.ico';
-          img.addEventListener('error', function () { img.remove(); });
-          icon.appendChild(img);
-        }
+        // 图标由 Dart 侧缓存后以 data URI 下发；没缓存时先显示首字母。
+        if (item.icon) attachIcon(icon, item.icon);
         var label = document.createElement('span');
         label.className = 'label';
         label.textContent = item.title || item.host;
@@ -278,6 +273,28 @@
           call({ action: 'open', url: item.url });
         });
         return btn;
+      }
+
+      function attachIcon(holder, src) {
+        var img = holder.querySelector('img');
+        if (!img) {
+          img = document.createElement('img');
+          img.alt = '';
+          holder.appendChild(img);
+        }
+        img.addEventListener('error', function () { img.remove(); });
+        img.src = src;
+      }
+
+      function setIcon(host, icon) {
+        if (!host || !icon) return;
+        var tiles = document.querySelectorAll('.tile');
+        for (var i = 0; i < tiles.length; i++) {
+          if (tiles[i].dataset.host !== host) continue;
+          var holder = tiles[i].querySelector('.icon');
+          if (holder) attachIcon(holder, icon);
+          return;
+        }
       }
 
       function setTheme(theme) {
@@ -315,7 +332,7 @@
           && bookmarks.length === 0;
       }
 
-      window.__gstoreHome = { render: render, setTheme: setTheme };
+      window.__gstoreHome = { render: render, setTheme: setTheme, setIcon: setIcon };
 
       document.getElementById('omni').addEventListener('click', function () {
         call({ action: 'address' });
