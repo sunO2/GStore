@@ -9,8 +9,8 @@ import 'package:gstore/core/webview/web_userscript.dart';
 
 /// 用户脚本的持久化（SharedPreferences）。
 ///
-/// 脚本体量通常几十 KB，和浏览器书签/历史放在一起足够；超过 1MB 的脚本在
-/// 解析阶段就会被拒绝。
+/// 脚本体量通常几十 KB，大多数不到 1MB；单脚本上限是 8MB（解析阶段校验）。
+/// 特别大的脚本会明显拖慢首次读取 SharedPreferences，后续可以改成落文件。
 class WebUserScriptStore {
   WebUserScriptStore._();
 
@@ -175,7 +175,7 @@ class WebUserScriptFetcher {
     final text = response.data ?? '';
     if (text.isEmpty) throw StateError('响应为空');
     if (text.length > kWebUserScriptMaxBytes) {
-      throw StateError('脚本太大（超过 1MB）');
+      throw StateError('脚本太大（超过 8MB）');
     }
     return text;
   }

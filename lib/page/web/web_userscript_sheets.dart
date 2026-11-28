@@ -63,7 +63,8 @@ class _PageScriptsSheetState extends State<_PageScriptsSheet> {
     return AppSheetScaffold(
       title: '本页脚本',
       subtitle: host.isEmpty ? null : host,
-      icon: const Icon(TablerIcons.code),
+      icon: const Icon(TablerIcons.puzzle),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () {

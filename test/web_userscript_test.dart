@@ -59,6 +59,26 @@ void main() {
       expect(parseWebUserScript('   ').ok, isFalse);
     });
 
+    test('允许超过 1MB 的脚本（旧上限已放宽到 8MB）', () {
+      final filler = 'x' * (2 * 1024 * 1024);
+      final parsed = parseWebUserScript(
+        '// ==UserScript==\n// @name Big\n// @match *://*/*\n'
+        '// ==/UserScript==\n// $filler\n',
+      );
+      expect(parsed.ok, isTrue);
+      expect(parsed.script!.name, 'Big');
+    });
+
+    test('超过 8MB 仍然拒绝', () {
+      final filler = 'x' * (9 * 1024 * 1024);
+      final parsed = parseWebUserScript(
+        '// ==UserScript==\n// @name Huge\n// @match *://*/*\n'
+        '// ==/UserScript==\n// $filler\n',
+      );
+      expect(parsed.ok, isFalse);
+      expect(parsed.error, contains('8MB'));
+    });
+
     test('缺少 @name 时用安装地址兜底', () {
       final parsed = parseWebUserScript(
         '// ==UserScript==\n// @match *://*/*\n// ==/UserScript==\n',

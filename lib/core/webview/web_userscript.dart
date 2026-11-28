@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:math';
 
 /// 允许的脚本体积上限（单个脚本，含 @require 预载）。
-const int kWebUserScriptMaxBytes = 1024 * 1024;
+///
+/// 真实脚本里超过 1MB 的不少（打包了依赖库、词库、规则表），所以放到 8MB。
+/// 再大就不适合和浏览器其它配置一起塞进 SharedPreferences 了。
+const int kWebUserScriptMaxBytes = 8 * 1024 * 1024;
 
 /// 一条用户脚本（Tampermonkey 的兼容子集）。
 ///
@@ -261,7 +264,7 @@ WebUserScriptParseResult parseWebUserScript(
     return const WebUserScriptParseResult(error: '脚本内容为空');
   }
   if (source.length > kWebUserScriptMaxBytes) {
-    return const WebUserScriptParseResult(error: '脚本太大（超过 1MB）');
+    return const WebUserScriptParseResult(error: '脚本太大（超过 8MB）');
   }
   final block = _metadataBlock.firstMatch(source);
   if (block == null) {
