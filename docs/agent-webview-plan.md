@@ -452,3 +452,18 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
 - **二维码**：当前页面 URL 生成二维码弹层（浅底，保证可扫），可复制链接。
 - 修复「更多」宫格第二页：固定 5 列 × 2 行，不满时补空槽位，单个图标不再被
   `Expanded` 拉满整行。
+
+### 底层能力补齐：打印 / 保存网页 / 清站数据 / 资源嗅探（2026-11-29）
+
+- **打印 / 导出 PDF**：`InAppWebViewController.printCurrentPage()` 交给 Android
+  PrintManager，打印面板里可直接「另存为 PDF」。
+- **保存网页**：`saveWebArchive()` 落 MHTML 到 `ApplicationSupport/browser_saves/`，
+  完成提示里可直接「保存到文件夹」（复用 SAF 复制，重名自动加序号）。
+- **清除本站数据**：`CookieManager.deleteCookies(url, path:'/')` +
+  `WebStorageManager.deleteOrigin(origin)`，只清当前站点，清完自动 reload；
+  确认弹层用 `isDangerous: true`。
+- **资源嗅探**：不再一行塞完整 URL。按扩展名归类（图片/视频/音频/文件），
+  顶部 ChoiceChip 过滤，每行显示**文件名** + 类型 + host/目录，复制按钮保留。
+- **favicon**：`/favicon.ico` 失败后解析首页（最多 256KB）里的
+  `<link rel="icon">` / `shortcut icon` / `apple-touch-icon`，相对地址按页面
+  resolve，优先位图而不是 svg。

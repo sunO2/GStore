@@ -1,9 +1,11 @@
 import 'dart:collection';
+import 'dart:io';
 
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:go_router/go_router.dart';
@@ -897,6 +899,103 @@ img, video, picture, canvas, svg, iframe {
     });
   }
 
+  /// 打印 / 导出 PDF：交给系统打印框架（Android 打印面板里有「另存为 PDF」）。
+  Future<void> _printPage() async {
+    final controller = _controller;
+    if (controller == null || _atHome) return;
+    try {
+      await controller.printCurrentPage();
+    } catch (error) {
+      if (mounted) AppDialogs.showError('无法打开打印面板：$error');
+    }
+  }
+
+  /// 保存网页（MHTML）到应用私有目录，再按需复制到 SAF 文件夹。
+  Future<void> _savePage() async {
+    final controller = _controller;
+    if (controller == null || _atHome) return;
+    try {
+      final support = await getApplicationSupportDirectory();
+      final directory = Directory('${support.path}/browser_saves');
+      await directory.create(recursive: true);
+      final name =
+          '${_safeFileName(_pageTitle.trim().isEmpty ? _host : _pageTitle)}'
+          '-${DateTime.now().millisecondsSinceEpoch}.mhtml';
+      final saved = await controller.saveWebArchive(
+        filePath: '${directory.path}/$name',
+      );
+      if (saved == null) {
+        if (mounted) AppDialogs.showError('保存网页失败');
+        return;
+      }
+      if (!mounted) return;
+      AppDialogs.showSuccess(
+        '已保存网页：$name',
+        actionLabel: '保存到文件夹',
+        onAction: () => unawaited(_savePageToFolder(saved, name)),
+      );
+    } catch (error) {
+      if (mounted) AppDialogs.showError('保存网页失败：$error');
+    }
+  }
+
+  Future<void> _savePageToFolder(String path, String name) async {
+    await WebDownloadLocationStore.instance.load();
+    var location = WebDownloadLocationStore.instance.location;
+    if (!location.isSaf) {
+      try {
+        final picked = await SafWorkspaceFs.pickDirectory();
+        if (picked == null) return;
+        location = location.copyWith(
+          target: WebDownloadTarget.safDirectory,
+          treeUri: picked.uri,
+          label: picked.name,
+        );
+      } catch (error) {
+        if (mounted) AppDialogs.showError('选择文件夹失败：$error');
+        return;
+      }
+    }
+    await WebDownloadSaver.instance.saveFileTo(
+      location,
+      sourcePath: path,
+      fileName: name,
+    );
+  }
+
+  /// 只清当前站点的 Cookie 与本地存储（不动其它站点）。
+  Future<void> _clearSiteData() async {
+    if (_currentUrl.isEmpty || _atHome) return;
+    final uri = Uri.tryParse(_currentUrl);
+    if (uri == null || uri.host.isEmpty) return;
+    final origin = '${uri.scheme}://${uri.host}';
+    final confirmed = await AppDialogs.showConfirmSheet(
+      title: '清除本站数据',
+      message: '将清除 $origin 的 Cookie、本地存储和站点数据，该站点会退出登录。',
+      confirmText: '清除',
+      isDangerous: true,
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await CookieManager.instance().deleteCookies(
+        url: WebUri('$origin/'),
+        path: '/',
+      );
+      await WebStorageManager.instance().deleteOrigin(origin: origin);
+    } catch (error) {
+      debugPrint('WebPage: 清除本站数据失败 - $error');
+    }
+    if (!mounted) return;
+    AppDialogs.showSuccess('已清除 $origin 的数据');
+    await _controller?.reload();
+  }
+
+  String _safeFileName(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_').trim();
+    if (cleaned.isEmpty) return 'page';
+    return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
+  }
+
   Future<void> _showQrCode() async {
     if (_currentUrl.isEmpty || _atHome) return;
     await showWebQrSheet(context, url: _currentUrl, title: _displayTitle);
@@ -1243,6 +1342,12 @@ img, video, picture, canvas, svg, iframe {
         await _openReader();
       case WebMoreAction.qrCode:
         await _showQrCode();
+      case WebMoreAction.print:
+        await _printPage();
+      case WebMoreAction.savePage:
+        await _savePage();
+      case WebMoreAction.clearSiteData:
+        await _clearSiteData();
       case WebMoreAction.settings:
         await _openSettings();
     }

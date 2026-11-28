@@ -72,4 +72,41 @@ void main() {
       'data:image/png;base64,AQ==',
     );
   });
+
+  group('解析 <link rel="icon">', () {
+    test('相对路径按页面地址解析', () {
+      final href = WebFaviconStore.instance.debugIconHref(
+        '<link rel="icon" href="/assets/favicon.png">',
+        'https://example.com/',
+      );
+      expect(href, 'https://example.com/assets/favicon.png');
+    });
+
+    test('shortcut icon 也认，并优先位图而不是 svg', () {
+      final href = WebFaviconStore.instance.debugIconHref(
+        '<link rel="shortcut icon" href="favicon.svg">'
+        '<link rel="apple-touch-icon" href="apple.png">',
+        'https://example.com/a/b',
+      );
+      expect(href, 'https://example.com/a/apple.png');
+    });
+
+    test('实体转义与绝对地址', () {
+      final href = WebFaviconStore.instance.debugIconHref(
+        '<link rel="icon" href="https://cdn.example.com/i.ico?a=1&amp;b=2">',
+        'https://example.com/',
+      );
+      expect(href, 'https://cdn.example.com/i.ico?a=1&b=2');
+    });
+
+    test('没有 icon 返回 null', () {
+      expect(
+        WebFaviconStore.instance.debugIconHref(
+          '<link rel="stylesheet" href="/a.css">',
+          'https://example.com/',
+        ),
+        isNull,
+      );
+    });
+  });
 }

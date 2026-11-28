@@ -199,50 +199,177 @@ Future<void> showWebResourcesSheet(
     title: '资源嗅探',
     subtitle: urls.isEmpty ? null : '共 ${urls.length} 个地址',
     icon: const Icon(TablerIcons.photo_search),
-    scrollable: false,
     contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-    content: urls.isEmpty
-        ? Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
-            child: Text(
-              '当前页面没有可识别的资源',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          )
-        : Material(
-            type: MaterialType.transparency,
-            child: Column(
-              children: [
-                for (final url in urls)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(TablerIcons.photo, size: 18),
-                    title: Text(
-                      url,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    trailing: IconButton(
-                      tooltip: '复制地址',
-                      icon: const Icon(TablerIcons.copy, size: 18),
-                      onPressed: () async {
-                        await Clipboard.setData(ClipboardData(text: url));
-                        AppDialogs.showSuccess('已复制资源地址');
-                      },
-                    ),
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      onOpen(url);
-                    },
-                  ),
-              ],
-            ),
-          ),
+    content: _ResourcesBody(urls: urls, onOpen: onOpen),
   );
+}
+
+enum _ResourceKind { image, video, audio, file }
+
+class _ResourceItem {
+  _ResourceItem(this.url) : uri = Uri.tryParse(url) ?? Uri();
+
+  final String url;
+  final Uri uri;
+
+  String get host => uri.host;
+
+  List<String> get _segments =>
+      [for (final segment in uri.pathSegments) if (segment.isNotEmpty) segment];
+
+  /// 文件名（解码后）；没有路径时退回域名。
+  String get fileName {
+    final segments = _segments;
+    if (segments.isEmpty) return host.isEmpty ? url : host;
+    return Uri.decodeComponent(segments.last);
+  }
+
+  /// 目录部分，帮助辨认同名文件。
+  String get directory {
+    final segments = _segments;
+    if (segments.length <= 1) return '/';
+    return '/${segments.take(segments.length - 1).join('/')}';
+  }
+
+  String get extension {
+    final name = fileName;
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0) return '';
+    return name.substring(dot + 1).toLowerCase();
+  }
+
+  _ResourceKind get kind {
+    const images = {
+      'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic',
+    };
+    const videos = {'mp4', 'webm', 'mkv', 'mov', 'm3u8', 'ts', 'avi', 'flv'};
+    const audios = {'mp3', 'm4a', 'aac', 'ogg', 'wav', 'flac', 'opus'};
+    final value = extension;
+    if (images.contains(value)) return _ResourceKind.image;
+    if (videos.contains(value)) return _ResourceKind.video;
+    if (audios.contains(value)) return _ResourceKind.audio;
+    return _ResourceKind.file;
+  }
+
+  String get kindLabel => switch (kind) {
+        _ResourceKind.image => '图片',
+        _ResourceKind.video => '视频',
+        _ResourceKind.audio => '音频',
+        _ResourceKind.file => '文件',
+      };
+
+  IconData get icon => switch (kind) {
+        _ResourceKind.image => TablerIcons.photo,
+        _ResourceKind.video => TablerIcons.video,
+        _ResourceKind.audio => TablerIcons.music,
+        _ResourceKind.file => TablerIcons.file,
+      };
+}
+
+class _ResourcesBody extends StatefulWidget {
+  const _ResourcesBody({required this.urls, required this.onOpen});
+
+  final List<String> urls;
+  final ValueChanged<String> onOpen;
+
+  @override
+  State<_ResourcesBody> createState() => _ResourcesBodyState();
+}
+
+class _ResourcesBodyState extends State<_ResourcesBody> {
+  late final List<_ResourceItem> _items = [
+    for (final url in widget.urls) _ResourceItem(url),
+  ];
+  _ResourceKind? _filter;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    if (_items.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
+        child: Text(
+          '当前页面没有可识别的资源',
+          textAlign: TextAlign.center,
+          style: textTheme.bodyMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
+    final counts = <_ResourceKind, int>{};
+    for (final item in _items) {
+      counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    }
+    final visible = _filter == null
+        ? _items
+        : [for (final item in _items) if (item.kind == _filter) item];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            ChoiceChip(
+              label: Text('全部 ${_items.length}'),
+              selected: _filter == null,
+              onSelected: (_) => setState(() => _filter = null),
+            ),
+            for (final kind in _ResourceKind.values)
+              if ((counts[kind] ?? 0) > 0)
+                ChoiceChip(
+                  label: Text('${_kindName(kind)} ${counts[kind]}'),
+                  selected: _filter == kind,
+                  onSelected: (_) => setState(() => _filter = kind),
+                ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        for (final item in visible)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(item.icon, size: 20),
+            title: Text(
+              item.fileName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodyMedium,
+            ),
+            subtitle: Text(
+              '${item.kindLabel} · ${item.host}${item.directory}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            trailing: IconButton(
+              tooltip: '复制地址',
+              icon: const Icon(TablerIcons.copy, size: 18),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: item.url));
+                AppDialogs.showSuccess('已复制资源地址');
+              },
+            ),
+            onTap: () {
+              Navigator.of(context).pop();
+              widget.onOpen(item.url);
+            },
+          ),
+      ],
+    );
+  }
+
+  String _kindName(_ResourceKind kind) => switch (kind) {
+        _ResourceKind.image => '图片',
+        _ResourceKind.video => '视频',
+        _ResourceKind.audio => '音频',
+        _ResourceKind.file => '文件',
+      };
 }
 
 

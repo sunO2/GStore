@@ -56,15 +56,30 @@ class WebDownloadSaver {
       AppDialogs.showError('下载完成但文件已不存在，无法保存到文件夹');
       return null;
     }
-    final name = await _uniqueName(
-      location.treeUri,
-      task.fileName.isEmpty ? 'download' : task.fileName,
+    return saveFileTo(
+      location,
+      sourcePath: source,
+      fileName: task.fileName.isEmpty ? 'download' : task.fileName,
     );
+  }
+
+  /// 把任意本地文件复制到已授权的 SAF 目录（「保存网页」等复用）。
+  Future<String?> saveFileTo(
+    WebDownloadLocation location, {
+    required String sourcePath,
+    required String fileName,
+  }) async {
+    if (!location.isSaf) return null;
+    if (!File(sourcePath).existsSync()) {
+      AppDialogs.showError('文件不存在，无法保存到文件夹');
+      return null;
+    }
     try {
+      final name = await _uniqueName(location.treeUri, fileName);
       await SafWorkspaceFs.copyFileIntoTree(
         treeUri: location.treeUri,
         path: name,
-        sourcePath: source,
+        sourcePath: sourcePath,
         mime: '',
       );
       AppDialogs.showSuccess('已保存到「${location.displayLabel}」：$name');

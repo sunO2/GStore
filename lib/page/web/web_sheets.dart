@@ -22,6 +22,9 @@ enum WebMoreAction {
   bookmarkPage,
   reader,
   qrCode,
+  print,
+  savePage,
+  clearSiteData,
   settings,
 }
 
@@ -109,6 +112,24 @@ Future<WebMoreAction?> showWebMoreSheet(
       action: WebMoreAction.qrCode,
       icon: TablerIcons.qrcode,
       label: '二维码',
+      enabled: hasUrl,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.print,
+      icon: TablerIcons.printer,
+      label: '打印',
+      enabled: hasUrl,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.savePage,
+      icon: TablerIcons.device_floppy,
+      label: '保存网页',
+      enabled: hasUrl,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.clearSiteData,
+      icon: TablerIcons.trash,
+      label: '清除本站',
       enabled: hasUrl,
     ),
   ];

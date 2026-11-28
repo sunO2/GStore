@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -89,13 +90,28 @@ class WebFaviconStore {
   }
 
   /// 抓取并落盘。返回是否拿到了新的可用图标。
+  ///
+  /// 先试 `/favicon.ico`，失败再解析首页的 `<link rel="icon">`
+  /// （很多站点把图标放在 `/assets/...`）。
   Future<bool> fetch(String host) async {
     final key = _keyOf(host);
     if (key.isEmpty || _inFlight.contains(key)) return false;
     _inFlight.add(key);
     try {
+      if (await _fetchIcon(key, 'https://$key/favicon.ico')) return true;
+      final discovered = await _discoverIconUrl('https://$key/');
+      if (discovered != null && await _fetchIcon(key, discovered)) return true;
+      await _recordMiss(key);
+      return false;
+    } finally {
+      _inFlight.remove(key);
+    }
+  }
+
+  Future<bool> _fetchIcon(String key, String url) async {
+    try {
       final response = await _dio.get<List<int>>(
-        'https://$key/favicon.ico',
+        url,
         options: Options(
           responseType: ResponseType.bytes,
           followRedirects: true,
@@ -105,28 +121,77 @@ class WebFaviconStore {
       final status = response.statusCode ?? 0;
       final bytes = response.data;
       if (status < 200 || status >= 300 || bytes == null || bytes.isEmpty) {
-        await _recordMiss(key);
         return false;
       }
-      if (bytes.length > _maxBytes) {
-        await _recordMiss(key);
-        return false;
-      }
-      final mime = _mimeOf(response.headers.value(Headers.contentTypeHeader),
-          Uint8List.fromList(bytes));
-      if (mime == null) {
-        // 很多站点对 /favicon.ico 返回 200 + HTML 404 页。
-        await _recordMiss(key);
-        return false;
-      }
+      if (bytes.length > _maxBytes) return false;
+      final mime = _mimeOf(
+        response.headers.value(Headers.contentTypeHeader),
+        Uint8List.fromList(bytes),
+      );
+      // 很多站点对 /favicon.ico 返回 200 + HTML 404 页。
+      if (mime == null) return false;
       await _persist(key, Uint8List.fromList(bytes), mime);
       return true;
     } catch (error) {
-      debugPrint('WebFaviconStore: 抓取 $host 失败 - $error');
-      await _recordMiss(key);
+      debugPrint('WebFaviconStore: 抓取 $url 失败 - $error');
       return false;
-    } finally {
-      _inFlight.remove(key);
+    }
+  }
+
+  /// 读取首页（最多 256KB）并解析 `<link rel="icon">`。
+  Future<String?> _discoverIconUrl(String pageUrl) async {
+    try {
+      final response = await _dio.get<ResponseBody>(
+        pageUrl,
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: const {'Accept': 'text/html,application/xhtml+xml'},
+        ),
+      );
+      final status = response.statusCode ?? 0;
+      if (status < 200 || status >= 400) return null;
+      final body = response.data;
+      if (body == null) return null;
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in body.stream) {
+        builder.add(chunk);
+        if (builder.length >= 256 * 1024) break;
+      }
+      final html = utf8.decode(builder.takeBytes(), allowMalformed: true);
+      return _iconHrefFromHtml(html, pageUrl);
+    } catch (error) {
+      debugPrint('WebFaviconStore: 解析 $pageUrl 图标失败 - $error');
+      return null;
+    }
+  }
+
+  String? _iconHrefFromHtml(String html, String pageUrl) {
+    final tagPattern = RegExp(r'<link\b[^>]*>', caseSensitive: false);
+    final relPattern =
+        RegExp(r'''rel\s*=\s*["']([^"']*)["']''', caseSensitive: false);
+    final hrefPattern =
+        RegExp(r'''href\s*=\s*["']([^"']*)["']''', caseSensitive: false);
+    final candidates = <String>[];
+    for (final match in tagPattern.allMatches(html)) {
+      final tag = match.group(0) ?? '';
+      final rel = relPattern.firstMatch(tag)?.group(1)?.toLowerCase() ?? '';
+      if (!rel.contains('icon')) continue;
+      final href = hrefPattern.firstMatch(tag)?.group(1) ?? '';
+      if (href.isEmpty) continue;
+      candidates.add(href.replaceAll('&amp;', '&'));
+    }
+    if (candidates.isEmpty) return null;
+    // svg 图标往往是单色字标，能用位图就优先位图。
+    final preferred = candidates.firstWhere(
+      (href) => !href.toLowerCase().contains('.svg'),
+      orElse: () => candidates.first,
+    );
+    try {
+      final resolved = Uri.parse(pageUrl).resolve(preferred);
+      if (resolved.scheme != 'http' && resolved.scheme != 'https') return null;
+      return resolved.toString();
+    } catch (_) {
+      return null;
     }
   }
 
@@ -149,6 +214,10 @@ class WebFaviconStore {
     );
     _loaded = true;
   }
+
+  @visibleForTesting
+  String? debugIconHref(String html, String pageUrl) =>
+      _iconHrefFromHtml(html, pageUrl);
 
   @visibleForTesting
   void debugSetDirectory(Directory directory) {
