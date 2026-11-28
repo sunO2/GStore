@@ -187,6 +187,49 @@ void main() {
     });
   });
 
+
+    testWidgets('第二页仍是 5 列网格，单个图标不会被拉满整行', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => showWebMoreSheet(
+                    ctx,
+                    hasUrl: true,
+                    nightMode: false,
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      await tester.fling(
+        find.byType(PageView),
+        const Offset(-400, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      // 第二页只剩 3 个功能，每个仍占 1/5 宽；不能被拉成一整行。
+      final cellFinder = find.ancestor(
+        of: find.text('二维码'),
+        matching: find.byType(InkWell),
+      );
+      final width = tester.getSize(cellFinder.first).width;
+      expect(width, lessThan(160), reason: '单元格宽度应约为整页的 1/5');
+      expect(
+        tester.getSize(find.byType(PageView).first).width / width,
+        closeTo(5, 0.6),
+      );
+    });
+
   group('页面源码 / HTTP 认证', () {
     testWidgets('源码使用 AppCodeView 只读视图', (tester) async {
       await tester.pumpWidget(

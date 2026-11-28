@@ -13,6 +13,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 
 /**
@@ -107,6 +108,17 @@ object SafWorkspaceChannel {
                     call.argument<Boolean>("create") ?: false,
                 )
                 result.success(null)
+            }
+            // 从应用私有文件流式拷贝进目录树（下载完成后落位），避免整文件读进内存。
+            "writeFileFromPath" -> {
+                val written = writeFileFromPath(
+                    argUri(call),
+                    argPath(call),
+                    call.argument<String>("sourcePath")
+                        ?: throw IllegalArgumentException("缺少 sourcePath"),
+                    call.argument<String>("mime") ?: "",
+                )
+                result.success(written)
             }
             "delete" -> {
                 delete(argUri(call), argPath(call))
@@ -541,6 +553,58 @@ object SafWorkspaceChannel {
         val ext = name.substringAfterLast('.', "").lowercase()
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: "application/octet-stream"
+    }
+
+    /**
+     * 把 [sourcePath] 指向的本地文件流式写入目录树里的 [path]。
+     * 目标已存在时覆盖（调用方负责去重命名）。
+     */
+    private fun writeFileFromPath(
+        uri: Uri,
+        path: String,
+        sourcePath: String,
+        mime: String,
+    ): Long {
+        val source = File(sourcePath)
+        if (!source.isFile) throw IllegalArgumentException("源文件不存在")
+        val treeUri = uri
+        val parts = segments(path)
+        if (parts.isEmpty()) throw IllegalArgumentException("路径不能为空")
+        val parentDoc = ensureParent(treeUri, parts.dropLast(1))
+        val name = parts.last()
+        val existing = childDocId(treeUri, parentDoc, name)
+        val docUri: Uri = if (existing != null) {
+            DocumentsContract.buildDocumentUriUsingTree(treeUri, existing)
+        } else {
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDoc)
+            DocumentsContract.createDocument(
+                resolver,
+                parentUri,
+                mime.ifEmpty { mimeTypeFor(name) },
+                name,
+            ) ?: throw IllegalStateException("创建文件失败")
+        }
+        val output = (
+            try {
+                resolver.openOutputStream(docUri, "wt")
+            } catch (_: Exception) {
+                resolver.openOutputStream(docUri, "w")
+            }
+        ) ?: throw IllegalStateException("无法写入文件")
+        var total = 0L
+        source.inputStream().use { input ->
+            output.use { out ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    out.write(buffer, 0, read)
+                    total += read
+                }
+                out.flush()
+            }
+        }
+        return total
     }
 
     private fun delete(uri: Uri, path: String) {

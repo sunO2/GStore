@@ -117,6 +117,18 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) => const WebUserScriptsPage(),
     ),
     GoRoute(
+      path: AppRoute.webReader,
+      builder: (context, state) {
+        final extra = state.extra;
+        final args = extra is Map ? extra : const <String, Object?>{};
+        return WebReaderPage(
+          text: args['text']?.toString() ?? '',
+          title: args['title']?.toString() ?? '',
+          url: args['url']?.toString() ?? '',
+        );
+      },
+    ),
+    GoRoute(
       path: AppRoute.webView,
       // 浏览页里有原生 WebView（platform view），整页滑入/滑出会把
       // platform view 每帧搬运一次，退出时明显掉帧。浏览器本身也是「瞬间

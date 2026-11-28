@@ -27,7 +27,7 @@ void main() {
     expect(find.text('主页来源'), findsOneWidget);
 
     // 下面的分区在首屏之外，滚到底再断言。
-    await tester.drag(find.byType(ListView), const Offset(0, -900));
+    await tester.drag(find.byType(ListView), const Offset(0, -1600));
     await tester.pumpAndSettle();
     for (final title in ['内容', '隐私与数据', '其他']) {
       expect(find.text(title), findsOneWidget, reason: title);

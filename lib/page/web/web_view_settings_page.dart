@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/webview/web_download_location.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
@@ -27,6 +28,7 @@ class WebViewSettingsPage extends StatefulWidget {
 class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
   WebViewSettings _settings = WebViewSettings.defaults;
   WebHomeConfig _homeConfig = WebHomeConfig.defaults;
+  WebDownloadLocation _downloadLocation = WebDownloadLocation.defaults;
   int _scriptCount = 0;
   bool _ready = false;
 
@@ -43,6 +45,12 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
     WebHomeStore.instance.load().then((_) {
       if (!mounted) return;
       setState(() => _homeConfig = WebHomeStore.instance.config);
+    });
+    WebDownloadLocationStore.instance.load().then((_) {
+      if (!mounted) return;
+      setState(
+        () => _downloadLocation = WebDownloadLocationStore.instance.location,
+      );
     });
     WebUserScriptStore.instance.load().then((_) {
       if (!mounted) return;
@@ -183,6 +191,63 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
     if (!mounted) return;
     setState(() => _homeConfig = config);
     AppDialogs.showSuccess('主页已更新');
+  }
+
+  Future<void> _saveDownloadLocation(WebDownloadLocation next) async {
+    await WebDownloadLocationStore.instance.save(next);
+    if (!mounted) return;
+    setState(() => _downloadLocation = next);
+  }
+
+  Future<void> _pickDownloadLocation() async {
+    final picked = await AppSheet.show<WebDownloadTarget>(
+      context: context,
+      title: '默认保存位置',
+      icon: const Icon(TablerIcons.download),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      content: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          children: [
+            for (final target in WebDownloadTarget.values)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(kWebDownloadTargetLabels[target] ?? target.name),
+                subtitle: Text(
+                  target == WebDownloadTarget.appDownloads
+                      ? '应用私有目录，下载中心可直接打开'
+                      : (_downloadLocation.label.isEmpty
+                          ? '选择一个文件夹，下载后复制一份过去'
+                          : _downloadLocation.label),
+                ),
+                trailing: target == _downloadLocation.target
+                    ? Icon(
+                        TablerIcons.check,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
+                    : null,
+                onTap: () => Navigator.of(context).pop(target),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked == WebDownloadTarget.appDownloads) {
+      await _saveDownloadLocation(
+        _downloadLocation.copyWith(target: WebDownloadTarget.appDownloads),
+      );
+      return;
+    }
+    final directory = await SafWorkspaceFs.pickDirectory();
+    if (directory == null || !mounted) return;
+    await _saveDownloadLocation(
+      _downloadLocation.copyWith(
+        target: WebDownloadTarget.safDirectory,
+        treeUri: directory.uri,
+        label: directory.name,
+      ),
+    );
   }
 
   Future<void> _clearData() async {
@@ -351,6 +416,29 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                               WebUserScriptStore.instance.scripts.length;
                         });
                       },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.md),
+                _SectionCard(
+                  icon: TablerIcons.download,
+                  title: '下载',
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('默认保存位置'),
+                      subtitle: Text(_downloadLocation.displayLabel),
+                      trailing: const Icon(TablerIcons.chevron_right, size: 18),
+                      onTap: _pickDownloadLocation,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('每次下载询问'),
+                      subtitle: const Text('关闭后直接使用默认位置'),
+                      value: _downloadLocation.askEachTime,
+                      onChanged: (value) => _saveDownloadLocation(
+                        _downloadLocation.copyWith(askEachTime: value),
+                      ),
                     ),
                   ],
                 ),

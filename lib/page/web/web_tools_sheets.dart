@@ -6,6 +6,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/editor/app_code_language.dart';
+import 'package:gstore/core/webview/web_share.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 /// 字体大小调节（Android `textZoom`）。拖动即生效，关闭弹层保留最后值。
 Future<void> showWebFontSizeSheet(
@@ -241,4 +243,96 @@ Future<void> showWebResourcesSheet(
             ),
           ),
   );
+}
+
+
+/// 当前页面的二维码（扫码在手机上打开/分享）。
+Future<void> showWebQrSheet(
+  BuildContext context, {
+  required String url,
+  String title = '',
+}) {
+  return AppSheet.showCustom<void>(
+    context: context,
+    builder: (_) => _WebQrSheet(url: url, title: title),
+  );
+}
+
+class _WebQrSheet extends StatelessWidget {
+  const _WebQrSheet({required this.url, required this.title});
+
+  final String url;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return AppSheetScaffold(
+      title: '二维码',
+      subtitle: title.isEmpty ? null : title,
+      icon: const Icon(TablerIcons.qrcode),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+      content: Column(
+        children: [
+          Center(
+            child: Container(
+              padding: AppSpacing.allMD,
+              // 二维码必须深色码点 + 浅色底，不能跟随暗色主题。
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: AppRadius.allMD,
+              ),
+              child: QrImageView(
+                data: url,
+                size: 220,
+                backgroundColor: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          SelectableText(
+            url,
+            textAlign: TextAlign.center,
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: url));
+                  AppDialogs.showSuccess('已复制链接');
+                },
+                icon: const Icon(TablerIcons.copy, size: 18),
+                label: const Text('复制链接'),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final ok = await WebShare.shareText(
+                    url,
+                    subject: title,
+                    title: '分享链接',
+                  );
+                  if (!ok) AppDialogs.showError('没有可用的分享应用');
+                },
+                icon: const Icon(TablerIcons.share, size: 18),
+                label: const Text('分享'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

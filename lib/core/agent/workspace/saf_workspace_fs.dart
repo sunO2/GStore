@@ -36,6 +36,23 @@ class SafWorkspaceFs implements WorkspaceFs {
     return (uri: uri, name: raw['name']?.toString() ?? '外部目录');
   }
 
+  /// 把应用私有文件流式拷贝进目录树（浏览器下载落位用）。
+  /// 返回写入字节数；目标同名文件会被覆盖，调用方负责去重命名。
+  static Future<int> copyFileIntoTree({
+    required String treeUri,
+    required String path,
+    required String sourcePath,
+    String mime = '',
+  }) async {
+    return await _channel.invokeMethod<int>('writeFileFromPath', {
+          'uri': treeUri,
+          'path': path,
+          'sourcePath': sourcePath,
+          'mime': mime,
+        }) ??
+        0;
+  }
+
   static Future<bool> hasPermission(String treeUri) async {
     return await _channel.invokeMethod<bool>(
           'hasPermission',

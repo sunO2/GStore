@@ -3,7 +3,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/model/AppDetailInfo.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
+import 'package:gstore/core/webview/web_download_location.dart';
 
 /// 内置浏览器「工具」菜单里的功能。
 enum WebMoreAction {
@@ -18,6 +20,8 @@ enum WebMoreAction {
   pageInfo,
   resources,
   bookmarkPage,
+  reader,
+  qrCode,
   settings,
 }
 
@@ -94,6 +98,18 @@ Future<WebMoreAction?> showWebMoreSheet(
       label: bookmarked ? '取消收藏' : '收藏本页',
       enabled: hasUrl,
       active: bookmarked,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.reader,
+      icon: TablerIcons.book_2,
+      label: '阅读模式',
+      enabled: hasUrl,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.qrCode,
+      icon: TablerIcons.qrcode,
+      label: '二维码',
+      enabled: hasUrl,
     ),
   ];
 
@@ -194,23 +210,25 @@ class _ToolPagerState extends State<_ToolPager> {
               final end =
                   (start + _ToolPager.pageSize).clamp(0, widget.tiles.length);
               final pageTiles = widget.tiles.sublist(start, end);
+              // 固定 5 列 × 2 行：最后一页不满时补空槽位，避免单个图标
+              // 被 Expanded 拉成一整行。
               return Column(
                 children: [
                   for (var rowStart = 0;
-                      rowStart < pageTiles.length;
+                      rowStart < _ToolPager.pageSize;
                       rowStart += _ToolPager.columns)
                     Row(
                       children: [
                         for (var i = rowStart;
-                            i <
-                                (rowStart + _ToolPager.columns)
-                                    .clamp(0, pageTiles.length);
+                            i < rowStart + _ToolPager.columns;
                             i++)
                           Expanded(
-                            child: _ToolCell(
-                              data: pageTiles[i],
-                              onTap: widget.onTap,
-                            ),
+                            child: i < pageTiles.length
+                                ? _ToolCell(
+                                    data: pageTiles[i],
+                                    onTap: widget.onTap,
+                                  )
+                                : const SizedBox.shrink(),
                           ),
                       ],
                     ),
@@ -568,6 +586,185 @@ class _HttpAuthSheetState extends State<_HttpAuthSheet> {
                 ),
                 onPressed: () => setState(() => _obscure = !_obscure),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// 下载位置选择结果。
+class WebDownloadChoice {
+  const WebDownloadChoice({required this.location, required this.remember});
+
+  final WebDownloadLocation location;
+
+  /// 勾选后写入默认位置，并且以后不再询问。
+  final bool remember;
+}
+
+/// 浏览器下载前的保存位置弹层。
+Future<WebDownloadChoice?> showWebDownloadSheet(
+  BuildContext context, {
+  required String fileName,
+  required String host,
+  required int? size,
+  required WebDownloadLocation initial,
+}) {
+  return AppSheet.showCustom<WebDownloadChoice>(
+    context: context,
+    builder: (_) => _DownloadSheet(
+      fileName: fileName,
+      host: host,
+      size: size,
+      initial: initial,
+    ),
+  );
+}
+
+class _DownloadSheet extends StatefulWidget {
+  const _DownloadSheet({
+    required this.fileName,
+    required this.host,
+    required this.size,
+    required this.initial,
+  });
+
+  final String fileName;
+  final String host;
+  final int? size;
+  final WebDownloadLocation initial;
+
+  @override
+  State<_DownloadSheet> createState() => _DownloadSheetState();
+}
+
+class _DownloadSheetState extends State<_DownloadSheet> {
+  late WebDownloadLocation _location = widget.initial;
+  bool _remember = false;
+  bool _picking = false;
+
+  Future<void> _pickFolder() async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final picked = await SafWorkspaceFs.pickDirectory();
+      if (picked == null || !mounted) return;
+      setState(() {
+        _location = _location.copyWith(
+          target: WebDownloadTarget.safDirectory,
+          treeUri: picked.uri,
+          label: picked.name,
+        );
+      });
+    } catch (error) {
+      if (mounted) AppDialogs.showError('选择文件夹失败：$error');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  void _submit() {
+    final resolved = _remember
+        ? _location.copyWith(askEachTime: false)
+        : _location;
+    Navigator.of(context).pop(
+      WebDownloadChoice(location: resolved, remember: _remember),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final size = widget.size == null || widget.size! <= 0
+        ? null
+        : formatFileSize(widget.size);
+    return AppSheetScaffold(
+      title: '保存下载',
+      subtitle: widget.host.isEmpty ? null : widget.host,
+      icon: const Icon(TablerIcons.download),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('下载')),
+      ],
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.fileName,
+            style: textTheme.titleSmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (size != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              size,
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('应用下载目录'),
+            subtitle: const Text('下载中心里可以直接打开'),
+            trailing: _location.target == WebDownloadTarget.appDownloads
+                ? Icon(TablerIcons.check, color: scheme.primary)
+                : null,
+            onTap: () => setState(
+              () => _location = _location.copyWith(
+                target: WebDownloadTarget.appDownloads,
+              ),
+            ),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            enabled: _location.treeUri.isNotEmpty,
+            title: const Text('自选文件夹'),
+            subtitle: Text(
+              _location.treeUri.isEmpty ? '还没有选择文件夹' : _location.label,
+            ),
+            trailing: _location.target == WebDownloadTarget.safDirectory
+                ? Icon(TablerIcons.check, color: scheme.primary)
+                : null,
+            onTap: _location.treeUri.isEmpty
+                ? null
+                : () => setState(
+                      () => _location = _location.copyWith(
+                        target: WebDownloadTarget.safDirectory,
+                      ),
+                    ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _picking ? null : _pickFolder,
+              icon: const Icon(TablerIcons.folder, size: 18),
+              label: Text(_picking ? '正在选择…' : '选择其它文件夹…'),
+            ),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _remember,
+            onChanged: (value) =>
+                setState(() => _remember = value ?? false),
+            title: const Text('记住这个位置，以后不再询问'),
+          ),
+          Text(
+            '文件会同时保留在应用下载目录（下载中心可查看），'
+            '并复制一份到所选文件夹。',
+            style: textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
             ),
           ),
         ],

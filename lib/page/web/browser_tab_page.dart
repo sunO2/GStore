@@ -12,6 +12,9 @@ import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
 import 'package:gstore/core/webview/web_favicon_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
+import 'package:gstore/core/webview/web_download_location.dart';
+import 'package:gstore/core/webview/web_download_saver.dart';
+import 'package:gstore/core/webview/webview_scripts.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
@@ -815,9 +818,36 @@ img, video, picture, canvas, svg, iframe {
       mimeType: request.mimeType,
       url: Uri.tryParse(url) ?? Uri(),
     );
+    final host = request.url.host;
+
+    await WebDownloadLocationStore.instance.load();
+    var location = WebDownloadLocationStore.instance.location;
+    var needsPicker = location.askEachTime;
+    if (!needsPicker && location.isSaf) {
+      try {
+        needsPicker = !await SafWorkspaceFs.hasPermission(location.treeUri);
+      } catch (_) {
+        needsPicker = true;
+      }
+    }
+    if (needsPicker && mounted) {
+      final choice = await showWebDownloadSheet(
+        context,
+        fileName: name,
+        host: host,
+        size: request.contentLength > 0 ? request.contentLength : null,
+        initial: location,
+      );
+      if (choice == null || !mounted) return;
+      location = choice.location;
+      if (choice.remember) {
+        await WebDownloadLocationStore.instance.save(choice.location);
+      }
+    }
+
     try {
-      await service.download(
-        'web:${request.url.host.isEmpty ? 'download' : request.url.host}',
+      final task = await service.download(
+        'web:${host.isEmpty ? 'download' : host}',
         name,
         '',
         url,
@@ -825,6 +855,12 @@ img, video, picture, canvas, svg, iframe {
         downloadSize: request.contentLength > 0 ? request.contentLength : null,
         installAfterDownload: false,
       );
+      if (location.isSaf) {
+        // 下载本体仍在应用目录；完成后异步复制一份到用户选的文件夹。
+        unawaited(
+          WebDownloadSaver.instance.saveWhenCompleted(task, location),
+        );
+      }
       if (!mounted) return;
       AppDialogs.showSuccess(
         '已加入下载：$name',
@@ -836,6 +872,61 @@ img, video, picture, canvas, svg, iframe {
     } catch (error) {
       if (mounted) AppDialogs.showError('下载失败：$error');
     }
+  }
+
+  /// 阅读模式：抓正文，用原生阅读页展示。
+  Future<void> _openReader() async {
+    final controller = _controller;
+    if (controller == null || _atHome) return;
+    final raw = await controller.evaluateJavascript(
+      source: webViewContentTextScript(readable: true),
+    );
+    final data = _decodeJsMap(raw);
+    var text = (data['text']?.toString() ?? '').trim();
+    if (text.length > 300000) text = text.substring(0, 300000);
+    if (!mounted) return;
+    if (text.length < 120) {
+      AppDialogs.showError('这个页面没有可提取的正文');
+      return;
+    }
+    final title = (data['title']?.toString() ?? '').trim();
+    await context.push(AppRoute.webReader, extra: {
+      'title': title.isEmpty ? _displayTitle : title,
+      'url': _currentUrl,
+      'text': text,
+    });
+  }
+
+  Future<void> _showQrCode() async {
+    if (_currentUrl.isEmpty || _atHome) return;
+    await showWebQrSheet(context, url: _currentUrl, title: _displayTitle);
+  }
+
+  /// `evaluateJavascript` 返回的 JSON 对象解析；失败返回空 map。
+  Map<String, Object?> _decodeJsMap(dynamic raw) {
+    Map<String, Object?> fromMap(Map map) =>
+        map.map((key, value) => MapEntry(key.toString(), value));
+
+    // 插件有时直接返回 Map，有时返回 JSON 字符串（甚至双重编码）。
+    if (raw is Map) return fromMap(raw);
+    final text = raw?.toString() ?? '';
+    if (text.isEmpty) return const {};
+    Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } catch (_) {
+      return const {};
+    }
+    if (decoded is Map) return fromMap(decoded);
+    if (decoded is String) {
+      try {
+        final again = jsonDecode(decoded);
+        if (again is Map) return fromMap(again);
+      } catch (_) {
+        return const {};
+      }
+    }
+    return const {};
   }
 
   Future<HttpAuthResponse> _handleHttpAuth(
@@ -1148,6 +1239,10 @@ img, video, picture, canvas, svg, iframe {
         await _showResources();
       case WebMoreAction.bookmarkPage:
         await _toggleBookmark();
+      case WebMoreAction.reader:
+        await _openReader();
+      case WebMoreAction.qrCode:
+        await _showQrCode();
       case WebMoreAction.settings:
         await _openSettings();
     }

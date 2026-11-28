@@ -436,3 +436,19 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
 - 系统返回改为页面历史优先：`PopScope(canPop: false)` + 手动分发。
   地址条开着先关地址条；否则 `canGoBack` 就 `goBack`；都没有才退出浏览器。
   底部「后退」按钮和系统返回现在语义一致。
+
+### 下载保存位置 / 阅读模式 / 二维码（2026-11-29）
+
+- **下载位置**：`WebDownloadLocation{target: 应用下载目录|自选文件夹, treeUri, label, askEachTime}`
+  + `WebDownloadLocationStore`。浏览器设置里新增「下载」卡片（默认位置、每次询问开关）。
+- 浏览器下载默认每次弹「保存下载」：文件名/大小、应用下载目录、自选文件夹（SAF）、
+  「记住这个位置」；勾选记住后写入默认位置并关闭询问。
+- SAF 走已有 `gstore/saf_workspace` 通道：新增 `writeFileFromPath`（64KB 缓冲流式拷贝，
+  不把整文件读进内存）。下载本体仍落在应用目录（下载中心/FileProvider 依赖它），
+  完成后再异步复制一份到所选文件夹，重名自动加 ` (1)`。
+- 新增 `WebDownloadSaver` 单例监听任务完成；页面关掉也不影响复制。
+- **阅读模式**：抽出正文（`webViewContentTextScript(readable: true)`）后用原生阅读页
+  `/GStore/webReader` 展示，可选中复制全文；正文 <120 字符时提示不可用。
+- **二维码**：当前页面 URL 生成二维码弹层（浅底，保证可扫），可复制链接。
+- 修复「更多」宫格第二页：固定 5 列 × 2 行，不满时补空槽位，单个图标不再被
+  `Expanded` 拉满整行。
