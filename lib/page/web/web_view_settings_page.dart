@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
@@ -262,6 +263,7 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
     await CookieManager.instance().deleteAllCookies();
     await WebStorageManager.instance().deleteAllData();
     await InAppWebViewController.clearAllCache();
+    await BrowserSessionStore.instance.clear();
     if (mounted) AppDialogs.showSuccess('浏览数据已清除');
   }
 

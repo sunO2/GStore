@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
@@ -250,12 +251,29 @@ img, video, picture, canvas, svg, iframe {
   }
 
   /// 切换标签前抓一张缩略图；隐藏的 WebView 抓不到图，所以只在可见时调用。
-  Future<Uint8List?> captureThumbnail() async {
+  ///
+  /// 原图是 1080×1823 的 PNG（1–3MB，解码后近 8MB），直接留在内存里几张就很
+  /// 可观。这里按 [targetWidth] 缩到卡片尺寸再编码，通常 30–80KB。
+  Future<Uint8List?> captureThumbnail({int targetWidth = 320}) async {
     final controller = _controller;
     if (controller == null) return null;
     try {
-      return await controller.takeScreenshot();
-    } catch (_) {
+      final raw = await controller.takeScreenshot();
+      if (raw == null || raw.isEmpty) return null;
+      final codec = await ui.instantiateImageCodec(
+        raw,
+        targetWidth: targetWidth,
+      );
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      frame.image.dispose();
+      codec.dispose();
+      if (data == null) return null;
+      return data.buffer.asUint8List();
+    } catch (error) {
+      debugPrint('WebPage: 生成缩略图失败 - $error');
       return null;
     }
   }

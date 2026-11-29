@@ -467,3 +467,19 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
 - **favicon**：`/favicon.ico` 失败后解析首页（最多 256KB）里的
   `<link rel="icon">` / `shortcut icon` / `apple-touch-icon`，相对地址按页面
   resolve，优先位图而不是 svg。
+
+### 标签页会话持久化 + 缩略图降采样（2026-11-29）
+
+- **会话持久化**：`BrowserSessionStore`（prefs JSON）保存每个标签页的
+  URL/标题/活动索引，缩略图落盘 `ApplicationSupport/web_tabs/`。
+  退出浏览器、切后台被杀后重新打开会恢复；外部链接会在恢复的会话之上追加
+  一个新标签页并激活它。
+- **恢复策略**：只让活动标签页真正创建 WebView，其余先标记 suspended
+  （保留 URL 与缩略图），点开时再按 URL 重新加载——恢复会话不会一次拉起 N 个 WebView。
+- **缩略图**：`takeScreenshot` 原图 1080×1823（PNG 1–3MB，解码近 8MB）；
+  现在用 `ui.instantiateImageCodec(targetWidth: 320)` 重新编码，通常 40–100KB。
+  切换标签/打开标签页面板前抓图并落盘；内存里只留小图。
+- 关掉最后一个标签页、或设置里「清除浏览数据」都会清空会话与缩略图目录。
+- **存储选型**：用 Dart（prefs + 文件）。会话只是几 KB 的 UI 状态，只有浏览器
+  自己读写；Rust 内核库存的是应用清单/下载/模块这类需要迁移与一致性的事务数据，
+  为会话新增 FRB 接口与迁移不划算。以后 AI 助手需要读「当前打开哪些标签页」时再迁。

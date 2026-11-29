@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_home.dart';
 
 import 'browser_tab_page.dart';
@@ -48,6 +49,9 @@ class _BrowserTabHandle {
   /// 切换出去时抓的截图，标签页列表用它当缩略图。
   Uint8List? thumbnail;
 
+  /// 缩略图在 `web_tabs/` 下的文件名（持久化用）。
+  String thumbFile = '';
+
   /// 超出保活上限后释放 WebView，切回时按 [url] 重新加载。
   bool suspended = false;
 
@@ -64,18 +68,112 @@ class _WebPageState extends State<WebPage> {
   int _active = 0;
   int _nextId = 1;
   int _clock = 0;
+  Timer? _persistTimer;
 
   @override
   void initState() {
     super.initState();
-    _tabs.add(_createTab(url: widget.url, title: widget.title));
-    _syncCards();
+    unawaited(_restoreTabs());
   }
 
   @override
   void dispose() {
+    _persistTimer?.cancel();
+    // 退出浏览器时把当前标签页落盘，下次打开继续。
+    unawaited(_persistNow());
     _tabCards.dispose();
     super.dispose();
+  }
+
+  /// 恢复上次的标签页；外部链接会作为新标签页追加在恢复的会话上。
+  Future<void> _restoreTabs() async {
+    final session = await BrowserSessionStore.instance.load();
+    if (!mounted) return;
+    final handles = <_BrowserTabHandle>[];
+    for (final saved in session.tabs) {
+      final handle = _createTab(
+        url: saved.url,
+        title: saved.title.isEmpty ? null : saved.title,
+      );
+      handle.thumbFile = saved.thumbFile;
+      // 恢复时先全部挂起，只让活动页真正创建 WebView。
+      handle.suspended = true;
+      handles.add(handle);
+    }
+    final externalUrl = (widget.url ?? '').trim();
+    if (externalUrl.isNotEmpty) {
+      handles.add(_createTab(url: externalUrl, title: widget.title));
+    } else if (handles.isEmpty) {
+      handles.add(_createTab());
+    }
+    var active = externalUrl.isNotEmpty
+        ? handles.length - 1
+        : session.active.clamp(0, handles.length - 1);
+    handles[active].suspended = false;
+    setState(() {
+      _tabs
+        ..clear()
+        ..addAll(handles);
+      _active = active;
+    });
+    _syncCards();
+    _schedulePersist();
+    if (session.tabs.isNotEmpty) {
+      unawaited(_loadRestoredThumbnails(session.tabs));
+    }
+  }
+
+  /// 缩略图目录异步可用，读到后补进卡片（不阻塞恢复）。
+  Future<void> _loadRestoredThumbnails(
+    List<BrowserSessionTab> saved,
+  ) async {
+    final thumbnails =
+        await BrowserSessionStore.instance.readThumbnails(saved);
+    if (!mounted || thumbnails.isEmpty) return;
+    for (var index = 0; index < saved.length && index < _tabs.length; index++) {
+      final bytes = thumbnails[saved[index].id];
+      if (bytes != null) _tabs[index].thumbnail = bytes;
+    }
+    _syncCards();
+  }
+
+  void _schedulePersist() {
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 400), () {
+      unawaited(_persistNow());
+    });
+  }
+
+  Future<void> _persistNow() async {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    if (_tabs.isEmpty) return;
+    for (final tab in _tabs) {
+      _refreshTabMeta(tab);
+    }
+    await BrowserSessionStore.instance.save(
+      tabs: [
+        for (final tab in _tabs)
+          BrowserSessionTab(
+            id: tab.id,
+            url: tab.url,
+            title: tab.title ?? '',
+            thumbFile: tab.thumbFile,
+          ),
+      ],
+      active: _active,
+    );
+  }
+
+  /// 抓缩略图（已降采样）并单独落盘，内存里只留小图。
+  Future<void> _captureThumbnail(_BrowserTabHandle tab) async {
+    final bytes = await tab.key.currentState?.captureThumbnail();
+    if (bytes == null || bytes.isEmpty) return;
+    tab.thumbnail = bytes;
+    tab.thumbFile =
+        await BrowserSessionStore.instance.saveThumbnail(tab.id, bytes);
+    _syncCards();
+    _schedulePersist();
   }
 
   _BrowserTabHandle _createTab({String? url, String? title}) {
@@ -116,6 +214,7 @@ class _WebPageState extends State<WebPage> {
       _active = _tabs.indexOf(handle);
     });
     _syncCards();
+    _schedulePersist();
     await _enforceLimit();
   }
 
@@ -123,8 +222,7 @@ class _WebPageState extends State<WebPage> {
     if (index == _active || index < 0 || index >= _tabs.length) return;
     final outgoing = _tabs[_active];
     _refreshTabMeta(outgoing);
-    outgoing.thumbnail ??=
-        await outgoing.key.currentState?.captureThumbnail();
+    await _captureThumbnail(outgoing);
     if (!mounted) return;
     setState(() {
       final target = _tabs[index];
@@ -133,12 +231,14 @@ class _WebPageState extends State<WebPage> {
       _active = index;
     });
     _syncCards();
+    _schedulePersist();
     await _enforceLimit();
   }
 
   Future<void> _closeTab(int index) async {
     if (index < 0 || index >= _tabs.length) return;
     if (_tabs.length == 1) {
+      await BrowserSessionStore.instance.clear();
       if (!mounted) return;
       // 关掉标签页后就没有浏览器页面了：退到首页（同时把标签页面板一起关掉）。
       Navigator.of(context).popUntil((route) => route.isFirst);
@@ -154,6 +254,7 @@ class _WebPageState extends State<WebPage> {
       _tabs[_active].suspended = false;
     });
     _syncCards();
+    _schedulePersist();
     await _enforceLimit();
   }
 
@@ -167,16 +268,17 @@ class _WebPageState extends State<WebPage> {
     if (candidates.isEmpty) return;
     final victim = candidates.first;
     _refreshTabMeta(victim);
-    victim.thumbnail = await victim.key.currentState?.captureThumbnail();
+    await _captureThumbnail(victim);
     if (!mounted) return;
     setState(() => victim.suspended = true);
     _syncCards();
+    _schedulePersist();
   }
 
   Future<void> _openTabs() async {
     final current = _tabs[_active];
     _refreshTabMeta(current);
-    current.thumbnail ??= await current.key.currentState?.captureThumbnail();
+    await _captureThumbnail(current);
     _syncCards();
     if (!mounted) return;
     await showBrowserTabsSheet(
@@ -209,6 +311,7 @@ class _WebPageState extends State<WebPage> {
       onTabMeta: (url, title) {
         tab.url = isWebHomeUrl(url) ? null : url;
         tab.title = title;
+        _schedulePersist();
       },
     );
   }
@@ -229,6 +332,11 @@ class _WebPageState extends State<WebPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_tabs.isEmpty) {
+      // 会话恢复很快（prefs + 小缩略图）；这里不放 spinner，避免无谓的
+      // 无限动画，恢复失败时也能直接看到真正的页面。
+      return const Scaffold(body: SizedBox.shrink());
+    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {

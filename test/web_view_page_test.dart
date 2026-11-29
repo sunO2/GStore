@@ -73,6 +73,8 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(home: WebPage(url: 'mailto:a@b.com')),
       );
+      // 标签页会话恢复是异步的（prefs），先让 Future 走完再等稳定。
+      await tester.pump(const Duration(milliseconds: 50));
       await tester.pumpAndSettle();
 
       expect(find.text('这个链接不能在内置浏览器打开'), findsOneWidget);
