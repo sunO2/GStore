@@ -6095,6 +6095,12 @@ class AgentService {
   /// 执行一次模型调用并把流式文本/思考写进 UI；返回该步最终响应。
   ///
   /// 取消时返回 null（不再等待 onResult，避免取消后卡住）。
+  /// 一次模型步：流式请求 + 断流重试 + 非流式兜底。
+  ///
+  /// 不少 OpenAI 兼容网关（反向代理 / new-api 等）对 SSE 的长连接处理不稳，
+  /// 会中途 `Connection closed while receiving data`。这里：
+  /// 1. 流式失败先重试一次（清掉半截输出，避免重复）；
+  /// 2. 仍失败则改用非流式请求（不带 chunk 回调）拿完整结果。
   Future<GenerateResult<dynamic>?> _generateStep({
     required ModelRef<dynamic> model,
     required List<Message> messages,
@@ -6117,72 +6123,164 @@ class AgentService {
     // 避免它自动追加 use_skill 工具。
     final skillDir =
         toolNames.isEmpty ? null : await _skillStore.ensureExtracted();
-    final stream = ai.generateStream<dynamic, void>(
+    final use = skillDir == null
+        ? null
+        : [
+            skills(skillPaths: [skillDir.path])
+          ];
+
+    const maxStreamAttempts = 2;
+    String? lastFailure;
+
+    for (var attempt = 1; attempt <= maxStreamAttempts; attempt++) {
+      if (_cancelRequested) return null;
+      if (attempt > 1) {
+        _resetStreamForRetry();
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        _logAi('↻ 流式中断，重试模型请求', data: {
+          'attempt': attempt,
+          'reason': lastFailure,
+        });
+      }
+
+      try {
+        final stream = ai.generateStream<dynamic, void>(
+          model: model,
+          messages: messages,
+          toolNames: toolNames.isEmpty ? null : toolNames,
+          use: use,
+          // 本循环自己执行工具；maxTurns=1 防止 Genkit 再次进入内部工具循环
+          maxTurns: 1,
+          returnToolRequests: true,
+        );
+
+        final a2uiStream = _a2uiTurnProcessor?.openContinuingStream(
+          state: _a2uiTurnState,
+        );
+
+        await for (final chunk in stream) {
+          if (_cancelRequested) break;
+          final reasoning = _extractReasoning(chunk);
+          final text = chunk.text;
+          trace.addChunk(
+            textChars: text.length,
+            reasoningChars: reasoning.length,
+          );
+          if (reasoning.isEmpty && text.isEmpty) continue;
+
+          // 工具调用后 _activeStreamMsg 被置空：懒创建新消息，
+          // 使其 seq 排在工具消息之后，保证"回复→工具→回复"顺序
+          if (reasoning.isNotEmpty) {
+            final active = _ensureActiveStreamMessage();
+            if (active.reasoning.isEmpty) {
+              _logAi('◆ 思考分片开始(结构化)',
+                  data: {'head': _briefLog(reasoning, max: 120)});
+            }
+            active.reasoning += reasoning;
+          }
+          if (text.isNotEmpty) {
+            if (a2uiStream != null) {
+              _a2uiRawBuffer += text;
+              _consumeA2uiParts(a2uiStream.feed(text));
+            } else {
+              final active = _ensureActiveStreamMessage();
+              final hadReasoning = active.reasoning.isNotEmpty;
+              _applyStreamText(active, text);
+              if (!hadReasoning && active.reasoning.isNotEmpty) {
+                _logAi('◆ 思考分片开始(内联 think)', data: {
+                  'head': _briefLog(active.reasoning, max: 120),
+                });
+              }
+            }
+          }
+          _notifyMessages();
+        }
+
+        if (a2uiStream != null) {
+          try {
+            _consumeA2uiParts(a2uiStream.close());
+          } catch (error) {
+            appLog.warning('AgentService: 关闭 A2UI 流失败 - $error');
+          }
+        }
+
+        if (_cancelRequested) return null;
+        final response = await stream.onResult;
+        if (response.finishReason == FinishReason.failed &&
+            _isTransientStreamFailure(response.finishMessage) &&
+            attempt < maxStreamAttempts) {
+          lastFailure = response.finishMessage;
+          appLog.warning(
+            'AgentService: 模型流中断（attempt=$attempt）'
+            ' ${response.finishMessage ?? ''}',
+          );
+          continue;
+        }
+        return response;
+      } catch (error) {
+        if (_cancelRequested) return null;
+        if (attempt < maxStreamAttempts &&
+            _isTransientStreamFailure(error.toString())) {
+          lastFailure = error.toString();
+          appLog.warning('AgentService: 模型流异常（attempt=$attempt） $error');
+          continue;
+        }
+        rethrow;
+      }
+    }
+
+    // 两次流式都失败：改用非流式请求，避开 SSE 长连接问题。
+    _resetStreamForRetry();
+    _logAi('⇢ 流式连续失败，改用非流式请求', data: {'reason': lastFailure});
+    final response = await ai.generate<dynamic, void>(
       model: model,
       messages: messages,
       toolNames: toolNames.isEmpty ? null : toolNames,
-      use: skillDir == null
-          ? null
-          : [
-              skills(skillPaths: [skillDir.path])
-            ],
-      // 本循环自己执行工具；maxTurns=1 防止 Genkit 再次进入内部工具循环
+      use: use,
       maxTurns: 1,
       returnToolRequests: true,
     );
-
-    final a2uiStream = _a2uiTurnProcessor?.openContinuingStream(
-      state: _a2uiTurnState,
-    );
-
-    await for (final chunk in stream) {
-      if (_cancelRequested) break;
-      final reasoning = _extractReasoning(chunk);
-      final text = chunk.text;
-      trace.addChunk(
-        textChars: text.length,
-        reasoningChars: reasoning.length,
-      );
-      if (reasoning.isEmpty && text.isEmpty) continue;
-
-      // 工具调用后 _activeStreamMsg 被置空：懒创建新消息，
-      // 使其 seq 排在工具消息之后，保证"回复→工具→回复"顺序
-      if (reasoning.isNotEmpty) {
-        final active = _ensureActiveStreamMessage();
-        if (active.reasoning.isEmpty) {
-          _logAi('◆ 思考分片开始(结构化)',
-              data: {'head': _briefLog(reasoning, max: 120)});
-        }
-        active.reasoning += reasoning;
-      }
-      if (text.isNotEmpty) {
-        if (a2uiStream != null) {
-          _a2uiRawBuffer += text;
-          _consumeA2uiParts(a2uiStream.feed(text));
-        } else {
-          final active = _ensureActiveStreamMessage();
-          final hadReasoning = active.reasoning.isNotEmpty;
-          _applyStreamText(active, text);
-          if (!hadReasoning && active.reasoning.isNotEmpty) {
-            _logAi('◆ 思考分片开始(内联 think)', data: {
-              'head': _briefLog(active.reasoning, max: 120),
-            });
-          }
-        }
-      }
+    final text = response.text;
+    if (text.isNotEmpty && !_cancelRequested) {
+      final active = _ensureActiveStreamMessage();
+      _applyStreamText(active, text);
       _notifyMessages();
     }
+    return response;
+  }
 
-    if (a2uiStream != null) {
-      try {
-        _consumeA2uiParts(a2uiStream.close());
-      } catch (error) {
-        appLog.warning('AgentService: 关闭 A2UI 流失败 - $error');
-      }
+  /// 连接被对端关闭 / 超时 / 网关 5xx 这类可重试的流式失败。
+  bool _isTransientStreamFailure(String? message) {
+    if (message == null || message.isEmpty) return false;
+    final text = message.toLowerCase();
+    return text.contains('connection closed') ||
+        text.contains('clientexception') ||
+        text.contains('socketexception') ||
+        text.contains('connection reset') ||
+        text.contains('connection terminated') ||
+        text.contains('broken pipe') ||
+        text.contains('error in streaming') ||
+        text.contains('stream') ||
+        text.contains('timed out') ||
+        text.contains('timeout') ||
+        text.contains('502') ||
+        text.contains('503') ||
+        text.contains('504');
+  }
+
+  /// 重试前清掉半截输出（否则重试内容会重复追加）。
+  void _resetStreamForRetry() {
+    final active = _activeStreamMsg;
+    if (active != null) {
+      active.text = '';
+      active.reasoning = '';
     }
-
-    if (_cancelRequested) return null;
-    return stream.onResult;
+    _streamRaw = '';
+    _a2uiRawBuffer = '';
+    if (_a2uiTurnProcessor != null) {
+      _a2uiTurnState = _a2uiTurnProcessor!.createState();
+    }
+    _notifyMessages();
   }
 
   /// 懒创建当前流式文本消息（工具调用后重新创建，保证时间轴顺序）。
@@ -6708,14 +6806,47 @@ class AgentService {
   /// GenkitException 的 message 含"xxx 调用失败: 底层异常"，对用户太啰嗦，
   /// 只保留前缀（"OpenAI 兼容模型调用失败"级别的信息）；其他异常给通用提示。
   String _friendlyError(Object e) {
-    final s = e.toString();
-    // 取第一个冒号前的部分（如 "GenkitException: OpenAI 兼容模型…调用失败"）
-    final idx = s.indexOf(':');
-    if (idx > 0 && idx < 60) {
-      return s.substring(0, idx).replaceFirst('GenkitException:', '').trim();
+    final text = e.toString();
+    final lower = text.toLowerCase();
+    if (lower.contains('connection closed') ||
+        lower.contains('error in streaming') ||
+        lower.contains('clientexception') ||
+        lower.contains('socketexception') ||
+        lower.contains('connection reset') ||
+        lower.contains('connection terminated') ||
+        lower.contains('broken pipe')) {
+      return '网络连接被网关中断（长连接被关闭），已自动重试，请稍后再试';
     }
-    return '网络异常或服务不可用，请稍后重试';
+    if (lower.contains('timed out') || lower.contains('timeout')) {
+      return '请求超时，请稍后重试';
+    }
+    if (lower.contains('401') || lower.contains('unauthorized')) {
+      return '鉴权失败，请检查 API Key';
+    }
+    if (lower.contains('429') || lower.contains('rate limit')) {
+      return '请求太频繁，请稍后再试';
+    }
+    if (lower.contains('context length') || lower.contains('too long')) {
+      return '对话太长，请新建会话';
+    }
+    // 去掉常见的 Dart/Genkit 前缀再截断，避免 UI 只显示一个 "Bad state"。
+    var cleaned = text
+        .replaceFirst('Bad state: ', '')
+        .replaceFirst('GenkitException: ', '')
+        .replaceFirst('Exception: ', '')
+        .trim();
+    final cut = cleaned.indexOf('：');
+    if (cut > 0 && cut < 80) cleaned = cleaned.substring(0, cut).trim();
+    if (cleaned.length > 120) cleaned = '${cleaned.substring(0, 120)}…';
+    return cleaned.isEmpty ? '网络异常或服务不可用，请稍后重试' : cleaned;
   }
+
+  @visibleForTesting
+  bool debugIsTransientStreamFailure(String? message) =>
+      _isTransientStreamFailure(message);
+
+  @visibleForTesting
+  String debugFriendlyError(Object error) => _friendlyError(error);
 
   /// 持久化流式助手消息（chat 完成后调用）
   void _persistStreamMessage(AgentMessage msg) {

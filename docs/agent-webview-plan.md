@@ -534,3 +534,16 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
   SAF 时复制过去。
 - 实测：permission.site 摄像头允许后变绿、记住后不再弹；麦克风在本机受系统
   权限状态影响未完全验证。
+
+### 模型流中断的恢复（2026-11-29）
+
+- 现象：`Error in streaming: ClientException: Connection closed while receiving
+  data`（OpenAI 兼容网关中途关闭 SSE 长连接）。
+- `_generateStep` 现在：流式请求失败最多重试 2 次（600ms 间隔，重试前清空
+  半截输出避免重复）；仍失败则改用**非流式**请求拿完整结果。
+- 可重试判定：connection closed/reset/terminated、ClientException、
+  SocketException、broken pipe、error in streaming、timeout、502/503/504。
+- 用户文案：断流 → 「网络连接被网关中断（长连接被关闭），已自动重试…」，
+  不再只显示 "Bad state"；429/超长上下文/401 也有专门提示。
+- 网关侧建议：nginx 反代关掉 `proxy_buffering`，`proxy_read_timeout` 调大
+  （≥300s），new-api 的上游超时同步调大。
