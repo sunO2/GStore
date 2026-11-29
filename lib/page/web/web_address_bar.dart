@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/web_suggestions.dart';
+import 'package:gstore/core/webview/web_view_settings.dart';
+
+import 'web_sheets.dart';
 
 /// 搜索建议加载器（测试可注入）。
 typedef WebSuggestionLoader = Future<List<String>> Function(String query);
@@ -18,11 +21,19 @@ class WebAddressBar extends StatefulWidget {
     required this.initialText,
     required this.onSubmit,
     this.suggestionLoader,
+    this.searchEngine = WebSearchEngine.bing,
+    this.onSearchEngineChanged,
   });
 
   final String initialText;
   final ValueChanged<String> onSubmit;
   final WebSuggestionLoader? suggestionLoader;
+
+  /// 当前默认搜索引擎（地球按钮弹选择器时显示勾选）。
+  final WebSearchEngine searchEngine;
+
+  /// 用户切换搜索引擎后回调（由浏览器页持久化并更新本页设置）。
+  final Future<void> Function(WebSearchEngine)? onSearchEngineChanged;
 
   @override
   State<WebAddressBar> createState() => _WebAddressBarState();
@@ -88,6 +99,26 @@ class _WebAddressBarState extends State<WebAddressBar> {
     final text = (value ?? _controller.text).trim();
     if (text.isEmpty) return;
     widget.onSubmit(text);
+  }
+
+  /// 地球按钮：切换默认搜索引擎。
+  Future<void> _pickEngine() async {
+    _focus.unfocus();
+    final picked = await showSearchEngineSheet(
+      context,
+      current: widget.searchEngine,
+    );
+    if (!mounted || picked == null) return;
+    final callback = widget.onSearchEngineChanged;
+    if (callback != null) {
+      await callback(picked);
+    } else {
+      await WebViewSettingsStore.instance.save(
+        WebViewSettingsStore.instance.settings.copyWith(searchEngine: picked),
+      );
+    }
+    if (!mounted) return;
+    _focus.requestFocus();
   }
 
   /// 扫码后把识别内容填进输入框，交给用户确认后再打开。
@@ -186,18 +217,25 @@ class _WebAddressBarState extends State<WebAddressBar> {
                     ),
                     decoration: BoxDecoration(
                       color: scheme.surfaceContainerHighest,
-                      // 比全局圆形/24 圆角更克制，输入框更“地址栏”一点。
+                      // 只保留底色和圆角，不再画外边框。
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.7),
-                      ),
                     ),
                     child: Row(
                       children: [
-                        Icon(
-                          TablerIcons.world,
-                          size: 20,
-                          color: scheme.onSurfaceVariant,
+                        IconButton(
+                          tooltip: '选择搜索引擎',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 36,
+                            height: 36,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            TablerIcons.world,
+                            size: 20,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          onPressed: _pickEngine,
                         ),
                         const SizedBox(width: AppSpacing.xs),
                         Expanded(

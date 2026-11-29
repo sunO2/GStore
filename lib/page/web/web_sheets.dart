@@ -6,6 +6,7 @@ import 'package:gstore/core/core.dart';
 import 'package:gstore/core/model/AppDetailInfo.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
+import 'package:gstore/core/webview/web_view_settings.dart';
 
 /// 内置浏览器「工具」菜单里的功能。
 enum WebMoreAction {
@@ -28,6 +29,39 @@ enum WebMoreAction {
   aiSummary,
   aiScript,
   settings,
+}
+
+/// 选择默认搜索引擎（地址栏地球按钮 / 浏览器设置页共用）。
+Future<WebSearchEngine?> showSearchEngineSheet(
+  BuildContext context, {
+  required WebSearchEngine current,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return AppSheet.show<WebSearchEngine>(
+    context: context,
+    title: '默认搜索引擎',
+    icon: const Icon(TablerIcons.search),
+    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+    content: Material(
+      type: MaterialType.transparency,
+      child: Column(
+        children: [
+          for (final engine in WebSearchEngine.values)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(kSearchEngineLabels[engine] ?? engine.name),
+              subtitle: engine == WebSearchEngine.custom
+                  ? const Text('在浏览器设置中填写搜索地址模板')
+                  : null,
+              trailing: engine == current
+                  ? Icon(TablerIcons.check, color: scheme.primary)
+                  : null,
+              onTap: () => Navigator.of(context).pop(engine),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// 底部工具宫格：标准 5 列网格，只有内部分割线，无单元格底色/边框。

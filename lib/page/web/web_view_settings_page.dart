@@ -14,6 +14,8 @@ import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
 
+import 'web_sheets.dart';
+
 /// 内置浏览器设置页。
 ///
 /// 这些配置既影响新打开的页面（WebView 初始设置），也尽量实时应用到当前页面
@@ -65,30 +67,9 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
   }
 
   Future<void> _pickEngine() async {
-    final picked = await AppSheet.show<WebSearchEngine>(
-      context: context,
-      title: '默认搜索引擎',
-      icon: const Icon(TablerIcons.search),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-      content: Material(
-        type: MaterialType.transparency,
-        child: Column(
-          children: [
-            for (final engine in WebSearchEngine.values)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(kSearchEngineLabels[engine] ?? engine.name),
-                trailing: engine == _settings.searchEngine
-                    ? Icon(
-                        TablerIcons.check,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () => Navigator.of(context).pop(engine),
-              ),
-          ],
-        ),
-      ),
+    final picked = await showSearchEngineSheet(
+      context,
+      current: _settings.searchEngine,
     );
     if (picked == null) return;
     await _update(_settings.copyWith(searchEngine: picked));

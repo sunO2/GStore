@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/core/qr_scan/qr_scan.dart';
+import 'package:gstore/core/webview/web_view_settings.dart';
 import 'package:gstore/page/web/web_address_bar.dart';
 
 Widget _host(Widget child) => MaterialApp(
@@ -119,5 +120,26 @@ void main() {
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.controller?.text, 'https://example.com/scan');
     expect(submitted, isFalse);
+  });
+
+  testWidgets('点地球图标切换搜索引擎', (tester) async {
+    WebSearchEngine? picked;
+    await tester.pumpWidget(_host(WebAddressBar(
+      initialText: '',
+      onSubmit: (_) {},
+      searchEngine: WebSearchEngine.bing,
+      onSearchEngineChanged: (engine) async => picked = engine,
+      suggestionLoader: (_) async => const [],
+    )));
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('选择搜索引擎'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('默认搜索引擎'), findsOneWidget);
+    await tester.tap(find.text('百度'));
+    await tester.pumpAndSettle();
+
+    expect(picked, WebSearchEngine.baidu);
   });
 }

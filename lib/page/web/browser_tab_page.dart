@@ -234,8 +234,7 @@ img, video, picture, canvas, svg, iframe {
     }
     await WebHomeStore.instance.load();
     final config = WebHomeStore.instance.config;
-    if (_startsAtHome &&
-        config.entryUrl == null) {
+    if (_startsAtHome && config.entryUrl == null) {
       try {
         _homeTemplate = await primeWebHomeTemplate();
       } catch (error) {
@@ -391,7 +390,9 @@ img, video, picture, canvas, svg, iframe {
     if (url == null || url.isEmpty) return false;
     final entry = _homeConfig.entryUrl;
     if (entry == null) return isWebHomeUrl(url);
-    return url == entry || url.startsWith('$entry?') || url.startsWith('$entry#');
+    return url == entry ||
+        url.startsWith('$entry?') ||
+        url.startsWith('$entry#');
   }
 
   /// 构建内置主页文档（主题变量直接写进首帧，避免闪白）。
@@ -449,7 +450,8 @@ img, video, picture, canvas, svg, iframe {
       // 打开 file:// 访问；远程页面仍然会被 shouldOverrideUrlLoading 拦住。
       await controller.setSettings(settings: _webViewSettings());
     }
-    await controller.loadUrl(urlRequest: URLRequest(url: WebUri(config.entryUrl!)));
+    await controller.loadUrl(
+        urlRequest: URLRequest(url: WebUri(config.entryUrl!)));
   }
 
   /// 主题变化时把新的变量推给已打开的主页。
@@ -543,7 +545,6 @@ img, video, picture, canvas, svg, iframe {
         text.contains('Web page not available') ||
         text.contains('Webpage not available');
   }
-
 
   // ==================== 用户脚本 ====================
 
@@ -771,7 +772,8 @@ img, video, picture, canvas, svg, iframe {
       callback: (args) async {
         final raw = args.isNotEmpty ? args.first : null;
         if (raw is! Map) return null;
-        final payload = raw.map((key, value) => MapEntry(key.toString(), value));
+        final payload =
+            raw.map((key, value) => MapEntry(key.toString(), value));
         final scriptId = _scriptIdForToken(payload['token']?.toString() ?? '');
         if (scriptId == null) return null;
         switch (payload['op']?.toString() ?? '') {
@@ -842,8 +844,9 @@ img, video, picture, canvas, svg, iframe {
       final hasCookie =
           headers.keys.any((key) => key.toLowerCase() == 'cookie');
       if (cookies.isNotEmpty && !hasCookie) {
-        headers['Cookie'] =
-            cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; ');
+        headers['Cookie'] = cookies
+            .map((cookie) => '${cookie.name}=${cookie.value}')
+            .join('; ');
       }
     } catch (_) {
       // 读不到 Cookie 就退化成匿名请求。
@@ -1040,7 +1043,8 @@ img, video, picture, canvas, svg, iframe {
     if (kinds.isEmpty) {
       return PermissionResponse(action: PermissionResponseAction.DENY);
     }
-    final allowed = await _ensureSitePermission(request.origin.toString(), kinds);
+    final allowed =
+        await _ensureSitePermission(request.origin.toString(), kinds);
     return PermissionResponse(
       action: allowed
           ? PermissionResponseAction.GRANT
@@ -1528,9 +1532,8 @@ img, video, picture, canvas, svg, iframe {
     final text = data['text']?.toString() ?? data['html']?.toString() ?? '';
     final title = data['title']?.toString() ?? _displayTitle;
     final url = data['url']?.toString() ?? _currentUrl;
-    final clipped = text.length > maxChars
-        ? '${text.substring(0, maxChars)}…<截断>'
-        : text;
+    final clipped =
+        text.length > maxChars ? '${text.substring(0, maxChars)}…<截断>' : text;
     return '[WebView 内容｜$format]\nURL：$url\n标题：$title\n\n$clipped';
   }
 
@@ -1707,8 +1710,9 @@ img, video, picture, canvas, svg, iframe {
       return;
     }
     final source = extractUserScriptSource(raw);
-    final parsed =
-        source == null ? null : parseWebUserScript(source, sourceUrl: _currentUrl);
+    final parsed = source == null
+        ? null
+        : parseWebUserScript(source, sourceUrl: _currentUrl);
     if (parsed == null || !parsed.ok) {
       AppDialogs.showError(parsed?.error ?? 'AI 输出不是合法的用户脚本，请重试');
       return;
@@ -1976,6 +1980,23 @@ img, video, picture, canvas, svg, iframe {
       return;
     }
     await _loadUrl(resolved);
+  }
+
+  /// 地址栏地球按钮切换搜索引擎。
+  Future<void> _changeSearchEngine(WebSearchEngine engine) async {
+    // 自定义引擎还没有模板：去设置页填写，回来再刷新设置。
+    if (engine == WebSearchEngine.custom &&
+        !_settings.customSearchTemplate.contains('%s')) {
+      await context.push(AppRoute.webViewSettings);
+      if (!mounted) return;
+      await WebViewSettingsStore.instance.load(force: true);
+      if (!mounted) return;
+      setState(() => _settings = WebViewSettingsStore.instance.settings);
+      return;
+    }
+    final next = _settings.copyWith(searchEngine: engine);
+    setState(() => _settings = next);
+    await WebViewSettingsStore.instance.save(next);
   }
 
   Future<void> _openEntries({required bool bookmarks}) async {
@@ -2292,7 +2313,9 @@ img, video, picture, canvas, svg, iframe {
 
     // 内置主页模板读不到（极少数资源损坏场景）：给一个明确的错误页，
     // 而不是创建一只什么都不显示的 WebView。
-    if (_startsAtHome && _homeConfig.entryUrl == null && _homeTemplate.isEmpty) {
+    if (_startsAtHome &&
+        _homeConfig.entryUrl == null &&
+        _homeTemplate.isEmpty) {
       return Scaffold(
         appBar: AppBar(title: const Text('浏览器')),
         body: Center(
@@ -2574,6 +2597,8 @@ img, video, picture, canvas, svg, iframe {
                 child: WebAddressBar(
                   initialText: _atHome ? '' : _currentUrl,
                   onSubmit: _submitAddress,
+                  searchEngine: _settings.searchEngine,
+                  onSearchEngineChanged: _changeSearchEngine,
                 ),
               ),
             ),
@@ -2679,7 +2704,6 @@ img, video, picture, canvas, svg, iframe {
     );
   }
 }
-
 
 /// 底部工具栏中间的标签页按钮（方框数字，和 Chrome 一致）。
 class _TabsButton extends StatelessWidget {
