@@ -569,6 +569,17 @@ class _MinePageState extends ConsumerState<MinePage>
                 children: [
                   ListTile(
                     contentPadding: EdgeInsets.zero,
+                    leading: const Icon(TablerIcons.world,
+                        size: AppTypography.iconMD),
+                    title: const Text('浏览器'),
+                    subtitle: const Text('内置标签页 / 用户脚本 / 页面问答'),
+                    trailing: const Icon(TablerIcons.chevron_right,
+                        size: AppTypography.iconSM),
+                    onTap: () => context.push(AppRoute.webView),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
                     leading: const Icon(TablerIcons.brand_android,
                         size: AppTypography.iconMD),
                     title: const Text('已安装应用'),

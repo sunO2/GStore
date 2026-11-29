@@ -40,6 +40,9 @@ void main() {
   Finder proxyTile() =>
       find.ancestor(of: find.text('网络调试'), matching: find.byType(ListTile));
 
+  Finder browserTile() =>
+      find.ancestor(of: find.text('浏览器'), matching: find.byType(ListTile));
+
   testWidgets('工具卡渲染「代理」入口', (tester) async {
     final router = GoRouter(
       navigatorKey: appNavigatorKey,
@@ -76,8 +79,7 @@ void main() {
         ),
         GoRoute(
           path: AppRoute.proxy,
-          builder: (context, state) =>
-              const Scaffold(body: Text('代理占位页')),
+          builder: (context, state) => const Scaffold(body: Text('代理占位页')),
         ),
       ],
     );
@@ -103,5 +105,62 @@ void main() {
 
   test('AppRoute.proxy 路径常量正确', () {
     expect(AppRoute.proxy, '/GStore/proxy');
+  });
+
+  testWidgets('工具卡渲染「浏览器」入口', (tester) async {
+    final router = GoRouter(
+      navigatorKey: appNavigatorKey,
+      initialLocation: AppRoute.home,
+      routes: [
+        GoRoute(
+          path: AppRoute.home,
+          builder: (context, state) => const MinePage(),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp.router(
+        routerConfig: router,
+        scaffoldMessengerKey: AppDialogs.scaffoldMessengerKey,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(browserTile(), findsOneWidget);
+    expect(find.text('内置标签页 / 用户脚本 / 页面问答'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点击「浏览器」入口跳转到 AppRoute.webView', (tester) async {
+    final router = GoRouter(
+      navigatorKey: appNavigatorKey,
+      initialLocation: AppRoute.home,
+      routes: [
+        GoRoute(
+          path: AppRoute.home,
+          builder: (context, state) => const MinePage(),
+        ),
+        GoRoute(
+          path: AppRoute.webView,
+          builder: (context, state) => const Scaffold(body: Text('浏览器占位页')),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp.router(
+        routerConfig: router,
+        scaffoldMessengerKey: AppDialogs.scaffoldMessengerKey,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(browserTile());
+    await tester.pumpAndSettle();
+    await tester.tap(browserTile());
+    await tester.pumpAndSettle();
+
+    expect(find.text('浏览器占位页'), findsOneWidget);
   });
 }

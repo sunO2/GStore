@@ -57,7 +57,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('HorizontalAppRow 卡片边框', () {
-    Future<void> pumpRow(WidgetTester tester, {CardThemeData? cardTheme}) async {
+    Future<void> pumpRow(WidgetTester tester,
+        {CardThemeData? cardTheme}) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(cardTheme: cardTheme),
@@ -75,8 +76,8 @@ void main() {
       await pumpRow(tester);
 
       final border = _borderOf(_borderedContainer(tester));
-      final scheme = Theme.of(tester.element(find.byType(HorizontalAppRow)))
-          .colorScheme;
+      final scheme =
+          Theme.of(tester.element(find.byType(HorizontalAppRow))).colorScheme;
 
       expect(border.top.width, 1.0);
       expect(border.bottom.width, 1.0);
@@ -97,8 +98,8 @@ void main() {
       );
 
       final border = _borderOf(_borderedContainer(tester));
-      final scheme = Theme.of(tester.element(find.byType(HorizontalAppRow)))
-          .colorScheme;
+      final scheme =
+          Theme.of(tester.element(find.byType(HorizontalAppRow))).colorScheme;
 
       expect(border.top.width, 1.5);
       expect(border.bottom.width, 1.5);
@@ -153,11 +154,9 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       // ApplistNotifier 经 ModuleManager 注册表取 UserManager/BadgeService/
       // UpdateManagerService 镜像（未绑定 → 尽力而为跳过）
-      ModuleManager.instance
-          .bind<GithubRestClient>(GithubRestClient(Dio()));
+      ModuleManager.instance.bind<GithubRestClient>(GithubRestClient(Dio()));
       ModuleManager.instance.bind<BadgeService>(BadgeService());
-      ModuleManager.instance
-          .bind<UpdateManagerService>(UpdateManagerService());
+      ModuleManager.instance.bind<UpdateManagerService>(UpdateManagerService());
       ModuleManager.instance.bind<UserManager>(UserManager.instance);
       container = ProviderContainer();
     });
@@ -200,6 +199,20 @@ void main() {
       expect(border.top.color, isNot(Colors.black));
       expect(border.top.color, scheme.outlineVariant);
       expect(border.top.width, 1.0);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AppBar 渲染「内置浏览器」入口', (tester) async {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ApplistPage()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byTooltip('内置浏览器'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -123,6 +123,11 @@ class AppListState extends ConsumerState<ApplistPage>
         ),
         actions: [
           IconButton(
+            tooltip: '内置浏览器',
+            icon: const Icon(TablerIcons.world),
+            onPressed: () => context.push(AppRoute.webView),
+          ),
+          IconButton(
             tooltip: "应用更新",
             icon: const _UpdateBadgeIcon(),
             onPressed: () => context.push(AppRoute.updateCenter),
