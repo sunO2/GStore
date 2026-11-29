@@ -1194,8 +1194,8 @@ img, video, picture, canvas, svg, iframe {
 
   AgentService? get _agent => ModuleManager.instance.get<AgentService>();
 
-  /// AI 总结当前页：抽正文 → 一次性补全 → 结果弹层。
-  Future<void> _aiSummarize() async {
+  /// 页面问答：抽正文 → 打开多轮对话页（自动先总结，然后可继续追问）。
+  Future<void> _aiOpenPageChat() async {
     final controller = _controller;
     if (controller == null || _atHome) return;
     final agent = _agent;
@@ -1214,28 +1214,15 @@ img, video, picture, canvas, svg, iframe {
     }
     if (!mounted) return;
     if (text.length < 120) {
-      AppDialogs.showError('这个页面没有可总结的正文');
+      AppDialogs.showError('这个页面没有可提取的正文');
       return;
     }
-    final clipped = text.length > 12000 ? text.substring(0, 12000) : text;
-    AppDialogs.showLoading(message: 'AI 正在总结…');
-    final summary = await agent.completeOnce(
-      '请用中文总结这个网页的要点，分 3-6 条，简洁。\n\n'
-      '标题：$_displayTitle\nURL：$_currentUrl\n\n正文：\n$clipped',
-      system: '你是一个擅长提炼网页要点的助手。',
-    );
-    AppDialogs.dismissLoading();
-    if (!mounted) return;
-    if (summary == null) {
-      AppDialogs.showError('AI 没有返回内容（请先在 AI 助手设置里配置模型）');
-      return;
-    }
-    await showAiResultSheet(
-      context,
-      title: '页面总结',
-      subtitle: _displayTitle,
-      text: summary,
-    );
+    if (text.length > 12000) text = text.substring(0, 12000);
+    await context.push(AppRoute.webPageChat, extra: {
+      'title': _displayTitle,
+      'url': _currentUrl,
+      'text': text,
+    });
   }
 
   /// 让 AI 针对当前站点写一个用户脚本，安装后立刻刷新验证。
@@ -1787,7 +1774,7 @@ img, video, picture, canvas, svg, iframe {
       case WebMoreAction.clearSiteData:
         await _clearSiteData();
       case WebMoreAction.aiSummary:
-        await _aiSummarize();
+        await _aiOpenPageChat();
       case WebMoreAction.aiScript:
         await _aiWriteScript();
       case WebMoreAction.settings:

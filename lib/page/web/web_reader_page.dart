@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:go_router/go_router.dart';
 import 'package:gstore/core/core.dart';
 
 /// 阅读模式：把网页正文抽出来用原生排版展示（去广告、去导航、可选中复制）。
@@ -53,6 +54,19 @@ class WebReaderPage extends StatelessWidget {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: '问 AI',
+            icon: const Icon(TablerIcons.sparkles),
+            onPressed: () {
+              final clipped =
+                  text.length > 12000 ? text.substring(0, 12000) : text;
+              context.push(AppRoute.webPageChat, extra: {
+                'title': title,
+                'url': url,
+                'text': clipped,
+              });
+            },
+          ),
           IconButton(
             tooltip: '复制全文',
             icon: const Icon(TablerIcons.copy),

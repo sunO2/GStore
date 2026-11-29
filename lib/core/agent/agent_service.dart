@@ -2132,7 +2132,20 @@ class AgentService {
   Future<String?> completeOnce(
     String prompt, {
     String? system,
+  }) =>
+      completeChat(
+        turns: [(fromUser: true, text: prompt)],
+        system: system,
+      );
+
+  /// 多轮旁路对话：同样不进入主对话历史、不挂工具。
+  ///
+  /// 用于「页面问答」：system 里带网页正文，turns 是用户/助手往返。
+  Future<String?> completeChat({
+    required List<({bool fromUser, String text})> turns,
+    String? system,
   }) async {
+    if (turns.isEmpty) return null;
     if (!_initialized) {
       final ok = await initialize();
       if (!ok) return null;
@@ -2149,12 +2162,18 @@ class AgentService {
       final response = await ai.generate(
         model: _getModelRef(configured),
         system: system,
-        prompt: prompt,
+        messages: [
+          for (final turn in turns)
+            Message(
+              role: turn.fromUser ? Role.user : Role.model,
+              content: [TextPart(text: turn.text)],
+            ),
+        ],
       );
       final text = response.text.trim();
       return text.isEmpty ? null : text;
     } catch (error) {
-      appLog.warning('AgentService: 一次性补全失败 - $error');
+      appLog.warning('AgentService: 旁路对话失败 - $error');
       return null;
     } finally {
       client?.close();

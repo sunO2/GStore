@@ -137,7 +137,7 @@ Future<WebMoreAction?> showWebMoreSheet(
     _ToolTileData(
       action: WebMoreAction.aiSummary,
       icon: TablerIcons.sparkles,
-      label: 'AI 总结',
+      label: 'AI 问答',
       enabled: hasUrl,
     ),
     _ToolTileData(

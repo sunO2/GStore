@@ -10,6 +10,7 @@ class AppRoute {
   static String webViewUserscripts = "/GStore/webViewUserscripts";
   static String webReader = "/GStore/webReader";
   static String sitePermissions = "/GStore/sitePermissions";
+  static String webPageChat = "/GStore/webPageChat";
   static String auth = "/GStore/auth";
   static String fdroidRepo = "/GStore/fdroidRepo";
   static String logViewer = "/GStore/logViewer";
