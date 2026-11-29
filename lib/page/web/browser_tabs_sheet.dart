@@ -63,6 +63,8 @@ class _TabsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppSheetScaffold(
       title: '标签页',
+      // 卡片网格左右留边，和列表类弹层保持一致。
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       icon: const Icon(TablerIcons.layout_grid),
       actions: [
         TextButton.icon(

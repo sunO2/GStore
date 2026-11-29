@@ -143,6 +143,7 @@ class _InstallSheet extends StatelessWidget {
       title: update ? '更新脚本' : '安装脚本',
       subtitle: script.name,
       icon: const Icon(TablerIcons.code),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
@@ -270,6 +271,7 @@ class _DetailSheetState extends State<_DetailSheet> {
       title: script.name,
       subtitle: 'v${script.version}',
       icon: const Icon(TablerIcons.code),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () {
@@ -336,6 +338,7 @@ Future<void> showUserScriptCodeSheet(
       title: script.name,
       subtitle: 'v${script.version}',
       icon: const Icon(TablerIcons.code),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -397,6 +400,7 @@ class _UrlSheetState extends State<_UrlSheet> {
       title: '从链接安装',
       subtitle: '以 .user.js 结尾的地址，例如 Greasy Fork 的安装链接',
       icon: const Icon(TablerIcons.link),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
