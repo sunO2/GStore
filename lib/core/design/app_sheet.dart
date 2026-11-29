@@ -138,12 +138,23 @@ class AppSheet {
       isDismissible: isDismissible,
       enableDrag: enableDrag,
       useRootNavigator: useRootNavigator,
+      // 默认 250ms 在含 platform view（浏览器 WebView）的页面上，每多动画
+      // 一帧就多一次 overlay 合成，掉帧更明显；缩到 160ms 既保持有动画，
+      // 又把「可能掉帧的窗口」压掉近一半。
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 160),
+        reverseDuration: Duration(milliseconds: 140),
+      ),
       // 键盘弹出时整体上推，输入框不会被遮挡
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+      // 弹层内容大多是静态的：用 RepaintBoundary 单独成层，
+      // platform view（浏览器 WebView）每帧失效时就不用重画整个弹层。
+      builder: (sheetContext) => RepaintBoundary(
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+          ),
+          child: builder(sheetContext),
         ),
-        child: builder(sheetContext),
       ),
     );
   }

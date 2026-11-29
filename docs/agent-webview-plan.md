@@ -483,3 +483,23 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
 - **存储选型**：用 Dart（prefs + 文件）。会话只是几 KB 的 UI 状态，只有浏览器
   自己读写；Rust 内核库存的是应用清单/下载/模块这类需要迁移与一致性的事务数据，
   为会话新增 FRB 接口与迁移不划算。以后 AI 助手需要读「当前打开哪些标签页」时再迁。
+
+### 浏览器弹层掉帧分析与优化（2026-11-29）
+
+测量方法：`screenrecord` 逐包间隔（静态页面对比）+ `dumpsys gfxinfo`。基线：
+设置页（无 platform view）弹层 0 掉帧；浏览器页「更多」0 掉帧；「标签页」10/15 掉帧
+（90th 44ms，9 次 slow draw）。
+
+| 改动 | 原因 | 效果 |
+|---|---|---|
+| 打开标签页面板时不再 `takeScreenshot` | 截图要渲染整页，和弹层动画抢线程（实测单帧 250ms） | 250ms 尖峰消失 |
+| 去掉卡片 `Material(clipBehavior: antiAlias)` | 每卡一个 saveLayer，叠在 WebView 上 draw 直接 40ms+ | slow draw 9 → 1 |
+| `GridView(shrinkWrap)` + `SingleChildScrollView` → 两列 Row + AspectRatio | 嵌套 viewport 双 layout | 布局开销下降 |
+| `showModalBottomSheet` 动画 250ms → 160ms | platform view 每帧都要重新合成 overlay，窗口越长掉帧越明显 | 动画帧数约减半 |
+| 弹层整体包 `RepaintBoundary` | WebView 每帧失效时不再重画弹层 | 90th 34 → 22ms |
+| 缩略图延迟到动画结束（220ms）+ capture 后 `precacheImage` | 避免 PNG 解码落在首帧 | 首开更稳 |
+
+结果：标签页面板 5/28 掉帧（18%），50th 15ms、90th 22ms；「更多」保持 0 掉帧。
+
+为什么不用纹理层（`useHybridComposition: false`）：实测弹层动画变顺，但网页滚动出现
+200–300ms 停顿，得不偿失。HCPP 需要 API 34 + Vulkan，Pixel 4（API 33）测不到。

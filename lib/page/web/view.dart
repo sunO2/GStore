@@ -132,7 +132,9 @@ class _WebPageState extends State<WebPage> {
     if (!mounted || thumbnails.isEmpty) return;
     for (var index = 0; index < saved.length && index < _tabs.length; index++) {
       final bytes = thumbnails[saved[index].id];
-      if (bytes != null) _tabs[index].thumbnail = bytes;
+      if (bytes == null) continue;
+      _tabs[index].thumbnail = bytes;
+      unawaited(_precache(bytes));
     }
     _syncCards();
   }
@@ -170,10 +172,21 @@ class _WebPageState extends State<WebPage> {
     final bytes = await tab.key.currentState?.captureThumbnail();
     if (bytes == null || bytes.isEmpty) return;
     tab.thumbnail = bytes;
+    // 先把图解码进 ImageCache，标签页面板打开时就不用现场解码。
+    unawaited(_precache(bytes));
     tab.thumbFile =
         await BrowserSessionStore.instance.saveThumbnail(tab.id, bytes);
     _syncCards();
     _schedulePersist();
+  }
+
+  Future<void> _precache(Uint8List bytes) async {
+    if (!mounted) return;
+    try {
+      await precacheImage(MemoryImage(bytes), context);
+    } catch (_) {
+      // 解码失败不影响主流程。
+    }
   }
 
   _BrowserTabHandle _createTab({String? url, String? title}) {
@@ -278,7 +291,8 @@ class _WebPageState extends State<WebPage> {
   Future<void> _openTabs() async {
     final current = _tabs[_active];
     _refreshTabMeta(current);
-    await _captureThumbnail(current);
+    // 打开面板时不抓图：takeScreenshot 会渲染整页，和弹层动画抢线程。
+    // 卡片用上一次切换时留下的缩略图。
     _syncCards();
     if (!mounted) return;
     await showBrowserTabsSheet(

@@ -46,7 +46,7 @@ Future<void> showBrowserTabsSheet(
   );
 }
 
-class _TabsSheet extends StatelessWidget {
+class _TabsSheet extends StatefulWidget {
   const _TabsSheet({
     required this.cards,
     required this.onSelect,
@@ -60,6 +60,46 @@ class _TabsSheet extends StatelessWidget {
   final VoidCallback onNewTab;
 
   @override
+  State<_TabsSheet> createState() => _TabsSheetState();
+}
+
+class _TabsSheetState extends State<_TabsSheet> {
+  /// 缩略图解码会占用首帧：等弹出动画结束再显示，动画期间先用字母块。
+  bool _showThumbnails = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _timer = Timer(const Duration(milliseconds: 220), () {
+        if (mounted) setState(() => _showThumbnails = true);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Widget _buildCard(BuildContext sheetContext, BrowserTabCardData data) {
+    return AspectRatio(
+      aspectRatio: 0.76,
+      child: _TabCard(
+        data: data,
+        showThumbnail: _showThumbnails,
+        onSelect: () {
+          Navigator.of(sheetContext).pop();
+          widget.onSelect(data.index);
+        },
+        onClose: () => widget.onClose(data.index),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return AppSheetScaffold(
       title: '标签页',
@@ -70,14 +110,14 @@ class _TabsSheet extends StatelessWidget {
         TextButton.icon(
           onPressed: () {
             Navigator.of(context).pop();
-            onNewTab();
+            widget.onNewTab();
           },
           icon: const Icon(TablerIcons.plus, size: 20),
           label: const Text('新建'),
         ),
       ],
       content: ValueListenableBuilder<List<BrowserTabCardData>>(
-        valueListenable: cards,
+        valueListenable: widget.cards,
         builder: (context, items, _) {
           if (items.isEmpty) {
             return const SizedBox(
@@ -85,28 +125,27 @@ class _TabsSheet extends StatelessWidget {
               child: Center(child: Text('没有标签页')),
             );
           }
-          return GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            padding: EdgeInsets.zero,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: AppSpacing.sm,
-              crossAxisSpacing: AppSpacing.sm,
-              childAspectRatio: 0.76,
-            ),
-            itemCount: items.length,
-            itemBuilder: (context, index) {
-              final data = items[index];
-              return _TabCard(
-                data: data,
-                onSelect: () {
-                  Navigator.of(context).pop();
-                  onSelect(data.index);
-                },
-                onClose: () => onClose(data.index),
-              );
-            },
+          // 不用 GridView(shrinkWrap) + SingleChildScrollView 的嵌套滚动：
+          // 两层 viewport 会让首帧布局明显变慢。这里直接两列 Row + AspectRatio。
+          return Column(
+            children: [
+              for (var row = 0; row < items.length; row += 2)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _buildCard(context, items[row])),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: row + 1 < items.length
+                            ? _buildCard(context, items[row + 1])
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           );
         },
       ),
@@ -117,11 +156,13 @@ class _TabsSheet extends StatelessWidget {
 class _TabCard extends StatelessWidget {
   const _TabCard({
     required this.data,
+    required this.showThumbnail,
     required this.onSelect,
     required this.onClose,
   });
 
   final BrowserTabCardData data;
+  final bool showThumbnail;
   final VoidCallback onSelect;
   final VoidCallback onClose;
 
@@ -133,20 +174,21 @@ class _TabCard extends StatelessWidget {
     final title = data.title.trim().isEmpty
         ? (host.isEmpty ? '新标签页' : host)
         : data.title.trim();
-    return Material(
-      color: scheme.surfaceContainer,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onSelect,
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: data.active ? scheme.primary : scheme.outlineVariant,
-              width: data.active ? 1.6 : 1,
-            ),
-          ),
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: data.active ? scheme.primary : scheme.outlineVariant,
+          width: data.active ? 1.6 : 1,
+        ),
+      ),
+      // 不用 Material(clipBehavior: antiAlias)：每张卡片会多一个 saveLayer，
+      // 叠在 platform view 上时 draw 阶段会明显变慢。
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onSelect,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -180,18 +222,23 @@ class _TabCard extends StatelessWidget {
                 ),
               ),
               Expanded(
-                child: data.thumbnail == null
+                child: !showThumbnail || data.thumbnail == null
                     ? ColoredBox(
                         color: scheme.surfaceContainerHighest,
                         child: Center(
                           child: _Favicon(host: host, size: 30),
                         ),
                       )
-                    : Image.memory(
-                        data.thumbnail!,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.low,
+                    : ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(14),
+                        ),
+                        child: Image.memory(
+                          data.thumbnail!,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.low,
+                        ),
                       ),
               ),
               Padding(
@@ -215,7 +262,6 @@ class _TabCard extends StatelessWidget {
   }
 }
 
-/// 站点首字母色块（拿不到 favicon 时也不会空着）。
 class _Favicon extends StatelessWidget {
   const _Favicon({required this.host, this.size = 20});
 

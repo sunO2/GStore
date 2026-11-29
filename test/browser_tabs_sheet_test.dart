@@ -53,8 +53,11 @@ void main() {
     expect(find.text('标签页'), findsOneWidget);
     expect(find.text('Example Domain'), findsOneWidget);
     expect(find.text('新建'), findsOneWidget);
-    // 卡片网格左右要有内边距，不能贴屏幕边。
-    expect(tester.getTopLeft(find.byType(GridView)).dx, greaterThan(0));
+    // 卡片左右要有内边距（sheet 本身居中 + 内容 padding）。
+    final card = find
+        .ancestor(of: find.text('Example Domain'), matching: find.byType(InkWell))
+        .first;
+    expect(tester.getTopLeft(card).dx, greaterThan(90));
 
     // 关闭第一张卡片：面板不关闭，回调拿到索引。
     await tester.tap(find.byTooltip('关闭标签页').first);
