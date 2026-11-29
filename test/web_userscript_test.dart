@@ -147,6 +147,39 @@ void main() {
       expect(buildUserScriptBootstrap(script, token: 't'), isEmpty);
     });
 
+    test('从模型回复中提取脚本（围栏优先）', () {
+      final raw = '好的，这是脚本：\n'
+          '```javascript\n'
+          '// ==UserScript==\n'
+          '// @name AI 脚本\n'
+          '// @match https://a.com/*\n'
+          '// ==/UserScript==\n'
+          'console.log(1);\n'
+          '```\n'
+          '希望对你有帮助！';
+      final source = extractUserScriptSource(raw);
+      expect(source, contains('==UserScript=='));
+      expect(source, contains('console.log(1)'));
+      expect(source, isNot(contains('希望对你有帮助')));
+    });
+
+    test('没有围栏时从元数据块开始截取', () {
+      final raw = '说明\n'
+          '// ==UserScript==\n'
+          '// @name A\n'
+          '// @match *://*/*\n'
+          '// ==/UserScript==\n'
+          'void 0;';
+      final source = extractUserScriptSource(raw);
+      expect(source, startsWith('// ==UserScript=='));
+      expect(source, contains('void 0;'));
+    });
+
+    test('不是脚本时返回 null', () {
+      expect(extractUserScriptSource('就是一个普通回答'), isNull);
+      expect(extractUserScriptSource(''), isNull);
+    });
+
     test('识别 .user.js 地址', () {
       expect(
         looksLikeUserScriptUrl(

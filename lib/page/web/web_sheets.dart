@@ -25,6 +25,8 @@ enum WebMoreAction {
   print,
   savePage,
   clearSiteData,
+  aiSummary,
+  aiScript,
   settings,
 }
 
@@ -130,6 +132,18 @@ Future<WebMoreAction?> showWebMoreSheet(
       action: WebMoreAction.clearSiteData,
       icon: TablerIcons.trash,
       label: '清除本站',
+      enabled: hasUrl,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.aiSummary,
+      icon: TablerIcons.sparkles,
+      label: 'AI 总结',
+      enabled: hasUrl,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.aiScript,
+      icon: TablerIcons.robot,
+      label: 'AI 写脚本',
       enabled: hasUrl,
     ),
   ];
@@ -352,6 +366,15 @@ class _WebEntryListState extends State<_WebEntryList> {
       ? WebBrowserStore.instance.bookmarks
       : WebBrowserStore.instance.history;
 
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   Future<void> _remove(WebPageEntry entry) async {
     final store = WebBrowserStore.instance;
     if (widget.bookmarks) {
@@ -406,10 +429,29 @@ class _WebEntryListState extends State<_WebEntryList> {
       );
     }
 
-    final shown = _entries.take(_maxShown).toList();
+    final query = _query.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? _entries
+        : [
+            for (final entry in _entries)
+              if ('${entry.title} ${entry.url}'.toLowerCase().contains(query))
+                entry,
+          ];
+    final shown = filtered.take(_maxShown).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_entries.length > 6)
+          TextField(
+            controller: _search,
+            onChanged: (value) => setState(() => _query = value),
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: '搜索标题或网址',
+              prefixIcon: Icon(TablerIcons.search, size: 18),
+              border: InputBorder.none,
+            ),
+          ),
         if (!widget.bookmarks)
           Align(
             alignment: Alignment.centerRight,
@@ -419,13 +461,24 @@ class _WebEntryListState extends State<_WebEntryList> {
               label: const Text('清空'),
             ),
           ),
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
+            child: Text(
+              '没有匹配的记录',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         for (final entry in shown)
           _WebEntryRow(
             entry: entry,
             onOpen: () => Navigator.of(context).pop(entry),
             onDelete: () => _remove(entry),
           ),
-        if (_entries.length > _maxShown)
+        if (filtered.length > _maxShown)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.sm),
             child: Text(

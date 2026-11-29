@@ -34,6 +34,8 @@ Future<void> showBrowserTabsSheet(
   required ValueChanged<int> onSelect,
   required ValueChanged<int> onClose,
   required VoidCallback onNewTab,
+  required VoidCallback onCloseAll,
+  required VoidCallback onUndo,
 }) {
   return AppSheet.showCustom<void>(
     context: context,
@@ -42,6 +44,8 @@ Future<void> showBrowserTabsSheet(
       onSelect: onSelect,
       onClose: onClose,
       onNewTab: onNewTab,
+      onCloseAll: onCloseAll,
+      onUndo: onUndo,
     ),
   );
 }
@@ -52,12 +56,16 @@ class _TabsSheet extends StatefulWidget {
     required this.onSelect,
     required this.onClose,
     required this.onNewTab,
+    required this.onCloseAll,
+    required this.onUndo,
   });
 
   final ValueListenable<List<BrowserTabCardData>> cards;
   final ValueChanged<int> onSelect;
   final ValueChanged<int> onClose;
   final VoidCallback onNewTab;
+  final VoidCallback onCloseAll;
+  final VoidCallback onUndo;
 
   @override
   State<_TabsSheet> createState() => _TabsSheetState();
@@ -67,6 +75,9 @@ class _TabsSheetState extends State<_TabsSheet> {
   /// 缩略图解码会占用首帧：等弹出动画结束再显示，动画期间先用字母块。
   bool _showThumbnails = false;
   Timer? _timer;
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+  bool _closedOne = false;
 
   @override
   void initState() {
@@ -81,7 +92,18 @@ class _TabsSheetState extends State<_TabsSheet> {
   @override
   void dispose() {
     _timer?.cancel();
+    _search.dispose();
     super.dispose();
+  }
+
+  void _closeAll() {
+    Navigator.of(context).pop();
+    widget.onCloseAll();
+  }
+
+  void _close(int index) {
+    widget.onClose(index);
+    setState(() => _closedOne = true);
   }
 
   Widget _buildCard(BuildContext sheetContext, BrowserTabCardData data) {
@@ -94,7 +116,7 @@ class _TabsSheetState extends State<_TabsSheet> {
           Navigator.of(sheetContext).pop();
           widget.onSelect(data.index);
         },
-        onClose: () => widget.onClose(data.index),
+        onClose: () => _close(data.index),
       ),
     );
   }
@@ -107,6 +129,21 @@ class _TabsSheetState extends State<_TabsSheet> {
       contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       icon: const Icon(TablerIcons.layout_grid),
       actions: [
+        if (_closedOne)
+          TextButton(
+            onPressed: () {
+              widget.onUndo();
+              setState(() => _closedOne = false);
+            },
+            child: const Text('撤销关闭'),
+          ),
+        TextButton(
+          onPressed: _closeAll,
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
+          child: const Text('关闭全部'),
+        ),
         TextButton.icon(
           onPressed: () {
             Navigator.of(context).pop();
@@ -125,21 +162,48 @@ class _TabsSheetState extends State<_TabsSheet> {
               child: Center(child: Text('没有标签页')),
             );
           }
-          // 不用 GridView(shrinkWrap) + SingleChildScrollView 的嵌套滚动：
-          // 两层 viewport 会让首帧布局明显变慢。这里直接两列 Row + AspectRatio。
+          final query = _query.trim().toLowerCase();
+          final visible = query.isEmpty
+              ? items
+              : [
+                  for (final item in items)
+                    if ('${item.title} ${item.url}'.toLowerCase().contains(query))
+                      item,
+                ];
           return Column(
             children: [
-              for (var row = 0; row < items.length; row += 2)
+              if (items.length > 3)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: TextField(
+                    controller: _search,
+                    onChanged: (value) => setState(() => _query = value),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: '搜索标签页',
+                      prefixIcon: Icon(TablerIcons.search, size: 18),
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+              if (visible.isEmpty)
+                const SizedBox(
+                  height: 120,
+                  child: Center(child: Text('没有匹配的标签页')),
+                ),
+              // 不用 GridView(shrinkWrap) + SingleChildScrollView 的嵌套滚动：
+              // 两层 viewport 会让首帧布局明显变慢。这里直接两列 Row + AspectRatio。
+              for (var row = 0; row < visible.length; row += 2)
                 Padding(
                   padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: _buildCard(context, items[row])),
+                      Expanded(child: _buildCard(context, visible[row])),
                       const SizedBox(width: AppSpacing.sm),
                       Expanded(
-                        child: row + 1 < items.length
-                            ? _buildCard(context, items[row + 1])
+                        child: row + 1 < visible.length
+                            ? _buildCard(context, visible[row + 1])
                             : const SizedBox.shrink(),
                       ),
                     ],

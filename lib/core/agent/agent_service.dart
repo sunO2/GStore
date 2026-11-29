@@ -2125,6 +2125,42 @@ class AgentService {
     }
   }
 
+  /// 一次性补全：不进对话历史、不挂工具、不触发 A2UI。
+  ///
+  /// 给「AI 写用户脚本 / 总结页面」这类旁路功能用。模型未配置或调用失败
+  /// 时返回 null，由调用方展示提示。
+  Future<String?> completeOnce(
+    String prompt, {
+    String? system,
+  }) async {
+    if (!_initialized) {
+      final ok = await initialize();
+      if (!ok) return null;
+    }
+    final configured = _model;
+    if (configured == null || !configured.isConfigured) return null;
+    http.Client? client;
+    try {
+      if (configured.provider == AgentLlmProvider.openai) {
+        client = await buildAgentHttpClient();
+      }
+      final plugin = _buildPlugin(configured, httpClient: client);
+      final ai = Genkit(plugins: [plugin]);
+      final response = await ai.generate(
+        model: _getModelRef(configured),
+        system: system,
+        prompt: prompt,
+      );
+      final text = response.text.trim();
+      return text.isEmpty ? null : text;
+    } catch (error) {
+      appLog.warning('AgentService: 一次性补全失败 - $error');
+      return null;
+    } finally {
+      client?.close();
+    }
+  }
+
   /// 根据模型构建 Genkit 插件
   dynamic _buildPlugin(AgentModel model, {http.Client? httpClient}) {
     switch (model.provider) {

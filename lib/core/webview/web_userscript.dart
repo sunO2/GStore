@@ -396,6 +396,26 @@ String newUserScriptToken() {
   return base64Url.encode(bytes).replaceAll('=', '');
 }
 
+/// 从模型回复里提取用户脚本源码。
+///
+/// 优先取围栏代码块里包含 `==UserScript==` 的那一段（模型常在前后加解释），
+/// 没有围栏时退化为从元数据块截到结尾。
+String? extractUserScriptSource(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return null;
+  final fence = RegExp(
+    r'```(?:javascript|js|ts)?\s*([\s\S]*?)```',
+    caseSensitive: false,
+  );
+  for (final match in fence.allMatches(text)) {
+    final body = (match.group(1) ?? '').trim();
+    if (body.contains('==UserScript==')) return body;
+  }
+  final start = text.indexOf('// ==UserScript==');
+  if (start < 0) return null;
+  return text.substring(start).trim();
+}
+
 /// 形如 `https://greasyfork.org/scripts/1/x.user.js` 的安装地址。
 bool looksLikeUserScriptUrl(String url) {
   final uri = Uri.tryParse(url.trim());

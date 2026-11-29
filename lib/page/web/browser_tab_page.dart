@@ -25,6 +25,7 @@ import 'package:gstore/core/webview/web_view_settings.dart';
 import 'package:gstore/core/webview/webview_url_normalizer.dart';
 
 import 'web_address_bar.dart';
+import 'web_ai_sheets.dart';
 import 'web_sheets.dart';
 import 'web_tools_sheets.dart';
 import 'web_userscript_sheets.dart';
@@ -42,6 +43,7 @@ class BrowserTabPage extends StatefulWidget {
     required this.onOpenTabs,
     required this.onNewTab,
     required this.onTabMeta,
+    required this.onOpenInNewTab,
   });
 
   /// 要打开的地址；可以是裸域名，内部会补 `https://`。为空时从主页开始。
@@ -58,6 +60,9 @@ class BrowserTabPage extends StatefulWidget {
 
   /// URL/标题变化时回传给 shell，供标签页列表展示。
   final void Function(String url, String title) onTabMeta;
+
+  /// 命中 `target=_blank` / `window.open` 时让 shell 开一个新标签页。
+  final ValueChanged<String> onOpenInNewTab;
 
   @override
   State<BrowserTabPage> createState() => BrowserTabPageState();
@@ -531,8 +536,53 @@ img, video, picture, canvas, svg, iframe {
     return null;
   }
 
+  /// 把 `target=_blank` / `window.open` 交给 shell 开新标签页。
+  static const String _linkHookScript = r'''
+(function () {
+  if (window.__gstoreLinkHook) return;
+  window.__gstoreLinkHook = true;
+  function open(url) {
+    try {
+      var href = String(url || '');
+      if (!/^https?:/i.test(href)) return false;
+      window.flutter_inappwebview.callHandler('gstoreOpenLink', href);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  document.addEventListener('click', function (e) {
+    var node = e.target;
+    while (node && node !== document) {
+      if (node.tagName === 'A') break;
+      node = node.parentNode;
+    }
+    if (!node || node.tagName !== 'A') return;
+    var target = (node.getAttribute('target') || '').toLowerCase();
+    if (target !== '_blank' && target !== '_new') return;
+    var href = node.href || node.getAttribute('href');
+    if (open(href)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  var origOpen = window.open;
+  window.open = function (url) {
+    if (open(url)) return null;
+    return origOpen ? origOpen.apply(window, arguments) : null;
+  };
+})();
+''';
+
   List<UserScript> _buildUserScripts() {
-    final result = <UserScript>[];
+    final result = <UserScript>[
+      // 内建：新窗口链接 → 新标签页。
+      UserScript(
+        source: _linkHookScript,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        allowedOriginRules: const {'*'},
+      ),
+    ];
     for (final script in WebUserScriptStore.instance.enabledScripts) {
       final source = buildUserScriptBootstrap(
         script,
@@ -566,6 +616,16 @@ img, video, picture, canvas, svg, iframe {
   }
 
   void _registerUserScriptBridge(InAppWebViewController controller) {
+    controller.addJavaScriptHandler(
+      handlerName: 'gstoreOpenLink',
+      callback: (args) {
+        final url = args.isNotEmpty ? args.first?.toString() : null;
+        if (mounted && url != null && url.isNotEmpty) {
+          widget.onOpenInNewTab(url);
+        }
+        return null;
+      },
+    );
     controller.addJavaScriptHandler(
       handlerName: 'gstoreUserscript',
       callback: (args) async {
@@ -892,6 +952,125 @@ img, video, picture, canvas, svg, iframe {
     } catch (error) {
       if (mounted) AppDialogs.showError('下载失败：$error');
     }
+  }
+
+  AgentService? get _agent => ModuleManager.instance.get<AgentService>();
+
+  /// AI 总结当前页：抽正文 → 一次性补全 → 结果弹层。
+  Future<void> _aiSummarize() async {
+    final controller = _controller;
+    if (controller == null || _atHome) return;
+    final agent = _agent;
+    if (agent == null) {
+      AppDialogs.showError('AI 助手未启用');
+      return;
+    }
+    var text = '';
+    try {
+      final raw = await controller.evaluateJavascript(
+        source: webViewContentTextScript(readable: true),
+      );
+      text = (_decodeJsMap(raw)['text']?.toString() ?? '').trim();
+    } catch (_) {
+      text = '';
+    }
+    if (!mounted) return;
+    if (text.length < 120) {
+      AppDialogs.showError('这个页面没有可总结的正文');
+      return;
+    }
+    final clipped = text.length > 12000 ? text.substring(0, 12000) : text;
+    AppDialogs.showLoading(message: 'AI 正在总结…');
+    final summary = await agent.completeOnce(
+      '请用中文总结这个网页的要点，分 3-6 条，简洁。\n\n'
+      '标题：$_displayTitle\nURL：$_currentUrl\n\n正文：\n$clipped',
+      system: '你是一个擅长提炼网页要点的助手。',
+    );
+    AppDialogs.dismissLoading();
+    if (!mounted) return;
+    if (summary == null) {
+      AppDialogs.showError('AI 没有返回内容（请先在 AI 助手设置里配置模型）');
+      return;
+    }
+    await showAiResultSheet(
+      context,
+      title: '页面总结',
+      subtitle: _displayTitle,
+      text: summary,
+    );
+  }
+
+  /// 让 AI 针对当前站点写一个用户脚本，安装后立刻刷新验证。
+  Future<void> _aiWriteScript() async {
+    if (_atHome || _currentUrl.isEmpty) return;
+    final agent = _agent;
+    if (agent == null) {
+      AppDialogs.showError('AI 助手未启用');
+      return;
+    }
+    final request = await showAiScriptPromptSheet(
+      context,
+      url: _currentUrl,
+      title: _displayTitle,
+    );
+    if (request == null || !mounted) return;
+    AppDialogs.showLoading(message: 'AI 正在写脚本…');
+    final raw = await agent.completeOnce(
+      _buildScriptPrompt(request),
+      system: '你是 Tampermonkey 用户脚本作者，只输出脚本代码。',
+    );
+    AppDialogs.dismissLoading();
+    if (!mounted) return;
+    if (raw == null) {
+      AppDialogs.showError('AI 没有返回内容（请先在 AI 助手设置里配置模型）');
+      return;
+    }
+    final source = extractUserScriptSource(raw);
+    final parsed =
+        source == null ? null : parseWebUserScript(source, sourceUrl: _currentUrl);
+    if (parsed == null || !parsed.ok) {
+      AppDialogs.showError(parsed?.error ?? 'AI 输出不是合法的用户脚本，请重试');
+      return;
+    }
+    final script = parsed.script!;
+    if (!script.hasMatchers) {
+      AppDialogs.showError('AI 生成的脚本缺少 @match，请重试');
+      return;
+    }
+    final update = WebUserScriptStore.instance.scripts
+        .any((item) => item.key == script.key);
+    final ok = await showUserScriptInstallSheet(
+      context,
+      script,
+      update: update,
+    );
+    if (ok != true || !mounted) return;
+    await WebUserScriptStore.instance.upsert(script);
+    if (!mounted) return;
+    await _refreshUserScripts();
+    AppDialogs.showSuccess('已安装「${script.name}」，正在刷新验证…');
+    await _controller?.reload();
+  }
+
+  String _buildScriptPrompt(String request) {
+    final uri = Uri.tryParse(_currentUrl);
+    final origin = uri == null || uri.host.isEmpty
+        ? _currentUrl
+        : '${uri.scheme}://${uri.host}';
+    return '当前页面：$_currentUrl\n'
+        '页面标题：$_displayTitle\n'
+        '用户需求：$request\n\n'
+        '请输出一个可直接安装的 Tampermonkey 用户脚本，用 ```javascript 代码块包起来，'
+        '只输出代码块，不要解释。要求：\n'
+        '- 包含 // ==UserScript== ... // ==/UserScript== 元数据块\n'
+        '- @name 简短中文；@namespace gstore.ai；@version 1.0.0；@description 一句话\n'
+        '- @match $origin/*\n'
+        '- @run-at document-idle\n'
+        '- 只使用原生 DOM API 和 GM_addStyle / GM_getValue / GM_setValue / '
+        'GM_deleteValue / GM_listValues / GM_log / GM_notification / GM_openInTab / '
+        'GM_setClipboard / GM_xmlhttpRequest（返回 Promise）\n'
+        '- 不使用 chrome.*、@require、@resource、import/export\n'
+        '- 用 IIFE 包裹，元素不存在或异常时安全退出\n';
   }
 
   /// 阅读模式：抓正文，用原生阅读页展示。
@@ -1366,6 +1545,10 @@ img, video, picture, canvas, svg, iframe {
         await _savePage();
       case WebMoreAction.clearSiteData:
         await _clearSiteData();
+      case WebMoreAction.aiSummary:
+        await _aiSummarize();
+      case WebMoreAction.aiScript:
+        await _aiWriteScript();
       case WebMoreAction.settings:
         await _openSettings();
     }

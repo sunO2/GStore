@@ -69,6 +69,8 @@ class _WebPageState extends State<WebPage> {
   int _nextId = 1;
   int _clock = 0;
   Timer? _persistTimer;
+  _BrowserTabHandle? _lastClosed;
+  int _lastClosedIndex = 0;
 
   @override
   void initState() {
@@ -231,6 +233,19 @@ class _WebPageState extends State<WebPage> {
     await _enforceLimit();
   }
 
+  /// 网页里的 `target=_blank` / `window.open`：在相邻位置开新标签页。
+  void _openInNewTab(String url) {
+    if (!mounted) return;
+    final handle = _createTab(url: url);
+    setState(() {
+      _tabs.insert(_active + 1, handle);
+      _active = _tabs.indexOf(handle);
+    });
+    _syncCards();
+    _schedulePersist();
+    unawaited(_enforceLimit());
+  }
+
   Future<void> _activate(int index) async {
     if (index == _active || index < 0 || index >= _tabs.length) return;
     final outgoing = _tabs[_active];
@@ -257,6 +272,8 @@ class _WebPageState extends State<WebPage> {
       Navigator.of(context).popUntil((route) => route.isFirst);
       return;
     }
+    final removed = _tabs[index];
+    final removedIndex = index;
     setState(() {
       _tabs.removeAt(index);
       if (_active >= _tabs.length) {
@@ -268,7 +285,45 @@ class _WebPageState extends State<WebPage> {
     });
     _syncCards();
     _schedulePersist();
+    _lastClosed = removed;
+    _lastClosedIndex = removedIndex;
+    final title = (removed.title ?? '').trim();
+    AppDialogs.showSuccess(
+      '已关闭「${title.isEmpty ? '标签页' : title}」',
+      actionLabel: '撤销',
+      onAction: () => unawaited(_undoClose()),
+    );
     await _enforceLimit();
+  }
+
+  Future<void> _undoClose() async {
+    final closed = _lastClosed;
+    if (closed == null || !mounted) return;
+    _lastClosed = null;
+    final handle = _createTab(url: closed.url, title: closed.title);
+    handle.thumbnail = closed.thumbnail;
+    handle.thumbFile = closed.thumbFile;
+    setState(() {
+      final index = _lastClosedIndex.clamp(0, _tabs.length);
+      _tabs.insert(index, handle);
+      _active = index;
+    });
+    _syncCards();
+    _schedulePersist();
+    await _enforceLimit();
+  }
+
+  Future<void> _closeAllTabs() async {
+    final ok = await AppDialogs.showConfirmSheet(
+      title: '关闭全部标签页',
+      message: '将关闭所有标签页并退出浏览器。',
+      confirmText: '关闭',
+      isDangerous: true,
+    );
+    if (ok != true || !mounted) return;
+    await BrowserSessionStore.instance.clear();
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   /// 超过保活上限时，把最久未使用的非活动标签页挂起。
@@ -301,6 +356,8 @@ class _WebPageState extends State<WebPage> {
       onSelect: (index) => unawaited(_activate(index)),
       onClose: (index) => unawaited(_closeTab(index)),
       onNewTab: () => unawaited(_newTab()),
+      onCloseAll: () => unawaited(_closeAllTabs()),
+      onUndo: () => unawaited(_undoClose()),
     );
     if (mounted) _syncCards();
   }
@@ -322,6 +379,7 @@ class _WebPageState extends State<WebPage> {
       tabCount: _tabs.length,
       onOpenTabs: () => unawaited(_openTabs()),
       onNewTab: () => unawaited(_newTab()),
+      onOpenInNewTab: _openInNewTab,
       onTabMeta: (url, title) {
         tab.url = isWebHomeUrl(url) ? null : url;
         tab.title = title;

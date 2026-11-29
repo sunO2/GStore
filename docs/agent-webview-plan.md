@@ -503,3 +503,18 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
 
 为什么不用纹理层（`useHybridComposition: false`）：实测弹层动画变顺，但网页滚动出现
 200–300ms 停顿，得不偿失。HCPP 需要 API 34 + Vulkan，Pixel 4（API 33）测不到。
+
+### AI 联动 / 新标签页代理 / 标签页与历史检索（2026-11-29）
+
+- **AI 一次性补全**：`AgentService.completeOnce()`（不进对话历史、不挂工具、
+  不触发 A2UI），给旁路功能复用当前模型配置；未配置时返回 null。
+- **AI 总结当前页**：阅读脚本抽正文（截断 12k 字）→ 总结 → 结果弹层（可复制）。
+- **AI 写用户脚本**：描述需求 → 生成带完整元数据的脚本（限定 GM 白名单、
+  禁用 chrome.*/@require）→ 统一安装确认 → 安装后自动 reload 验证。
+- **`target=_blank` / `window.open` → 新标签页**：内建 document-start 脚本拦点击，
+  经 `gstoreOpenLink` 桥交给 shell 在相邻位置开新标签页；内建脚本始终注入。
+- **标签页面板**：>3 个标签显示搜索框；「关闭全部」二次确认后清会话并退出；
+  关闭后可「撤销关闭」。
+- **历史/书签**：>6 条时显示搜索框，按标题/URL 过滤。
+- 待办：摄像头/麦克风/定位权限（插件默认 deny，需要运行时权限 + 站点级记忆）、
+  blob: 下载、每站点设置、阅读列表。
