@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
@@ -15,6 +16,8 @@ import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
 import 'package:gstore/core/webview/web_favicon_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
+import 'package:gstore/core/webview/site_permission_runtime.dart';
+import 'package:gstore/core/webview/site_permissions_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
 import 'package:gstore/core/webview/web_download_saver.dart';
 import 'package:gstore/core/webview/webview_scripts.dart';
@@ -25,6 +28,7 @@ import 'package:gstore/core/webview/web_view_settings.dart';
 import 'package:gstore/core/webview/webview_url_normalizer.dart';
 
 import 'web_address_bar.dart';
+import 'web_site_permissions.dart';
 import 'web_ai_sheets.dart';
 import 'web_sheets.dart';
 import 'web_tools_sheets.dart';
@@ -137,6 +141,9 @@ img, video, picture, canvas, svg, iframe {
 
   /// 每个脚本一枚 token，只出现在注入脚本的闭包里；桥调用据此反查脚本。
   final Map<String, String> _userScriptTokens = <String, String>{};
+
+  /// `blob:` 下载的分片缓冲：id → bytes。
+  final Map<String, BytesBuilder> _blobTransfers = <String, BytesBuilder>{};
   bool _canGoBack = false;
   bool _canGoForward = false;
   bool _isBookmarked = false;
@@ -574,11 +581,84 @@ img, video, picture, canvas, svg, iframe {
 })();
 ''';
 
+  /// 把 `blob:` 下载（导出 CSV/PDF、画布图片等）分片交给 Dart 落盘。
+  static const String _blobHookScript = r'''
+(function () {
+  if (window.__gstoreBlobHook) return;
+  window.__gstoreBlobHook = true;
+  function closestLink(node) {
+    while (node && node !== document) {
+      if (node.tagName === 'A') return node;
+      node = node.parentNode;
+    }
+    return null;
+  }
+  function transfer(url, name) {
+    var id = 'b' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+    fetch(url).then(function (response) {
+      return response.blob();
+    }).then(function (blob) {
+      if (blob.size > 20 * 1024 * 1024) {
+        try {
+          window.flutter_inappwebview.callHandler('gstoreBlobTooLarge', {
+            name: name, size: blob.size
+          });
+        } catch (e) {}
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '');
+        var comma = dataUrl.indexOf(',');
+        var payload = comma >= 0 ? dataUrl.substring(comma + 1) : '';
+        var chunk = 300 * 1024;
+        var index = 0;
+        for (var i = 0; i < payload.length; i += chunk) {
+          var last = i + chunk >= payload.length;
+          try {
+            window.flutter_inappwebview.callHandler('gstoreBlobChunk', {
+              id: id, name: name, mime: blob.type || '', index: index,
+              last: last, data: payload.substring(i, i + chunk)
+            });
+          } catch (e) { return; }
+          index++;
+        }
+        if (payload.length === 0) {
+          try {
+            window.flutter_inappwebview.callHandler('gstoreBlobChunk', {
+              id: id, name: name, mime: blob.type || '', index: 0,
+              last: true, data: ''
+            });
+          } catch (e) {}
+        }
+      };
+      reader.readAsDataURL(blob);
+    }).catch(function () {});
+  }
+  document.addEventListener('click', function (e) {
+    var link = closestLink(e.target);
+    if (!link) return;
+    var href = link.href || '';
+    if (!/^blob:/i.test(href)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var name = link.getAttribute('download') || ('download-' + Date.now());
+    transfer(href, name);
+  }, true);
+})();
+''';
+
   List<UserScript> _buildUserScripts() {
     final result = <UserScript>[
       // 内建：新窗口链接 → 新标签页。
       UserScript(
         source: _linkHookScript,
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        allowedOriginRules: const {'*'},
+      ),
+      // 内建：blob: 下载分片回传。
+      UserScript(
+        source: _blobHookScript,
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         allowedOriginRules: const {'*'},
       ),
@@ -616,6 +696,46 @@ img, video, picture, canvas, svg, iframe {
   }
 
   void _registerUserScriptBridge(InAppWebViewController controller) {
+    controller.addJavaScriptHandler(
+      handlerName: 'gstoreBlobChunk',
+      callback: (args) {
+        final raw = args.isNotEmpty ? args.first : null;
+        if (raw is! Map) return null;
+        final id = raw['id']?.toString() ?? '';
+        if (id.isEmpty) return null;
+        final data = raw['data']?.toString() ?? '';
+        final builder = _blobTransfers.putIfAbsent(
+          id,
+          () => BytesBuilder(copy: false),
+        );
+        if (data.isNotEmpty) {
+          try {
+            builder.add(base64Decode(data));
+          } catch (_) {
+            // 单块损坏就丢弃，避免整次下载变脏。
+          }
+        }
+        if (raw['last'] == true) {
+          _blobTransfers.remove(id);
+          unawaited(_finishBlobDownload(raw, builder.takeBytes()));
+        }
+        return null;
+      },
+    );
+    controller.addJavaScriptHandler(
+      handlerName: 'gstoreBlobTooLarge',
+      callback: (args) {
+        final raw = args.isNotEmpty ? args.first : null;
+        final size = raw is Map ? (raw['size'] as num?)?.toInt() : null;
+        if (mounted) {
+          final mb = size == null
+              ? ''
+              : '（${(size / 1024 / 1024).toStringAsFixed(1)}MB）';
+          AppDialogs.showWarning('文件太大$mb，网页直接生成的下载暂只支持 20MB 以内');
+        }
+        return null;
+      },
+    );
     controller.addJavaScriptHandler(
       handlerName: 'gstoreOpenLink',
       callback: (args) {
@@ -878,6 +998,105 @@ img, video, picture, canvas, svg, iframe {
       await Clipboard.setData(ClipboardData(text: url));
     } catch (error) {
       debugPrint('WebPage: 复制链接失败 - $error');
+    }
+  }
+
+  /// 网页请求摄像头/麦克风：先看站点级决定，再申请 Android 权限。
+  Future<PermissionResponse?> _handleSitePermissionRequest(
+    PermissionRequest request,
+  ) async {
+    final kinds = <SitePermissionKind>[];
+    for (final resource in request.resources) {
+      if (resource == PermissionResourceType.CAMERA) {
+        kinds.add(SitePermissionKind.camera);
+      } else if (resource == PermissionResourceType.MICROPHONE) {
+        kinds.add(SitePermissionKind.microphone);
+      } else if (resource == PermissionResourceType.CAMERA_AND_MICROPHONE) {
+        kinds
+          ..add(SitePermissionKind.camera)
+          ..add(SitePermissionKind.microphone);
+      }
+    }
+    if (kinds.isEmpty) {
+      return PermissionResponse(action: PermissionResponseAction.DENY);
+    }
+    final allowed = await _ensureSitePermission(request.origin.toString(), kinds);
+    return PermissionResponse(
+      action: allowed
+          ? PermissionResponseAction.GRANT
+          : PermissionResponseAction.DENY,
+      resources: request.resources,
+    );
+  }
+
+  Future<GeolocationPermissionShowPromptResponse?> _handleGeolocationPrompt(
+    String origin,
+  ) async {
+    final allowed = await _ensureSitePermission(
+      origin.isEmpty ? _currentUrl : origin,
+      [SitePermissionKind.geolocation],
+    );
+    return GeolocationPermissionShowPromptResponse(
+      origin: origin,
+      allow: allowed,
+      retain: true,
+    );
+  }
+
+  /// 站点级决定（询问/允许/拒绝）+ 系统运行时权限。
+  Future<bool> _ensureSitePermission(
+    String origin,
+    List<SitePermissionKind> kinds,
+  ) async {
+    await SitePermissionStore.instance.load();
+    final normalized = SitePermissionStore.originOf(origin);
+    final decisions = [
+      for (final kind in kinds)
+        SitePermissionStore.instance.decisionFor(normalized, kind),
+    ];
+    if (decisions.any((d) => d == SitePermissionDecision.deny)) return false;
+    if (decisions.any((d) => d == SitePermissionDecision.ask)) {
+      if (!mounted) return false;
+      final allow = await showSitePermissionSheet(
+        context,
+        origin: normalized,
+        kinds: kinds,
+      );
+      if (allow != true) return false;
+    }
+    final granted = await SitePermissionRuntime.ensure(kinds);
+    if (!granted && mounted) {
+      AppDialogs.showWarning('系统没有授予对应权限，网站无法使用该功能');
+    }
+    return granted;
+  }
+
+  Future<void> _finishBlobDownload(
+    Map<Object?, Object?> meta,
+    Uint8List bytes,
+  ) async {
+    if (bytes.isEmpty) return;
+    final rawName = (meta['name']?.toString() ?? '').trim();
+    final name = _safeFileName(rawName.isEmpty ? 'download' : rawName);
+    try {
+      final support = await getApplicationSupportDirectory();
+      final directory = Directory('${support.path}/blob_downloads');
+      await directory.create(recursive: true);
+      final path = '${directory.path}/$name';
+      await File(path).writeAsBytes(bytes, flush: true);
+      await WebDownloadLocationStore.instance.load();
+      final location = WebDownloadLocationStore.instance.location;
+      if (location.isSaf) {
+        await WebDownloadSaver.instance.saveFileTo(
+          location,
+          sourcePath: path,
+          fileName: name,
+        );
+      } else if (mounted) {
+        AppDialogs.showSuccess('已保存：$name');
+      }
+    } catch (error) {
+      if (mounted) AppDialogs.showError('保存下载失败：$error');
     }
   }
 
@@ -1806,6 +2025,11 @@ img, video, picture, canvas, svg, iframe {
                           },
                           onReceivedHttpAuthRequest: (controller, challenge) =>
                               _handleHttpAuth(challenge),
+                          onPermissionRequest: (controller, request) =>
+                              _handleSitePermissionRequest(request),
+                          onGeolocationPermissionsShowPrompt:
+                              (controller, origin) =>
+                                  _handleGeolocationPrompt(origin),
                           onReceivedClientCertRequest:
                               (controller, challenge) async {
                             if (mounted) {

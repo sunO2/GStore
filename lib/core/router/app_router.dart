@@ -117,6 +117,10 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) => const WebUserScriptsPage(),
     ),
     GoRoute(
+      path: AppRoute.sitePermissions,
+      builder: (context, state) => const SitePermissionsPage(),
+    ),
+    GoRoute(
       path: AppRoute.webReader,
       builder: (context, state) {
         final extra = state.extra;

@@ -16,6 +16,8 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.widget.Toast
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -48,6 +50,10 @@ class MainActivity : FlutterActivity() {
 
         /// 外部链接打开通道（EventChannel）：其他应用/分享把 http(s) 链接交给本应用。
         private const val BROWSER_INTENT_CHANNEL = "gstore/browser_intent"
+
+        /// 网站权限（摄像头/麦克风/定位）运行时授权通道。
+        private const val SITE_PERMISSIONS_CHANNEL = "gstore/site_permissions"
+        private const val REQUEST_SITE_PERMISSIONS = 0x5AF2
 
         /// ManageSpaceActivity 携带的 action：用于识别"系统管理空间入口"
         const val ACTION_MANAGE_SPACE = "com.suno2.gstore.action.MANAGE_SPACE"
@@ -86,6 +92,10 @@ class MainActivity : FlutterActivity() {
     /// 正在等待 VpnConsentActivity 返回的 `prepare` Result（主线程访问）。
     /// 非 null 时拒绝并发的 prepare，避免覆盖挂起 Result 造成 Dart 侧永久挂起。
     private var pendingPrepareResult: MethodChannel.Result? = null
+
+    /// 网站权限请求的挂起结果（同一时间只允许一个系统授权框）。
+    private var pendingSitePermissionResult: MethodChannel.Result? = null
+    private var pendingSitePermissions: List<String> = emptyList()
 
     /// 外部链接打开的 EventChannel sink；Dart 侧未监听时先缓存一条待处理 URL。
     private var browserIntentSink: EventChannel.EventSink? = null
@@ -202,6 +212,74 @@ class MainActivity : FlutterActivity() {
     }
 
     /// 绑定 `gstore/install_events`：listen 时接上 sink，cancel 时清空（热重启安全）。
+    /// 网站权限：按需向系统申请摄像头/麦克风/定位。
+    ///
+    /// 站点级「是否允许」由 Dart 侧决定，这里只负责 Android 运行时权限。
+    private fun registerSitePermissions(flutterEngine: FlutterEngine) {
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            SITE_PERMISSIONS_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            val permissions = call.argument<List<String>>("permissions") ?: emptyList()
+            when (call.method) {
+                "request" -> {
+                    if (permissions.isEmpty()) {
+                        result.success(emptyMap<String, Boolean>())
+                        return@setMethodCallHandler
+                    }
+                    if (pendingSitePermissionResult != null) {
+                        result.error("BUSY", "已有权限请求进行中", null)
+                        return@setMethodCallHandler
+                    }
+                    val missing = permissions.filter {
+                        ContextCompat.checkSelfPermission(this, it) !=
+                            PackageManager.PERMISSION_GRANTED
+                    }
+                    if (missing.isEmpty()) {
+                        result.success(permissions.associateWith { true })
+                        return@setMethodCallHandler
+                    }
+                    pendingSitePermissionResult = result
+                    pendingSitePermissions = permissions
+                    runOnUiThread {
+                        ActivityCompat.requestPermissions(
+                            this,
+                            missing.toTypedArray(),
+                            REQUEST_SITE_PERMISSIONS,
+                        )
+                    }
+                }
+                "check" -> result.success(
+                    permissions.associateWith {
+                        ContextCompat.checkSelfPermission(this, it) ==
+                            PackageManager.PERMISSION_GRANTED
+                    },
+                )
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_SITE_PERMISSIONS) return
+        val pending = pendingSitePermissionResult ?: return
+        pendingSitePermissionResult = null
+        val requested = pendingSitePermissions
+        pendingSitePermissions = emptyList()
+        pending.success(
+            requested.associateWith {
+                ContextCompat.checkSelfPermission(this, it) ==
+                    PackageManager.PERMISSION_GRANTED
+            },
+        )
+    }
+
     private fun registerInstallEvents(flutterEngine: FlutterEngine) {
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, INSTALL_EVENTS_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -238,6 +316,7 @@ class MainActivity : FlutterActivity() {
             applicationContext,
         )
         registerInstallEvents(flutterEngine)
+        registerSitePermissions(flutterEngine)
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, BROWSER_INTENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {

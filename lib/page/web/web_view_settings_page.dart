@@ -490,6 +490,13 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                     ),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('网站权限'),
+                      subtitle: const Text('按域名管理摄像头 / 麦克风 / 定位授权'),
+                      trailing: const Icon(TablerIcons.chevron_right, size: 18),
+                      onTap: () => context.push(AppRoute.sitePermissions),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
                       leading: Icon(
                         TablerIcons.trash,
                         color: scheme.error,

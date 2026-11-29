@@ -518,3 +518,19 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
 - **历史/书签**：>6 条时显示搜索框，按标题/URL 过滤。
 - 待办：摄像头/麦克风/定位权限（插件默认 deny，需要运行时权限 + 站点级记忆）、
   blob: 下载、每站点设置、阅读列表。
+
+### 站点级权限 / blob 下载（2026-11-29）
+
+- 权限按 **origin 隔离**：`SitePermissionStore`（prefs）记录每个域名的
+  camera/microphone/geolocation = ask/allow/deny，默认 ask；App 有系统权限
+  不代表网站能用。
+- `onPermissionRequest` / `onGeolocationPermissionsShowPrompt` 先查站点决定：
+  ask → 弹「网站权限」确认（可记住）；allow → 再申请 Android 运行时权限
+  （`gstore/site_permissions` 通道）；deny → 直接拒绝，不弹系统框。
+- 浏览器设置 → 网站权限：按域名列出/清除；manifest 新增 RECORD_AUDIO、
+  ACCESS_FINE/COARSE_LOCATION（CAMERA 原本就有）。
+- **blob: 下载**：document-start 脚本拦截 blob 链接，fetch 后按 300KB base64
+  分片回传 `gstoreBlobChunk`，Dart 重组写盘；>20MB 提示不支持；默认位置是
+  SAF 时复制过去。
+- 实测：permission.site 摄像头允许后变绿、记住后不再弹；麦克风在本机受系统
+  权限状态影响未完全验证。
