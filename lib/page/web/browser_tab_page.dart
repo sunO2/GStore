@@ -266,17 +266,11 @@ img, video, picture, canvas, svg, iframe {
 
   bool get isShowingHome => _atHome;
 
-  /// 系统返回：先关地址条，再退网页历史，最后才退出浏览器。
+  /// 地址条是否打开（系统返回先关地址条）。
   bool get isAddressBarOpen => _addressVisible;
-
-  bool get canGoBackNow => _canGoBack;
 
   void closeAddressBarForBack() {
     if (_addressVisible) _closeAddressBar();
-  }
-
-  Future<void> goBackForBack() async {
-    await _controller?.goBack();
   }
 
   /// 切换标签前抓一张缩略图；隐藏的 WebView 抓不到图，所以只在可见时调用。
@@ -2318,6 +2312,12 @@ img, video, picture, canvas, svg, iframe {
     // about:blank/重定向产生的历史条目困在页面里出不去。
     return Scaffold(
       appBar: AppBar(
+        // 明确退出浏览器：网页历史回退交给底部「后退」按钮。
+        leading: IconButton(
+          tooltip: '退出浏览器',
+          icon: const Icon(TablerIcons.x),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
         titleSpacing: 0,
         title: InkWell(
           onTap: _openAddressBar,
