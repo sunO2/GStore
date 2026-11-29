@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gstore/core/qr_scan/qr_scan.dart';
 import 'package:gstore/page/web/web_address_bar.dart';
 
 Widget _host(Widget child) => MaterialApp(
@@ -98,5 +99,25 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(called, isFalse);
+  });
+
+  testWidgets('扫码结果填入输入框，但不自动打开', (tester) async {
+    var submitted = false;
+    QrScanPage.debugScanResult = () async => 'https://example.com/scan';
+    addTearDown(() => QrScanPage.debugScanResult = null);
+
+    await tester.pumpWidget(_host(WebAddressBar(
+      initialText: '',
+      onSubmit: (_) => submitted = true,
+      suggestionLoader: (_) async => const [],
+    )));
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('扫码填入'));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller?.text, 'https://example.com/scan');
+    expect(submitted, isFalse);
   });
 }

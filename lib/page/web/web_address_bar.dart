@@ -90,6 +90,20 @@ class _WebAddressBarState extends State<WebAddressBar> {
     widget.onSubmit(text);
   }
 
+  /// 扫码后把识别内容填进输入框，交给用户确认后再打开。
+  Future<void> _scan() async {
+    _focus.unfocus();
+    final result = await QrScanPage.scan(context, title: '扫码填入网址');
+    if (!mounted || result == null) return;
+    final value = result.trim();
+    if (value.isEmpty) return;
+    _controller.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    _focus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -153,56 +167,88 @@ class _WebAddressBarState extends State<WebAddressBar> {
           Padding(
             padding: EdgeInsets.fromLTRB(
               AppSpacing.md,
-              AppSpacing.xs,
-              AppSpacing.xs,
+              AppSpacing.sm,
+              AppSpacing.sm,
               // 键盘弹出时不再叠加导航栏安全区，否则会多出一截空白。
-              AppSpacing.xs +
+              AppSpacing.sm +
                   (MediaQuery.of(context).viewInsets.bottom > 0
                       ? 0
                       : MediaQuery.of(context).viewPadding.bottom),
             ),
             child: Row(
               children: [
-                Icon(
-                  TablerIcons.world,
-                  size: 18,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    focusNode: _focus,
-                    autofocus: true,
-                    textInputAction: TextInputAction.go,
-                    keyboardType: TextInputType.url,
-                    onSubmitted: (_) => _submit(),
-                    style: textTheme.bodyMedium,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: '输入网址或搜索',
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
-                      hintStyle: textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
+                  child: Container(
+                    height: 56,
+                    padding: const EdgeInsets.only(
+                      left: AppSpacing.sm,
+                      right: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest,
+                      // 比全局圆形/24 圆角更克制，输入框更“地址栏”一点。
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.7),
                       ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          TablerIcons.world,
+                          size: 20,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: TextField(
+                            controller: _controller,
+                            focusNode: _focus,
+                            autofocus: true,
+                            textInputAction: TextInputAction.go,
+                            keyboardType: TextInputType.url,
+                            onSubmitted: (_) => _submit(),
+                            style: textTheme.bodyLarge,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: '输入网址或搜索',
+                              border: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                              hintStyle: textTheme.bodyLarge?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (_showClear)
+                          IconButton(
+                            tooltip: '清除',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(TablerIcons.x, size: 18),
+                            onPressed: () {
+                              _controller.clear();
+                              _focus.requestFocus();
+                            },
+                          ),
+                        IconButton(
+                          tooltip: '扫码填入',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(TablerIcons.scan, size: 20),
+                          onPressed: _scan,
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                if (_showClear)
-                  IconButton(
-                    tooltip: '清除',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(TablerIcons.x, size: 18),
-                    onPressed: () {
-                      _controller.clear();
-                      _focus.requestFocus();
-                    },
+                const SizedBox(width: AppSpacing.xs),
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: IconButton.filled(
+                    tooltip: '打开',
+                    onPressed: _submit,
+                    icon: const Icon(TablerIcons.arrow_right),
                   ),
-                IconButton(
-                  tooltip: '打开',
-                  icon: const Icon(TablerIcons.arrow_right),
-                  onPressed: _submit,
                 ),
               ],
             ),
