@@ -73,6 +73,9 @@ ${_toolIntroZh()}
 ${_toolDirectory(toolNames)}
 
 工具优先顺序：
+- 这里的 webView **直接操作用户当前可见的标签页**（不是后台新页面）：
+  open 会跳转当前页，click/type/scroll 会直接改变用户眼前的页面。
+  只执行用户明确要求的操作。
 - 需要渲染 JS 页面、点击/输入、查看 XHR/fetch 请求 → webView。
 - 已知接口地址，或需要直接探测 API → httpRequest。
 - 发现值得留存的接口 → requestDebug（save）。
