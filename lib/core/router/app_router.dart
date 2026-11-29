@@ -117,18 +117,6 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) => const WebUserScriptsPage(),
     ),
     GoRoute(
-      path: AppRoute.webPageChat,
-      builder: (context, state) {
-        final extra = state.extra;
-        final args = extra is Map ? extra : const <String, Object?>{};
-        return WebPageChatPage(
-          text: args['text']?.toString() ?? '',
-          title: args['title']?.toString() ?? '',
-          url: args['url']?.toString() ?? '',
-        );
-      },
-    ),
-    GoRoute(
       path: AppRoute.sitePermissions,
       builder: (context, state) => const SitePermissionsPage(),
     ),
@@ -141,6 +129,7 @@ final GoRouter appRouter = GoRouter(
           text: args['text']?.toString() ?? '',
           title: args['title']?.toString() ?? '',
           url: args['url']?.toString() ?? '',
+          sessionId: int.tryParse(args['sessionId']?.toString() ?? '') ?? 0,
         );
       },
     ),

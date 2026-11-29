@@ -130,11 +130,13 @@ class AppSheet {
     bool isDismissible = true,
     bool enableDrag = true,
     bool useRootNavigator = false,
+    Color? barrierColor,
   }) {
     return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: barrierColor,
       isDismissible: isDismissible,
       enableDrag: enableDrag,
       useRootNavigator: useRootNavigator,

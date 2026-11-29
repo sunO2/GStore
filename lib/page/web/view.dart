@@ -5,6 +5,7 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_home.dart';
+import 'package:gstore/core/webview/web_page_chat_store.dart';
 
 import 'browser_tab_page.dart';
 import 'browser_tabs_sheet.dart';
@@ -92,11 +93,17 @@ class _WebPageState extends State<WebPage> {
     final session = await BrowserSessionStore.instance.load();
     if (!mounted) return;
     final handles = <_BrowserTabHandle>[];
+    final usedIds = <int>{};
     for (final saved in session.tabs) {
+      // 复用保存的 id：页面问答会话就是按它绑定的；老数据可能没有 id
+      // 或重复，这时重新分配。
+      final keepId = saved.id > 0 && !usedIds.contains(saved.id);
       final handle = _createTab(
+        id: keepId ? saved.id : null,
         url: saved.url,
         title: saved.title.isEmpty ? null : saved.title,
       );
+      usedIds.add(handle.id);
       handle.thumbFile = saved.thumbFile;
       // 恢复时先全部挂起，只让活动页真正创建 WebView。
       handle.suspended = true;
@@ -120,6 +127,8 @@ class _WebPageState extends State<WebPage> {
     });
     _syncCards();
     _schedulePersist();
+    // 清掉已关闭窗口残留的问答会话。
+    unawaited(WebPageChatStore.instance.retainOnly(usedIds));
     if (session.tabs.isNotEmpty) {
       unawaited(_loadRestoredThumbnails(session.tabs));
     }
@@ -191,9 +200,11 @@ class _WebPageState extends State<WebPage> {
     }
   }
 
-  _BrowserTabHandle _createTab({String? url, String? title}) {
+  _BrowserTabHandle _createTab({int? id, String? url, String? title}) {
+    final tabId = id ?? _nextId;
+    if (tabId >= _nextId) _nextId = tabId + 1;
     return _BrowserTabHandle(
-      id: _nextId++,
+      id: tabId,
       url: url,
       title: title,
       lastUsed: ++_clock,
@@ -267,6 +278,7 @@ class _WebPageState extends State<WebPage> {
     if (index < 0 || index >= _tabs.length) return;
     if (_tabs.length == 1) {
       await BrowserSessionStore.instance.clear();
+      await WebPageChatStore.instance.clearAll();
       if (!mounted) return;
       // 关掉标签页后就没有浏览器页面了：退到首页（同时把标签页面板一起关掉）。
       Navigator.of(context).popUntil((route) => route.isFirst);
@@ -300,7 +312,11 @@ class _WebPageState extends State<WebPage> {
     final closed = _lastClosed;
     if (closed == null || !mounted) return;
     _lastClosed = null;
-    final handle = _createTab(url: closed.url, title: closed.title);
+    final handle = _createTab(
+      id: closed.id,
+      url: closed.url,
+      title: closed.title,
+    );
     handle.thumbnail = closed.thumbnail;
     handle.thumbFile = closed.thumbFile;
     setState(() {
@@ -322,6 +338,7 @@ class _WebPageState extends State<WebPage> {
     );
     if (ok != true || !mounted) return;
     await BrowserSessionStore.instance.clear();
+    await WebPageChatStore.instance.clearAll();
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
@@ -374,6 +391,7 @@ class _WebPageState extends State<WebPage> {
     }
     return BrowserTabPage(
       key: tab.key,
+      tabId: tab.id,
       initialUrl: tab.url,
       title: tab.title,
       tabCount: _tabs.length,

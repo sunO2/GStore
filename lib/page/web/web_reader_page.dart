@@ -3,8 +3,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
-import 'package:go_router/go_router.dart';
 import 'package:gstore/core/core.dart';
+
+import 'web_page_chat_sheet.dart';
 
 /// 阅读模式：把网页正文抽出来用原生排版展示（去广告、去导航、可选中复制）。
 class WebReaderPage extends StatelessWidget {
@@ -13,11 +14,15 @@ class WebReaderPage extends StatelessWidget {
     required this.text,
     this.title = '',
     this.url = '',
+    this.sessionId = 0,
   });
 
   final String text;
   final String title;
   final String url;
+
+  /// 来源标签页 id：从这里打开「问 AI」会接着该窗口的对话。
+  final int sessionId;
 
   Future<void> _copyAll() async {
     await Clipboard.setData(ClipboardData(text: text));
@@ -60,11 +65,13 @@ class WebReaderPage extends StatelessWidget {
             onPressed: () {
               final clipped =
                   text.length > 12000 ? text.substring(0, 12000) : text;
-              context.push(AppRoute.webPageChat, extra: {
-                'title': title,
-                'url': url,
-                'text': clipped,
-              });
+              showWebPageChatSheet(
+                context,
+                title: title,
+                url: url,
+                text: clipped,
+                sessionId: sessionId,
+              );
             },
           ),
           IconButton(

@@ -8,7 +8,7 @@ export 'package:gstore/page/web/web_view_settings_page.dart';
 export 'package:gstore/page/web/web_userscripts_page.dart';
 export 'package:gstore/page/web/web_reader_page.dart';
 export 'package:gstore/page/web/web_site_permissions.dart';
-export 'package:gstore/page/web/web_page_chat_page.dart';
+export 'package:gstore/page/web/web_page_chat_sheet.dart';
 export 'package:gstore/page/auth/view.dart';
 export 'package:gstore/page/fdroid_repo/view.dart';
 export 'package:gstore/page/log_viewer/view.dart';

@@ -58,6 +58,9 @@ class AgentChatListView extends StatefulWidget {
   /// 列表底部内边距（悬浮输入栏避让）
   final double bottomPadding;
 
+  /// 空态视图；null 时使用 AI 助手的默认欢迎页。
+  final Widget? welcome;
+
   const AgentChatListView({
     super.key,
     required this.messages,
@@ -68,6 +71,7 @@ class AgentChatListView extends StatefulWidget {
     this.onLoadMore,
     this.onSendExample,
     this.bottomPadding = 0,
+    this.welcome,
   });
 
   @override
@@ -298,7 +302,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
   /// 底部（视觉最下）：生成中指示 / 空态欢迎
   Widget _buildBottomIndicator(bool showWelcome) {
     if (showWelcome) {
-      return _WelcomeView(onSendExample: widget.onSendExample);
+      return widget.welcome ??
+          _WelcomeView(onSendExample: widget.onSendExample);
     }
     if (widget.isGenerating) {
       return const Padding(

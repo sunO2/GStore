@@ -296,8 +296,32 @@ class AgentService {
   AgentService({
     AgentSkillStore? skillStore,
     AgentWorkspaceService? workspaceService,
+    this.systemPromptOverride,
+    Set<String>? toolAllowlist,
+    this.ephemeral = false,
+    this.webViewToolHandler,
   })  : _skillStore = skillStore ?? AgentSkillStore(),
-        _workspaceService = workspaceService;
+        _workspaceService = workspaceService,
+        _toolAllowlist =
+            toolAllowlist == null ? null : Set<String>.unmodifiable(toolAllowlist);
+
+  /// 覆盖 webView 工具的执行目标（网页问答直接操作当前浏览器标签页）。
+  ///
+  /// null 时走 [WebViewSessionService] 的后台无头 WebView。
+  final Future<String> Function(Map<String, dynamic> params)? webViewToolHandler;
+
+  /// 旁路会话（网页问答）的自定义系统提示词。
+  ///
+  /// 非空时不再使用应用市场助手提示词；网页正文也由调用方拼进这里。
+  final String? systemPromptOverride;
+
+  /// 旁路会话只允许下发的工具；null = 全部（普通 AI 助手）。
+  final Set<String>? _toolAllowlist;
+
+  /// 是否临时会话：不读写 AI 助手的会话/记忆/追踪/MCP 存储。
+  ///
+  /// 网页问答按浏览器标签页自行持久化，不能污染主对话列表。
+  final bool ephemeral;
 
   /// 工具名称常量
   static const String searchToolName = 'searchApp';
@@ -796,6 +820,9 @@ class AgentService {
   /// 是否正在生成回复（响应式：页面/通知订阅，脱离页面仍可感知）
   final ValueNotifier<bool> busy = ValueNotifier(false);
 
+  /// 是否已释放（旁路会话在初始化中途关闭 sheet 时避免写已销毁的通知器）
+  bool _disposed = false;
+
   /// 已注册的 Agent 工具模块（内置 + 模块化热插拔工具）
   final List<AgentToolModule> _agentTools = [];
 
@@ -951,7 +978,8 @@ class AgentService {
       role: Role.system,
       content: [
         TextPart(
-          text: toolsEnabled ? _systemPromptForTurn : _localSystemPrompt,
+          text: systemPromptOverride ??
+              (toolsEnabled ? _systemPromptForTurn : _localSystemPrompt),
         ),
       ],
     );
@@ -1723,10 +1751,13 @@ class AgentService {
   /// 技能目录由 Genkit Skills Middleware 在生成阶段注入；完整工具协议经
   /// `loadProtocol` 按需读取，完整技能经 `use_skill` 按需读取。
   String get _systemPrompt =>
+      systemPromptOverride ??
       AgentPrompt.build(PlatformArch.platformDescription);
 
   /// 本回合系统提示词（含工具子集与长期记忆）
   String get _systemPromptForTurn {
+    final override = systemPromptOverride;
+    if (override != null) return override;
     final base = AgentPrompt.build(
       PlatformArch.platformDescription,
       toolNames: _lastTurnToolNames.isEmpty ? null : _lastTurnToolNames,
@@ -1746,6 +1777,19 @@ class AgentService {
   }) {
     _lastExtraToolLines = extraToolLines;
     _lastA2uiPrompt = a2uiPrompt;
+    final override = systemPromptOverride;
+    if (override != null) {
+      final system = Message(
+        role: Role.system,
+        content: [TextPart(text: override)],
+      );
+      if (_messages.isNotEmpty && _messages.first.role == Role.system) {
+        _messages[0] = system;
+      } else {
+        _messages.insert(0, system);
+      }
+      return;
+    }
     final basePrompt = AgentPrompt.build(
       PlatformArch.platformDescription,
       toolNames: toolNames,
@@ -1800,6 +1844,7 @@ class AgentService {
     // 运行时提示词使用中文（AgentPrompt 是唯一提示词构建器，内容由协议注册表生成）
     AgentPrompt.useChinese();
     final store = await AgentModelStore.load();
+    if (_disposed) return false;
     if (!identical(_store, store)) {
       _store?.removeListener(_onModelStoreChanged);
       _modelStoreListenerAttached = false;
@@ -1809,21 +1854,34 @@ class AgentService {
     _subscribeModelChanges();
 
     // 加载会话存储 + 长期记忆
-    _sessionStore = await AgentSessionStore.load();
-    _memoryStore = await AgentMemoryStore.load();
-    _traceStore = await AgentTraceStore.load();
-    _mcpStore = await McpServerStore.load();
-    fileAccessEnabled.value = await AgentFileSettings.loadEnabled();
-    await _disposeMcpClients();
-    await _syncMcpTools();
-    // 确保有当前会话
-    if (_sessionStore!.current == null) {
-      await _sessionStore!.createSession(title: '新对话');
+    if (ephemeral) {
+      // 旁路会话：只用内存里的消息，按标签页由调用方持久化。
+      _sessionStore = null;
+      _memoryStore = null;
+      _traceStore = null;
+      _mcpStore = null;
+      fileAccessEnabled.value = false;
+      _messages = [];
+      _allSessionMessages = [];
+      _loadedMessageCount = 0;
+    } else {
+      _sessionStore = await AgentSessionStore.load();
+      _memoryStore = await AgentMemoryStore.load();
+      _traceStore = await AgentTraceStore.load();
+      _mcpStore = await McpServerStore.load();
+      fileAccessEnabled.value = await AgentFileSettings.loadEnabled();
+      await _disposeMcpClients();
+      await _syncMcpTools();
+      // 确保有当前会话
+      if (_sessionStore!.current == null) {
+        await _sessionStore!.createSession(title: '新对话');
+      }
+      _loadSessionMessages();
+      await _loadSessionTokens();
+      await _loadSessionWorkspace();
     }
-    _loadSessionMessages();
-    await _loadSessionTokens();
-    await _loadSessionWorkspace();
 
+    if (_disposed) return false;
     if (_model == null || !_model!.isConfigured) {
       appLog.error('AgentService: 未配置模型');
       _initialized = false;
@@ -1874,11 +1932,16 @@ class AgentService {
       // 从当前会话加载历史消息到 Genkit 上下文
       _restoreMessagesFromSession();
       // 滚动上下文摘要（P3-2）：冷启动后复用上次压缩结果
-      await _loadSessionSummary();
+      if (!ephemeral) await _loadSessionSummary();
+      // 旁路会话可能因设置页返回而重新初始化：保留当前对话上下文。
+      if (ephemeral && messages.value.isNotEmpty) {
+        restoreConversation(List<AgentMessage>.of(messages.value));
+      }
 
+      if (_disposed) return false;
       _initialized = true;
       appLog.info(
-          'AgentService: 初始化成功 provider=${_model!.provider.name} model=${_model!.effectiveModel} abi=${PlatformArch.abi} sessions=${_sessionStore!.sessions.length}');
+          'AgentService: 初始化成功 provider=${_model!.provider.name} model=${_model!.effectiveModel} abi=${PlatformArch.abi} sessions=${_sessionStore?.sessions.length ?? 0}');
       return true;
     } catch (e) {
       appLog.error('AgentService: 初始化失败 - $e');
@@ -2342,6 +2405,49 @@ class AgentService {
     _switchToSession(session);
   }
 
+  /// 旁路会话（网页问答）：恢复历史到 UI 和模型上下文。
+  ///
+  /// 工具消息只用于 UI 展示，不注入模型上下文（与主助手恢复逻辑一致）。
+  void restoreConversation(List<AgentMessage> restored) {
+    _messages = [
+      Message(
+        role: Role.system,
+        content: [TextPart(text: _systemPrompt)],
+      ),
+    ];
+    for (final message in restored) {
+      if (message.isToolResult || message.text.trim().isEmpty) continue;
+      _messages.add(Message(
+        role: message.isUser ? Role.user : Role.model,
+        content: [TextPart(text: message.text)],
+      ));
+    }
+    _allSessionMessages = [];
+    _loadedMessageCount = 0;
+    _lastTurnToolNames = const <String>[];
+    _sessionSummary = '';
+    _summaryPersisted = '';
+    _lastSummaryShape = '';
+    messages.value = List<AgentMessage>.of(restored);
+  }
+
+  /// 旁路会话（网页问答）：清空 UI 与模型上下文。
+  void clearConversation() {
+    _messages = [
+      Message(
+        role: Role.system,
+        content: [TextPart(text: _systemPrompt)],
+      ),
+    ];
+    _allSessionMessages = [];
+    _loadedMessageCount = 0;
+    _lastTurnToolNames = const <String>[];
+    _sessionSummary = '';
+    _summaryPersisted = '';
+    _lastSummaryShape = '';
+    messages.value = const <AgentMessage>[];
+  }
+
   /// 保存消息到当前会话（并持久化）
   /// 用户与助手文本消息 + 工具调用记录都会保存，以便重新进入会话时完整还原
   void _persistMessage(AgentMessage msg) {
@@ -2677,6 +2783,20 @@ class AgentService {
       case renderA2uiToolName:
         final title = val(['title']);
         return title.isEmpty ? '生成界面' : '生成界面：$title';
+      case webSearchToolName:
+        return '联网搜索"${val(['query'])}"';
+      case webFetchToolName:
+        return '抓取 ${val(['url'])}';
+      case httpRequestToolName:
+        final method = val(['method']);
+        return '${method.isEmpty ? 'GET' : method} ${val(['url'])}';
+      case webViewToolName:
+        final action = val(['action']);
+        final target = val(['url', 'selector', 'script']);
+        final detail = target.isEmpty ? action : '$action $target';
+        return '网页调试: ${detail.length > 80 ? '${detail.substring(0, 80)}…' : detail}';
+      case requestDebugToolName:
+        return '请求调试库: ${val(['action'])}';
     }
     final action = val(['action']);
     if (action.isNotEmpty) return '${spec.label}: $action';
@@ -4237,6 +4357,8 @@ class AgentService {
   /// Headless WebView tool: render JS pages, interact, and collect requests.
   Future<String> _webView(Map<String, dynamic> params) async {
     try {
+      final override = webViewToolHandler;
+      if (override != null) return await override(params);
       return await WebViewSessionService.instance.handle(params);
     } catch (error) {
       return 'WebView 失败：$error';
@@ -5132,7 +5254,12 @@ class AgentService {
 
   /// 本轮可下发的工具：未开启文件访问时剔除文件工具。
   List<AgentToolSpec> _selectableToolSpecs() {
-    final all = AgentToolCatalog.enabled;
+    final allowlist = _toolAllowlist;
+    final all = allowlist == null
+        ? AgentToolCatalog.enabled
+        : AgentToolCatalog.enabled
+            .where((spec) => allowlist.contains(spec.name))
+            .toList(growable: false);
     if (fileAccessEnabled.value) return all;
     return all.where((spec) => !_isFileTool(spec.name)).toList(growable: false);
   }
@@ -6541,7 +6668,11 @@ class AgentService {
   }
 
   /// 发送用户消息并获取回复（流式输出）
-  Future<void> chat(String userText) async {
+  Future<void> chat(
+    String userText, {
+    String? displayText,
+    bool addUserMessage = true,
+  }) async {
     if (!_initialized) {
       final ok = await initialize();
       if (!ok) {
@@ -6559,23 +6690,29 @@ class AgentService {
     _currentTurnId = 'turn-${DateTime.now().millisecondsSinceEpoch}';
     _turnSessionId = _sessionStore?.current?.id;
 
-    _addUserMessage(userText);
+    if (addUserMessage) _addUserMessage(displayText ?? userText);
 
     AgentTurnTrace? traceRef;
     try {
       _lastTurnQuery = userText;
-      _turnMemoryText =
-          await _memoryStore?.renderForPromptAsync(query: userText);
-      final selection = AgentToolSelector.select(
-        userText: userText,
-        recentTexts: _recentSelectionTexts(),
-        all: _selectableToolSpecs(),
-      );
+      _turnMemoryText = ephemeral
+          ? null
+          : await _memoryStore?.renderForPromptAsync(query: userText);
+      final restricted = _toolAllowlist;
+      final selection = restricted == null
+          ? AgentToolSelector.select(
+              userText: userText,
+              recentTexts: _recentSelectionTexts(),
+              all: _selectableToolSpecs(),
+            )
+          : null;
       // 动态模块工具（perf 等）不在 AgentToolCatalog：始终附带，避免热插拔工具丢失
+      // 旁路会话只允许白名单工具，不挂动态模块。
       final extraModules = <AgentToolModule>[
-        for (final tool in _agentTools)
-          if (tool.enabled && AgentToolCatalog.byName(tool.toolName) == null)
-            tool,
+        if (restricted == null)
+          for (final tool in _agentTools)
+            if (tool.enabled && AgentToolCatalog.byName(tool.toolName) == null)
+              tool,
       ];
       final extraToolLines = extraModules.isEmpty
           ? null
@@ -6583,13 +6720,18 @@ class AgentService {
       // 三类信号任一命中就注入内联 A2UI：
       // 1) 文本里的界面意图；2) 本轮选中的工具会产出结构化结果；
       // 3) 上一个回合刚渲染过界面（用户大概率是在追加/修改条件）。
-      final a2uiIntent = A2uiInlineService.instance.shouldEnable(userText) ||
-          A2uiInlineService.instance.shouldEnableForTools(selection.names) ||
-          hasRecentA2uiSurface(messages.value);
+      final a2uiIntent = restricted != null
+          ? false
+          : A2uiInlineService.instance.shouldEnable(userText) ||
+              A2uiInlineService.instance.shouldEnableForTools(selection!.names) ||
+              hasRecentA2uiSurface(messages.value);
       final selectedNames = <String>[
         if (toolsEnabled)
-          for (final name in selection.names)
-            if (!a2uiIntent || name != renderA2uiToolName) name,
+          if (restricted != null)
+            ...restricted
+          else
+            for (final name in selection!.names)
+              if (!a2uiIntent || name != renderA2uiToolName) name,
       ];
       final turnToolNames = <String>[
         ...selectedNames,
@@ -6615,15 +6757,18 @@ class AgentService {
         'total': AgentToolCatalog.enabled.length + extraModules.length,
         'tools': turnToolNames,
         'scores': {
-          for (final e in selection.scores.entries)
-            if (e.value > 0) e.key: e.value,
+          if (selection != null)
+            for (final e in selection.scores.entries)
+              if (e.value > 0) e.key: e.value,
         },
       });
 
-      _messages.add(Message(
-        role: Role.user,
-        content: [TextPart(text: userText)],
-      ));
+      if (addUserMessage) {
+        _messages.add(Message(
+          role: Role.user,
+          content: [TextPart(text: userText)],
+        ));
+      }
 
       final model = _getModelRef(_model!);
       final requestMessages = _withControlHint(_requestMessages, userText);
@@ -6874,11 +7019,16 @@ class AgentService {
 
   /// 释放资源（模块下线时由 AgentToolsModule 调用；替代原 GetX onClose）
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _ai = null;
     _disposeAgentHttpClient();
     unawaited(_disposeMcpClients());
-    for (final spec in AgentToolCatalog.all) {
-      if (spec.mcp) AgentToolCatalog.unregister(spec.name);
+    // 旁路会话不注册 MCP；不能顺手把主助手注册的工具删掉。
+    if (!ephemeral) {
+      for (final spec in AgentToolCatalog.all) {
+        if (spec.mcp) AgentToolCatalog.unregister(spec.name);
+      }
     }
     _store?.removeListener(_onModelStoreChanged);
     _modelStoreListenerAttached = false;

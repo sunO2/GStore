@@ -20,6 +20,8 @@ import 'package:gstore/core/webview/site_permission_runtime.dart';
 import 'package:gstore/core/webview/site_permissions_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
 import 'package:gstore/core/webview/web_download_saver.dart';
+import 'package:gstore/core/webview/webview_models.dart';
+import 'package:gstore/core/webview/webview_request_store.dart';
 import 'package:gstore/core/webview/webview_scripts.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
@@ -30,6 +32,7 @@ import 'package:gstore/core/webview/webview_url_normalizer.dart';
 import 'web_address_bar.dart';
 import 'web_site_permissions.dart';
 import 'web_ai_sheets.dart';
+import 'web_page_chat_sheet.dart';
 import 'web_sheets.dart';
 import 'web_tools_sheets.dart';
 import 'web_userscript_sheets.dart';
@@ -43,6 +46,7 @@ class BrowserTabPage extends StatefulWidget {
     super.key,
     this.initialUrl,
     this.title,
+    required this.tabId,
     required this.tabCount,
     required this.onOpenTabs,
     required this.onNewTab,
@@ -55,6 +59,9 @@ class BrowserTabPage extends StatefulWidget {
 
   /// 标题栏文案；为空时用网页标题或域名。
   final String? title;
+
+  /// 标签页 id（shell 分配，跨重启稳定）；页面问答按它绑定会话。
+  final int tabId;
 
   /// 当前标签页总数（底部标签按钮上的数字）。
   final int tabCount;
@@ -150,6 +157,16 @@ img, video, picture, canvas, svg, iframe {
 
   WebViewSettings _settings = WebViewSettings.defaults;
   bool _settingsReady = false;
+
+  /// 页面问答直接操作当前 WebView 时捕获的请求/控制台日志。
+  final WebViewRequestStore _toolRequests = WebViewRequestStore();
+  final List<WebViewConsoleEntry> _toolLogs = <WebViewConsoleEntry>[];
+  bool _toolCaptureEnabled = false;
+  bool _toolHookAdded = false;
+  Completer<void>? _toolLoad;
+
+  /// 页面问答打开期间给 sheet 推送实时 URL/标题（AI 跳转后 header 跟着变）。
+  ValueNotifier<({String url, String title})>? _pageChatMeta;
 
   /// 正在等待用户输入的 HTTP 认证；并发 challenge 共用一个弹层。
   Future<HttpAuthResponse>? _pendingHttpAuth;
@@ -291,6 +308,7 @@ img, video, picture, canvas, svg, iframe {
   }
 
   void _notifyMeta() {
+    _pageChatMeta?.value = (url: _currentUrl, title: _displayTitle);
     try {
       widget.onTabMeta(_currentUrl, _displayTitle);
     } catch (_) {
@@ -329,6 +347,9 @@ img, video, picture, canvas, svg, iframe {
         textZoom: textZoom ?? _settings.textZoom,
         userAgent:
             userAgent ?? (_settings.desktopMode ? _desktopUserAgent : null),
+        // 网页问答打开时才开启 XHR 拦截，避免日常浏览的无谓开销。
+        useShouldInterceptAjaxRequest: _toolCaptureEnabled,
+        interceptOnlyAsyncAjaxRequests: true,
       );
 
   String get _displayTitle {
@@ -745,6 +766,11 @@ img, video, picture, canvas, svg, iframe {
         }
         return null;
       },
+    );
+    // 页面问答的 webView 工具：抓取当前页面的 fetch 请求。
+    controller.addJavaScriptHandler(
+      handlerName: 'gstoreWebviewRequest',
+      callback: _onToolFetchPayload,
     );
     controller.addJavaScriptHandler(
       handlerName: 'gstoreUserscript',
@@ -1218,11 +1244,447 @@ img, video, picture, canvas, svg, iframe {
       return;
     }
     if (text.length > 12000) text = text.substring(0, 12000);
-    await context.push(AppRoute.webPageChat, extra: {
-      'title': _displayTitle,
-      'url': _currentUrl,
-      'text': text,
+    await _setToolCapture(true);
+    if (!mounted) {
+      await _setToolCapture(false);
+      return;
+    }
+    final meta = ValueNotifier<({String url, String title})>(
+      (url: _currentUrl, title: _displayTitle),
+    );
+    _pageChatMeta = meta;
+    try {
+      await showWebPageChatSheet(
+        context,
+        title: _displayTitle,
+        url: _currentUrl,
+        text: text,
+        sessionId: widget.tabId,
+        pageToolHandler: _handlePageWebViewTool,
+        pageMeta: meta,
+      );
+    } finally {
+      _pageChatMeta = null;
+      meta.dispose();
+      await _setToolCapture(false);
+    }
+  }
+
+  // ==================== 页面问答：直接操作当前 WebView ====================
+
+  static const String _performanceResourcesScript = r'''
+(function () {
+  try {
+    var out = [];
+    performance.getEntriesByType('resource').forEach(function (e) {
+      if (!/^https?:/i.test(e.name)) return;
+      out.push({
+        url: e.name,
+        type: e.initiatorType || '',
+        duration: Math.round(e.duration || 0),
+        size: e.transferSize || 0
+      });
     });
+    return JSON.stringify(out.slice(-100));
+  } catch (e) {
+    return '[]';
+  }
+})();
+''';
+
+  /// 打开/关闭页面问答抓包。只在 sheet 打开期间开启，日常浏览零开销。
+  Future<void> _setToolCapture(bool enabled) async {
+    _toolCaptureEnabled = enabled;
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      await controller.setSettings(settings: _webViewSettings());
+    } catch (error) {
+      debugPrint('WebPage: 更新抓包设置失败 - $error');
+    }
+    if (!enabled) return;
+    _toolRequests.clear();
+    _toolLogs.clear();
+    try {
+      if (!_toolHookAdded) {
+        _toolHookAdded = true;
+        await controller.addUserScript(
+          userScript: UserScript(
+            source: webViewFetchHookScript,
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+            forMainFrameOnly: false,
+          ),
+        );
+      }
+      // 当前文档的 fetch 已经被原始脚本包过；补挂一次，覆盖打开面板之前的
+      // 页面外，也保证单页应用后续请求能被捕获。
+      await controller.evaluateJavascript(source: webViewFetchHookScript);
+      await _seedToolResources();
+    } catch (error) {
+      debugPrint('WebPage: 注入页面问答抓包钩子失败 - $error');
+    }
+  }
+
+  Future<void> _seedToolResources() async {
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      final raw = await controller.evaluateJavascript(
+        source: _performanceResourcesScript,
+      );
+      final text = raw is String ? raw : '';
+      final decoded = jsonDecode(text);
+      if (decoded is! List) return;
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final url = item['url']?.toString() ?? '';
+        if (url.isEmpty) continue;
+        _toolRequests.begin(
+          url: url,
+          method: 'GET',
+          resourceType: item['type']?.toString(),
+        );
+      }
+    } catch (_) {
+      // Resource Timing 不可用很常见，不影响后续 XHR/fetch 抓包。
+    }
+  }
+
+  Future<AjaxRequestAction?> _onToolAjax(
+    InAppWebViewController controller,
+    AjaxRequest request,
+  ) async {
+    if (!_toolCaptureEnabled) return null;
+    if (request.readyState != AjaxRequestReadyState.DONE) return null;
+    final url =
+        request.responseURL?.toString() ?? request.url?.toString() ?? '';
+    if (url.isEmpty) return null;
+    _toolRequests.complete(
+      source: WebViewRequestSource.xhr,
+      url: url,
+      method: request.method ?? 'GET',
+      requestHeaders: request.headers?.getHeaders(),
+      requestBody: request.data,
+      status: request.status,
+      responseHeaders: request.responseHeaders,
+      responseBody: request.responseText ?? request.response,
+    );
+    return null;
+  }
+
+  dynamic _onToolFetchPayload(List<dynamic> args) {
+    if (!_toolCaptureEnabled) return null;
+    final raw = args.isNotEmpty ? args.first : null;
+    if (raw is! Map) return null;
+    final payload = raw.map((key, value) => MapEntry(key.toString(), value));
+    final url = payload['url']?.toString() ?? '';
+    if (url.isEmpty) return null;
+    Map<String, dynamic>? mapOf(Object? value) {
+      if (value is! Map) return null;
+      return value.map((key, value) => MapEntry(key.toString(), value));
+    }
+
+    _toolRequests.complete(
+      source: WebViewRequestSource.fetch,
+      url: url,
+      method: payload['method']?.toString() ?? 'GET',
+      requestHeaders: mapOf(payload['requestHeaders']),
+      requestBody: payload['requestBody'],
+      status: (payload['status'] as num?)?.toInt(),
+      responseHeaders: mapOf(payload['responseHeaders']),
+      responseBody: payload['responseBody'],
+      durationMs: (payload['durationMs'] as num?)?.toInt(),
+      error: payload['error']?.toString(),
+    );
+    return null;
+  }
+
+  void _onToolConsole(
+    InAppWebViewController controller,
+    ConsoleMessage message,
+  ) {
+    if (!_toolCaptureEnabled) return;
+    final level = switch (message.messageLevel) {
+      ConsoleMessageLevel.ERROR => 'error',
+      ConsoleMessageLevel.WARNING => 'warn',
+      ConsoleMessageLevel.DEBUG => 'debug',
+      ConsoleMessageLevel.TIP => 'tip',
+      _ => 'log',
+    };
+    _toolLogs.add(
+      WebViewConsoleEntry(
+        time: DateTime.now(),
+        level: level,
+        message: message.message,
+      ),
+    );
+    if (_toolLogs.length > 50) _toolLogs.removeAt(0);
+  }
+
+  String _formatToolLogs() {
+    if (_toolLogs.isEmpty) return '[WebView 控制台] 暂无日志';
+    final buffer = StringBuffer('[WebView 控制台] 最近 ${_toolLogs.length} 条\n');
+    for (final entry in _toolLogs.reversed.take(20)) {
+      final text = entry.message;
+      buffer.writeln(
+        '[${entry.level}] ${text.length > 500 ? '${text.substring(0, 500)}…' : text}',
+      );
+    }
+    return buffer.toString().trimRight();
+  }
+
+  /// 页面问答的 webView 工具：在当前标签页上执行，而不是另开无头 WebView。
+  Future<String> _handlePageWebViewTool(Map<String, dynamic> params) async {
+    final action = params['action']?.toString().trim() ?? '';
+    final controller = _controller;
+    if (controller == null) return '当前标签页还没有 WebView';
+    try {
+      switch (action) {
+        case 'open':
+          return await _toolOpen(params);
+        case 'content':
+          return await _toolContent(params);
+        case 'requests':
+          return _toolRequests.format(
+            filter: params['filter']?.toString(),
+            method: params['method']?.toString(),
+            includeBodies: params['includeBodies'] != false,
+            limit: _toolInt(params['limit'], 20, 1, 50),
+          );
+        case 'eval':
+          return await _toolEval(params, controller);
+        case 'click':
+          return await _toolClick(params);
+        case 'type':
+          return await _toolType(params);
+        case 'wait':
+          return await _toolWait(params);
+        case 'scroll':
+          return await _toolScroll(params);
+        case 'har':
+          if (_toolRequests.length == 0) {
+            return '[WebView HAR] 当前没有捕获到请求';
+          }
+          return _toolRequests.toHar(
+            limit: _toolInt(params['limit'], 200, 1, 500),
+          );
+        case 'status':
+          return await _toolStatus();
+        case 'logs':
+          return _formatToolLogs();
+        case 'close':
+          return '当前标签页不会被关闭；如需关闭请使用标签页管理。';
+        default:
+          return '未知 action：$action（当前页面支持 '
+              'open/content/requests/eval/click/type/wait/scroll/har/status/logs）';
+      }
+    } catch (error) {
+      return 'WebView 失败：$error';
+    }
+  }
+
+  Future<String> _toolOpen(Map<String, dynamic> params) async {
+    final raw = params['url']?.toString().trim() ?? '';
+    if (looksLikeUserScriptUrl(raw)) {
+      return 'open 不支持 .user.js 安装链接';
+    }
+    final url = normalizeWebViewUrl(raw);
+    if (url == null) return 'open 需要合法的 http/https 地址';
+    _toolRequests.clear();
+    _toolLogs.clear();
+    final load = Completer<void>();
+    _toolLoad = load;
+    await _loadUrl(url);
+    final timeoutMs = _toolInt(params['timeoutMs'], 20000, 3000, 60000);
+    try {
+      await load.future.timeout(Duration(milliseconds: timeoutMs));
+    } on TimeoutException {
+      return '页面加载超时（${timeoutMs}ms）';
+    } on StateError catch (error) {
+      return '页面加载失败：${error.message}';
+    } finally {
+      if (identical(_toolLoad, load)) _toolLoad = null;
+    }
+    final settleMs = _toolInt(params['settleMs'], 700, 0, 10000);
+    if (settleMs > 0) {
+      await Future<void>.delayed(Duration(milliseconds: settleMs));
+    }
+    final info = await _toolPageInfo();
+    final title = info['title']?.toString() ?? _displayTitle;
+    final current = info['url']?.toString() ?? _currentUrl;
+    final preview = await _toolEvalMap(
+      webViewContentTextScript(readable: false),
+    );
+    final body = preview['text']?.toString() ?? '';
+    final clipped = body.length > 600 ? '${body.substring(0, 600)}…' : body;
+    return '[WebView] 已在当前标签页打开\n'
+        'URL：$current\n'
+        '标题：$title\n'
+        '请求：${_toolRequests.length} 条\n'
+        '正文预览：\n$clipped';
+  }
+
+  Future<String> _toolContent(Map<String, dynamic> params) async {
+    final format = params['format']?.toString() ?? 'text';
+    final maxChars = _toolInt(params['maxChars'], 32000, 500, 64000);
+    final source = format == 'html'
+        ? webViewContentHtmlScript
+        : webViewContentTextScript(readable: format == 'readability');
+    final data = await _toolEvalMap(source);
+    final text = data['text']?.toString() ?? data['html']?.toString() ?? '';
+    final title = data['title']?.toString() ?? _displayTitle;
+    final url = data['url']?.toString() ?? _currentUrl;
+    final clipped = text.length > maxChars
+        ? '${text.substring(0, maxChars)}…<截断>'
+        : text;
+    return '[WebView 内容｜$format]\nURL：$url\n标题：$title\n\n$clipped';
+  }
+
+  Future<String> _toolEval(
+    Map<String, dynamic> params,
+    InAppWebViewController controller,
+  ) async {
+    final script = params['script']?.toString().trim() ?? '';
+    if (script.isEmpty) return 'eval 需要 script';
+    final result = await controller.callAsyncJavaScript(
+      functionBody: 'return await (async () => { $script })();',
+    );
+    if (result == null) return 'eval 没有返回值';
+    if (result.error != null && result.error!.isNotEmpty) {
+      return 'eval 失败：${result.error}';
+    }
+    final maxChars = _toolInt(params['maxChars'], 32000, 500, 64000);
+    final value = result.value;
+    final text = value is String ? value : jsonEncode(value);
+    return text.length > maxChars
+        ? '${text.substring(0, maxChars)}…<截断>'
+        : text;
+  }
+
+  Future<String> _toolClick(Map<String, dynamic> params) async {
+    final selector = params['selector']?.toString().trim() ?? '';
+    if (selector.isEmpty) return 'click 需要 selector';
+    final index = _toolInt(params['index'], 0, 0, 100);
+    final force = params['force'] == true;
+    final result = await _toolEvalMap(
+      webViewClickScript(selector, index, force),
+    );
+    if (result['ok'] != true) {
+      return '点击失败：${result['error'] ?? '未找到元素'}（匹配 ${result['count'] ?? 0} 个）';
+    }
+    final waitMs = _toolInt(params['waitMs'], 500, 0, 5000);
+    if (waitMs > 0) {
+      await Future<void>.delayed(Duration(milliseconds: waitMs));
+    }
+    final info = await _toolPageInfo();
+    return '已点击 $selector（${result['method']}）\n'
+        'URL：${info['url'] ?? _currentUrl}\n'
+        '标题：${info['title'] ?? _displayTitle}\n'
+        '请求：${_toolRequests.length} 条';
+  }
+
+  Future<String> _toolType(Map<String, dynamic> params) async {
+    final selector = params['selector']?.toString().trim() ?? '';
+    final text = params['text']?.toString() ?? '';
+    if (selector.isEmpty) return 'type 需要 selector';
+    final result = await _toolEvalMap(
+      webViewTypeScript(
+        selector,
+        _toolInt(params['index'], 0, 0, 100),
+        text,
+        params['submit'] == true,
+      ),
+    );
+    if (result['ok'] != true) {
+      return '输入失败：${result['error'] ?? '未找到元素'}（匹配 ${result['count'] ?? 0} 个）';
+    }
+    final waitMs = _toolInt(params['waitMs'], 400, 0, 5000);
+    if (waitMs > 0) {
+      await Future<void>.delayed(Duration(milliseconds: waitMs));
+    }
+    return '已输入 $selector\n'
+        'URL：${await _toolCurrentUrl()}\n'
+        '标题：${await _toolCurrentTitle()}';
+  }
+
+  Future<String> _toolWait(Map<String, dynamic> params) async {
+    final selector = params['selector']?.toString().trim() ?? '';
+    if (selector.isNotEmpty) {
+      final timeoutMs = _toolInt(params['timeoutMs'], 10000, 1000, 60000);
+      final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
+      while (DateTime.now().isBefore(deadline)) {
+        final raw = await _controller?.evaluateJavascript(
+          source: webViewWaitSelectorScript(selector),
+        );
+        if (raw == true) return '已找到元素：$selector';
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      return '等待超时：未找到 $selector（${timeoutMs}ms）';
+    }
+    final ms = _toolInt(params['ms'], 0, 0, 30000);
+    if (ms > 0) await Future<void>.delayed(Duration(milliseconds: ms));
+    return '已等待 ${ms > 0 ? '${ms}ms' : '页面稳定'}';
+  }
+
+  Future<String> _toolScroll(Map<String, dynamic> params) async {
+    final selector = params['selector']?.toString().trim() ?? '';
+    final x = _toolInt(params['x'], 0, -100000, 100000);
+    final y = _toolInt(params['y'], 700, -100000, 100000);
+    final result = await _toolEvalMap(webViewScrollScript(selector, x, y));
+    if (result['ok'] != true) {
+      return '滚动失败：${result['error'] ?? '未知错误'}';
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    final info = await _toolPageInfo();
+    return '已滚动${selector.isNotEmpty ? '到 $selector' : '（x=$x, y=$y）'}\n'
+        'URL：${info['url'] ?? _currentUrl}\n'
+        '标题：${info['title'] ?? _displayTitle}';
+  }
+
+  Future<String> _toolStatus() async {
+    final info = await _toolPageInfo();
+    return '[WebView 状态]\n'
+        'URL：${info['url'] ?? _currentUrl}\n'
+        '标题：${info['title'] ?? _displayTitle}\n'
+        'readyState：${info['readyState'] ?? ''}\n'
+        '请求：${_toolRequests.length} 条\n'
+        '控制台：${_toolLogs.length} 条';
+  }
+
+  Future<Map<String, dynamic>> _toolEvalMap(String source) async {
+    final raw = await _controller?.evaluateJavascript(source: source);
+    final decoded = _decodeJsMap(raw);
+    return decoded.map((key, value) => MapEntry(key.toString(), value));
+  }
+
+  Future<Map<String, dynamic>> _toolPageInfo() async {
+    Map<String, dynamic> info;
+    try {
+      info = await _toolEvalMap(webViewPageInfoScript);
+    } catch (_) {
+      info = <String, dynamic>{
+        'url': _currentUrl,
+        'title': _displayTitle,
+        'readyState': '',
+      };
+    }
+    _pageChatMeta?.value = (
+      url: info['url']?.toString() ?? _currentUrl,
+      title: info['title']?.toString() ?? _displayTitle,
+    );
+    return info;
+  }
+
+  Future<String> _toolCurrentUrl() async =>
+      (await _toolPageInfo())['url']?.toString() ?? _currentUrl;
+
+  Future<String> _toolCurrentTitle() async =>
+      (await _toolPageInfo())['title']?.toString() ?? _displayTitle;
+
+  int _toolInt(Object? raw, int fallback, int min, int max) {
+    final parsed = raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}');
+    if (parsed == null) return fallback;
+    return parsed.clamp(min, max);
   }
 
   /// 让 AI 针对当前站点写一个用户脚本，安装后立刻刷新验证。
@@ -1318,6 +1780,7 @@ img, video, picture, canvas, svg, iframe {
       'title': title.isEmpty ? _displayTitle : title,
       'url': _currentUrl,
       'text': text,
+      'sessionId': widget.tabId,
     });
   }
 
@@ -1949,6 +2412,8 @@ img, video, picture, canvas, svg, iframe {
                             _registerHomeBridge(controller);
                             _registerUserScriptBridge(controller);
                           },
+                          onAjaxReadyStateChange: _onToolAjax,
+                          onConsoleMessage: _onToolConsole,
                           onLoadStart: (controller, url) {
                             if (!mounted) return;
                             setState(() {
@@ -1962,6 +2427,19 @@ img, video, picture, canvas, svg, iframe {
                             setState(() => _progress = progress / 100);
                           },
                           onLoadStop: (controller, url) {
+                            final load = _toolLoad;
+                            if (load != null && !load.isCompleted) {
+                              load.complete();
+                            }
+                            // 页面问答开启抓包后，每次导航都重新挂 fetch 钩子。
+                            if (_toolCaptureEnabled) {
+                              unawaited(
+                                controller.evaluateJavascript(
+                                  source: webViewFetchHookScript,
+                                ),
+                              );
+                              unawaited(_seedToolResources());
+                            }
                             if (!mounted) return;
                             setState(() {
                               _loading = false;
@@ -2052,6 +2530,10 @@ img, video, picture, canvas, svg, iframe {
                           onReceivedError: (controller, request, error) {
                             // 只处理主文档失败；子资源失败不影响整页。
                             if (request.isForMainFrame != true) return;
+                            final load = _toolLoad;
+                            if (load != null && !load.isCompleted) {
+                              load.completeError(StateError(error.description));
+                            }
                             if (!mounted) return;
                             setState(() => _loading = false);
                           },
