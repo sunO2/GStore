@@ -1050,12 +1050,23 @@ img, video, picture, canvas, svg, iframe {
   ) async {
     await SitePermissionStore.instance.load();
     final normalized = SitePermissionStore.originOf(origin);
-    final decisions = [
+    final records = [
       for (final kind in kinds)
-        SitePermissionStore.instance.decisionFor(normalized, kind),
+        SitePermissionStore.instance.recordFor(normalized, kind),
     ];
-    if (decisions.any((d) => d == SitePermissionDecision.deny)) return false;
-    if (decisions.any((d) => d == SitePermissionDecision.ask)) {
+    if (records.any((r) => r?.decision == SitePermissionDecision.deny)) {
+      // 已拒绝：只更新时间/次数，不再打扰用户。
+      await SitePermissionStore.instance.record(
+        origin: normalized,
+        kinds: kinds,
+        allow: false,
+        persistent: records.every((r) => r?.persistent == true),
+      );
+      return false;
+    }
+    if (records.any(
+      (r) => r == null || r.decision == SitePermissionDecision.ask,
+    )) {
       if (!mounted) return false;
       final allow = await showSitePermissionSheet(
         context,
@@ -1063,6 +1074,14 @@ img, video, picture, canvas, svg, iframe {
         kinds: kinds,
       );
       if (allow != true) return false;
+    } else {
+      // 已允许：记录本次申请的时间与次数。
+      await SitePermissionStore.instance.record(
+        origin: normalized,
+        kinds: kinds,
+        allow: true,
+        persistent: records.every((r) => r?.persistent == true),
+      );
     }
     final granted = await SitePermissionRuntime.ensure(kinds);
     if (!granted && mounted) {
@@ -1643,11 +1662,14 @@ img, video, picture, canvas, svg, iframe {
       certificate = null;
     }
     if (!mounted) return;
+    await SitePermissionStore.instance.load();
+    if (!mounted) return;
     await showWebInfoSheet(
       context,
       title: _pageTitle,
       url: _currentUrl,
       certificate: certificate,
+      permissions: SitePermissionStore.instance.recordsFor(_currentUrl),
     );
   }
 

@@ -1,11 +1,13 @@
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/editor/app_code_language.dart';
+import 'package:gstore/core/webview/site_permissions_store.dart';
 import 'package:gstore/core/webview/web_share.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -135,6 +137,7 @@ Future<void> showWebInfoSheet(
   required String title,
   required String url,
   SslCertificate? certificate,
+  List<SitePermissionRecord> permissions = const [],
 }) {
   final scheme = Theme.of(context).colorScheme;
   final text = Theme.of(context).textTheme;
@@ -175,9 +178,89 @@ Future<void> showWebInfoSheet(
           row('有效期至', _formatDate(certificate.validNotAfterDate)),
         ] else
           row('证书', '非 https 页面'),
+        const SizedBox(height: AppSpacing.md),
+        Text(
+          '网站权限',
+          style: text.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        if (permissions.isEmpty)
+          row('权限', '没有申请记录')
+        else
+          for (final permission in permissions)
+            _PermissionRecordRow(record: permission),
       ],
     ),
+    actions: [
+      TextButton(
+        onPressed: () {
+          Navigator.of(context).pop();
+          context.push(AppRoute.sitePermissions);
+        },
+        child: const Text('管理网站权限'),
+      ),
+    ],
   );
+}
+
+class _PermissionRecordRow extends StatelessWidget {
+  const _PermissionRecordRow({required this.record});
+
+  final SitePermissionRecord record;
+
+  IconData get _icon => switch (record.kind) {
+        SitePermissionKind.camera => TablerIcons.camera,
+        SitePermissionKind.microphone => TablerIcons.microphone,
+        SitePermissionKind.geolocation => TablerIcons.map_pin,
+      };
+
+  String _time(int millis) {
+    if (millis <= 0) return '-';
+    final date = DateTime.fromMillisecondsSinceEpoch(millis);
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(date.month)}-${two(date.day)} '
+        '${two(date.hour)}:${two(date.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final allowed = record.decision == SitePermissionDecision.allow;
+    final countLabel =
+        record.requestCount > 1 ? ' · 共 ${record.requestCount} 次' : '';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            _icon,
+            size: 18,
+            color: allowed ? scheme.primary : scheme.error,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${kSitePermissionLabels[record.kind]} · '
+                  '${allowed ? '允许' : '拒绝'} · ${record.scopeLabel}',
+                  style: text.bodySmall,
+                ),
+                Text(
+                  '最后申请 ${_time(record.lastRequestedAt)}$countLabel',
+                  style: text.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 String _formatDate(DateTime? date) {

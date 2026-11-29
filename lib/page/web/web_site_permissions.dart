@@ -37,13 +37,12 @@ class _SitePermissionSheetState extends State<_SitePermissionSheet> {
   Future<void> _finish(bool allow) async {
     if (_busy) return;
     setState(() => _busy = true);
-    if (_remember) {
-      await SitePermissionStore.instance.set(
-        widget.origin,
-        widget.kinds,
-        allow ? SitePermissionDecision.allow : SitePermissionDecision.deny,
-      );
-    }
+    await SitePermissionStore.instance.record(
+      origin: widget.origin,
+      kinds: widget.kinds,
+      allow: allow,
+      persistent: _remember,
+    );
     if (!mounted) return;
     Navigator.of(context).pop(allow);
   }
@@ -154,11 +153,11 @@ class _SitePermissionsPageState extends State<SitePermissionsPage> {
     setState(() {});
   }
 
-  String _summary(Map<SitePermissionKind, SitePermissionDecision> decisions) {
+  String _summary(List<SitePermissionRecord> records) {
     return [
-      for (final kind in SitePermissionKind.values)
-        if (decisions[kind] != null)
-          '${kSitePermissionLabels[kind]}：${kSitePermissionDecisionLabels[decisions[kind]]}',
+      for (final record in records)
+        '${kSitePermissionLabels[record.kind]}：'
+            '${kSitePermissionDecisionLabels[record.decision]}（${record.scopeLabel}）',
     ].join(' · ');
   }
 
@@ -214,7 +213,7 @@ class _SitePermissionsPageState extends State<SitePermissionsPage> {
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (context, index) {
                     final origin = entries.keys.elementAt(index);
-                    final decisions = entries[origin]!;
+                    final records = entries[origin]!;
                     return ListTile(
                       leading: const Icon(TablerIcons.world, size: 20),
                       title: Text(
@@ -223,7 +222,7 @@ class _SitePermissionsPageState extends State<SitePermissionsPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        _summary(decisions),
+                        _summary(records),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
