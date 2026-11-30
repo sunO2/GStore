@@ -2655,20 +2655,17 @@ img, video, picture, canvas, svg, iframe {
             horizontal: AppSpacing.sm,
             vertical: AppSpacing.xs,
           ),
-          child: SizedBox(
-            height: 56,
-            child: Row(
-              children: [
-                Expanded(child: _buildTitleCapsule(context)),
-                const SizedBox(width: AppSpacing.xs),
-                _TabsButton(
-                  count: widget.tabCount,
-                  onPressed: widget.onOpenTabs,
-                  onLongPress: _openHome,
-                ),
-                _buildMoreButton(context),
-              ],
-            ),
+          child: Row(
+            children: [
+              Expanded(child: _buildTitleCapsule(context)),
+              const SizedBox(width: AppSpacing.xs),
+              _TabsButton(
+                count: widget.tabCount,
+                onPressed: widget.onOpenTabs,
+                onLongPress: _openHome,
+              ),
+              _buildMoreButton(context),
+            ],
           ),
         ),
       ),
@@ -2679,7 +2676,7 @@ img, video, picture, canvas, svg, iframe {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     return Container(
-      height: 56,
+      height: 44,
       decoration: BoxDecoration(
         // 无边框小圆角胶囊。
         color: scheme.surfaceContainerHighest,
@@ -2882,20 +2879,23 @@ class _AddressBarOverlay extends StatelessWidget {
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
 
-    // 地址栏内部底部留白固定为「安全区 + 4」，输入行始终在 bar 底边上方
-    // 这个距离；键盘弹出时整体向上平移 (键盘高度 - 安全区)，于是输入行
-    // 正好落在键盘上方 4，bar 的背景底边则藏到键盘后面。
+    // 地址栏内部底部留白与底部操作区保持一致（都是底部安全区），这样两条
+    // 栏的总高度相同：4 + 48 + 安全区。
+    // 键盘弹出时整体向上平移，让输入行落在键盘上方 4dp，
+    // bar 的背景底边则藏到键盘后面。
     //
     // 这里「不再」给键盘位移加隐式动画：系统已经把键盘 inset 逐帧推上来，
     // 再叠一层 180ms 缓动会让地址栏整体落后键盘 100px 左右，
     // 表现为输入框先被键盘盖住、再追上来。直接跟 inset 才能和键盘同步。
-    final barBottomInset = safeBottom + AppSpacing.xs;
-    final lift = keyboardInset > safeBottom ? keyboardInset - safeBottom : 0.0;
+    final barBottomInset = safeBottom;
+    final contentPad =
+        barBottomInset > AppSpacing.xs ? barBottomInset : AppSpacing.xs;
+    final lift = keyboardInset + AppSpacing.xs - contentPad;
 
     return Align(
       alignment: Alignment.bottomCenter,
       child: Transform.translate(
-        offset: Offset(0, -lift),
+        offset: Offset(0, lift > 0 ? -lift : 0),
         child: TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: 1),
           duration: const Duration(milliseconds: 160),

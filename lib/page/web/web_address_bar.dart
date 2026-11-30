@@ -290,7 +290,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
                 Expanded(
                   child: Container(
                     key: const Key('web-address-input-shell'),
-                    height: 56,
+                    height: 48,
                     padding: const EdgeInsets.only(
                       left: AppSpacing.sm,
                       right: 2,
