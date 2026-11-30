@@ -89,7 +89,11 @@ class _WebAddressBarState extends State<WebAddressBar> {
 
   Future<void> _fetch(String text) async {
     final id = ++_requestId;
-    final loader = widget.suggestionLoader ?? fetchBingSuggestions;
+    final loader = widget.suggestionLoader ??
+        ((query) => fetchSearchSuggestions(
+              query,
+              engine: widget.searchEngine,
+            ));
     final items = await loader(text);
     if (!mounted || id != _requestId) return;
     setState(() => _suggestions = items);
