@@ -60,6 +60,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
   final FocusNode _focus = FocusNode();
 
   Timer? _timer;
+  Timer? _focusTimer;
   List<String> _suggestions = const [];
   int _requestId = 0;
   late bool _showClear = widget.initialText.isNotEmpty;
@@ -68,11 +69,19 @@ class _WebAddressBarState extends State<WebAddressBar> {
   void initState() {
     super.initState();
     _controller.addListener(_onChanged);
+    // 先让地址栏滑入动画走完，再弹键盘：避免两个动画同时抢布局，
+    // 也避免 WebView 在键盘动画期间被反复 resize。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusTimer = Timer(const Duration(milliseconds: 200), () {
+        if (mounted) _focus.requestFocus();
+      });
+    });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _focusTimer?.cancel();
     _controller
       ..removeListener(_onChanged)
       ..dispose();
@@ -311,7 +320,6 @@ class _WebAddressBarState extends State<WebAddressBar> {
                           child: TextField(
                             controller: _controller,
                             focusNode: _focus,
-                            autofocus: true,
                             textInputAction: TextInputAction.go,
                             keyboardType: TextInputType.url,
                             onSubmitted: (_) => _submit(),

@@ -2405,6 +2405,10 @@ img, video, picture, canvas, svg, iframe {
     // 无顶栏：标题/刷新收在底部胶囊里；系统返回负责网页历史，
     // 长按底部「更多」退出浏览器。
     return Scaffold(
+      // 键盘不要压缩整个 body：否则 InAppWebView 平台视图会逐帧 resize，
+      // 地址栏弹出/键盘上推时会出现几百毫秒的卡顿。地址栏改为手动跟随
+      // viewInsets.bottom 上移。
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         top: true,
         bottom: false,
@@ -2412,178 +2416,177 @@ img, video, picture, canvas, svg, iframe {
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: AnimatedPadding(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOutCubic,
-                // 输入条出现时页面轻微上推，和 Chrome 的观感一致。
-                padding: EdgeInsets.only(bottom: _addressVisible ? 10 : 0),
-                child: Column(
-                  children: [
-                    if (_loading)
-                      LinearProgressIndicator(
-                        value:
-                            _progress > 0 && _progress < 1 ? _progress : null,
-                        minHeight: 2,
-                      ),
-                    if (_findVisible) _buildFindBar(scheme, textTheme),
-                    Expanded(
-                      child: Stack(
-                        children: [
-                          InAppWebView(
-                            key: const ValueKey('gstore-webview'),
-                            initialUrlRequest: _startsAtHome
-                                ? (_homeConfig.entryUrl != null
-                                    ? URLRequest(
-                                        url: WebUri(_homeConfig.entryUrl!))
-                                    : null)
-                                : URLRequest(url: WebUri(initialUrl!)),
-                            initialData: _initialHomeData(),
-                            initialSettings: _webViewSettings(),
-                            initialUserScripts:
-                                UnmodifiableListView(_buildUserScripts()),
-                            onWebViewCreated: (controller) {
-                              _controller = controller;
-                              _registerHomeBridge(controller);
-                              _registerUserScriptBridge(controller);
-                              // 真正的浏览器 WebView 已就绪：释放预热实例，避免常驻。
-                              unawaited(WebViewWarmup.instance.release());
-                            },
-                            onAjaxReadyStateChange: _onToolAjax,
-                            onConsoleMessage: _onToolConsole,
-                            onLoadStart: (controller, url) {
-                              if (!mounted) return;
-                              setState(() {
-                                _loading = true;
-                                _progress = 0;
-                                _bottomBarHidden = false;
-                                _syncUrl(url?.toString());
-                              });
-                            },
-                            onProgressChanged: (controller, progress) {
-                              if (!mounted) return;
-                              setState(() => _progress = progress / 100);
-                            },
-                            onLoadStop: (controller, url) {
-                              final load = _toolLoad;
-                              if (load != null && !load.isCompleted) {
-                                load.complete();
-                              }
-                              // 页面问答开启抓包后，每次导航都重新挂 fetch 钩子。
-                              if (_toolCaptureEnabled) {
-                                unawaited(
-                                  controller.evaluateJavascript(
-                                    source: webViewFetchHookScript,
-                                  ),
-                                );
-                                unawaited(_seedToolResources());
-                              }
-                              if (!mounted) return;
-                              setState(() {
-                                _loading = false;
-                                _progress = 1;
-                                _syncUrl(url?.toString());
-                              });
-                              _recordVisit();
-                              _syncNavigationState(controller);
-                              // GM 存储值是内联进脚本的：页面加载完后重建一次，
-                              // 下次导航就是最新值。
-                              unawaited(_refreshUserScripts());
-                              if (_atHome) {
-                                _applyHomeTheme();
-                              } else if (_settings.nightMode) {
-                                // 注入样式只对当前文档生效，换页后需要重新注入。
-                                _applyNightMode();
-                              }
-                            },
-                            onTitleChanged: (controller, title) {
-                              final text = title?.trim() ?? '';
-                              if (!mounted || text.isEmpty) return;
-                              setState(() => _pageTitle = text);
-                              _notifyMeta();
-                              _recordVisit();
-                            },
-                            onUpdateVisitedHistory:
-                                (controller, url, isReload) {
-                              if (!mounted) return;
-                              setState(() => _syncUrl(url?.toString()));
-                              _syncNavigationState(controller);
-                            },
-                            shouldOverrideUrlLoading:
-                                (controller, action) async {
-                              final raw = action.request.url;
-                              if (raw == null) {
-                                return NavigationActionPolicy.ALLOW;
-                              }
-                              final uri = Uri.tryParse(raw.toString());
-                              if (uri == null) {
-                                return NavigationActionPolicy.CANCEL;
-                              }
-                              final scheme = uri.scheme.toLowerCase();
-                              // Greasy Fork 之类的「安装」按钮就是一个 .user.js
-                              // 导航；拦下来走安装确认，而不是把源码当网页打开。
-                              if (looksLikeUserScriptUrl(raw.toString())) {
-                                unawaited(_installUserScript(raw.toString()));
-                                return NavigationActionPolicy.CANCEL;
-                              }
-                              if (scheme == 'about' ||
-                                  scheme == 'http' ||
-                                  scheme == 'https') {
-                                return NavigationActionPolicy.ALLOW;
-                              }
-                              // 本地 HTML 主页自己的相跳（同目录文件）放行；其他
-                              // file:// 一律拦掉，避免页面借机打开本地文件。
-                              if (scheme == 'file' &&
-                                  _homeConfig.mode == WebHomeMode.local &&
-                                  _isHomeAddress(raw.toString())) {
-                                return NavigationActionPolicy.ALLOW;
-                              }
-                              // mailto:/tel:/intent: 等交给系统会跳出 App，这里直接忽略。
-                              return NavigationActionPolicy.CANCEL;
-                            },
-                            onDownloadStartRequest: (controller, request) {
-                              if (_looksLikeUserScriptRequest(request)) {
-                                unawaited(
-                                  _installUserScript(request.url.toString()),
-                                );
-                                return;
-                              }
-                              _handleDownload(request);
-                            },
-                            onReceivedHttpAuthRequest:
-                                (controller, challenge) =>
-                                    _handleHttpAuth(challenge),
-                            onPermissionRequest: (controller, request) =>
-                                _handleSitePermissionRequest(request),
-                            onGeolocationPermissionsShowPrompt:
-                                (controller, origin) =>
-                                    _handleGeolocationPrompt(origin),
-                            onReceivedClientCertRequest:
-                                (controller, challenge) async {
-                              if (mounted) {
-                                AppDialogs.showWarning('该网站要求客户端证书，暂不支持');
-                              }
-                              return ClientCertResponse(
-                                action: ClientCertResponseAction.CANCEL,
-                                certificatePath: '',
+              child: Column(
+                children: [
+                  if (_findVisible) _buildFindBar(scheme, textTheme),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        InAppWebView(
+                          key: const ValueKey('gstore-webview'),
+                          initialUrlRequest: _startsAtHome
+                              ? (_homeConfig.entryUrl != null
+                                  ? URLRequest(
+                                      url: WebUri(_homeConfig.entryUrl!))
+                                  : null)
+                              : URLRequest(url: WebUri(initialUrl!)),
+                          initialData: _initialHomeData(),
+                          initialSettings: _webViewSettings(),
+                          initialUserScripts:
+                              UnmodifiableListView(_buildUserScripts()),
+                          onWebViewCreated: (controller) {
+                            _controller = controller;
+                            _registerHomeBridge(controller);
+                            _registerUserScriptBridge(controller);
+                            // 真正的浏览器 WebView 已就绪：释放预热实例，避免常驻。
+                            unawaited(WebViewWarmup.instance.release());
+                          },
+                          onAjaxReadyStateChange: _onToolAjax,
+                          onConsoleMessage: _onToolConsole,
+                          onLoadStart: (controller, url) {
+                            if (!mounted) return;
+                            setState(() {
+                              _loading = true;
+                              _progress = 0;
+                              _bottomBarHidden = false;
+                              _syncUrl(url?.toString());
+                            });
+                          },
+                          onProgressChanged: (controller, progress) {
+                            if (!mounted) return;
+                            setState(() => _progress = progress / 100);
+                          },
+                          onLoadStop: (controller, url) {
+                            final load = _toolLoad;
+                            if (load != null && !load.isCompleted) {
+                              load.complete();
+                            }
+                            // 页面问答开启抓包后，每次导航都重新挂 fetch 钩子。
+                            if (_toolCaptureEnabled) {
+                              unawaited(
+                                controller.evaluateJavascript(
+                                  source: webViewFetchHookScript,
+                                ),
                               );
-                            },
-                            onReceivedError: (controller, request, error) {
-                              // 只处理主文档失败；子资源失败不影响整页。
-                              if (request.isForMainFrame != true) return;
-                              final load = _toolLoad;
-                              if (load != null && !load.isCompleted) {
-                                load.completeError(
-                                    StateError(error.description));
-                              }
-                              if (!mounted) return;
-                              setState(() => _loading = false);
-                            },
+                              unawaited(_seedToolResources());
+                            }
+                            if (!mounted) return;
+                            setState(() {
+                              _loading = false;
+                              _progress = 1;
+                              _syncUrl(url?.toString());
+                            });
+                            _recordVisit();
+                            _syncNavigationState(controller);
+                            // GM 存储值是内联进脚本的：页面加载完后重建一次，
+                            // 下次导航就是最新值。
+                            unawaited(_refreshUserScripts());
+                            if (_atHome) {
+                              _applyHomeTheme();
+                            } else if (_settings.nightMode) {
+                              // 注入样式只对当前文档生效，换页后需要重新注入。
+                              _applyNightMode();
+                            }
+                          },
+                          onTitleChanged: (controller, title) {
+                            final text = title?.trim() ?? '';
+                            if (!mounted || text.isEmpty) return;
+                            setState(() => _pageTitle = text);
+                            _notifyMeta();
+                            _recordVisit();
+                          },
+                          onUpdateVisitedHistory: (controller, url, isReload) {
+                            if (!mounted) return;
+                            setState(() => _syncUrl(url?.toString()));
+                            _syncNavigationState(controller);
+                          },
+                          shouldOverrideUrlLoading: (controller, action) async {
+                            final raw = action.request.url;
+                            if (raw == null) {
+                              return NavigationActionPolicy.ALLOW;
+                            }
+                            final uri = Uri.tryParse(raw.toString());
+                            if (uri == null) {
+                              return NavigationActionPolicy.CANCEL;
+                            }
+                            final scheme = uri.scheme.toLowerCase();
+                            // Greasy Fork 之类的「安装」按钮就是一个 .user.js
+                            // 导航；拦下来走安装确认，而不是把源码当网页打开。
+                            if (looksLikeUserScriptUrl(raw.toString())) {
+                              unawaited(_installUserScript(raw.toString()));
+                              return NavigationActionPolicy.CANCEL;
+                            }
+                            if (scheme == 'about' ||
+                                scheme == 'http' ||
+                                scheme == 'https') {
+                              return NavigationActionPolicy.ALLOW;
+                            }
+                            // 本地 HTML 主页自己的相跳（同目录文件）放行；其他
+                            // file:// 一律拦掉，避免页面借机打开本地文件。
+                            if (scheme == 'file' &&
+                                _homeConfig.mode == WebHomeMode.local &&
+                                _isHomeAddress(raw.toString())) {
+                              return NavigationActionPolicy.ALLOW;
+                            }
+                            // mailto:/tel:/intent: 等交给系统会跳出 App，这里直接忽略。
+                            return NavigationActionPolicy.CANCEL;
+                          },
+                          onDownloadStartRequest: (controller, request) {
+                            if (_looksLikeUserScriptRequest(request)) {
+                              unawaited(
+                                _installUserScript(request.url.toString()),
+                              );
+                              return;
+                            }
+                            _handleDownload(request);
+                          },
+                          onReceivedHttpAuthRequest: (controller, challenge) =>
+                              _handleHttpAuth(challenge),
+                          onPermissionRequest: (controller, request) =>
+                              _handleSitePermissionRequest(request),
+                          onGeolocationPermissionsShowPrompt:
+                              (controller, origin) =>
+                                  _handleGeolocationPrompt(origin),
+                          onReceivedClientCertRequest:
+                              (controller, challenge) async {
+                            if (mounted) {
+                              AppDialogs.showWarning('该网站要求客户端证书，暂不支持');
+                            }
+                            return ClientCertResponse(
+                              action: ClientCertResponseAction.CANCEL,
+                              certificatePath: '',
+                            );
+                          },
+                          onReceivedError: (controller, request, error) {
+                            // 只处理主文档失败；子资源失败不影响整页。
+                            if (request.isForMainFrame != true) return;
+                            final load = _toolLoad;
+                            if (load != null && !load.isCompleted) {
+                              load.completeError(StateError(error.description));
+                            }
+                            if (!mounted) return;
+                            setState(() => _loading = false);
+                          },
+                        ),
+                        // 进度条和 WebView 同一层，盖在顶部，不占布局高度。
+                        if (_loading)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            child: IgnorePointer(
+                              child: LinearProgressIndicator(
+                                value: _progress > 0 && _progress < 1
+                                    ? _progress
+                                    : null,
+                                minHeight: 2,
+                              ),
+                            ),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
             // 底部操作区：标题胶囊 + 标签页 + 更多。
@@ -2617,7 +2620,8 @@ img, video, picture, canvas, svg, iframe {
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: 0,
+                // Scaffold 不再自动压缩 body，地址栏自己跟随键盘上移。
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(begin: 0, end: 1),
                   duration: const Duration(milliseconds: 200),
