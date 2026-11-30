@@ -91,6 +91,10 @@ void main() {
       bool nightMode = false,
       int pageScriptCount = 0,
     }) async {
+      // 用手机尺寸：默认 800x600 会让弹层触发内部滚动，点不到下面几行。
+      tester.view.physicalSize = const Size(824, 1830);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
@@ -138,6 +142,10 @@ void main() {
       }
       // 电脑模式 / 夜间模式各有一个状态药丸。
       expect(find.text('未启用'), findsNWidgets(2));
+      // 底部固定操作栏。
+      for (final label in ['后退', '前进', '分享', '刷新']) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
       // 次要工具默认折叠。
       for (final label in ['二维码', '查看源码', 'AI 问答']) {
         expect(find.text(label), findsNothing, reason: label);
@@ -186,6 +194,24 @@ void main() {
       await tester.tap(find.text('二维码'));
       await tester.pumpAndSettle();
       expect(action, WebMoreAction.qrCode);
+    });
+
+    testWidgets('底部操作栏返回刷新动作', (tester) async {
+      WebMoreAction? action;
+      await pumpEntry(tester, onResult: (a) => action = a);
+
+      await tester.tap(find.text('刷新'));
+      await tester.pumpAndSettle();
+      expect(action, WebMoreAction.reload);
+    });
+
+    testWidgets('没有可回退历史时后退不可点', (tester) async {
+      WebMoreAction? action;
+      await pumpEntry(tester, onResult: (a) => action = a);
+
+      await tester.tap(find.text('后退'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(action, isNull);
     });
 
     testWidgets('没有页面时禁用依赖页面的工具', (tester) async {

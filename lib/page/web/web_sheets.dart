@@ -30,6 +30,10 @@ enum WebMoreAction {
   aiScript,
   pageScripts,
   settings,
+  goBack,
+  goForward,
+  share,
+  reload,
 }
 
 /// 选择默认搜索引擎（地址栏地球按钮 / 浏览器设置页共用）。
@@ -65,23 +69,41 @@ Future<WebSearchEngine?> showSearchEngineSheet(
   );
 }
 
-/// 底部「更多」面板：Firefox 风格的分组卡片。
+/// 同一组内条目之间的细缝（相当于透明分割线）。
+const double _segmentGap = 2;
+
+/// 分段圆角：首尾外侧大圆角，内侧和中间是小圆角。
+BorderRadius _segmentRadius(int index, int count) {
+  if (count <= 1) return AppRadius.allLG;
+  const big = Radius.circular(AppRadius.lg);
+  const small = Radius.circular(AppRadius.xs);
+  if (index == 0) {
+    return const BorderRadius.vertical(top: big, bottom: small);
+  }
+  if (index == count - 1) {
+    return const BorderRadius.vertical(top: small, bottom: big);
+  }
+  return AppRadius.allXS;
+}
+
+/// 底部「更多」面板：Firefox 风格的分组卡片 + 固定底部操作栏。
 ///
 /// 布局：
 /// ```
 /// ┌───────────────────────────────┐
-/// │ ⭐ 收藏本页                   │  主操作卡
+/// │ ⭐ 收藏本页                   │  主操作组
 /// │ 🔍 页内查找                   │
 /// │ 🖥 电脑模式          [未启用] │
 /// │ 🌙 夜间模式          [未启用] │
 /// │ 🧩 本页脚本            2 ›    │
 /// └───────────────────────────────┘
-/// ┌──────┐┌──────┐┌──────┐┌──────┐
-/// │ 历史 ││ 书签 ││ 下载 ││ 设置 │  快捷磁贴
-/// └──────┘└──────┘└──────┘└──────┘
+/// ┌──────┬──────┬──────┬──────┐
+/// │ 历史 │ 书签 │ 下载 │ 设置 │  快捷分段栏
+/// └──────┴──────┴──────┴──────┘
 /// ┌───────────────────────────────┐
 /// │ ⋯ 更多                    ⌄   │  展开其余工具
 /// └───────────────────────────────┘
+///  ← 后退   前进   分享   刷新 →   固定在底部
 /// ```
 Future<WebMoreAction?> showWebMoreSheet(
   BuildContext context, {
@@ -90,23 +112,22 @@ Future<WebMoreAction?> showWebMoreSheet(
   bool desktopMode = false,
   bool bookmarked = false,
   int pageScriptCount = 0,
+  bool canGoBack = false,
+  bool canGoForward = false,
 }) {
   return AppSheet.showCustom<WebMoreAction>(
     context: context,
     builder: (sheetContext) => AppSheetScaffold(
-      // 无标题：整块内容就是分组卡片。
-      contentPadding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.xs,
-        AppSpacing.lg,
-        0,
-      ),
+      // 无标题；滚动区由面板自己管理，底部操作栏固定不滚。
+      scrollable: false,
       content: _WebMorePanel(
         hasUrl: hasUrl,
         nightMode: nightMode,
         desktopMode: desktopMode,
         bookmarked: bookmarked,
         pageScriptCount: pageScriptCount,
+        canGoBack: canGoBack,
+        canGoForward: canGoForward,
         onAction: (action) => Navigator.of(sheetContext).pop(action),
       ),
     ),
@@ -117,12 +138,16 @@ Future<WebMoreAction?> showWebMoreSheet(
 const _overflowTools = <({WebMoreAction action, IconData icon, String label})>[
   (action: WebMoreAction.aiSummary, icon: TablerIcons.sparkles, label: 'AI 问答'),
   (action: WebMoreAction.aiScript, icon: TablerIcons.robot, label: 'AI 写脚本'),
-  (action: WebMoreAction.fontSize, icon: TablerIcons.typography, label: '字体大小'),
+  (
+    action: WebMoreAction.fontSize,
+    icon: TablerIcons.typography,
+    label: '字体大小',
+  ),
   (action: WebMoreAction.reader, icon: TablerIcons.book_2, label: '阅读模式'),
   (
     action: WebMoreAction.resources,
     icon: TablerIcons.photo_search,
-    label: '资源嗅探'
+    label: '资源嗅探',
   ),
   (action: WebMoreAction.viewSource, icon: TablerIcons.code, label: '查看源码'),
   (
@@ -135,7 +160,7 @@ const _overflowTools = <({WebMoreAction action, IconData icon, String label})>[
   (
     action: WebMoreAction.savePage,
     icon: TablerIcons.device_floppy,
-    label: '保存网页'
+    label: '保存网页',
   ),
   (action: WebMoreAction.clearSiteData, icon: TablerIcons.trash, label: '清除本站'),
 ];
@@ -147,6 +172,8 @@ class _WebMorePanel extends StatefulWidget {
     required this.desktopMode,
     required this.bookmarked,
     required this.pageScriptCount,
+    required this.canGoBack,
+    required this.canGoForward,
     required this.onAction,
   });
 
@@ -155,6 +182,8 @@ class _WebMorePanel extends StatefulWidget {
   final bool desktopMode;
   final bool bookmarked;
   final int pageScriptCount;
+  final bool canGoBack;
+  final bool canGoForward;
   final ValueChanged<WebMoreAction> onAction;
 
   @override
@@ -169,187 +198,198 @@ class _WebMorePanelState extends State<_WebMorePanel> {
     final scheme = Theme.of(context).colorScheme;
     final canUsePage = widget.hasUrl;
 
+    // 「更多」组的条目：收起行 + 展开后的次要工具。
+    final moreRows = <Widget>[
+      _MoreRow(
+        icon: TablerIcons.dots,
+        label: _toolsExpanded ? '收起' : '更多',
+        trailing: AnimatedRotation(
+          turns: _toolsExpanded ? 0.5 : 0,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          child: Icon(
+            TablerIcons.chevron_down,
+            size: AppTypography.iconMD,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        onTap: () => setState(() => _toolsExpanded = !_toolsExpanded),
+      ),
+      if (_toolsExpanded)
+        for (final tool in _overflowTools)
+          _MoreRow(
+            icon: tool.icon,
+            label: tool.label,
+            enabled: canUsePage,
+            onTap: () => widget.onAction(tool.action),
+          ),
+    ];
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _MoreCard(
-          children: [
-            _MoreRow(
-              icon: widget.bookmarked
-                  ? TablerIcons.star_filled
-                  : TablerIcons.star,
-              label: widget.bookmarked ? '取消收藏' : '收藏本页',
-              accent: widget.bookmarked,
-              enabled: canUsePage,
-              onTap: () => widget.onAction(WebMoreAction.bookmarkPage),
-            ),
-            _MoreRow(
-              icon: TablerIcons.zoom_in,
-              label: '页内查找',
-              enabled: canUsePage,
-              onTap: () => widget.onAction(WebMoreAction.findInPage),
-            ),
-            _MoreRow(
-              icon: TablerIcons.device_desktop,
-              label: '电脑模式',
-              enabled: canUsePage,
-              trailing: _StatusPill(
-                on: widget.desktopMode,
-                onText: '已启用',
-                offText: '未启用',
+        Flexible(
+          // 内容区按列表的大圆角裁切：滚动时被上下边缘切开的行也是圆角，
+          // 不会出现一条硬邦邦的直边，和卡片视觉更连贯。
+          child: ClipRRect(
+            borderRadius: AppRadius.allLG,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.xs,
+                AppSpacing.lg,
+                AppSpacing.md,
               ),
-              onTap: () => widget.onAction(WebMoreAction.desktopMode),
-            ),
-            _MoreRow(
-              icon: TablerIcons.moon,
-              label: '夜间模式',
-              enabled: canUsePage,
-              trailing: _StatusPill(
-                on: widget.nightMode,
-                onText: '已启用',
-                offText: '未启用',
-              ),
-              onTap: () => widget.onAction(WebMoreAction.nightMode),
-            ),
-            _MoreRow(
-              icon: TablerIcons.puzzle,
-              label: '本页脚本',
-              enabled: widget.pageScriptCount > 0,
-              trailing: widget.pageScriptCount > 0
-                  ? _CountBadge(count: widget.pageScriptCount)
-                  : null,
-              onTap: () => widget.onAction(WebMoreAction.pageScripts),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-        // 一条「分段」快捷栏：只有两端是大圆角，中间是很小的圆角，
-        // 段与段之间留一条细缝当分割线。
-        Row(
-          children: [
-            _QuickTile(
-              icon: TablerIcons.history,
-              label: '历史',
-              borderRadius: const BorderRadius.horizontal(
-                left: Radius.circular(AppRadius.lg),
-                right: Radius.circular(AppRadius.xs),
-              ),
-              onTap: () => widget.onAction(WebMoreAction.history),
-            ),
-            const SizedBox(width: _QuickTile.gap),
-            _QuickTile(
-              icon: TablerIcons.bookmarks,
-              label: '书签',
-              borderRadius: AppRadius.allXS,
-              onTap: () => widget.onAction(WebMoreAction.bookmarks),
-            ),
-            const SizedBox(width: _QuickTile.gap),
-            _QuickTile(
-              icon: TablerIcons.download,
-              label: '下载',
-              borderRadius: AppRadius.allXS,
-              onTap: () => widget.onAction(WebMoreAction.downloads),
-            ),
-            const SizedBox(width: _QuickTile.gap),
-            _QuickTile(
-              icon: TablerIcons.settings,
-              label: '设置',
-              borderRadius: const BorderRadius.horizontal(
-                left: Radius.circular(AppRadius.xs),
-                right: Radius.circular(AppRadius.lg),
-              ),
-              onTap: () => widget.onAction(WebMoreAction.settings),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-        _MoreCard(
-          children: [
-            _MoreRow(
-              icon: TablerIcons.dots,
-              label: _toolsExpanded ? '收起' : '更多',
-              trailing: AnimatedRotation(
-                turns: _toolsExpanded ? 0.5 : 0,
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                child: Icon(
-                  TablerIcons.chevron_down,
-                  size: AppTypography.iconMD,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              onTap: () => setState(() => _toolsExpanded = !_toolsExpanded),
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: _toolsExpanded
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Divider(
-                          height: 1,
-                          thickness: 1,
-                          color: scheme.borderLight,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _MoreGroup(
+                    children: [
+                      _MoreRow(
+                        icon: widget.bookmarked
+                            ? TablerIcons.star_filled
+                            : TablerIcons.star,
+                        label: widget.bookmarked ? '取消收藏' : '收藏本页',
+                        accent: widget.bookmarked,
+                        enabled: canUsePage,
+                        onTap: () =>
+                            widget.onAction(WebMoreAction.bookmarkPage),
+                      ),
+                      _MoreRow(
+                        icon: TablerIcons.zoom_in,
+                        label: '页内查找',
+                        enabled: canUsePage,
+                        onTap: () => widget.onAction(WebMoreAction.findInPage),
+                      ),
+                      _MoreRow(
+                        icon: TablerIcons.device_desktop,
+                        label: '电脑模式',
+                        enabled: canUsePage,
+                        trailing: _StatusPill(
+                          on: widget.desktopMode,
+                          onText: '已启用',
+                          offText: '未启用',
                         ),
-                        for (var i = 0; i < _overflowTools.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              color: scheme.borderLight,
-                            ),
-                          _MoreRow(
-                            icon: _overflowTools[i].icon,
-                            label: _overflowTools[i].label,
-                            enabled: canUsePage,
-                            onTap: () =>
-                                widget.onAction(_overflowTools[i].action),
-                          ),
-                        ],
-                      ],
-                    )
-                  : const SizedBox(width: double.infinity),
+                        onTap: () => widget.onAction(WebMoreAction.desktopMode),
+                      ),
+                      _MoreRow(
+                        icon: TablerIcons.moon,
+                        label: '夜间模式',
+                        enabled: canUsePage,
+                        trailing: _StatusPill(
+                          on: widget.nightMode,
+                          onText: '已启用',
+                          offText: '未启用',
+                        ),
+                        onTap: () => widget.onAction(WebMoreAction.nightMode),
+                      ),
+                      _MoreRow(
+                        icon: TablerIcons.puzzle,
+                        label: '本页脚本',
+                        enabled: widget.pageScriptCount > 0,
+                        trailing: widget.pageScriptCount > 0
+                            ? _CountBadge(count: widget.pageScriptCount)
+                            : null,
+                        onTap: () => widget.onAction(WebMoreAction.pageScripts),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  // 一条「分段」快捷栏：只有两端是大圆角，中间是很小的圆角，
+                  // 段与段之间留一条细缝当分割线。
+                  Row(
+                    children: [
+                      _QuickTile(
+                        icon: TablerIcons.history,
+                        label: '历史',
+                        borderRadius: const BorderRadius.horizontal(
+                          left: Radius.circular(AppRadius.lg),
+                          right: Radius.circular(AppRadius.xs),
+                        ),
+                        onTap: () => widget.onAction(WebMoreAction.history),
+                      ),
+                      const SizedBox(width: _segmentGap),
+                      _QuickTile(
+                        icon: TablerIcons.bookmarks,
+                        label: '书签',
+                        borderRadius: AppRadius.allXS,
+                        onTap: () => widget.onAction(WebMoreAction.bookmarks),
+                      ),
+                      const SizedBox(width: _segmentGap),
+                      _QuickTile(
+                        icon: TablerIcons.download,
+                        label: '下载',
+                        borderRadius: AppRadius.allXS,
+                        onTap: () => widget.onAction(WebMoreAction.downloads),
+                      ),
+                      const SizedBox(width: _segmentGap),
+                      _QuickTile(
+                        icon: TablerIcons.settings,
+                        label: '设置',
+                        borderRadius: const BorderRadius.horizontal(
+                          left: Radius.circular(AppRadius.xs),
+                          right: Radius.circular(AppRadius.lg),
+                        ),
+                        onTap: () => widget.onAction(WebMoreAction.settings),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: _MoreGroup(children: moreRows),
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
+        ),
+        _MoreBottomBar(
+          canGoBack: widget.canGoBack,
+          canGoForward: widget.canGoForward,
+          hasUrl: canUsePage,
+          onAction: widget.onAction,
         ),
       ],
     );
   }
 }
 
-/// 分组卡片：圆角 + 淡描边，行与行之间一条内嵌分割线。
-class _MoreCard extends StatelessWidget {
-  const _MoreCard({required this.children});
+/// 一组条目：每条自己有底色和圆角，条目之间用细缝分开（相当于透明分割线）。
+class _MoreGroup extends StatelessWidget {
+  const _MoreGroup({required this.children});
 
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final rows = <Widget>[];
-    for (var i = 0; i < children.length; i++) {
-      if (i > 0) {
-        rows.add(Divider(height: 1, thickness: 1, color: scheme.borderLight));
-      }
-      rows.add(children[i]);
-    }
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: AppRadius.allLG,
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: Column(mainAxisSize: MainAxisSize.min, children: rows),
-      ),
+    final count = children.length;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < count; i++) ...[
+          if (i > 0) const SizedBox(height: _segmentGap),
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHigh,
+              borderRadius: _segmentRadius(i, count),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: children[i],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
 
-/// 卡片里的一行：左图标 + 标签 + 可选右侧状态。
+/// 组里的一行：左图标 + 标签 + 可选右侧状态。
 class _MoreRow extends StatelessWidget {
   const _MoreRow({
     required this.icon,
@@ -492,9 +532,6 @@ class _QuickTile extends StatelessWidget {
 
   static const double height = 62;
 
-  /// 段与段之间的细缝（露出弹层底色，当作分割线）。
-  static const double gap = 1.5;
-
   final IconData icon;
   final String label;
   final BorderRadius borderRadius;
@@ -535,6 +572,106 @@ class _QuickTile extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 固定在弹层底部的浏览器操作：后退 / 前进 / 分享 / 刷新。
+class _MoreBottomBar extends StatelessWidget {
+  const _MoreBottomBar({
+    required this.canGoBack,
+    required this.canGoForward,
+    required this.hasUrl,
+    required this.onAction,
+  });
+
+  static const double height = 56;
+
+  final bool canGoBack;
+  final bool canGoForward;
+  final bool hasUrl;
+  final ValueChanged<WebMoreAction> onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.sm,
+        AppSpacing.xs,
+        AppSpacing.sm,
+        0,
+      ),
+      child: Row(
+        children: [
+          _MoreBottomButton(
+            icon: TablerIcons.arrow_left,
+            label: '后退',
+            enabled: canGoBack,
+            onTap: () => onAction(WebMoreAction.goBack),
+          ),
+          _MoreBottomButton(
+            icon: TablerIcons.arrow_right,
+            label: '前进',
+            enabled: canGoForward,
+            onTap: () => onAction(WebMoreAction.goForward),
+          ),
+          _MoreBottomButton(
+            icon: TablerIcons.share,
+            label: '分享',
+            enabled: hasUrl,
+            onTap: () => onAction(WebMoreAction.share),
+          ),
+          _MoreBottomButton(
+            icon: TablerIcons.refresh,
+            label: '刷新',
+            enabled: hasUrl,
+            onTap: () => onAction(WebMoreAction.reload),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MoreBottomButton extends StatelessWidget {
+  const _MoreBottomButton({
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = enabled ? scheme.onSurfaceVariant : scheme.textDisabled;
+    return Expanded(
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: AppRadius.allMD,
+        child: SizedBox(
+          height: _MoreBottomBar.height,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: AppTypography.iconXL, color: color),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(color: color),
+              ),
+            ],
           ),
         ),
       ),

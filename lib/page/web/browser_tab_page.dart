@@ -16,6 +16,7 @@ import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
 import 'package:gstore/core/webview/web_favicon_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
+import 'package:gstore/core/webview/web_share.dart';
 import 'package:gstore/core/webview/site_permission_runtime.dart';
 import 'package:gstore/core/webview/site_permissions_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
@@ -153,6 +154,7 @@ img, video, picture, canvas, svg, iframe {
   /// `blob:` 下载的分片缓冲：id → bytes。
   final Map<String, BytesBuilder> _blobTransfers = <String, BytesBuilder>{};
   bool _canGoBack = false;
+  bool _canGoForward = false;
   bool _isBookmarked = false;
 
   WebViewSettings _settings = WebViewSettings.defaults;
@@ -1038,8 +1040,12 @@ img, video, picture, canvas, svg, iframe {
 
   Future<void> _syncNavigationState(InAppWebViewController controller) async {
     final canBack = await controller.canGoBack();
+    final canForward = await controller.canGoForward();
     if (!mounted) return;
-    setState(() => _canGoBack = canBack);
+    setState(() {
+      _canGoBack = canBack;
+      _canGoForward = canForward;
+    });
   }
 
   void _syncUrl(String? url) {
@@ -2273,6 +2279,8 @@ img, video, picture, canvas, svg, iframe {
       desktopMode: _settings.desktopMode,
       bookmarked: _isBookmarked,
       pageScriptCount: _pageScripts.where((script) => script.enabled).length,
+      canGoBack: _canGoBack,
+      canGoForward: _canGoForward,
     );
     if (action == null || !mounted) return;
     switch (action) {
@@ -2320,7 +2328,27 @@ img, video, picture, canvas, svg, iframe {
         await _showPageScripts();
       case WebMoreAction.settings:
         await _openSettings();
+      case WebMoreAction.goBack:
+        await _controller?.goBack();
+      case WebMoreAction.goForward:
+        await _controller?.goForward();
+      case WebMoreAction.share:
+        await _sharePage();
+      case WebMoreAction.reload:
+        _reloadOrStop();
     }
+  }
+
+  /// 分享当前页面链接。
+  Future<void> _sharePage() async {
+    final url = _currentUrl;
+    if (url.isEmpty) return;
+    final ok = await WebShare.shareText(
+      url,
+      subject: _displayTitle,
+      title: '分享链接',
+    );
+    if (!ok && mounted) AppDialogs.showError('没有可用的分享应用');
   }
 
   @override
