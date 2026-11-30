@@ -55,6 +55,68 @@ void main() {
     expect(session.active, BrowserSessionStore.maxTabs - 1);
   });
 
+  test('前进/后退记录可持久化，并保留当前索引', () async {
+    await BrowserSessionStore.instance.save(
+      tabs: const [
+        BrowserSessionTab(
+          id: 1,
+          url: 'https://b.com',
+          history: [
+            BrowserSessionHistoryEntry(url: 'https://a.com', title: 'A'),
+            BrowserSessionHistoryEntry(url: 'https://b.com', title: 'B'),
+          ],
+          historyIndex: 1,
+        ),
+      ],
+      active: 0,
+    );
+
+    final tab =
+        (await BrowserSessionStore.instance.load(force: true)).tabs.single;
+    expect(tab.history, hasLength(2));
+    expect(tab.history.map((e) => e.url), ['https://a.com', 'https://b.com']);
+    expect(tab.history.first.title, 'A');
+    expect(tab.historyIndex, 1);
+  });
+
+  test('历史记录超长时丢最旧的，索引跟着平移', () async {
+    final history = [
+      for (var i = 0; i < BrowserSessionTab.maxHistory + 10; i++)
+        BrowserSessionHistoryEntry(url: 'https://p$i.com'),
+    ];
+    await BrowserSessionStore.instance.save(
+      tabs: [
+        BrowserSessionTab(
+          id: 1,
+          url: 'https://p${history.length - 1}.com',
+          history: history,
+          historyIndex: history.length - 1,
+        ),
+      ],
+      active: 0,
+    );
+
+    final tab =
+        (await BrowserSessionStore.instance.load(force: true)).tabs.single;
+    expect(tab.history, hasLength(BrowserSessionTab.maxHistory));
+    expect(tab.history.last.url, 'https://p${history.length - 1}.com');
+    expect(tab.historyIndex, BrowserSessionTab.maxHistory - 1);
+  });
+
+  test('空 url 的历史条目会被丢掉', () {
+    final tab = BrowserSessionTab.fromJson({
+      'id': 1,
+      'url': 'https://a.com',
+      'history': [
+        {'url': 'https://a.com'},
+        {'url': ''},
+      ],
+      'historyIndex': 1,
+    });
+    expect(tab.history, hasLength(1));
+    expect(tab.historyIndex, 0);
+  });
+
   test('缩略图写盘并能随会话读回', () async {
     final name = await BrowserSessionStore.instance.saveThumbnail(
       7,
@@ -95,7 +157,8 @@ void main() {
   test('没有缩略图文件时忽略', () async {
     await BrowserSessionStore.instance.save(
       tabs: const [
-        BrowserSessionTab(id: 1, url: 'https://a.com', thumbFile: 'missing.png'),
+        BrowserSessionTab(
+            id: 1, url: 'https://a.com', thumbFile: 'missing.png'),
       ],
       active: 0,
     );

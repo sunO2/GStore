@@ -40,8 +40,7 @@ class _BrowserTabHandle {
   });
 
   final int id;
-  final GlobalKey<BrowserTabPageState> key =
-      GlobalKey<BrowserTabPageState>();
+  final GlobalKey<BrowserTabPageState> key = GlobalKey<BrowserTabPageState>();
 
   /// 标签页当前地址；为空表示主页（恢复时重新加载主页而不是 gstore.home）。
   String? url;
@@ -53,6 +52,11 @@ class _BrowserTabHandle {
   /// 缩略图在 `web_tabs/` 下的文件名（持久化用）。
   String thumbFile = '';
 
+  /// 标签页内的前进/后退记录（持久化用，重启后还能继续后退）。
+  List<BrowserSessionHistoryEntry> history =
+      const <BrowserSessionHistoryEntry>[];
+  int historyIndex = 0;
+
   /// 超出保活上限后释放 WebView，切回时按 [url] 重新加载。
   bool suspended = false;
 
@@ -62,7 +66,7 @@ class _BrowserTabHandle {
   int lastUsed;
 }
 
-class _WebPageState extends State<WebPage> {
+class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
   /// 同时保活的 WebView 上限；超出的按 LRU 释放（保留标签页与缩略图）。
   static const int _maxLiveTabs = 5;
 
@@ -84,11 +88,22 @@ class _WebPageState extends State<WebPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_restoreTabs());
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 退到后台就把会话（含前进/后退记录）落盘，避免进程被杀后丢历史。
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      unawaited(_persistNow());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _persistTimer?.cancel();
     _thumbTimer?.cancel();
     // 退出浏览器时把当前标签页落盘，下次打开继续。
@@ -101,6 +116,8 @@ class _WebPageState extends State<WebPage> {
   Future<void> _restoreTabs() async {
     final session = await BrowserSessionStore.instance.load();
     if (!mounted) return;
+    debugPrint('[hist] restore-session '
+        '${[for (final t in session.tabs) '${t.id}:${t.history.length}@${t.historyIndex}'].join(',')}');
     final handles = <_BrowserTabHandle>[];
     final usedIds = <int>{};
     for (final saved in session.tabs) {
@@ -111,6 +128,8 @@ class _WebPageState extends State<WebPage> {
         id: keepId ? saved.id : null,
         url: saved.url,
         title: saved.title.isEmpty ? null : saved.title,
+        history: saved.history,
+        historyIndex: saved.historyIndex,
       );
       usedIds.add(handle.id);
       handle.thumbFile = saved.thumbFile;
@@ -147,8 +166,7 @@ class _WebPageState extends State<WebPage> {
   Future<void> _loadRestoredThumbnails(
     List<BrowserSessionTab> saved,
   ) async {
-    final thumbnails =
-        await BrowserSessionStore.instance.readThumbnails(saved);
+    final thumbnails = await BrowserSessionStore.instance.readThumbnails(saved);
     if (!mounted || thumbnails.isEmpty) return;
     for (var index = 0; index < saved.length && index < _tabs.length; index++) {
       final bytes = thumbnails[saved[index].id];
@@ -173,6 +191,8 @@ class _WebPageState extends State<WebPage> {
     for (final tab in _tabs) {
       _refreshTabMeta(tab);
     }
+    debugPrint('[hist] persist '
+        '${[for (final t in _tabs) '${t.id}:${t.history.length}@${t.historyIndex}'].join(',')}');
     await BrowserSessionStore.instance.save(
       tabs: [
         for (final tab in _tabs)
@@ -181,6 +201,8 @@ class _WebPageState extends State<WebPage> {
             url: tab.url,
             title: tab.title ?? '',
             thumbFile: tab.thumbFile,
+            history: tab.history,
+            historyIndex: tab.historyIndex,
           ),
       ],
       active: _active,
@@ -245,7 +267,14 @@ class _WebPageState extends State<WebPage> {
     }
   }
 
-  _BrowserTabHandle _createTab({int? id, String? url, String? title}) {
+  _BrowserTabHandle _createTab({
+    int? id,
+    String? url,
+    String? title,
+    List<BrowserSessionHistoryEntry> history =
+        const <BrowserSessionHistoryEntry>[],
+    int historyIndex = 0,
+  }) {
     final tabId = id ?? _nextId;
     if (tabId >= _nextId) _nextId = tabId + 1;
     return _BrowserTabHandle(
@@ -253,7 +282,9 @@ class _WebPageState extends State<WebPage> {
       url: url,
       title: title,
       lastUsed: ++_clock,
-    );
+    )
+      ..history = history
+      ..historyIndex = historyIndex;
   }
 
   void _syncCards() {
@@ -459,6 +490,13 @@ class _WebPageState extends State<WebPage> {
       initialUrl: tab.url,
       title: tab.title,
       tabCount: _tabs.length,
+      initialHistory: tab.history,
+      initialHistoryIndex: tab.historyIndex,
+      onHistoryChanged: (history, index) {
+        tab.history = history;
+        tab.historyIndex = index;
+        _schedulePersist();
+      },
       onOpenTabs: () => unawaited(_openTabs()),
       onNewTab: () => unawaited(_newTab()),
       onOpenInNewTab: _openInNewTab,

@@ -15,6 +15,8 @@ import 'package:gstore/core/core.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
 import 'package:gstore/core/webview/web_favicon_store.dart';
+import 'package:gstore/core/webview/browser_nav_history.dart';
+import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
 import 'package:gstore/core/webview/web_share.dart';
 import 'package:gstore/core/webview/site_permission_runtime.dart';
@@ -54,6 +56,9 @@ class BrowserTabPage extends StatefulWidget {
     required this.onNewTab,
     required this.onTabMeta,
     required this.onOpenInNewTab,
+    this.initialHistory = const <BrowserSessionHistoryEntry>[],
+    this.initialHistoryIndex = 0,
+    this.onHistoryChanged,
   });
 
   /// 要打开的地址；可以是裸域名，内部会补 `https://`。为空时从主页开始。
@@ -76,6 +81,14 @@ class BrowserTabPage extends StatefulWidget {
 
   /// 命中 `target=_blank` / `window.open` 时让 shell 开一个新标签页。
   final ValueChanged<String> onOpenInNewTab;
+
+  /// 恢复的前进/后退记录（重启后靠它继续后退）。
+  final List<BrowserSessionHistoryEntry> initialHistory;
+  final int initialHistoryIndex;
+
+  /// 前进/后退记录变化时回传给 shell，由会话存储落盘。
+  final void Function(List<BrowserSessionHistoryEntry> history, int index)?
+      onHistoryChanged;
 
   @override
   State<BrowserTabPage> createState() => BrowserTabPageState();
@@ -157,6 +170,22 @@ img, video, picture, canvas, svg, iframe {
   bool _canGoForward = false;
   bool _isBookmarked = false;
 
+  /// 标签页内的前进/后退记录。WebView 重启后原生栈是空的，
+  /// 靠这份记录继续后退/前进（也持久化到会话里）。
+  List<BrowserSessionHistoryEntry> _history =
+      const <BrowserSessionHistoryEntry>[];
+  int _historyIndex = 0;
+
+  /// 一旦我们用自己的记录做过跳转，WebView 原生栈就和记录对不上了
+  /// （loadUrl 会生成新的前进项）。此后前进/后退一律走本地记录。
+  bool _localHistoryOnly = false;
+
+  /// 当前这条记录是不是「本次加载中」新建的；用于把重定向链合并成一条，
+  /// 而不是每次 302 都记一条（termux.dev/ → termux.dev/en/ 之类）。
+  bool _historyEntryInLoad = false;
+
+  static const int _maxHistoryEntries = BrowserSessionTab.maxHistory;
+
   WebViewSettings _settings = WebViewSettings.defaults;
   bool _settingsReady = false;
 
@@ -189,6 +218,7 @@ img, video, picture, canvas, svg, iframe {
   @override
   void initState() {
     super.initState();
+    _restoreHistory();
     _atHome = _startsAtHome;
     _currentUrl = _initialUrl ?? (_startsAtHome ? kWebHomeOrigin : '');
     _isBookmarked = WebBrowserStore.instance.isBookmarked(_currentUrl);
@@ -273,10 +303,122 @@ img, video, picture, canvas, svg, iframe {
   /// 地址条是否打开（系统返回先关地址条）。
   bool get isAddressBarOpen => _addressVisible;
 
-  bool get canGoBackNow => _canGoBack;
+  bool get canGoBackNow =>
+      (_canGoBack && !_localHistoryOnly) || _historyIndex > 0;
+
+  bool get canGoForwardNow =>
+      (_canGoForward && !_localHistoryOnly) ||
+      _historyIndex + 1 < _history.length;
 
   Future<void> goBackForBack() async {
-    await _controller?.goBack();
+    if (await _canUseNativeHistory(-1)) {
+      await _controller?.goBack();
+      return;
+    }
+    await _jumpHistory(-1);
+  }
+
+  /// 前进（原生栈不可用时走持久化的历史记录）。
+  Future<void> goForward() async {
+    if (await _canUseNativeHistory(1)) {
+      await _controller?.goForward();
+      return;
+    }
+    await _jumpHistory(1);
+  }
+
+  /// 原生历史栈的相邻项正好就是记录里的相邻项时，优先用原生的
+  /// `goBack/goForward`（有 BFCache，不重新请求）。
+  ///
+  /// 重启恢复后原生栈是空的、或者中间夹着重定向页时都对不上，
+  /// 这时改走本地记录，保证「后退/前进」不会点不动或跳错。
+  Future<bool> _canUseNativeHistory(int delta) async {
+    if (_localHistoryOnly) return false;
+    final target = _historyIndex + delta;
+    if (target < 0 || target >= _history.length) return false;
+    final controller = _controller;
+    if (controller == null) return false;
+    try {
+      final history = await controller.getCopyBackForwardList();
+      final items = history?.list;
+      final current = history?.currentIndex ?? -1;
+      if (items == null || current < 0) return false;
+      final index = current + delta;
+      if (index < 0 || index >= items.length) return false;
+      final nativeUrl = items[index].url?.toString() ?? '';
+      return sameHistoryUrl(nativeUrl, _history[target].url);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 用本地历史记录跳转（WebView 原生栈已经到底 / 重启后为空）。
+  Future<void> _jumpHistory(int delta) async {
+    final target = _historyIndex + delta;
+    if (target < 0 || target >= _history.length) return;
+    final controller = _controller;
+    if (controller == null) return;
+    _historyIndex = target;
+    _localHistoryOnly = true;
+    _notifyHistory();
+    if (mounted) setState(() {});
+    await controller.loadUrl(
+        urlRequest: URLRequest(url: WebUri(_history[target].url)));
+  }
+
+  /// 恢复会话里的前进/后退记录，并保证「当前地址」在记录里。
+  void _restoreHistory() {
+    final aligned = alignRestoredHistory(
+      restored: widget.initialHistory,
+      index: widget.initialHistoryIndex,
+      currentUrl: _initialUrl,
+      title: widget.title ?? '',
+    );
+    _history = aligned.history;
+    _historyIndex = aligned.index;
+  }
+
+  /// 导航落定后更新标签页内的前进/后退记录。
+  void _recordTabNavigation(String? rawUrl, {bool isReload = false}) {
+    final url = rawUrl?.trim() ?? '';
+    if (url.isEmpty || isWebHomeUrl(url)) return;
+    if (isReload) {
+      _updateCurrentHistoryTitle();
+      return;
+    }
+    final step = applyHistoryNavigation(
+      history: _history,
+      index: _historyIndex,
+      url: url,
+      title: _pageTitle,
+      loading: _loading,
+      entryInLoad: _historyEntryInLoad,
+      maxEntries: _maxHistoryEntries,
+    );
+    final changed = step.index != _historyIndex ||
+        step.history.length != _history.length ||
+        step.history[_historyIndex].title != _history[_historyIndex].title;
+    _history = step.history;
+    _historyIndex = step.index;
+    _historyEntryInLoad = step.entryInLoad;
+    if (changed) _notifyHistory();
+  }
+
+  void _updateCurrentHistoryTitle() {
+    if (_historyIndex < 0 || _historyIndex >= _history.length) return;
+    final title = _pageTitle.trim();
+    if (title.isEmpty || _history[_historyIndex].title == title) return;
+    final next = List<BrowserSessionHistoryEntry>.of(_history);
+    next[_historyIndex] = BrowserSessionHistoryEntry(
+      url: next[_historyIndex].url,
+      title: title,
+    );
+    _history = next;
+    _notifyHistory();
+  }
+
+  void _notifyHistory() {
+    widget.onHistoryChanged?.call(List.unmodifiable(_history), _historyIndex);
   }
 
   void closeAddressBarForBack() {
@@ -2306,8 +2448,8 @@ img, video, picture, canvas, svg, iframe {
       desktopMode: _settings.desktopMode,
       bookmarked: _isBookmarked,
       pageScriptCount: _pageScripts.where((script) => script.enabled).length,
-      canGoBack: _canGoBack,
-      canGoForward: _canGoForward,
+      canGoBack: canGoBackNow,
+      canGoForward: canGoForwardNow,
       textZoom: _settings.textZoom,
       onTextZoomChanged: _changeFontSize,
     );
@@ -2352,9 +2494,9 @@ img, video, picture, canvas, svg, iframe {
       case WebMoreAction.settings:
         await _openSettings();
       case WebMoreAction.goBack:
-        await _controller?.goBack();
+        await goBackForBack();
       case WebMoreAction.goForward:
-        await _controller?.goForward();
+        await goForward();
       case WebMoreAction.share:
         await _sharePage();
       case WebMoreAction.reload:
@@ -2526,6 +2668,7 @@ img, video, picture, canvas, svg, iframe {
                               unawaited(_seedToolResources());
                             }
                             if (!mounted) return;
+                            _historyEntryInLoad = false;
                             setState(() {
                               _loading = false;
                               _progress = 1;
@@ -2547,12 +2690,17 @@ img, video, picture, canvas, svg, iframe {
                             final text = title?.trim() ?? '';
                             if (!mounted || text.isEmpty) return;
                             setState(() => _pageTitle = text);
+                            _updateCurrentHistoryTitle();
                             _notifyMeta();
                             _recordVisit();
                           },
                           onUpdateVisitedHistory: (controller, url, isReload) {
                             if (!mounted) return;
                             setState(() => _syncUrl(url?.toString()));
+                            _recordTabNavigation(
+                              url?.toString(),
+                              isReload: isReload ?? false,
+                            );
                             _syncNavigationState(controller);
                           },
                           shouldOverrideUrlLoading: (controller, action) async {

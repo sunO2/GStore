@@ -5,6 +5,29 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 标签页内的一条前进/后退记录。
+///
+/// WebView 自己不会把历史持久化（重启即丢），这里由浏览器自己记一份，
+/// 恢复后即使 WebView 的原生栈是空的，也能靠它继续后退/前进。
+class BrowserSessionHistoryEntry {
+  const BrowserSessionHistoryEntry({required this.url, this.title = ''});
+
+  final String url;
+  final String title;
+
+  Map<String, Object?> toJson() => {
+        'url': url,
+        if (title.isNotEmpty) 'title': title,
+      };
+
+  factory BrowserSessionHistoryEntry.fromJson(Map<String, Object?> json) {
+    return BrowserSessionHistoryEntry(
+      url: json['url']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+    );
+  }
+}
+
 /// 一个被持久化的标签页。
 class BrowserSessionTab {
   const BrowserSessionTab({
@@ -12,7 +35,12 @@ class BrowserSessionTab {
     this.url,
     this.title = '',
     this.thumbFile = '',
+    this.history = const [],
+    this.historyIndex = 0,
   });
+
+  /// 单个标签页最多保留多少条前进/后退记录。
+  static const int maxHistory = 60;
 
   final int id;
 
@@ -23,20 +51,49 @@ class BrowserSessionTab {
   /// `web_tabs/` 下的缩略图文件名；空表示没有。
   final String thumbFile;
 
+  /// 标签页内的前进/后退记录（按访问顺序）。
+  final List<BrowserSessionHistoryEntry> history;
+
+  /// [history] 里当前停留的位置。
+  final int historyIndex;
+
   Map<String, Object?> toJson() => {
         'id': id,
         'url': url,
         'title': title,
         'thumb': thumbFile,
+        if (history.isNotEmpty)
+          'history': [for (final e in history) e.toJson()],
+        if (history.isNotEmpty) 'historyIndex': historyIndex,
       };
 
   factory BrowserSessionTab.fromJson(Map<String, Object?> json) {
     final rawUrl = json['url']?.toString().trim() ?? '';
+    final rawHistory = json['history'];
+    final history = <BrowserSessionHistoryEntry>[];
+    if (rawHistory is List) {
+      for (final item in rawHistory) {
+        if (item is! Map) continue;
+        final entry = BrowserSessionHistoryEntry.fromJson(
+          item.map((key, value) => MapEntry(key.toString(), value)),
+        );
+        if (entry.url.trim().isEmpty) continue;
+        history.add(entry);
+      }
+    }
+    final trimmed = history.length > maxHistory
+        ? history.sublist(history.length - maxHistory)
+        : history;
     return BrowserSessionTab(
       id: (json['id'] as num?)?.toInt() ?? 0,
       url: rawUrl.isEmpty ? null : rawUrl,
       title: json['title']?.toString() ?? '',
       thumbFile: json['thumb']?.toString() ?? '',
+      history: trimmed,
+      historyIndex: trimmed.isEmpty
+          ? 0
+          : ((json['historyIndex'] as num?)?.toInt() ?? 0)
+              .clamp(0, trimmed.length - 1),
     );
   }
 }
@@ -133,9 +190,25 @@ class BrowserSessionStore {
     required List<BrowserSessionTab> tabs,
     required int active,
   }) async {
-    final trimmed = tabs.length > maxTabs ? tabs.sublist(0, maxTabs) : tabs;
+    // 超过上限时从尾部裁，但要保住「当前活动标签」：
+    // 否则开满标签时重启后当前窗口直接消失（看起来像会话丢了）。
+    var source = tabs;
+    var activeIndex = active;
+    if (source.length > maxTabs) {
+      final keepIndex = activeIndex.clamp(0, source.length - 1);
+      final kept = <BrowserSessionTab>[];
+      for (var i = 0; i < source.length; i++) {
+        if (kept.length >= maxTabs - 1) break;
+        if (i == keepIndex) continue;
+        kept.add(source[i]);
+      }
+      kept.add(source[keepIndex]);
+      source = kept;
+      activeIndex = kept.length - 1;
+    }
+    final trimmed = [for (final tab in source) _normalizeHistory(tab)];
     final safeActive =
-        trimmed.isEmpty ? 0 : active.clamp(0, trimmed.length - 1);
+        trimmed.isEmpty ? 0 : activeIndex.clamp(0, trimmed.length - 1);
     _session = BrowserSession(tabs: trimmed, active: safeActive);
     _loaded = true;
     final prefs = await SharedPreferences.getInstance();
@@ -148,6 +221,37 @@ class BrowserSessionStore {
       }),
     );
     await _cleanupOrphanThumbnails(trimmed);
+  }
+
+  /// 历史记录超长时丢掉最旧的，索引跟着平移（页面侧也有上限，这里是兜底）。
+  static BrowserSessionTab _normalizeHistory(BrowserSessionTab tab) {
+    final history = tab.history;
+    if (history.isEmpty) return tab;
+    var index = tab.historyIndex.clamp(0, history.length - 1);
+    if (history.length <= BrowserSessionTab.maxHistory &&
+        index == tab.historyIndex) {
+      return tab;
+    }
+    if (history.length > BrowserSessionTab.maxHistory) {
+      final overflow = history.length - BrowserSessionTab.maxHistory;
+      index = (index - overflow).clamp(0, BrowserSessionTab.maxHistory - 1);
+      return BrowserSessionTab(
+        id: tab.id,
+        url: tab.url,
+        title: tab.title,
+        thumbFile: tab.thumbFile,
+        history: history.sublist(overflow),
+        historyIndex: index,
+      );
+    }
+    return BrowserSessionTab(
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      thumbFile: tab.thumbFile,
+      history: history,
+      historyIndex: index,
+    );
   }
 
   Future<void> clear() async {
