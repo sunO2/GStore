@@ -42,6 +42,15 @@ class WebAddressBar extends StatefulWidget {
 class _WebAddressBarState extends State<WebAddressBar> {
   static const Duration _debounce = Duration(milliseconds: 260);
 
+  // 搜索引擎品牌色：logo 颜色属于品牌识别，不随主题变化。
+  static const Color _bingBrand = Color(0xFF00809D);
+  static const Color _baiduBrand = Color(0xFF2932E1);
+  static const Color _googleBlue = Color(0xFF4285F4);
+  static const Color _googleRed = Color(0xFFEA4335);
+  static const Color _googleYellow = Color(0xFFFBBC05);
+  static const Color _googleGreen = Color(0xFF34A853);
+  static const Color _ddgBrand = Color(0xFFDE5833);
+
   late final TextEditingController _controller = TextEditingController(
     text: widget.initialText,
   )..selection = TextSelection(
@@ -103,6 +112,62 @@ class _WebAddressBarState extends State<WebAddressBar> {
     final text = (value ?? _controller.text).trim();
     if (text.isEmpty) return;
     widget.onSubmit(text);
+  }
+
+  /// 当前搜索引擎的 logo（自定义引擎用地球兜底）。
+  Widget _engineLogo(WebSearchEngine engine) {
+    switch (engine) {
+      case WebSearchEngine.bing:
+        return const Icon(
+          TablerIcons.brand_bing,
+          size: 20,
+          color: _bingBrand,
+        );
+      case WebSearchEngine.baidu:
+        return const Icon(
+          TablerIcons.brand_baidu,
+          size: 20,
+          color: _baiduBrand,
+        );
+      case WebSearchEngine.google:
+        return ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (bounds) => const LinearGradient(
+            colors: [
+              _googleBlue,
+              _googleRed,
+              _googleYellow,
+              _googleGreen,
+            ],
+          ).createShader(bounds),
+          child: const Icon(TablerIcons.brand_google, size: 20),
+        );
+      case WebSearchEngine.duckduckgo:
+        return Container(
+          width: 20,
+          height: 20,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: _ddgBrand,
+            shape: BoxShape.circle,
+          ),
+          child: const Text(
+            'D',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              height: 1,
+            ),
+          ),
+        );
+      case WebSearchEngine.custom:
+        return Icon(
+          TablerIcons.world,
+          size: 20,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        );
+    }
   }
 
   /// 地球按钮：切换默认搜索引擎。
@@ -238,11 +303,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
                             height: 36,
                           ),
                           padding: EdgeInsets.zero,
-                          icon: Icon(
-                            TablerIcons.world,
-                            size: 20,
-                            color: scheme.onSurfaceVariant,
-                          ),
+                          icon: _engineLogo(widget.searchEngine),
                           onPressed: _pickEngine,
                         ),
                         const SizedBox(width: AppSpacing.xs),

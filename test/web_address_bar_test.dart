@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/core/qr_scan/qr_scan.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
@@ -163,5 +164,32 @@ void main() {
     final decoration = shell.decoration! as BoxDecoration;
     expect(decoration.border, isNotNull);
     expect(decoration.borderRadius, BorderRadius.circular(12));
+  });
+
+  testWidgets('地址栏显示当前搜索引擎 logo', (tester) async {
+    Future<void> pumpEngine(WebSearchEngine engine) async {
+      await tester.pumpWidget(_host(WebAddressBar(
+        initialText: '',
+        onSubmit: (_) {},
+        searchEngine: engine,
+        suggestionLoader: (_) async => const [],
+      )));
+      await tester.pump();
+    }
+
+    await pumpEngine(WebSearchEngine.bing);
+    expect(find.byIcon(TablerIcons.brand_bing), findsOneWidget);
+
+    await pumpEngine(WebSearchEngine.baidu);
+    expect(find.byIcon(TablerIcons.brand_baidu), findsOneWidget);
+
+    await pumpEngine(WebSearchEngine.google);
+    expect(find.byIcon(TablerIcons.brand_google), findsOneWidget);
+
+    await pumpEngine(WebSearchEngine.duckduckgo);
+    expect(find.text('D'), findsOneWidget);
+
+    await pumpEngine(WebSearchEngine.custom);
+    expect(find.byIcon(TablerIcons.world), findsOneWidget);
   });
 }
