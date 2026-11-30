@@ -27,8 +27,8 @@ void main() {
 
     test('裸域名补 https://', () {
       expect(normalizeWebViewUrl('example.com'), 'https://example.com');
-      expect(normalizeWebViewUrl('  github.com/a/b  '),
-          'https://github.com/a/b');
+      expect(
+          normalizeWebViewUrl('  github.com/a/b  '), 'https://github.com/a/b');
     });
 
     test('协议相对地址补 https', () {
@@ -84,8 +84,13 @@ void main() {
   });
 
   group('更多菜单', () {
-    testWidgets('宫格展示功能并返回选中动作', (tester) async {
-      WebMoreAction? action;
+    Future<void> pumpEntry(
+      WidgetTester tester, {
+      required void Function(WebMoreAction?) onResult,
+      bool hasUrl = true,
+      bool nightMode = false,
+      int pageScriptCount = 0,
+    }) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
@@ -93,10 +98,13 @@ void main() {
               body: Center(
                 child: TextButton(
                   onPressed: () async {
-                    action = await showWebMoreSheet(
-                      ctx,
-                      hasUrl: true,
-                      nightMode: false,
+                    onResult(
+                      await showWebMoreSheet(
+                        ctx,
+                        hasUrl: hasUrl,
+                        nightMode: nightMode,
+                        pageScriptCount: pageScriptCount,
+                      ),
                     );
                   },
                   child: const Text('open'),
@@ -108,129 +116,91 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
+    }
 
-      // 第 1 页：5 列 × 2 行。
+    testWidgets('分组卡片展示主要动作并返回选中动作', (tester) async {
+      WebMoreAction? action;
+      await pumpEntry(tester, onResult: (a) => action = a);
+
       for (final label in [
-        '书签',
-        '历史',
-        '下载',
+        '收藏本页',
         '页内查找',
-        '夜间模式',
         '电脑模式',
-        '字体大小',
-        '查看源码',
-        '页面信息',
-        '资源嗅探',
+        '夜间模式',
+        '本页脚本',
+        '历史',
+        '书签',
+        '下载',
+        '设置',
+        '更多',
       ]) {
         expect(find.text(label), findsOneWidget, reason: label);
       }
-      // 设置固定在标题栏，不占用宫格。
-      expect(find.text('设置'), findsNothing);
-      expect(find.byTooltip('浏览器设置'), findsOneWidget);
+      // 电脑模式 / 夜间模式各有一个状态药丸。
+      expect(find.text('未启用'), findsNWidgets(2));
+      // 次要工具默认折叠。
+      for (final label in ['二维码', '查看源码', 'AI 问答']) {
+        expect(find.text(label), findsNothing, reason: label);
+      }
 
       await tester.tap(find.text('页内查找'));
       await tester.pumpAndSettle();
       expect(action, WebMoreAction.findInPage);
     });
 
-    testWidgets('标题栏设置按钮返回设置动作', (tester) async {
+    testWidgets('设置磁贴返回设置动作', (tester) async {
       WebMoreAction? action;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (ctx) => Scaffold(
-              body: TextButton(
-                onPressed: () async {
-                  action = await showWebMoreSheet(
-                    ctx,
-                    hasUrl: true,
-                    nightMode: false,
-                  );
-                },
-                child: const Text('open'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
+      await pumpEntry(tester, onResult: (a) => action = a);
 
-      await tester.tap(find.byTooltip('浏览器设置'));
+      await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
       expect(action, WebMoreAction.settings);
     });
 
+    testWidgets('本页脚本展示数量徽标', (tester) async {
+      WebMoreAction? action;
+      await pumpEntry(tester, onResult: (a) => action = a, pageScriptCount: 2);
+
+      expect(find.text('2'), findsOneWidget);
+      await tester.tap(find.text('本页脚本'));
+      await tester.pumpAndSettle();
+      expect(action, WebMoreAction.pageScripts);
+    });
+
+    testWidgets('更多默认折叠，展开后可选次要工具', (tester) async {
+      WebMoreAction? action;
+      await pumpEntry(tester, onResult: (a) => action = a);
+
+      expect(find.text('二维码'), findsNothing);
+
+      await tester.tap(find.text('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('收起'), findsOneWidget);
+      expect(find.text('二维码'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('二维码'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('二维码'));
+      await tester.pumpAndSettle();
+      expect(action, WebMoreAction.qrCode);
+    });
+
     testWidgets('没有页面时禁用依赖页面的工具', (tester) async {
       WebMoreAction? action;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (ctx) => Scaffold(
-              body: TextButton(
-                onPressed: () async {
-                  action = await showWebMoreSheet(
-                    ctx,
-                    hasUrl: false,
-                    nightMode: false,
-                  );
-                },
-                child: const Text('open'),
-              ),
-            ),
-          ),
-        ),
+      await pumpEntry(
+        tester,
+        onResult: (a) => action = a,
+        hasUrl: false,
       );
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
+
       await tester.tap(find.text('页内查找'), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(action, isNull);
     });
   });
-
-
-    testWidgets('第二页仍是 5 列网格，单个图标不会被拉满整行', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (ctx) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => showWebMoreSheet(
-                    ctx,
-                    hasUrl: true,
-                    nightMode: false,
-                  ),
-                  child: const Text('open'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-
-      await tester.fling(
-        find.byType(PageView),
-        const Offset(-400, 0),
-        1000,
-      );
-      await tester.pumpAndSettle();
-
-      // 第二页只剩 3 个功能，每个仍占 1/5 宽；不能被拉成一整行。
-      final cellFinder = find.ancestor(
-        of: find.text('二维码'),
-        matching: find.byType(InkWell),
-      );
-      final width = tester.getSize(cellFinder.first).width;
-      expect(width, lessThan(160), reason: '单元格宽度应约为整页的 1/5');
-      expect(
-        tester.getSize(find.byType(PageView).first).width / width,
-        closeTo(5, 0.6),
-      );
-    });
 
   group('页面源码 / HTTP 认证', () {
     testWidgets('源码使用 AppCodeView 只读视图', (tester) async {

@@ -2270,8 +2270,9 @@ img, video, picture, canvas, svg, iframe {
       context,
       hasUrl: !_atHome && _currentUrl.isNotEmpty,
       nightMode: _settings.nightMode,
+      desktopMode: _settings.desktopMode,
       bookmarked: _isBookmarked,
-      hasPageScripts: _pageScripts.any((script) => script.enabled),
+      pageScriptCount: _pageScripts.where((script) => script.enabled).length,
     );
     if (action == null || !mounted) return;
     switch (action) {
