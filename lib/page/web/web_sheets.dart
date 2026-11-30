@@ -68,6 +68,128 @@ Future<WebSearchEngine?> showSearchEngineSheet(
   );
 }
 
+/// 地址栏检索源文案（设置页与弹层共用）。
+String webSearchSourceLabel(WebSearchSource source) {
+  switch (source) {
+    case WebSearchSource.searchHistory:
+      return '搜索记录';
+    case WebSearchSource.history:
+      return '浏览历史';
+    case WebSearchSource.bookmarks:
+      return '书签';
+    case WebSearchSource.topSites:
+      return '常用站点';
+  }
+}
+
+/// 勾选地址栏输入时参与本地检索的数据源（切换即刻生效）。
+Future<void> showSearchSourcesSheet(
+  BuildContext context, {
+  required Set<WebSearchSource> sources,
+  required ValueChanged<Set<WebSearchSource>> onChanged,
+  int searchHistoryCount = 0,
+  Future<void> Function()? onClearSearchHistory,
+}) {
+  return AppSheet.show<void>(
+    context: context,
+    title: '地址栏可检索',
+    subtitle: '输入时在下面这些本地数据里找匹配项',
+    icon: const Icon(TablerIcons.list_search),
+    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+    content: _SearchSourcesSheet(
+      sources: sources,
+      onChanged: onChanged,
+      searchHistoryCount: searchHistoryCount,
+      onClearSearchHistory: onClearSearchHistory,
+    ),
+  );
+}
+
+class _SearchSourcesSheet extends StatefulWidget {
+  const _SearchSourcesSheet({
+    required this.sources,
+    required this.onChanged,
+    this.searchHistoryCount = 0,
+    this.onClearSearchHistory,
+  });
+
+  final Set<WebSearchSource> sources;
+  final ValueChanged<Set<WebSearchSource>> onChanged;
+  final int searchHistoryCount;
+  final Future<void> Function()? onClearSearchHistory;
+
+  @override
+  State<_SearchSourcesSheet> createState() => _SearchSourcesSheetState();
+}
+
+class _SearchSourcesSheetState extends State<_SearchSourcesSheet> {
+  late final Set<WebSearchSource> _selected = {...widget.sources};
+  late int _historyCount = widget.searchHistoryCount;
+
+  void _toggle(WebSearchSource source, bool value) {
+    setState(() {
+      if (value) {
+        _selected.add(source);
+      } else {
+        _selected.remove(source);
+      }
+    });
+    widget.onChanged({..._selected});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: Column(
+        children: [
+          for (final source in WebSearchSource.values)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(webSearchSourceLabel(source)),
+              value: _selected.contains(source),
+              onChanged: (value) => _toggle(source, value),
+            ),
+          if (widget.onClearSearchHistory != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('清空搜索记录'),
+              subtitle:
+                  Text(_historyCount == 0 ? '暂无搜索记录' : '$_historyCount 条'),
+              trailing: const Icon(TablerIcons.trash, size: 18),
+              onTap: _historyCount == 0
+                  ? null
+                  : () async {
+                      await widget.onClearSearchHistory!();
+                      if (!mounted) return;
+                      setState(() => _historyCount = 0);
+                    },
+            ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              _selected.isEmpty
+                  ? TablerIcons.alert_triangle
+                  : TablerIcons.info_circle,
+              size: 18,
+              color: _selected.isEmpty ? scheme.error : scheme.onSurfaceVariant,
+            ),
+            title: Text(
+              _selected.isEmpty ? '全部关闭：地址栏不再检索本地数据' : '按前缀匹配的条目排在前面',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: _selected.isEmpty
+                        ? scheme.error
+                        : scheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 同一组内条目之间的细缝（相当于透明分割线）。
 const double _segmentGap = 2;
 

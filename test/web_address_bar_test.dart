@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/core/qr_scan/qr_scan.dart';
+import 'package:gstore/core/webview/web_suggestions.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
 import 'package:gstore/page/web/web_address_bar.dart';
 
@@ -19,7 +20,10 @@ void main() {
       onSubmit: (_) {},
       suggestionLoader: (query) async {
         queries.add(query);
-        return ['termux apk', 'termux wiki'];
+        return const [
+          WebSuggestion(text: 'termux apk', kind: WebSuggestionKind.search),
+          WebSuggestion(text: 'termux wiki', kind: WebSuggestionKind.search),
+        ];
       },
     )));
     await tester.pump();
@@ -41,7 +45,9 @@ void main() {
     await tester.pumpWidget(_host(WebAddressBar(
       initialText: '',
       onSubmit: (value) => submitted = value,
-      suggestionLoader: (_) async => ['termux apk'],
+      suggestionLoader: (_) async => const [
+        WebSuggestion(text: 'termux apk', kind: WebSuggestionKind.search),
+      ],
     )));
     await tester.pump();
 
@@ -59,7 +65,7 @@ void main() {
     await tester.pumpWidget(_host(WebAddressBar(
       initialText: 'https://termux.dev',
       onSubmit: (value) => submitted = value,
-      suggestionLoader: (_) async => const [],
+      suggestionLoader: (_) async => const <WebSuggestion>[],
     )));
     await tester.pump();
 

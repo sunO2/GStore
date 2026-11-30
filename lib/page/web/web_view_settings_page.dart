@@ -11,6 +11,7 @@ import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
 import 'package:gstore/core/webview/web_home.dart';
+import 'package:gstore/core/webview/web_search_history_store.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
 
@@ -33,6 +34,7 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
   WebHomeConfig _homeConfig = WebHomeConfig.defaults;
   WebDownloadLocation _downloadLocation = WebDownloadLocation.defaults;
   int _scriptCount = 0;
+  int _searchHistoryCount = 0;
   bool _ready = false;
 
   @override
@@ -55,10 +57,53 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
         () => _downloadLocation = WebDownloadLocationStore.instance.location,
       );
     });
+    WebSearchHistoryStore.instance.load().then((_) {
+      if (!mounted) return;
+      setState(
+        () =>
+            _searchHistoryCount = WebSearchHistoryStore.instance.entries.length,
+      );
+    });
     WebUserScriptStore.instance.load().then((_) {
       if (!mounted) return;
       setState(() => _scriptCount = WebUserScriptStore.instance.scripts.length);
     });
+  }
+
+  /// 「地址栏可检索」的当前选择摘要。
+  String _searchSourcesSummary() {
+    final labels = [
+      for (final source in WebSearchSource.values)
+        if (_settings.searchSources.contains(source))
+          webSearchSourceLabel(source),
+    ];
+    return labels.isEmpty ? '未选择（不检索本地数据）' : labels.join(' · ');
+  }
+
+  Future<void> _editSearchSources() async {
+    await showSearchSourcesSheet(
+      context,
+      sources: _settings.searchSources,
+      onChanged: (next) => _update(_settings.copyWith(searchSources: next)),
+      searchHistoryCount: _searchHistoryCount,
+      onClearSearchHistory: _clearSearchHistory,
+    );
+    if (!mounted) return;
+    setState(() => _settings = WebViewSettingsStore.instance.settings);
+  }
+
+  Future<void> _clearSearchHistory() async {
+    final ok = await AppDialogs.showConfirmSheet(
+      title: '清空搜索记录',
+      message: '只会清掉地址栏里搜索过的关键词，不影响浏览历史与书签。',
+      confirmText: '清空',
+      isDangerous: true,
+    );
+    if (ok != true) return;
+    await WebSearchHistoryStore.instance.clear();
+    if (!mounted) return;
+    setState(() => _searchHistoryCount = 0);
+    AppDialogs.showSuccess('搜索记录已清空');
   }
 
   Future<void> _update(WebViewSettings next) async {
@@ -306,6 +351,13 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                             const Icon(TablerIcons.chevron_right, size: 18),
                         onTap: _editCustomTemplate,
                       ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('地址栏可检索'),
+                      subtitle: Text(_searchSourcesSummary()),
+                      trailing: const Icon(TablerIcons.chevron_right, size: 18),
+                      onTap: _editSearchSources,
+                    ),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.md),

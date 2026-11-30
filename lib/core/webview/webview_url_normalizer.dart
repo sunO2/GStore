@@ -71,22 +71,29 @@ String? resolveWebInput(
   final text = raw.trim();
   if (text.isEmpty) return null;
 
+  if (looksLikeWebUrl(text)) return normalizeWebViewUrl(text);
+  return webSearchUrl(text, template: searchTemplate);
+}
+
+/// 输入是不是「像网址」（协议 / 带点的域名 / IPv4）。
+///
+/// 地址栏用它区分「打开网址」和「拿去搜索」，搜索词才好记进搜索记录。
+bool looksLikeWebUrl(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return false;
   final lower = text.toLowerCase();
   if (lower.startsWith('http://') || lower.startsWith('https://')) {
-    return normalizeWebViewUrl(text);
+    return true;
   }
-
   final authority = text.split('/').first.split('?').first.split('#').first;
   final host = authority.split(':').first;
-  if (_ipv4.hasMatch(host)) return normalizeWebViewUrl(text);
+  if (_ipv4.hasMatch(host)) return true;
   final labels = host.split('.');
   if (labels.length >= 2) {
     final tld = labels.last;
-    if (tld.length >= 2 && _tld.hasMatch(tld)) {
-      return normalizeWebViewUrl(text);
-    }
+    if (tld.length >= 2 && _tld.hasMatch(tld)) return true;
   }
-  return webSearchUrl(text, template: searchTemplate);
+  return false;
 }
 
 final RegExp _ipv4 = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'web_browser_store.dart';
 import 'web_view_settings.dart';
 
 /// 必应搜索建议。
@@ -207,4 +208,161 @@ List<String> _dedupe(List<dynamic> raw, int limit) {
     if (out.length >= limit) break;
   }
   return out;
+}
+
+/// 一条地址栏联想结果。
+enum WebSuggestionKind { search, searchHistory, history, bookmark, topSite }
+
+class WebSuggestion {
+  const WebSuggestion({
+    required this.text,
+    required this.kind,
+    this.url,
+    this.subtitle = '',
+  });
+
+  /// 主文案：搜索词，或历史/书签的标题。
+  final String text;
+
+  /// 直接打开的地址；为空表示「拿去搜索」。
+  final String? url;
+
+  /// 次要文案（历史/书签的域名或 URL）。
+  final String subtitle;
+
+  final WebSuggestionKind kind;
+
+  WebSuggestion copyWith({String? subtitle}) => WebSuggestion(
+        text: text,
+        kind: kind,
+        url: url,
+        subtitle: subtitle ?? this.subtitle,
+      );
+}
+
+/// 从本地数据（搜索记录 / 书签 / 历史 / 常用站点）里检索联想。
+///
+/// 规则很轻：大小写不敏感的子串匹配，前缀命中的排前面；每个来源最多
+/// [perSource] 条，总数不超过 [limit]。
+List<WebSuggestion> searchLocalSuggestions({
+  required String query,
+  required Set<WebSearchSource> sources,
+  List<String> searchHistory = const [],
+  List<WebPageEntry> history = const [],
+  List<WebPageEntry> bookmarks = const [],
+  int perSource = 3,
+  int limit = 8,
+}) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty || sources.isEmpty) return const [];
+
+  final out = <WebSuggestion>[];
+  final seen = <String>{};
+
+  void add(String key, WebSuggestion suggestion) {
+    if (out.length >= limit) return;
+    if (!seen.add(key.toLowerCase())) return;
+    out.add(suggestion);
+  }
+
+  int rank(String text, String url) {
+    final t = text.toLowerCase();
+    if (t.startsWith(q)) return 0;
+    if (url.toLowerCase().startsWith(q)) return 0;
+    return 1;
+  }
+
+  List<_Ranked> collect(
+    Iterable<WebPageEntry> entries,
+    WebSuggestionKind kind,
+  ) {
+    final list = <_Ranked>[];
+    for (final entry in entries) {
+      final haystack = '${entry.title} ${entry.url}'.toLowerCase();
+      if (!haystack.contains(q)) continue;
+      list.add(
+        _Ranked(
+          rank(entry.title, entry.url),
+          WebSuggestion(
+            text: entry.title.isEmpty ? entry.host : entry.title,
+            kind: kind,
+            url: entry.url,
+            subtitle: entry.host,
+          ),
+        ),
+      );
+    }
+    list.sort((a, b) => a.rank.compareTo(b.rank));
+    return list;
+  }
+
+  // 1) 搜索记录（最贴近用户刚输入的内容）
+  if (sources.contains(WebSearchSource.searchHistory)) {
+    final matched = <_Ranked>[
+      for (final text in searchHistory)
+        if (text.toLowerCase().contains(q))
+          _Ranked(
+            text.toLowerCase().startsWith(q) ? 0 : 1,
+            WebSuggestion(text: text, kind: WebSuggestionKind.searchHistory),
+          ),
+    ]..sort((a, b) => a.rank.compareTo(b.rank));
+    for (var i = 0; i < matched.length && i < perSource; i++) {
+      add('q:${matched[i].suggestion.text}', matched[i].suggestion);
+    }
+  }
+
+  // 2) 书签 → 3) 历史
+  if (sources.contains(WebSearchSource.bookmarks)) {
+    final matched = collect(bookmarks, WebSuggestionKind.bookmark);
+    for (var i = 0; i < matched.length && i < perSource; i++) {
+      final s = matched[i].suggestion;
+      add('u:${s.url}', s);
+    }
+  }
+  if (sources.contains(WebSearchSource.history)) {
+    final matched = collect(history, WebSuggestionKind.history);
+    for (var i = 0; i < matched.length && i < perSource; i++) {
+      final s = matched[i].suggestion;
+      add('u:${s.url}', s);
+    }
+  }
+
+  // 4) 常用站点（按历史里的访问次数聚合域名）
+  if (sources.contains(WebSearchSource.topSites)) {
+    for (final site in _topSites(history)) {
+      if (out.length >= limit) break;
+      if (!site.text.toLowerCase().contains(q)) continue;
+      add('s:${site.text}', site);
+    }
+  }
+
+  return out;
+}
+
+class _Ranked {
+  const _Ranked(this.rank, this.suggestion);
+
+  final int rank;
+  final WebSuggestion suggestion;
+}
+
+/// 按访问次数聚合出常用站点（最多 8 个）。
+List<WebSuggestion> _topSites(List<WebPageEntry> history, {int max = 8}) {
+  final counts = <String, int>{};
+  for (final entry in history) {
+    final host = entry.host;
+    if (host.isEmpty) continue;
+    counts[host] = (counts[host] ?? 0) + 1;
+  }
+  final hosts = counts.keys.toList()
+    ..sort((a, b) => (counts[b] ?? 0).compareTo(counts[a] ?? 0));
+  return [
+    for (final host in hosts.take(max))
+      WebSuggestion(
+        text: host,
+        kind: WebSuggestionKind.topSite,
+        url: 'https://$host',
+        subtitle: '常用站点',
+      ),
+  ];
 }

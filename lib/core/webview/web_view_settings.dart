@@ -22,6 +22,17 @@ const Map<WebSearchEngine, String> kSearchEngineTemplates = {
   WebSearchEngine.duckduckgo: 'https://duckduckgo.com/?q=%s',
 };
 
+/// 地址栏搜索可以检索的本地数据源。
+enum WebSearchSource { searchHistory, history, bookmarks, topSites }
+
+/// 默认全部开启。
+const Set<WebSearchSource> kAllWebSearchSources = {
+  WebSearchSource.searchHistory,
+  WebSearchSource.history,
+  WebSearchSource.bookmarks,
+  WebSearchSource.topSites,
+};
+
 /// 内置浏览器的可配置项（WebView 环境 / 显示 / 隐私）。
 ///
 /// 后续新增能力（广告拦截、翻译、下载接管等）继续往这里加字段，
@@ -37,6 +48,7 @@ class WebViewSettings {
     this.javaScriptEnabled = true,
     this.cacheEnabled = true,
     this.thirdPartyCookies = true,
+    this.searchSources = kAllWebSearchSources,
   });
 
   static const WebViewSettings defaults = WebViewSettings();
@@ -56,6 +68,9 @@ class WebViewSettings {
   final bool javaScriptEnabled;
   final bool cacheEnabled;
   final bool thirdPartyCookies;
+
+  /// 地址栏输入时参与本地检索的数据源（设置页可勾选）。
+  final Set<WebSearchSource> searchSources;
 
   /// 实际生效的搜索地址模板。
   String get searchTemplate {
@@ -82,6 +97,7 @@ class WebViewSettings {
     bool? javaScriptEnabled,
     bool? cacheEnabled,
     bool? thirdPartyCookies,
+    Set<WebSearchSource>? searchSources,
   }) {
     return WebViewSettings(
       searchEngine: searchEngine ?? this.searchEngine,
@@ -93,6 +109,7 @@ class WebViewSettings {
       javaScriptEnabled: javaScriptEnabled ?? this.javaScriptEnabled,
       cacheEnabled: cacheEnabled ?? this.cacheEnabled,
       thirdPartyCookies: thirdPartyCookies ?? this.thirdPartyCookies,
+      searchSources: searchSources ?? this.searchSources,
     );
   }
 
@@ -106,6 +123,10 @@ class WebViewSettings {
         'javaScriptEnabled': javaScriptEnabled,
         'cacheEnabled': cacheEnabled,
         'thirdPartyCookies': thirdPartyCookies,
+        'searchSources': [
+          for (final source in WebSearchSource.values)
+            if (searchSources.contains(source)) source.name,
+        ],
       };
 
   factory WebViewSettings.fromJson(Map<String, Object?> json) {
@@ -124,6 +145,7 @@ class WebViewSettings {
       javaScriptEnabled: json['javaScriptEnabled'] as bool? ?? true,
       cacheEnabled: json['cacheEnabled'] as bool? ?? true,
       thirdPartyCookies: json['thirdPartyCookies'] as bool? ?? true,
+      searchSources: _decodeSearchSources(json['searchSources']),
     );
   }
 }
@@ -177,4 +199,17 @@ class WebViewSettingsStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);
   }
+}
+
+/// 旧的配置里没有这个字段时默认全开；显式存了空数组就是「全都不检索」。
+Set<WebSearchSource> _decodeSearchSources(Object? raw) {
+  if (raw is! List) return kAllWebSearchSources;
+  final out = <WebSearchSource>{};
+  for (final item in raw) {
+    final name = item?.toString() ?? '';
+    for (final source in WebSearchSource.values) {
+      if (source.name == name) out.add(source);
+    }
+  }
+  return out;
 }

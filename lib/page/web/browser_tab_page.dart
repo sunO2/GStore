@@ -18,7 +18,9 @@ import 'package:gstore/core/webview/web_favicon_store.dart';
 import 'package:gstore/core/webview/browser_nav_history.dart';
 import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
+import 'package:gstore/core/webview/web_search_history_store.dart';
 import 'package:gstore/core/webview/web_share.dart';
+import 'package:gstore/core/webview/web_suggestions.dart';
 import 'package:gstore/core/webview/site_permission_runtime.dart';
 import 'package:gstore/core/webview/site_permissions_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
@@ -235,6 +237,7 @@ img, video, picture, canvas, svg, iframe {
         _settingsReady = true;
       });
     });
+    unawaited(WebSearchHistoryStore.instance.load());
     if (_startsWithUserScript) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_installUserScript(_rawUrl));
@@ -2178,8 +2181,13 @@ img, video, picture, canvas, svg, iframe {
 
   Future<void> _submitAddress(String raw) async {
     _closeAddressBar();
+    final text = raw.trim();
+    // 不是网址 → 当作搜索词记进搜索记录（地址栏联想会用到）。
+    if (text.isNotEmpty && !looksLikeWebUrl(text)) {
+      unawaited(WebSearchHistoryStore.instance.record(text));
+    }
     final resolved = resolveWebInput(
-      raw,
+      text,
       searchTemplate: _settings.searchTemplate,
     );
     if (resolved == null) {
@@ -2187,6 +2195,32 @@ img, video, picture, canvas, svg, iframe {
       return;
     }
     await _loadUrl(resolved);
+  }
+
+  /// 地址栏联想：本地（搜索记录/书签/历史/常用站点）+ 搜索引擎联想。
+  Future<List<WebSuggestion>> _loadAddressSuggestions(String query) async {
+    final local = searchLocalSuggestions(
+      query: query,
+      sources: _settings.searchSources,
+      searchHistory: WebSearchHistoryStore.instance.entries,
+      history: WebBrowserStore.instance.history,
+      bookmarks: WebBrowserStore.instance.bookmarks,
+    );
+    if (local.length >= 8) return local;
+    final remote = await fetchSearchSuggestions(
+      query,
+      engine: _settings.searchEngine,
+    );
+    final out = <WebSuggestion>[...local];
+    final seen = {
+      for (final item in out) (item.url ?? item.text).toLowerCase(),
+    };
+    for (final text in remote) {
+      if (out.length >= 8) break;
+      if (!seen.add(text.toLowerCase())) continue;
+      out.add(WebSuggestion(text: text, kind: WebSuggestionKind.search));
+    }
+    return out;
   }
 
   /// 地址栏地球按钮切换搜索引擎。
@@ -2829,6 +2863,7 @@ img, video, picture, canvas, svg, iframe {
                   onSubmit: _submitAddress,
                   searchEngine: _settings.searchEngine,
                   onSearchEngineChanged: _changeSearchEngine,
+                  suggestionLoader: _loadAddressSuggestions,
                 ),
               ),
             ],
@@ -3066,12 +3101,14 @@ class _AddressBarOverlay extends StatelessWidget {
     required this.onSubmit,
     required this.searchEngine,
     required this.onSearchEngineChanged,
+    this.suggestionLoader,
   });
 
   final String initialText;
   final ValueChanged<String> onSubmit;
   final WebSearchEngine searchEngine;
   final Future<void> Function(WebSearchEngine) onSearchEngineChanged;
+  final WebSuggestionLoader? suggestionLoader;
 
   @override
   Widget build(BuildContext context) {
@@ -3112,6 +3149,7 @@ class _AddressBarOverlay extends StatelessWidget {
               onSubmit: onSubmit,
               searchEngine: searchEngine,
               onSearchEngineChanged: onSearchEngineChanged,
+              suggestionLoader: suggestionLoader,
               bottomInset: barBottomInset,
             ),
           ),

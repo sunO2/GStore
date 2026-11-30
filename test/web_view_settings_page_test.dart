@@ -26,13 +26,15 @@ void main() {
     expect(find.text('夜间模式'), findsOneWidget);
     expect(find.text('主页来源'), findsOneWidget);
 
-    // 下面的分区在首屏之外，滚到底再断言。
-    await tester.drag(find.byType(ListView), const Offset(0, -1600));
-    await tester.pumpAndSettle();
-    for (final title in ['内容', '隐私与数据', '其他']) {
+    // 下面的分区在首屏之外，逐个滚动到可见再断言（分区高度会随可选行变化）。
+    for (final title in ['内容', '隐私与数据', '其他', '清除浏览数据']) {
+      await tester.scrollUntilVisible(
+        find.text(title),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text(title), findsOneWidget, reason: title);
     }
-    expect(find.text('清除浏览数据'), findsOneWidget);
   });
 
   testWidgets('切换夜间模式立即持久化', (tester) async {

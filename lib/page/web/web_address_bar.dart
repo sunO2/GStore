@@ -9,7 +9,9 @@ import 'package:gstore/core/webview/web_view_settings.dart';
 import 'web_sheets.dart';
 
 /// 搜索建议加载器（测试可注入）。
-typedef WebSuggestionLoader = Future<List<String>> Function(String query);
+typedef WebSuggestionLoader = Future<List<WebSuggestion>> Function(
+  String query,
+);
 
 /// 键盘上方的地址/搜索栏。
 ///
@@ -65,7 +67,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
   final FocusNode _focus = FocusNode();
 
   Timer? _timer;
-  List<String> _suggestions = const [];
+  List<WebSuggestion> _suggestions = const [];
   int _requestId = 0;
   late bool _showClear = widget.initialText.isNotEmpty;
 
@@ -100,7 +102,8 @@ class _WebAddressBarState extends State<WebAddressBar> {
       setState(() => _showClear = showClear);
     }
     final text = _controller.text.trim();
-    if (text.isEmpty || text.contains(' ') || _looksLikeUrl(text)) {
+    // 只有「像网址」时才收起联想；带空格的搜索词也要能出本地检索结果。
+    if (text.isEmpty || _looksLikeUrl(text)) {
       if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
       return;
     }
@@ -110,13 +113,35 @@ class _WebAddressBarState extends State<WebAddressBar> {
   Future<void> _fetch(String text) async {
     final id = ++_requestId;
     final loader = widget.suggestionLoader ??
-        ((query) => fetchSearchSuggestions(
-              query,
-              engine: widget.searchEngine,
-            ));
+        ((query) async {
+          final items = await fetchSearchSuggestions(
+            query,
+            engine: widget.searchEngine,
+          );
+          return [
+            for (final text in items)
+              WebSuggestion(text: text, kind: WebSuggestionKind.search),
+          ];
+        });
     final items = await loader(text);
     if (!mounted || id != _requestId) return;
     setState(() => _suggestions = items);
+  }
+
+  /// 联想条目类型 → 图标。
+  IconData _suggestionIcon(WebSuggestionKind kind) {
+    switch (kind) {
+      case WebSuggestionKind.search:
+        return TablerIcons.search;
+      case WebSuggestionKind.searchHistory:
+        return TablerIcons.history;
+      case WebSuggestionKind.history:
+        return TablerIcons.clock;
+      case WebSuggestionKind.bookmark:
+        return TablerIcons.star;
+      case WebSuggestionKind.topSite:
+        return TablerIcons.world;
+    }
   }
 
   void _submit([String? value]) {
@@ -235,7 +260,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
                 itemBuilder: (context, index) {
                   final item = _suggestions[index];
                   return InkWell(
-                    onTap: () => _submit(item),
+                    onTap: () => _submit(item.url ?? item.text),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.md,
@@ -244,17 +269,32 @@ class _WebAddressBarState extends State<WebAddressBar> {
                       child: Row(
                         children: [
                           Icon(
-                            TablerIcons.search,
+                            _suggestionIcon(item.kind),
                             size: 16,
                             color: scheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
-                            child: Text(
-                              item,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodyMedium,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.text,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodyMedium,
+                                ),
+                                if (item.subtitle.isNotEmpty)
+                                  Text(
+                                    item.subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                           Icon(
