@@ -6,6 +6,7 @@ import 'package:gstore/core/core.dart';
 import 'package:gstore/core/model/AppDetailInfo.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
+import 'package:gstore/core/webview/web_site_color.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
 
 /// 内置浏览器「工具」菜单里的功能。
@@ -61,6 +62,38 @@ Future<WebSearchEngine?> showSearchEngineSheet(
                   ? Icon(TablerIcons.check, color: scheme.primary)
                   : null,
               onTap: () => Navigator.of(context).pop(engine),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 选择网站主题色的着色强度（设置页用）。
+Future<SiteColorStrength?> showSiteColorStrengthSheet(
+  BuildContext context, {
+  required SiteColorStrength current,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return AppSheet.show<SiteColorStrength>(
+    context: context,
+    title: '网站主题色',
+    subtitle: '从网页的 theme-color / 页头 / 背景色里取主色',
+    icon: const Icon(TablerIcons.palette),
+    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+    content: Material(
+      type: MaterialType.transparency,
+      child: Column(
+        children: [
+          for (final strength in SiteColorStrength.values)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(kSiteColorStrengthLabels[strength] ?? strength.name),
+              subtitle: Text(kSiteColorStrengthHints[strength] ?? ''),
+              trailing: strength == current
+                  ? Icon(TablerIcons.check, color: scheme.primary)
+                  : null,
+              onTap: () => Navigator.of(context).pop(strength),
             ),
         ],
       ),

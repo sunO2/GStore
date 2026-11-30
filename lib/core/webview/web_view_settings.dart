@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'web_site_color.dart';
+
 /// 内置浏览器的默认搜索引擎。
 enum WebSearchEngine { bing, baidu, google, duckduckgo, custom }
 
@@ -49,6 +51,7 @@ class WebViewSettings {
     this.cacheEnabled = true,
     this.thirdPartyCookies = true,
     this.searchSources = kAllWebSearchSources,
+    this.siteColorStrength = SiteColorStrength.soft,
   });
 
   static const WebViewSettings defaults = WebViewSettings();
@@ -71,6 +74,9 @@ class WebViewSettings {
 
   /// 地址栏输入时参与本地检索的数据源（设置页可勾选）。
   final Set<WebSearchSource> searchSources;
+
+  /// 网站主题色在底栏/状态栏上的着色强度（默认淡染）。
+  final SiteColorStrength siteColorStrength;
 
   /// 实际生效的搜索地址模板。
   String get searchTemplate {
@@ -98,6 +104,7 @@ class WebViewSettings {
     bool? cacheEnabled,
     bool? thirdPartyCookies,
     Set<WebSearchSource>? searchSources,
+    SiteColorStrength? siteColorStrength,
   }) {
     return WebViewSettings(
       searchEngine: searchEngine ?? this.searchEngine,
@@ -110,6 +117,7 @@ class WebViewSettings {
       cacheEnabled: cacheEnabled ?? this.cacheEnabled,
       thirdPartyCookies: thirdPartyCookies ?? this.thirdPartyCookies,
       searchSources: searchSources ?? this.searchSources,
+      siteColorStrength: siteColorStrength ?? this.siteColorStrength,
     );
   }
 
@@ -127,6 +135,7 @@ class WebViewSettings {
           for (final source in WebSearchSource.values)
             if (searchSources.contains(source)) source.name,
         ],
+        'siteColorStrength': siteColorStrength.name,
       };
 
   factory WebViewSettings.fromJson(Map<String, Object?> json) {
@@ -146,6 +155,7 @@ class WebViewSettings {
       cacheEnabled: json['cacheEnabled'] as bool? ?? true,
       thirdPartyCookies: json['thirdPartyCookies'] as bool? ?? true,
       searchSources: _decodeSearchSources(json['searchSources']),
+      siteColorStrength: _decodeSiteColorStrength(json['siteColorStrength']),
     );
   }
 }
@@ -212,4 +222,13 @@ Set<WebSearchSource> _decodeSearchSources(Object? raw) {
     }
   }
   return out;
+}
+
+/// 旧配置没有这个字段时用默认的「淡染」。
+SiteColorStrength _decodeSiteColorStrength(Object? raw) {
+  final name = raw?.toString() ?? '';
+  for (final strength in SiteColorStrength.values) {
+    if (strength.name == name) return strength;
+  }
+  return SiteColorStrength.soft;
 }

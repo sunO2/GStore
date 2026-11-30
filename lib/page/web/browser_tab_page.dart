@@ -20,6 +20,8 @@ import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
 import 'package:gstore/core/webview/web_search_history_store.dart';
 import 'package:gstore/core/webview/web_share.dart';
+import 'package:gstore/core/webview/web_site_color.dart';
+import 'package:gstore/core/webview/web_site_color_store.dart';
 import 'package:gstore/core/webview/web_suggestions.dart';
 import 'package:gstore/core/webview/site_permission_runtime.dart';
 import 'package:gstore/core/webview/site_permissions_store.dart';
@@ -209,6 +211,15 @@ img, video, picture, canvas, svg, iframe {
 
   bool _addressVisible = false;
 
+  /// 当前站点的主题色（原始色，着色强度在 build 里按主题决定）。
+  Color? _siteColor;
+
+  /// 上一次取色 / 缓存命中的域名，用于跳转时快速切换、避免重复取色。
+  String _siteColorHost = '';
+  String _siteColorProbeHost = '';
+  DateTime? _siteColorProbeAt;
+  int _siteColorRequestId = 0;
+
   bool _findVisible = false;
   bool _findHasQuery = false;
   final TextEditingController _findController = TextEditingController();
@@ -238,6 +249,13 @@ img, video, picture, canvas, svg, iframe {
       });
     });
     unawaited(WebSearchHistoryStore.instance.load());
+    unawaited(
+      WebSiteColorStore.instance.load().then((_) {
+        if (!mounted) return;
+        _syncSiteColorCache(_currentUrl);
+        if (_siteColor != null) setState(() {});
+      }),
+    );
     if (_startsWithUserScript) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_installUserScript(_rawUrl));
@@ -1202,7 +1220,72 @@ img, video, picture, canvas, svg, iframe {
     _atHome = home;
     _isBookmarked = home ? false : WebBrowserStore.instance.isBookmarked(next);
     _pageScripts = WebUserScriptStore.instance.scriptsForUrl(next);
+    _syncSiteColorCache(next);
     _notifyMeta();
+  }
+
+  /// 跳到另一个站点时立刻换成缓存的站点色（没缓存就先回到主题色），
+  /// 避免短时间显示上一个站点的颜色。
+  void _syncSiteColorCache(String url) {
+    if (_atHome) {
+      _siteColorHost = '';
+      _siteColor = null;
+      return;
+    }
+    final host = _hostOf(url);
+    if (host == _siteColorHost) return;
+    _siteColorHost = host;
+    _siteColor =
+        host.isEmpty ? null : WebSiteColorStore.instance.colorFor(host);
+  }
+
+  String _hostOf(String? url) {
+    final uri = Uri.tryParse(url?.trim() ?? '');
+    if (uri == null || uri.host.isEmpty) return '';
+    return uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+  }
+
+  /// 取站点主色并上色：`meta theme-color` → header/nav → body 背景。
+  ///
+  /// 只在页面加载完 / SPA 换了地址时跑一次 JS，同一域名 1.5s 内不重复取。
+  /// 结果按域名缓存，下次打开先上色再校正。
+  Future<void> _refreshSiteColor(
+    InAppWebViewController controller,
+    String? url,
+  ) async {
+    if (_settings.siteColorStrength == SiteColorStrength.off) return;
+    final host = _hostOf(url ?? _currentUrl);
+    if (host.isEmpty) return;
+    final now = DateTime.now();
+    final last = _siteColorProbeAt;
+    if (last != null &&
+        host == _siteColorProbeHost &&
+        now.difference(last) < const Duration(milliseconds: 1500)) {
+      return;
+    }
+    _siteColorProbeAt = now;
+    _siteColorProbeHost = host;
+    final id = ++_siteColorRequestId;
+    final raw = await controller.evaluateJavascript(
+      source: siteColorProbeScript,
+    );
+    if (!mounted || id != _siteColorRequestId) return;
+    final text = raw?.toString() ?? '';
+    if (text.isEmpty) return;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } catch (_) {
+      return;
+    }
+    if (decoded is! Map) return;
+    final fromMeta = decoded['source']?.toString() == 'meta';
+    final color = parseCssColor(decoded['color']?.toString());
+    if (color == null || !isUsableSiteColor(color, fromMeta: fromMeta)) return;
+    unawaited(WebSiteColorStore.instance.put(host, color));
+    if (!mounted || host != _siteColorHost) return;
+    if (_siteColor == color) return;
+    setState(() => _siteColor = color);
   }
 
   void _recordVisit() {
@@ -2554,6 +2637,8 @@ img, video, picture, canvas, svg, iframe {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final barColor = _effectiveBarColor(scheme);
+    final barIconBrightness = siteBarIconBrightness(barColor);
     final initialUrl = _initialUrl;
     // 注意：不要在这里读 MediaQuery.viewInsets —— 键盘逐帧变化会让整个
     // 页面（包括 InAppWebView 及其 initialSettings）逐帧重建。
@@ -2635,247 +2720,315 @@ img, video, picture, canvas, svg, iframe {
 
     // 无顶栏：标题/刷新收在底部胶囊里；系统返回负责网页历史，
     // 长按底部「更多」退出浏览器。
-    return Scaffold(
-      // 键盘不要压缩整个 body：否则 InAppWebView 平台视图会逐帧 resize，
-      // 地址栏弹出/键盘上推时会出现几百毫秒的卡顿。地址栏改为手动跟随
-      // viewInsets.bottom 上移。
-      resizeToAvoidBottomInset: false,
-      body: SafeArea(
-        top: true,
-        bottom: false,
-        child: Stack(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // 状态栏透明（edge-to-edge），只切换图标明暗；底色由 Flutter 自己画。
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: barIconBrightness,
+        statusBarBrightness: barIconBrightness,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: barIconBrightness,
+      ),
+      child: Scaffold(
+        backgroundColor: scheme.surface,
+        // 键盘不要压缩整个 body：否则 InAppWebView 平台视图会逐帧 resize，
+        // 地址栏弹出/键盘上推时会出现几百毫秒的卡顿。地址栏改为手动跟随
+        // viewInsets.bottom 上移。
+        resizeToAvoidBottomInset: false,
+        body: Stack(
           fit: StackFit.expand,
           children: [
-            Positioned.fill(
-              child: Column(
+            // 状态栏区域在 SafeArea 之外，单独铺一层站点色；WebView 不会盖住它。
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: MediaQuery.paddingOf(context).top,
+              child: IgnorePointer(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  color: barColor,
+                  child: _addressVisible
+                      ? ColoredBox(
+                          color: scheme.scrim.withValues(alpha: 0.25),
+                        )
+                      : null,
+                ),
+              ),
+            ),
+            SafeArea(
+              top: true,
+              bottom: false,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  if (_findVisible) _buildFindBar(scheme, textTheme),
-                  Expanded(
-                    child: Stack(
+                  Positioned.fill(
+                    child: Column(
                       children: [
-                        InAppWebView(
-                          key: const ValueKey('gstore-webview'),
-                          initialUrlRequest: _startsAtHome
-                              ? (_homeConfig.entryUrl != null
-                                  ? URLRequest(
-                                      url: WebUri(_homeConfig.entryUrl!))
-                                  : null)
-                              : URLRequest(url: WebUri(initialUrl!)),
-                          initialData: _initialHomeData(),
-                          initialSettings: _webViewSettings(),
-                          initialUserScripts:
-                              UnmodifiableListView(_buildUserScripts()),
-                          onWebViewCreated: (controller) {
-                            _controller = controller;
-                            _registerHomeBridge(controller);
-                            _registerUserScriptBridge(controller);
-                            // 真正的浏览器 WebView 已就绪：释放预热实例，避免常驻。
-                            unawaited(WebViewWarmup.instance.release());
-                          },
-                          onAjaxReadyStateChange: _onToolAjax,
-                          onConsoleMessage: _onToolConsole,
-                          onLoadStart: (controller, url) {
-                            if (!mounted) return;
-                            setState(() {
-                              _loading = true;
-                              _progress = 0;
-                              _bottomBarHidden = false;
-                              _syncUrl(url?.toString());
-                            });
-                          },
-                          onProgressChanged: (controller, progress) {
-                            if (!mounted) return;
-                            setState(() => _progress = progress / 100);
-                          },
-                          onLoadStop: (controller, url) {
-                            final load = _toolLoad;
-                            if (load != null && !load.isCompleted) {
-                              load.complete();
-                            }
-                            // 页面问答开启抓包后，每次导航都重新挂 fetch 钩子。
-                            if (_toolCaptureEnabled) {
-                              unawaited(
-                                controller.evaluateJavascript(
-                                  source: webViewFetchHookScript,
-                                ),
-                              );
-                              unawaited(_seedToolResources());
-                            }
-                            if (!mounted) return;
-                            _historyEntryInLoad = false;
-                            setState(() {
-                              _loading = false;
-                              _progress = 1;
-                              _syncUrl(url?.toString());
-                            });
-                            _recordVisit();
-                            _syncNavigationState(controller);
-                            // GM 存储值是内联进脚本的：页面加载完后重建一次，
-                            // 下次导航就是最新值。
-                            unawaited(_refreshUserScripts());
-                            if (_atHome) {
-                              _applyHomeTheme();
-                            } else if (_settings.nightMode) {
-                              // 注入样式只对当前文档生效，换页后需要重新注入。
-                              _applyNightMode();
-                            }
-                          },
-                          onTitleChanged: (controller, title) {
-                            final text = title?.trim() ?? '';
-                            if (!mounted || text.isEmpty) return;
-                            setState(() => _pageTitle = text);
-                            _updateCurrentHistoryTitle();
-                            _notifyMeta();
-                            _recordVisit();
-                          },
-                          onUpdateVisitedHistory: (controller, url, isReload) {
-                            if (!mounted) return;
-                            setState(() => _syncUrl(url?.toString()));
-                            _recordTabNavigation(
-                              url?.toString(),
-                              isReload: isReload ?? false,
-                            );
-                            _syncNavigationState(controller);
-                          },
-                          shouldOverrideUrlLoading: (controller, action) async {
-                            final raw = action.request.url;
-                            if (raw == null) {
-                              return NavigationActionPolicy.ALLOW;
-                            }
-                            final uri = Uri.tryParse(raw.toString());
-                            if (uri == null) {
-                              return NavigationActionPolicy.CANCEL;
-                            }
-                            final scheme = uri.scheme.toLowerCase();
-                            // Greasy Fork 之类的「安装」按钮就是一个 .user.js
-                            // 导航；拦下来走安装确认，而不是把源码当网页打开。
-                            if (looksLikeUserScriptUrl(raw.toString())) {
-                              unawaited(_installUserScript(raw.toString()));
-                              return NavigationActionPolicy.CANCEL;
-                            }
-                            if (scheme == 'about' ||
-                                scheme == 'http' ||
-                                scheme == 'https') {
-                              return NavigationActionPolicy.ALLOW;
-                            }
-                            // 本地 HTML 主页自己的相跳（同目录文件）放行；其他
-                            // file:// 一律拦掉，避免页面借机打开本地文件。
-                            if (scheme == 'file' &&
-                                _homeConfig.mode == WebHomeMode.local &&
-                                _isHomeAddress(raw.toString())) {
-                              return NavigationActionPolicy.ALLOW;
-                            }
-                            // mailto:/tel:/intent: 等交给系统会跳出 App，这里直接忽略。
-                            return NavigationActionPolicy.CANCEL;
-                          },
-                          onDownloadStartRequest: (controller, request) {
-                            if (_looksLikeUserScriptRequest(request)) {
-                              unawaited(
-                                _installUserScript(request.url.toString()),
-                              );
-                              return;
-                            }
-                            _handleDownload(request);
-                          },
-                          onReceivedHttpAuthRequest: (controller, challenge) =>
-                              _handleHttpAuth(challenge),
-                          onPermissionRequest: (controller, request) =>
-                              _handleSitePermissionRequest(request),
-                          onGeolocationPermissionsShowPrompt:
-                              (controller, origin) =>
-                                  _handleGeolocationPrompt(origin),
-                          onReceivedClientCertRequest:
-                              (controller, challenge) async {
-                            if (mounted) {
-                              AppDialogs.showWarning('该网站要求客户端证书，暂不支持');
-                            }
-                            return ClientCertResponse(
-                              action: ClientCertResponseAction.CANCEL,
-                              certificatePath: '',
-                            );
-                          },
-                          onReceivedError: (controller, request, error) {
-                            // 只处理主文档失败；子资源失败不影响整页。
-                            if (request.isForMainFrame != true) return;
-                            final load = _toolLoad;
-                            if (load != null && !load.isCompleted) {
-                              load.completeError(StateError(error.description));
-                            }
-                            if (!mounted) return;
-                            setState(() => _loading = false);
-                          },
-                        ),
-                        // 进度条和 WebView 同一层，盖在顶部，不占布局高度。
-                        if (_loading)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            top: 0,
-                            child: IgnorePointer(
-                              child: LinearProgressIndicator(
-                                value: _progress > 0 && _progress < 1
-                                    ? _progress
-                                    : null,
-                                minHeight: 2,
+                        if (_findVisible) _buildFindBar(scheme, textTheme),
+                        Expanded(
+                          child: Stack(
+                            children: [
+                              InAppWebView(
+                                key: const ValueKey('gstore-webview'),
+                                initialUrlRequest: _startsAtHome
+                                    ? (_homeConfig.entryUrl != null
+                                        ? URLRequest(
+                                            url: WebUri(_homeConfig.entryUrl!))
+                                        : null)
+                                    : URLRequest(url: WebUri(initialUrl!)),
+                                initialData: _initialHomeData(),
+                                initialSettings: _webViewSettings(),
+                                initialUserScripts:
+                                    UnmodifiableListView(_buildUserScripts()),
+                                onWebViewCreated: (controller) {
+                                  _controller = controller;
+                                  _registerHomeBridge(controller);
+                                  _registerUserScriptBridge(controller);
+                                  // 真正的浏览器 WebView 已就绪：释放预热实例，避免常驻。
+                                  unawaited(WebViewWarmup.instance.release());
+                                },
+                                onAjaxReadyStateChange: _onToolAjax,
+                                onConsoleMessage: _onToolConsole,
+                                onLoadStart: (controller, url) {
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _loading = true;
+                                    _progress = 0;
+                                    _bottomBarHidden = false;
+                                    _syncUrl(url?.toString());
+                                  });
+                                },
+                                onProgressChanged: (controller, progress) {
+                                  if (!mounted) return;
+                                  setState(() => _progress = progress / 100);
+                                },
+                                onLoadStop: (controller, url) {
+                                  final load = _toolLoad;
+                                  if (load != null && !load.isCompleted) {
+                                    load.complete();
+                                  }
+                                  // 页面问答开启抓包后，每次导航都重新挂 fetch 钩子。
+                                  if (_toolCaptureEnabled) {
+                                    unawaited(
+                                      controller.evaluateJavascript(
+                                        source: webViewFetchHookScript,
+                                      ),
+                                    );
+                                    unawaited(_seedToolResources());
+                                  }
+                                  if (!mounted) return;
+                                  _historyEntryInLoad = false;
+                                  setState(() {
+                                    _loading = false;
+                                    _progress = 1;
+                                    _syncUrl(url?.toString());
+                                  });
+                                  _recordVisit();
+                                  _syncNavigationState(controller);
+                                  unawaited(
+                                    _refreshSiteColor(
+                                        controller, url?.toString()),
+                                  );
+                                  // GM 存储值是内联进脚本的：页面加载完后重建一次，
+                                  // 下次导航就是最新值。
+                                  unawaited(_refreshUserScripts());
+                                  if (_atHome) {
+                                    _applyHomeTheme();
+                                  } else if (_settings.nightMode) {
+                                    // 注入样式只对当前文档生效，换页后需要重新注入。
+                                    _applyNightMode();
+                                  }
+                                },
+                                onTitleChanged: (controller, title) {
+                                  final text = title?.trim() ?? '';
+                                  if (!mounted || text.isEmpty) return;
+                                  setState(() => _pageTitle = text);
+                                  _updateCurrentHistoryTitle();
+                                  _notifyMeta();
+                                  _recordVisit();
+                                },
+                                onUpdateVisitedHistory:
+                                    (controller, url, isReload) {
+                                  if (!mounted) return;
+                                  setState(() => _syncUrl(url?.toString()));
+                                  _recordTabNavigation(
+                                    url?.toString(),
+                                    isReload: isReload ?? false,
+                                  );
+                                  _syncNavigationState(controller);
+                                  unawaited(
+                                    _refreshSiteColor(
+                                        controller, url?.toString()),
+                                  );
+                                },
+                                shouldOverrideUrlLoading:
+                                    (controller, action) async {
+                                  final raw = action.request.url;
+                                  if (raw == null) {
+                                    return NavigationActionPolicy.ALLOW;
+                                  }
+                                  final uri = Uri.tryParse(raw.toString());
+                                  if (uri == null) {
+                                    return NavigationActionPolicy.CANCEL;
+                                  }
+                                  final scheme = uri.scheme.toLowerCase();
+                                  // Greasy Fork 之类的「安装」按钮就是一个 .user.js
+                                  // 导航；拦下来走安装确认，而不是把源码当网页打开。
+                                  if (looksLikeUserScriptUrl(raw.toString())) {
+                                    unawaited(
+                                        _installUserScript(raw.toString()));
+                                    return NavigationActionPolicy.CANCEL;
+                                  }
+                                  if (scheme == 'about' ||
+                                      scheme == 'http' ||
+                                      scheme == 'https') {
+                                    return NavigationActionPolicy.ALLOW;
+                                  }
+                                  // 本地 HTML 主页自己的相跳（同目录文件）放行；其他
+                                  // file:// 一律拦掉，避免页面借机打开本地文件。
+                                  if (scheme == 'file' &&
+                                      _homeConfig.mode == WebHomeMode.local &&
+                                      _isHomeAddress(raw.toString())) {
+                                    return NavigationActionPolicy.ALLOW;
+                                  }
+                                  // mailto:/tel:/intent: 等交给系统会跳出 App，这里直接忽略。
+                                  return NavigationActionPolicy.CANCEL;
+                                },
+                                onDownloadStartRequest: (controller, request) {
+                                  if (_looksLikeUserScriptRequest(request)) {
+                                    unawaited(
+                                      _installUserScript(
+                                          request.url.toString()),
+                                    );
+                                    return;
+                                  }
+                                  _handleDownload(request);
+                                },
+                                onReceivedHttpAuthRequest:
+                                    (controller, challenge) =>
+                                        _handleHttpAuth(challenge),
+                                onPermissionRequest: (controller, request) =>
+                                    _handleSitePermissionRequest(request),
+                                onGeolocationPermissionsShowPrompt:
+                                    (controller, origin) =>
+                                        _handleGeolocationPrompt(origin),
+                                onReceivedClientCertRequest:
+                                    (controller, challenge) async {
+                                  if (mounted) {
+                                    AppDialogs.showWarning('该网站要求客户端证书，暂不支持');
+                                  }
+                                  return ClientCertResponse(
+                                    action: ClientCertResponseAction.CANCEL,
+                                    certificatePath: '',
+                                  );
+                                },
+                                onReceivedError: (controller, request, error) {
+                                  // 只处理主文档失败；子资源失败不影响整页。
+                                  if (request.isForMainFrame != true) return;
+                                  final load = _toolLoad;
+                                  if (load != null && !load.isCompleted) {
+                                    load.completeError(
+                                        StateError(error.description));
+                                  }
+                                  if (!mounted) return;
+                                  setState(() => _loading = false);
+                                },
                               ),
-                            ),
+                              // 进度条和 WebView 同一层，盖在顶部，不占布局高度。
+                              if (_loading)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  child: IgnorePointer(
+                                    child: LinearProgressIndicator(
+                                      value: _progress > 0 && _progress < 1
+                                          ? _progress
+                                          : null,
+                                      minHeight: 2,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
+                        ),
                       ],
                     ),
                   ),
+                  // 底部操作区：标题胶囊 + 标签页 + 更多。
+                  // 页面下滑时收起，WebView 真正铺满全屏；上滑时重新展开。
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: AnimatedSlide(
+                      offset: Offset(0, _bottomBarHidden ? 1 : 0),
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      child: IgnorePointer(
+                        ignoring: _bottomBarHidden,
+                        child: RepaintBoundary(
+                          child: _buildBottomBar(context, scheme, barColor),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_addressVisible) ...[
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _closeAddressBar,
+                        // 遮罩是静态的，单独缓存一层，地址栏动画时不用整屏重绘。
+                        child: RepaintBoundary(
+                          child: ColoredBox(
+                            color: scheme.scrim.withValues(alpha: 0.25),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: _AddressBarOverlay(
+                        initialText: _atHome ? '' : _currentUrl,
+                        onSubmit: _submitAddress,
+                        searchEngine: _settings.searchEngine,
+                        onSearchEngineChanged: _changeSearchEngine,
+                        suggestionLoader: _loadAddressSuggestions,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
-            // 底部操作区：标题胶囊 + 标签页 + 更多。
-            // 页面下滑时收起，WebView 真正铺满全屏；上滑时重新展开。
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: AnimatedSlide(
-                offset: Offset(0, _bottomBarHidden ? 1 : 0),
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOutCubic,
-                child: IgnorePointer(
-                  ignoring: _bottomBarHidden,
-                  child: RepaintBoundary(
-                    child: _buildBottomBar(context, scheme),
-                  ),
-                ),
-              ),
-            ),
-            if (_addressVisible) ...[
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _closeAddressBar,
-                  // 遮罩是静态的，单独缓存一层，地址栏动画时不用整屏重绘。
-                  child: RepaintBoundary(
-                    child: ColoredBox(
-                      color: scheme.scrim.withValues(alpha: 0.25),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: _AddressBarOverlay(
-                  initialText: _atHome ? '' : _currentUrl,
-                  onSubmit: _submitAddress,
-                  searchEngine: _settings.searchEngine,
-                  onSearchEngineChanged: _changeSearchEngine,
-                  suggestionLoader: _loadAddressSuggestions,
-                ),
-              ),
-            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _buildBottomBar(BuildContext context, ColorScheme scheme) {
-    return Material(
-      color: scheme.surface,
+  /// 底栏 / 状态栏实际使用的底色：站点色按当前强度混进主题 surface。
+  Color _effectiveBarColor(ColorScheme scheme) {
+    final site = _siteColor;
+    if (site == null || _settings.siteColorStrength == SiteColorStrength.off) {
+      return scheme.surface;
+    }
+    return resolveSiteBarColor(
+      site: site,
+      scheme: scheme,
+      strength: _settings.siteColorStrength,
+    );
+  }
+
+  Widget _buildBottomBar(
+    BuildContext context,
+    ColorScheme scheme,
+    Color barColor,
+  ) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      color: barColor,
       child: Container(
         decoration: BoxDecoration(
           border: Border(
@@ -2910,11 +3063,20 @@ img, video, picture, canvas, svg, iframe {
   Widget _buildTitleCapsule(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    // 有站点色时让胶囊保留原本的层级感，只带一点点底栏色。
+    final barColor = _effectiveBarColor(scheme);
+    final capsuleColor = _siteColor == null ||
+            _settings.siteColorStrength == SiteColorStrength.off
+        ? scheme.surfaceContainerHighest
+        : Color.alphaBlend(
+            scheme.surfaceContainerHighest.withValues(alpha: 0.82),
+            barColor,
+          );
     return Container(
       height: 44,
       decoration: BoxDecoration(
         // 无边框小圆角胶囊。
-        color: scheme.surfaceContainerHighest,
+        color: capsuleColor,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
