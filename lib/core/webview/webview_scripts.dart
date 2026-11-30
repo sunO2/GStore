@@ -350,3 +350,52 @@ const String webViewPageInfoScript = '''
   };
 })();
 ''';
+
+/// 页面滚动方向 → Flutter：用于 WebView 上滑收起、下滑展开底部操作区。
+///
+/// 只发送“方向变化 / 到顶”事件，避免滚动期间每帧跨 JS Bridge。
+const String webViewScrollHookScript = r'''
+(function () {
+  if (window.__gstoreScrollHooked) return;
+  window.__gstoreScrollHooked = true;
+
+  var lastY = window.scrollY || 0;
+  var lastDir = 0;
+  var atTop = lastY <= 4;
+  var ticking = false;
+
+  function send(y, dir) {
+    try {
+      window.flutter_inappwebview.callHandler('gstoreScroll', y, dir);
+    } catch (e) {}
+  }
+
+  function report() {
+    ticking = false;
+    var y = window.scrollY || document.documentElement.scrollTop || 0;
+    var dy = y - lastY;
+    if (Math.abs(dy) < 6) {
+      if (y <= 4 && !atTop) {
+        atTop = true;
+        lastDir = -1;
+        send(y, -1);
+      }
+      return;
+    }
+    lastY = y;
+    var nowAtTop = y <= 4;
+    var dir = dy > 0 ? 1 : -1;
+    if (dir !== lastDir || nowAtTop !== atTop) {
+      lastDir = dir;
+      atTop = nowAtTop;
+      send(y, nowAtTop ? -1 : dir);
+    }
+  }
+
+  window.addEventListener('scroll', function () {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(report);
+  }, { passive: true });
+})();
+''';

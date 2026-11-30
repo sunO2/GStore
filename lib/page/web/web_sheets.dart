@@ -28,6 +28,7 @@ enum WebMoreAction {
   clearSiteData,
   aiSummary,
   aiScript,
+  pageScripts,
   settings,
 }
 
@@ -70,6 +71,7 @@ Future<WebMoreAction?> showWebMoreSheet(
   required bool hasUrl,
   required bool nightMode,
   bool bookmarked = false,
+  bool hasPageScripts = false,
 }) {
   final tiles = <_ToolTileData>[
     const _ToolTileData(
@@ -179,6 +181,12 @@ Future<WebMoreAction?> showWebMoreSheet(
       icon: TablerIcons.robot,
       label: 'AI 写脚本',
       enabled: hasUrl,
+    ),
+    _ToolTileData(
+      action: WebMoreAction.pageScripts,
+      icon: TablerIcons.puzzle,
+      label: '本页脚本',
+      enabled: hasPageScripts,
     ),
   ];
 

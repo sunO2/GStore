@@ -473,14 +473,18 @@ class _WebPageState extends State<WebPage> {
     );
   }
 
-  /// 系统返回：先关地址条，再直接退出浏览器。
+  /// 系统返回：地址条 → 网页历史 → 退出浏览器。
   ///
-  /// 网页历史回退交给底部「后退」按钮，避免 about:blank / 重定向产生的
-  /// 历史条目把用户困在浏览器页里出不去。
+  /// 顶栏和底部前进/后退按钮已移除：网页历史交给系统返回，退出浏览器
+  /// 通过长按底部「更多」；这里保留历史优先，符合 Android 浏览器习惯。
   void _handleSystemBack() {
     final state = _tabs[_active].key.currentState;
     if (state != null && state.isAddressBarOpen) {
       state.closeAddressBarForBack();
+      return;
+    }
+    if (state != null && state.canGoBackNow) {
+      unawaited(state.goBackForBack());
       return;
     }
     if (mounted) Navigator.of(context).pop();
