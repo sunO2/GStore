@@ -171,6 +171,9 @@ img, video, picture, canvas, svg, iframe {
   /// 页面下滑时收起底部操作区，上滑时展开。
   bool _bottomBarHidden = false;
 
+  /// 用于测量底部操作区实际高度；地址栏收起时停在它上方。
+  final GlobalKey _bottomBarKey = GlobalKey();
+
   /// 正在等待用户输入的 HTTP 认证；并发 challenge 共用一个弹层。
   Future<HttpAuthResponse>? _pendingHttpAuth;
 
@@ -2327,6 +2330,13 @@ img, video, picture, canvas, svg, iframe {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final initialUrl = _initialUrl;
+    // 地址栏底边：键盘弹出时贴键盘顶；键盘收起后停在底部操作区上方。
+    // 用底部操作区的实际高度作为下限，避免键盘收起时先掉到屏幕最底部
+    // 再被安全区/操作区顶回来。
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomBarHeight = _bottomBarKey.currentContext?.size?.height ?? 64.0;
+    final addressBarBottom =
+        keyboardInset > bottomBarHeight ? keyboardInset : bottomBarHeight;
 
     // 只有「传了 url 但解析不出来」才显示错误页；没传 url 是新标签页。
     if (!_startsAtHome && initialUrl == null) {
@@ -2617,11 +2627,13 @@ img, video, picture, canvas, svg, iframe {
                   ),
                 ),
               ),
-              Positioned(
+              AnimatedPositioned(
                 left: 0,
                 right: 0,
-                // Scaffold 不再自动压缩 body，地址栏自己跟随键盘上移。
-                bottom: MediaQuery.viewInsetsOf(context).bottom,
+                // 键盘收起时从键盘高度平滑落到安全区上方，不再闪到屏幕底。
+                bottom: addressBarBottom,
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(begin: 0, end: 1),
                   duration: const Duration(milliseconds: 200),
@@ -2647,6 +2659,7 @@ img, video, picture, canvas, svg, iframe {
 
   Widget _buildBottomBar(BuildContext context, ColorScheme scheme) {
     return Material(
+      key: _bottomBarKey,
       color: scheme.surface,
       child: Container(
         decoration: BoxDecoration(

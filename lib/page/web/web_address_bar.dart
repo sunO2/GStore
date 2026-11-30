@@ -279,10 +279,8 @@ class _WebAddressBarState extends State<WebAddressBar> {
               AppSpacing.sm,
               AppSpacing.sm,
               // 键盘弹出时不再叠加导航栏安全区，否则会多出一截空白。
-              AppSpacing.sm +
-                  (MediaQuery.of(context).viewInsets.bottom > 0
-                      ? 0
-                      : MediaQuery.of(context).viewPadding.bottom),
+              // 底部安全区由浏览器页统一处理，这里固定内边距。
+              AppSpacing.sm,
             ),
             child: Row(
               children: [
