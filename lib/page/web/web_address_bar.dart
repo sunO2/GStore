@@ -23,6 +23,7 @@ class WebAddressBar extends StatefulWidget {
     this.suggestionLoader,
     this.searchEngine = WebSearchEngine.bing,
     this.onSearchEngineChanged,
+    this.bottomInset = 0,
   });
 
   final String initialText;
@@ -34,6 +35,9 @@ class WebAddressBar extends StatefulWidget {
 
   /// 用户切换搜索引擎后回调（由浏览器页持久化并更新本页设置）。
   final Future<void> Function(WebSearchEngine)? onSearchEngineChanged;
+
+  /// 底部安全区（键盘收起时由浏览器页动画传入，遮住底部操作区的安全区）。
+  final double bottomInset;
 
   @override
   State<WebAddressBar> createState() => _WebAddressBarState();
@@ -274,12 +278,14 @@ class _WebAddressBarState extends State<WebAddressBar> {
             ),
           ],
           Padding(
-            padding: const EdgeInsets.fromLTRB(
+            padding: EdgeInsets.fromLTRB(
               AppSpacing.md,
+              AppSpacing.xs,
               AppSpacing.sm,
-              AppSpacing.sm,
-              // 底部安全区由浏览器页统一处理，这里固定内边距。
-              AppSpacing.sm,
+              // 和底部操作区保持一致：max(最小内边距, 安全区)。
+              widget.bottomInset > AppSpacing.xs
+                  ? widget.bottomInset
+                  : AppSpacing.xs,
             ),
             child: Row(
               children: [

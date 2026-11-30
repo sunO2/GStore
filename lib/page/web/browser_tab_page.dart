@@ -171,9 +171,6 @@ img, video, picture, canvas, svg, iframe {
   /// 页面下滑时收起底部操作区，上滑时展开。
   bool _bottomBarHidden = false;
 
-  /// 用于测量底部操作区实际高度；地址栏收起时停在它上方。
-  final GlobalKey _bottomBarKey = GlobalKey();
-
   /// 正在等待用户输入的 HTTP 认证；并发 challenge 共用一个弹层。
   Future<HttpAuthResponse>? _pendingHttpAuth;
 
@@ -2330,13 +2327,10 @@ img, video, picture, canvas, svg, iframe {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final initialUrl = _initialUrl;
-    // 地址栏底边：键盘弹出时贴键盘顶；键盘收起后停在底部操作区上方。
-    // 用底部操作区的实际高度作为下限，避免键盘收起时先掉到屏幕最底部
-    // 再被安全区/操作区顶回来。
+    // 地址栏覆盖底部操作区：键盘弹出时贴键盘顶，收起时回到屏幕底部
+    // （底边 0），并通过 bottomInset 把输入行抬到与底部操作区一致的位置。
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final bottomBarHeight = _bottomBarKey.currentContext?.size?.height ?? 64.0;
-    final addressBarBottom =
-        keyboardInset > bottomBarHeight ? keyboardInset : bottomBarHeight;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
 
     // 只有「传了 url 但解析不出来」才显示错误页；没传 url 是新标签页。
     if (!_startsAtHome && initialUrl == null) {
@@ -2630,23 +2624,33 @@ img, video, picture, canvas, svg, iframe {
               AnimatedPositioned(
                 left: 0,
                 right: 0,
-                // 键盘收起时从键盘高度平滑落到安全区上方，不再闪到屏幕底。
-                bottom: addressBarBottom,
+                // 底边跟随键盘；键盘收起后直接落到 0，盖住底部操作区。
+                bottom: keyboardInset,
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(begin: 0, end: 1),
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutCubic,
+                  // 保持不透明，地址栏一出现就直接盖住底部操作区，
+                  // 避免滑入过程中还透出后面的标题胶囊。
                   builder: (context, value, child) => Transform.translate(
                     offset: Offset(0, (1 - value) * 28),
-                    child: Opacity(opacity: value, child: child),
+                    child: child,
                   ),
-                  child: WebAddressBar(
-                    initialText: _atHome ? '' : _currentUrl,
-                    onSubmit: _submitAddress,
-                    searchEngine: _settings.searchEngine,
-                    onSearchEngineChanged: _changeSearchEngine,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(
+                      end: keyboardInset > 0 ? 0 : safeBottom,
+                    ),
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, bottomInset, _) => WebAddressBar(
+                      initialText: _atHome ? '' : _currentUrl,
+                      onSubmit: _submitAddress,
+                      searchEngine: _settings.searchEngine,
+                      onSearchEngineChanged: _changeSearchEngine,
+                      bottomInset: bottomInset,
+                    ),
                   ),
                 ),
               ),
@@ -2659,7 +2663,6 @@ img, video, picture, canvas, svg, iframe {
 
   Widget _buildBottomBar(BuildContext context, ColorScheme scheme) {
     return Material(
-      key: _bottomBarKey,
       color: scheme.surface,
       child: Container(
         decoration: BoxDecoration(
@@ -2675,17 +2678,20 @@ img, video, picture, canvas, svg, iframe {
             horizontal: AppSpacing.sm,
             vertical: AppSpacing.xs,
           ),
-          child: Row(
-            children: [
-              Expanded(child: _buildTitleCapsule(context)),
-              const SizedBox(width: AppSpacing.xs),
-              _TabsButton(
-                count: widget.tabCount,
-                onPressed: widget.onOpenTabs,
-                onLongPress: _openHome,
-              ),
-              _buildMoreButton(context),
-            ],
+          child: SizedBox(
+            height: 56,
+            child: Row(
+              children: [
+                Expanded(child: _buildTitleCapsule(context)),
+                const SizedBox(width: AppSpacing.xs),
+                _TabsButton(
+                  count: widget.tabCount,
+                  onPressed: widget.onOpenTabs,
+                  onLongPress: _openHome,
+                ),
+                _buildMoreButton(context),
+              ],
+            ),
           ),
         ),
       ),
@@ -2696,7 +2702,7 @@ img, video, picture, canvas, svg, iframe {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     return Container(
-      height: 44,
+      height: 56,
       decoration: BoxDecoration(
         // 无边框小圆角胶囊。
         color: scheme.surfaceContainerHighest,
