@@ -32,17 +32,41 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
       ref.read(downloadManagerProvider.notifier);
   DownloadPageState get state => ref.watch(downloadManagerProvider);
 
+  /// 是否已经触发过首次加载（转场监听可能被多次 didChangeDependencies 触发）。
+  bool _loadStarted = false;
+
   @override
-  void initState() {
-    super.initState();
-    // 首次挂载加载任务（等价原 GetxController.onReady）。
-    // 列表首帧布局较重（分组卡片 + 固定头部），如果在入场转场里立刻拉数据，
-    // 数据一到就整页重建 + 布局，和 300ms 的路由动画抢帧，看起来就是卡顿。
-    // 先让转场跑完，再加载。
-    Future<void>.delayed(const Duration(milliseconds: 300), () {
-      if (!mounted) return;
-      ref.read(downloadManagerProvider.notifier).load();
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _loadAfterTransition();
+  }
+
+  /// 首次挂载加载任务（等价原 GetxController.onReady）。
+  ///
+  /// 列表首帧布局较重（分组卡片 + 固定头部）。如果入场转场还没结束就拉数据，
+  /// 数据一到就整页重建 + 布局，和 300ms 的路由动画抢帧，看起来就是卡顿。
+  /// 这里监听路由动画，等转场结束再加载；页面直接作为首屏时（动画已完成）
+  /// 立即加载。
+  void _loadAfterTransition() {
+    if (_loadStarted) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || animation.status == AnimationStatus.completed) {
+      _startLoad();
+      return;
+    }
+    void listener(AnimationStatus status) {
+      if (status != AnimationStatus.completed) return;
+      animation.removeStatusListener(listener);
+      _startLoad();
+    }
+
+    animation.addStatusListener(listener);
+  }
+
+  void _startLoad() {
+    if (_loadStarted || !mounted) return;
+    _loadStarted = true;
+    ref.read(downloadManagerProvider.notifier).load();
   }
 
   @override
