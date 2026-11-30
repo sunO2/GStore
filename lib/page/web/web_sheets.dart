@@ -247,16 +247,62 @@ class _ToolPager extends StatefulWidget {
 
 class _ToolPagerState extends State<_ToolPager> {
   final PageController _controller = PageController();
-  int _page = 0;
+  final ValueNotifier<int> _page = ValueNotifier<int>(0);
+
+  /// 页面在 initState 一次构建，滑动时不再跑 itemBuilder / 重建宫格。
+  late final List<Widget> _pages;
 
   int get _pageCount =>
       ((widget.tiles.length + _ToolPager.pageSize - 1) ~/ _ToolPager.pageSize)
           .clamp(1, 99);
 
   @override
+  void initState() {
+    super.initState();
+    _pages = _buildPages();
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
+    _page.dispose();
     super.dispose();
+  }
+
+  List<Widget> _buildPages() {
+    return [
+      for (var page = 0; page < _pageCount; page++)
+        // 每页独立成层：PageView 平移时直接复用缓存层，减少逐帧重绘。
+        RepaintBoundary(child: _buildPage(page)),
+    ];
+  }
+
+  Widget _buildPage(int page) {
+    final start = page * _ToolPager.pageSize;
+    final end = (start + _ToolPager.pageSize).clamp(0, widget.tiles.length);
+    final pageTiles = widget.tiles.sublist(start, end);
+    // 固定 5 列 × 2 行：最后一页不满时补空槽位，避免单个图标
+    // 被 Expanded 拉成一整行。
+    return Column(
+      children: [
+        for (var rowStart = 0;
+            rowStart < _ToolPager.pageSize;
+            rowStart += _ToolPager.columns)
+          Row(
+            children: [
+              for (var i = rowStart; i < rowStart + _ToolPager.columns; i++)
+                Expanded(
+                  child: i < pageTiles.length
+                      ? _ToolCell(
+                          data: pageTiles[i],
+                          onTap: widget.onTap,
+                        )
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+      ],
+    );
   }
 
   @override
@@ -267,62 +313,44 @@ class _ToolPagerState extends State<_ToolPager> {
       children: [
         SizedBox(
           height: _ToolCell.height * _ToolPager.rowsPerPage,
-          child: PageView.builder(
-            controller: _controller,
-            physics: _pageCount > 1
-                ? const BouncingScrollPhysics()
-                : const NeverScrollableScrollPhysics(),
-            itemCount: _pageCount,
-            onPageChanged: (page) => setState(() => _page = page),
-            itemBuilder: (context, page) {
-              final start = page * _ToolPager.pageSize;
-              final end =
-                  (start + _ToolPager.pageSize).clamp(0, widget.tiles.length);
-              final pageTiles = widget.tiles.sublist(start, end);
-              // 固定 5 列 × 2 行：最后一页不满时补空槽位，避免单个图标
-              // 被 Expanded 拉成一整行。
-              return Column(
-                children: [
-                  for (var rowStart = 0;
-                      rowStart < _ToolPager.pageSize;
-                      rowStart += _ToolPager.columns)
-                    Row(
-                      children: [
-                        for (var i = rowStart;
-                            i < rowStart + _ToolPager.columns;
-                            i++)
-                          Expanded(
-                            child: i < pageTiles.length
-                                ? _ToolCell(
-                                    data: pageTiles[i],
-                                    onTap: widget.onTap,
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                      ],
-                    ),
-                ],
-              );
-            },
+          child: RepaintBoundary(
+            child: PageView(
+              controller: _controller,
+              // 不要 Bouncing 的弹簧回弹：横向翻页更干脆，少一批动画帧。
+              physics: _pageCount > 1
+                  ? const PageScrollPhysics()
+                  : const NeverScrollableScrollPhysics(),
+              // 禁用边缘 overscroll 光晕，翻页时不额外绘制光效。
+              scrollBehavior:
+                  ScrollConfiguration.of(context).copyWith(overscroll: false),
+              // 不 setState 重建 PageView；指示器由独立 notifier 刷新。
+              onPageChanged: (page) => _page.value = page,
+              children: _pages,
+            ),
           ),
         ),
         if (_pageCount > 1) ...[
           const SizedBox(height: AppSpacing.sm),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < _pageCount; i++)
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: i == _page ? 16 : 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: i == _page ? scheme.primary : scheme.outlineVariant,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-            ],
+          RepaintBoundary(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _page,
+              builder: (context, page, _) => Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < _pageCount; i++)
+                    Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: i == page ? 16 : 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color:
+                            i == page ? scheme.primary : scheme.outlineVariant,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ],
       ],
@@ -702,7 +730,6 @@ class _HttpAuthSheetState extends State<_HttpAuthSheet> {
   }
 }
 
-
 /// 下载位置选择结果。
 class WebDownloadChoice {
   const WebDownloadChoice({required this.location, required this.remember});
@@ -775,9 +802,8 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   }
 
   void _submit() {
-    final resolved = _remember
-        ? _location.copyWith(askEachTime: false)
-        : _location;
+    final resolved =
+        _remember ? _location.copyWith(askEachTime: false) : _location;
     Navigator.of(context).pop(
       WebDownloadChoice(location: resolved, remember: _remember),
     );
@@ -864,8 +890,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             value: _remember,
-            onChanged: (value) =>
-                setState(() => _remember = value ?? false),
+            onChanged: (value) => setState(() => _remember = value ?? false),
             title: const Text('记住这个位置，以后不再询问'),
           ),
           Text(
