@@ -2327,10 +2327,9 @@ img, video, picture, canvas, svg, iframe {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final initialUrl = _initialUrl;
-    // 地址栏覆盖底部操作区：键盘弹出时贴键盘顶，收起时回到屏幕底部
-    // （底边 0），并通过 bottomInset 把输入行抬到与底部操作区一致的位置。
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    // 注意：不要在这里读 MediaQuery.viewInsets —— 键盘逐帧变化会让整个
+    // 页面（包括 InAppWebView 及其 initialSettings）逐帧重建。
+    // 依赖键盘的只有地址栏覆盖层，放到 _AddressBarOverlay 里单独订阅。
 
     // 只有「传了 url 但解析不出来」才显示错误页；没传 url 是新标签页。
     if (!_startsAtHome && initialUrl == null) {
@@ -2616,42 +2615,20 @@ img, video, picture, canvas, svg, iframe {
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: _closeAddressBar,
-                  child: ColoredBox(
-                    color: scheme.scrim.withValues(alpha: 0.25),
+                  // 遮罩是静态的，单独缓存一层，地址栏动画时不用整屏重绘。
+                  child: RepaintBoundary(
+                    child: ColoredBox(
+                      color: scheme.scrim.withValues(alpha: 0.25),
+                    ),
                   ),
                 ),
               ),
-              AnimatedPositioned(
-                left: 0,
-                right: 0,
-                // 底边跟随键盘；键盘收起后直接落到 0，盖住底部操作区。
-                bottom: keyboardInset,
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: 1),
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  // 保持不透明，地址栏一出现就直接盖住底部操作区，
-                  // 避免滑入过程中还透出后面的标题胶囊。
-                  builder: (context, value, child) => Transform.translate(
-                    offset: Offset(0, (1 - value) * 28),
-                    child: child,
-                  ),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(
-                      end: keyboardInset > 0 ? 0 : safeBottom,
-                    ),
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, bottomInset, _) => WebAddressBar(
-                      initialText: _atHome ? '' : _currentUrl,
-                      onSubmit: _submitAddress,
-                      searchEngine: _settings.searchEngine,
-                      onSearchEngineChanged: _changeSearchEngine,
-                      bottomInset: bottomInset,
-                    ),
-                  ),
+              Positioned.fill(
+                child: _AddressBarOverlay(
+                  initialText: _atHome ? '' : _currentUrl,
+                  onSubmit: _submitAddress,
+                  searchEngine: _settings.searchEngine,
+                  onSearchEngineChanged: _changeSearchEngine,
                 ),
               ),
             ],
@@ -2869,6 +2846,73 @@ class _TabsButton extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 地址栏覆盖层。
+///
+/// 只有这里依赖键盘 inset（`MediaQuery.viewInsets`）。把它从浏览器页的
+/// build 里拆出来，键盘动画期间就只会重建这一小块，不会带着
+/// InAppWebView / 底部操作区一起重建。
+///
+/// 位置动画全部走 `Transform`（合成层平移）：地址栏本体包在
+/// `RepaintBoundary` 里，键盘弹出的每一帧只做一次矩阵更新，
+/// 不重建、不重新布局、不重绘地址栏。
+class _AddressBarOverlay extends StatelessWidget {
+  const _AddressBarOverlay({
+    required this.initialText,
+    required this.onSubmit,
+    required this.searchEngine,
+    required this.onSearchEngineChanged,
+  });
+
+  final String initialText;
+  final ValueChanged<String> onSubmit;
+  final WebSearchEngine searchEngine;
+  final Future<void> Function(WebSearchEngine) onSearchEngineChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    // 键盘高度和底部安全区（导航条）。
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+
+    // 地址栏内部底部留白固定为「安全区 + 4」，输入行始终在 bar 底边上方
+    // 这个距离；键盘弹出时整体向上平移 (键盘高度 - 安全区)，于是输入行
+    // 正好落在键盘上方 4，bar 的背景底边则藏到键盘后面。
+    //
+    // 这里「不再」给键盘位移加隐式动画：系统已经把键盘 inset 逐帧推上来，
+    // 再叠一层 180ms 缓动会让地址栏整体落后键盘 100px 左右，
+    // 表现为输入框先被键盘盖住、再追上来。直接跟 inset 才能和键盘同步。
+    final barBottomInset = safeBottom + AppSpacing.xs;
+    final lift = keyboardInset > safeBottom ? keyboardInset - safeBottom : 0.0;
+
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Transform.translate(
+        offset: Offset(0, -lift),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          // 保持不透明，地址栏一出现就直接盖住底部操作区，
+          // 避免滑入过程中还透出后面的标题胶囊。
+          builder: (context, value, child) => Transform.translate(
+            offset: Offset(0, (1 - value) * 28),
+            child: child,
+          ),
+          child: RepaintBoundary(
+            child: WebAddressBar(
+              initialText: initialText,
+              onSubmit: onSubmit,
+              searchEngine: searchEngine,
+              onSearchEngineChanged: onSearchEngineChanged,
+              bottomInset: barBottomInset,
             ),
           ),
         ),

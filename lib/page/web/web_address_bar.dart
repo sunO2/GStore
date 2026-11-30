@@ -36,7 +36,8 @@ class WebAddressBar extends StatefulWidget {
   /// 用户切换搜索引擎后回调（由浏览器页持久化并更新本页设置）。
   final Future<void> Function(WebSearchEngine)? onSearchEngineChanged;
 
-  /// 底部安全区（键盘收起时由浏览器页动画传入，遮住底部操作区的安全区）。
+  /// 底部固定留白（安全区 + 4）。浏览器页通过整体平移贴住键盘，
+  /// 所以这里是一个常量，不随键盘动画逐帧变化。
   final double bottomInset;
 
   @override
@@ -64,7 +65,6 @@ class _WebAddressBarState extends State<WebAddressBar> {
   final FocusNode _focus = FocusNode();
 
   Timer? _timer;
-  Timer? _focusTimer;
   List<String> _suggestions = const [];
   int _requestId = 0;
   late bool _showClear = widget.initialText.isNotEmpty;
@@ -73,19 +73,17 @@ class _WebAddressBarState extends State<WebAddressBar> {
   void initState() {
     super.initState();
     _controller.addListener(_onChanged);
-    // 先让地址栏滑入动画走完，再弹键盘：避免两个动画同时抢布局，
-    // 也避免 WebView 在键盘动画期间被反复 resize。
+    // 地址栏一出现就请求焦点：键盘和地址栏一起上来，避免「先滑入、
+    // 停一下、再被键盘顶上去」的两段式运动。地址栏位移只做 transform，
+    // 不会和键盘抢布局，也不需要等 WebView。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusTimer = Timer(const Duration(milliseconds: 200), () {
-        if (mounted) _focus.requestFocus();
-      });
+      if (mounted) _focus.requestFocus();
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _focusTimer?.cancel();
     _controller
       ..removeListener(_onChanged)
       ..dispose();
