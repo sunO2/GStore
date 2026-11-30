@@ -1245,20 +1245,23 @@ img, video, picture, canvas, svg, iframe {
     return uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
   }
 
-  /// 取站点主色并上色：`meta theme-color` → header/nav → body 背景。
+  /// 取站点主色并上色：`meta theme-color` → 页面顶部实际颜色 → header/nav → body。
   ///
-  /// 只在页面加载完 / SPA 换了地址时跑一次 JS，同一域名 1.5s 内不重复取。
-  /// 结果按域名缓存，下次打开先上色再校正。
+  /// 只在页面加载完 / SPA 换了地址时跑一次 JS，同一域名 1.5s 内不重复取；
+  /// 第一次没取到时（SPA 顶栏可能比 load 事件晚一帧）会隔 700ms 再补一次。
   Future<void> _refreshSiteColor(
     InAppWebViewController controller,
-    String? url,
-  ) async {
+    String? url, {
+    bool allowRetry = true,
+    bool force = false,
+  }) async {
     if (_settings.siteColorStrength == SiteColorStrength.off) return;
     final host = _hostOf(url ?? _currentUrl);
     if (host.isEmpty) return;
     final now = DateTime.now();
     final last = _siteColorProbeAt;
-    if (last != null &&
+    if (!force &&
+        last != null &&
         host == _siteColorProbeHost &&
         now.difference(last) < const Duration(milliseconds: 1500)) {
       return;
@@ -1266,26 +1269,38 @@ img, video, picture, canvas, svg, iframe {
     _siteColorProbeAt = now;
     _siteColorProbeHost = host;
     final id = ++_siteColorRequestId;
+    final applied = await _probeSiteColor(controller, host, id);
+    if (applied || !allowRetry || !mounted) return;
+    if (id != _siteColorRequestId) return;
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (!mounted || id != _siteColorRequestId) return;
+    await _refreshSiteColor(controller, url, allowRetry: false, force: true);
+  }
+
+  /// 跑一次取色脚本，命中可用颜色时返回 true。
+  Future<bool> _probeSiteColor(
+    InAppWebViewController controller,
+    String host,
+    int id,
+  ) async {
     final raw = await controller.evaluateJavascript(
       source: siteColorProbeScript,
     );
-    if (!mounted || id != _siteColorRequestId) return;
+    if (!mounted || id != _siteColorRequestId) return false;
     final text = raw?.toString() ?? '';
-    if (text.isEmpty) return;
+    if (text.isEmpty) return false;
     Object? decoded;
     try {
       decoded = jsonDecode(text);
     } catch (_) {
-      return;
+      return false;
     }
-    if (decoded is! Map) return;
-    final fromMeta = decoded['source']?.toString() == 'meta';
-    final color = parseCssColor(decoded['color']?.toString());
-    if (color == null || !isUsableSiteColor(color, fromMeta: fromMeta)) return;
-    unawaited(WebSiteColorStore.instance.put(host, color));
-    if (!mounted || host != _siteColorHost) return;
-    if (_siteColor == color) return;
-    setState(() => _siteColor = color);
+    final picked = pickSiteColor(decoded);
+    if (picked == null) return false;
+    unawaited(WebSiteColorStore.instance.put(host, picked));
+    if (!mounted || host != _siteColorHost) return false;
+    if (_siteColor != picked) setState(() => _siteColor = picked);
+    return true;
   }
 
   void _recordVisit() {

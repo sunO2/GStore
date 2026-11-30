@@ -23,19 +23,28 @@ const Map<SiteColorStrength, String> kSiteColorStrengthHints = {
   SiteColorStrength.strong: '底栏改成网站主色的柔和版本',
 };
 
-/// 在页面里取站点主色：`meta[name=theme-color]` → header/nav → body 背景。
+/// 在页面里取站点主色。
 ///
-/// 返回 `{"color":"...","source":"meta|header|body"}` 的 JSON 字符串，
-/// `color` 为空表示这个页面没有可用颜色。整段包在 try 里，页面异常也不影响浏览。
-const String siteColorProbeScript = r'''
+/// 依次尝试：
+/// 1. `meta[name=theme-color]`（含 `media` 深浅色两套）；
+/// 2. 页面顶部真正看到的颜色（`elementFromPoint` 往上找背景色，不依赖 class 命名，
+///    Vant / 自绘顶栏都能命中）；
+/// 3. `header` / `nav` / `[role=banner]`；
+/// 4. `body` 背景色。
+///
+/// 返回 `{"color":"...","source":"...","colors":[...]}` 的 JSON 字符串；
+/// [colors] 是按优先级排好的候选色，由 Dart 侧挑第一个可用的（过滤白色/半透明）。
+const String siteColorProbeScript = r"""
 (function () {
   try {
-    var out = { color: '', source: '' };
+    var out = { color: '', source: '', colors: [] };
     var dark = false;
     try {
       dark = !!(window.matchMedia &&
         window.matchMedia('(prefers-color-scheme: dark)').matches);
     } catch (e) {}
+
+    // 1) meta theme-color
     var metas = document.querySelectorAll('meta[name="theme-color"]');
     var lightColor = '';
     var darkColor = '';
@@ -56,37 +65,71 @@ const String siteColorProbeScript = r'''
     if (metaColor) {
       out.color = metaColor;
       out.source = 'meta';
+      out.colors = [metaColor];
       return JSON.stringify(out);
     }
-    var candidates = [
+
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+
+    function pushColor(color, seen) {
+      if (!color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)') {
+        return;
+      }
+      if (seen[color]) return;
+      seen[color] = 1;
+      out.colors.push(color);
+    }
+
+    // 2) 屏幕顶部实际渲染出来的那条色带
+    var seen = {};
+    var probeYs = [6, 20, 36, 56];
+    for (var k = 0; k < probeYs.length; k++) {
+      var hit = document.elementFromPoint(Math.floor(vw / 2), probeYs[k]);
+      var guard = 0;
+      while (hit && guard++ < 16) {
+        var rect = hit.getBoundingClientRect();
+        var bg = window.getComputedStyle(hit).backgroundColor;
+        if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
+          // 顶栏应该够宽，且不是整页大容器。
+          if (rect.width >= vw * 0.5 && rect.height >= 8 && rect.height <= 240) {
+            pushColor(bg, seen);
+          }
+          break;
+        }
+        hit = hit.parentElement;
+      }
+    }
+
+    // 3) header / nav / banner
+    var semantics = [
       document.querySelector('header'),
       document.querySelector('nav'),
       document.querySelector('[role="banner"]')
     ];
-    for (var j = 0; j < candidates.length; j++) {
-      var el = candidates[j];
+    for (var j = 0; j < semantics.length; j++) {
+      var el = semantics[j];
       if (!el) continue;
-      var rect = el.getBoundingClientRect();
-      if (rect.width < 200 || rect.height < 24) continue;
-      var bg = window.getComputedStyle(el).backgroundColor;
-      if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') continue;
-      out.color = bg;
-      out.source = 'header';
-      return JSON.stringify(out);
+      var r = el.getBoundingClientRect();
+      if (r.width < 200 || r.height < 24) continue;
+      pushColor(window.getComputedStyle(el).backgroundColor, seen);
     }
+
+    // 4) body 背景
     var body = document.body || document.documentElement;
-    var bodyBg = body ? window.getComputedStyle(body).backgroundColor : '';
-    if (bodyBg && bodyBg !== 'transparent' &&
-        bodyBg !== 'rgba(0, 0, 0, 0)') {
-      out.color = bodyBg;
-      out.source = 'body';
+    if (body) {
+      pushColor(window.getComputedStyle(body).backgroundColor, seen);
+    }
+
+    if (out.colors.length) {
+      out.color = out.colors[0];
+      out.source = 'page';
     }
     return JSON.stringify(out);
   } catch (e) {
-    return '{"color":"","source":""}';
+    return '{"color":"","source":"","colors":[]}';
   }
 })()
-''';
+""";
 
 /// 解析 CSS 颜色（`#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` / `rgb()` / `rgba()` / `hsl()` / `hsla()`）。
 ///
@@ -215,6 +258,27 @@ bool isUsableSiteColor(Color color, {bool fromMeta = false}) {
   final hsl = HSLColor.fromColor(color);
   if (hsl.saturation >= 0.06) return true;
   return hsl.lightness > 0.08 && hsl.lightness < 0.94;
+}
+
+/// 从取色脚本返回的 JSON 里挑第一个可用颜色。
+///
+/// 脚本会给一串候选（顶部色带 / header / body），这里按顺序过滤掉
+/// 透明、纯白、纯黑之类的值；`meta theme-color` 声明的颜色直接采用。
+Color? pickSiteColor(Object? payload) {
+  if (payload is! Map) return null;
+  final fromMeta = payload['source']?.toString() == 'meta';
+  final colors = payload['colors'];
+  final candidates = <Object?>[
+    if (colors is List) ...colors,
+    if (colors is! List || colors.isEmpty) payload['color'],
+  ];
+  for (final candidate in candidates) {
+    final color = parseCssColor(candidate?.toString());
+    if (color == null) continue;
+    if (!isUsableSiteColor(color, fromMeta: fromMeta)) continue;
+    return color;
+  }
+  return null;
 }
 
 /// 站点主色 → 底栏 / 状态栏的底色（与当前主题兼容，文字仍用主题 token）。

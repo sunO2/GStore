@@ -78,6 +78,49 @@ void main() {
     });
   });
 
+  group('pickSiteColor', () {
+    test('优先用 meta 声明的颜色（白色也认）', () {
+      expect(
+        pickSiteColor({
+          'source': 'meta',
+          'color': '#ffffff',
+          'colors': ['#ffffff'],
+        }),
+        const Color(0xFFFFFFFF),
+      );
+    });
+
+    test('按候选顺序跳过不可用的颜色', () {
+      expect(
+        pickSiteColor({
+          'source': 'page',
+          'colors': ['#ffffff', 'transparent', 'rgb(232, 115, 31)'],
+        }),
+        const Color(0xFFE8731F),
+      );
+    });
+
+    test('全部不可用 / 空载荷返回 null', () {
+      expect(
+        pickSiteColor({
+          'source': 'page',
+          'colors': ['#ffffff', '#000000', 'rgba(0, 0, 0, 0.2)'],
+        }),
+        isNull,
+      );
+      expect(pickSiteColor({'source': 'page', 'colors': []}), isNull);
+      expect(pickSiteColor(null), isNull);
+      expect(pickSiteColor('oops'), isNull);
+    });
+
+    test('兼容只有 color 字段的旧载荷', () {
+      expect(
+        pickSiteColor({'source': 'meta', 'color': '#1e88e5'}),
+        const Color(0xFF1E88E5),
+      );
+    });
+  });
+
   group('resolveSiteBarColor', () {
     const site = Color(0xFF1E88E5);
     const lightScheme = ColorScheme.light();
