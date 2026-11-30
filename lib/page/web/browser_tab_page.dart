@@ -2365,9 +2365,20 @@ img, video, picture, canvas, svg, iframe {
     }
 
     if (!_settingsReady || !_homeReady || !_scriptsReady) {
-      // 不显示顶栏，避免浏览器主界面切换时闪一下旧导航。
-      return const Scaffold(
-        body: SafeArea(child: Center(child: AppLoading())),
+      // 进入浏览器时先给空白底 + 顶部细进度条。
+      // 这里不能用 AppLoading：它在 WebView 创建前闪一下会很突兀，
+      // 而且居中 spinner 会遮住整页切换。
+      return Scaffold(
+        body: SafeArea(
+          top: true,
+          bottom: false,
+          child: Column(
+            children: [
+              const LinearProgressIndicator(minHeight: 2),
+              Expanded(child: ColoredBox(color: scheme.surface)),
+            ],
+          ),
+        ),
       );
     }
 
