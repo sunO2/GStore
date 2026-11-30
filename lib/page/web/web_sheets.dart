@@ -233,120 +233,134 @@ class _WebMorePanelState extends State<_WebMorePanel> {
           // 滚动时被上下边缘切开的行才会呈现和卡片一致的大圆角。
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            child: ClipRRect(
-              borderRadius: AppRadius.allLG,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.only(
-                  top: AppSpacing.xs,
-                  bottom: AppSpacing.md,
+            child: Stack(
+              children: [
+                // 滚动视图作为非定位子节点，Stack 高度跟随内容收缩。
+                SingleChildScrollView(
+                  padding: const EdgeInsets.only(
+                    top: AppSpacing.xs,
+                    bottom: AppSpacing.md,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _MoreGroup(
+                        children: [
+                          _MoreRow(
+                            icon: widget.bookmarked
+                                ? TablerIcons.star_filled
+                                : TablerIcons.star,
+                            label: widget.bookmarked ? '取消收藏' : '收藏本页',
+                            accent: widget.bookmarked,
+                            enabled: canUsePage,
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.bookmarkPage),
+                          ),
+                          _MoreRow(
+                            icon: TablerIcons.zoom_in,
+                            label: '页内查找',
+                            enabled: canUsePage,
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.findInPage),
+                          ),
+                          _MoreRow(
+                            icon: TablerIcons.device_desktop,
+                            label: '电脑模式',
+                            enabled: canUsePage,
+                            trailing: _StatusPill(
+                              on: widget.desktopMode,
+                              onText: '已启用',
+                              offText: '未启用',
+                            ),
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.desktopMode),
+                          ),
+                          _MoreRow(
+                            icon: TablerIcons.moon,
+                            label: '夜间模式',
+                            enabled: canUsePage,
+                            trailing: _StatusPill(
+                              on: widget.nightMode,
+                              onText: '已启用',
+                              offText: '未启用',
+                            ),
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.nightMode),
+                          ),
+                          _MoreRow(
+                            icon: TablerIcons.puzzle,
+                            label: '本页脚本',
+                            enabled: widget.pageScriptCount > 0,
+                            trailing: widget.pageScriptCount > 0
+                                ? _CountBadge(count: widget.pageScriptCount)
+                                : null,
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.pageScripts),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      // 一条「分段」快捷栏：只有两端是大圆角，中间是很小的圆角，
+                      // 段与段之间留一条细缝当分割线。
+                      Row(
+                        children: [
+                          _QuickTile(
+                            icon: TablerIcons.history,
+                            label: '历史',
+                            borderRadius: const BorderRadius.horizontal(
+                              left: Radius.circular(AppRadius.lg),
+                              right: Radius.circular(AppRadius.xs),
+                            ),
+                            onTap: () => widget.onAction(WebMoreAction.history),
+                          ),
+                          const SizedBox(width: _segmentGap),
+                          _QuickTile(
+                            icon: TablerIcons.bookmarks,
+                            label: '书签',
+                            borderRadius: AppRadius.allXS,
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.bookmarks),
+                          ),
+                          const SizedBox(width: _segmentGap),
+                          _QuickTile(
+                            icon: TablerIcons.download,
+                            label: '下载',
+                            borderRadius: AppRadius.allXS,
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.downloads),
+                          ),
+                          const SizedBox(width: _segmentGap),
+                          _QuickTile(
+                            icon: TablerIcons.settings,
+                            label: '设置',
+                            borderRadius: const BorderRadius.horizontal(
+                              left: Radius.circular(AppRadius.xs),
+                              right: Radius.circular(AppRadius.lg),
+                            ),
+                            onTap: () =>
+                                widget.onAction(WebMoreAction.settings),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: _MoreGroup(children: moreRows),
+                      ),
+                    ],
+                  ),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _MoreGroup(
-                      children: [
-                        _MoreRow(
-                          icon: widget.bookmarked
-                              ? TablerIcons.star_filled
-                              : TablerIcons.star,
-                          label: widget.bookmarked ? '取消收藏' : '收藏本页',
-                          accent: widget.bookmarked,
-                          enabled: canUsePage,
-                          onTap: () =>
-                              widget.onAction(WebMoreAction.bookmarkPage),
-                        ),
-                        _MoreRow(
-                          icon: TablerIcons.zoom_in,
-                          label: '页内查找',
-                          enabled: canUsePage,
-                          onTap: () =>
-                              widget.onAction(WebMoreAction.findInPage),
-                        ),
-                        _MoreRow(
-                          icon: TablerIcons.device_desktop,
-                          label: '电脑模式',
-                          enabled: canUsePage,
-                          trailing: _StatusPill(
-                            on: widget.desktopMode,
-                            onText: '已启用',
-                            offText: '未启用',
-                          ),
-                          onTap: () =>
-                              widget.onAction(WebMoreAction.desktopMode),
-                        ),
-                        _MoreRow(
-                          icon: TablerIcons.moon,
-                          label: '夜间模式',
-                          enabled: canUsePage,
-                          trailing: _StatusPill(
-                            on: widget.nightMode,
-                            onText: '已启用',
-                            offText: '未启用',
-                          ),
-                          onTap: () => widget.onAction(WebMoreAction.nightMode),
-                        ),
-                        _MoreRow(
-                          icon: TablerIcons.puzzle,
-                          label: '本页脚本',
-                          enabled: widget.pageScriptCount > 0,
-                          trailing: widget.pageScriptCount > 0
-                              ? _CountBadge(count: widget.pageScriptCount)
-                              : null,
-                          onTap: () =>
-                              widget.onAction(WebMoreAction.pageScripts),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    // 一条「分段」快捷栏：只有两端是大圆角，中间是很小的圆角，
-                    // 段与段之间留一条细缝当分割线。
-                    Row(
-                      children: [
-                        _QuickTile(
-                          icon: TablerIcons.history,
-                          label: '历史',
-                          borderRadius: const BorderRadius.horizontal(
-                            left: Radius.circular(AppRadius.lg),
-                            right: Radius.circular(AppRadius.xs),
-                          ),
-                          onTap: () => widget.onAction(WebMoreAction.history),
-                        ),
-                        const SizedBox(width: _segmentGap),
-                        _QuickTile(
-                          icon: TablerIcons.bookmarks,
-                          label: '书签',
-                          borderRadius: AppRadius.allXS,
-                          onTap: () => widget.onAction(WebMoreAction.bookmarks),
-                        ),
-                        const SizedBox(width: _segmentGap),
-                        _QuickTile(
-                          icon: TablerIcons.download,
-                          label: '下载',
-                          borderRadius: AppRadius.allXS,
-                          onTap: () => widget.onAction(WebMoreAction.downloads),
-                        ),
-                        const SizedBox(width: _segmentGap),
-                        _QuickTile(
-                          icon: TablerIcons.settings,
-                          label: '设置',
-                          borderRadius: const BorderRadius.horizontal(
-                            left: Radius.circular(AppRadius.xs),
-                            right: Radius.circular(AppRadius.lg),
-                          ),
-                          onTap: () => widget.onAction(WebMoreAction.settings),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.topCenter,
-                      child: _MoreGroup(children: moreRows),
-                    ),
-                  ],
+                // 圆角裁切用「四角遮罩」实现：只画 4 个角，
+                // 比 ClipRRect 少一层离屏裁切，拖动/滚动的光栅开销更小。
+                Positioned.fill(
+                  child: _RoundedCornerMask(
+                    color: scheme.dialogSurface,
+                    radius: AppRadius.lg,
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -1190,4 +1204,54 @@ class _DownloadSheetState extends State<_DownloadSheet> {
       ),
     );
   }
+}
+
+/// 用弹层底色盖住四角，等价于圆角裁切，但不产生离屏裁切层。
+class _RoundedCornerMask extends StatelessWidget {
+  const _RoundedCornerMask({required this.color, required this.radius});
+
+  final Color color;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: CustomPaint(
+        painter: _RoundedCornerMaskPainter(color: color, radius: radius),
+      ),
+    );
+  }
+}
+
+class _RoundedCornerMaskPainter extends CustomPainter {
+  _RoundedCornerMaskPainter({required this.color, required this.radius});
+
+  final Color color;
+  final double radius;
+
+  Path? _path;
+  Size? _pathSize;
+  final Paint _paint = Paint()..isAntiAlias = true;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (_path == null || _pathSize != size) {
+      final rect = Offset.zero & size;
+      _path = Path.combine(
+        PathOperation.difference,
+        Path()..addRect(rect),
+        Path()
+          ..addRRect(
+            RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+          ),
+      );
+      _pathSize = size;
+    }
+    _paint.color = color;
+    canvas.drawPath(_path!, _paint);
+  }
+
+  @override
+  bool shouldRepaint(_RoundedCornerMaskPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.radius != radius;
 }
