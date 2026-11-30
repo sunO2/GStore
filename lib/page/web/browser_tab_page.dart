@@ -23,6 +23,7 @@ import 'package:gstore/core/webview/web_download_saver.dart';
 import 'package:gstore/core/webview/webview_models.dart';
 import 'package:gstore/core/webview/webview_request_store.dart';
 import 'package:gstore/core/webview/webview_scripts.dart';
+import 'package:gstore/core/webview/webview_warmup.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
@@ -362,6 +363,10 @@ img, video, picture, canvas, svg, iframe {
         // 网页问答打开时才开启 XHR 拦截，避免日常浏览的无谓开销。
         useShouldInterceptAjaxRequest: _toolCaptureEnabled,
         interceptOnlyAsyncAjaxRequests: true,
+        // TLHC（SurfaceAndroidView）而不是默认的 HC/ExpensiveAndroidView。
+        // HC 会把 Flutter Raster 线程和 Platform 线程合并，叠层动画/弹层明显卡；
+        // Android 14+ 若开启 HCPP，会在 TLHC 基础上升级为 HCPP。
+        useHybridComposition: false,
       );
 
   String get _displayTitle {
@@ -2453,6 +2458,8 @@ img, video, picture, canvas, svg, iframe {
                             _controller = controller;
                             _registerHomeBridge(controller);
                             _registerUserScriptBridge(controller);
+                            // 真正的浏览器 WebView 已就绪：释放预热实例，避免常驻。
+                            unawaited(WebViewWarmup.instance.release());
                           },
                           onAjaxReadyStateChange: _onToolAjax,
                           onConsoleMessage: _onToolConsole,

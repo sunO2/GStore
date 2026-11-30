@@ -26,6 +26,7 @@ import 'package:gstore/core/module/module_toggle_config.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/perf/battery_history_gate.dart';
 import 'package:gstore/core/browser/browser_intents.dart';
+import 'package:gstore/core/webview/webview_warmup.dart';
 import 'package:gstore/core/router/app_router.dart';
 import 'package:gstore/core/service/proxy_connect_controller.dart';
 import 'package:gstore/core/service/proxy_connect_intent_bridge.dart';
@@ -338,7 +339,11 @@ main() async {
 
   // 「用 GStore 打开链接 / 分享链接到 GStore」：监听 Android 侧推来的 URL。
   BrowserIntents.start();
-  WidgetsBinding.instance.addPostFrameCallback((_) => bootMark('first-frame'));
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    bootMark('first-frame');
+    // 浏览器 WebView 预热：首帧后延迟启动，真正打开浏览器时直接释放。
+    WebViewWarmup.instance.schedule();
+  });
 
   // 首帧后的启动装配：不阻塞首帧，完成后经 [StartupGate] 放行首屏列表加载。
   // 配置迁移 / 配置初始化 / 本地库迁移 / 模块注册全部在同一条 awaited 序列内，

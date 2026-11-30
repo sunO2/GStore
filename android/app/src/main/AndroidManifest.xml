@@ -35,6 +35,12 @@
         android:icon="@mipmap/ic_launcher_foreground"
         android:largeHeap="true"
         android:manageSpaceActivity=".ManageSpaceActivity">
+        <!-- Android 14+ / Impeller + Vulkan：启用 HCPP 平台视图合成，
+             让 WebView 与 Flutter 各自使用 Surface，避免 HC 线程合并。
+             不支持的设备自动回退到 TLHC（useHybridComposition: false）。 -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableHcpp"
+            android:value="true" />
         <!-- WebView WebAuthn: browser = any website (needs Google Password
              Manager allow-listing), app = only sites with assetlinks. -->
         <meta-data
