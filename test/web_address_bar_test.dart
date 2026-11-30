@@ -142,4 +142,26 @@ void main() {
 
     expect(picked, WebSearchEngine.baidu);
   });
+
+  testWidgets('外层输入组件保留边框，内部文本框无边框', (tester) async {
+    await tester.pumpWidget(_host(WebAddressBar(
+      initialText: 'https://termux.dev',
+      onSubmit: (_) {},
+      suggestionLoader: (_) async => const [],
+    )));
+    await tester.pump();
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.decoration?.border, InputBorder.none);
+    expect(field.decoration?.enabledBorder, InputBorder.none);
+    expect(field.decoration?.focusedBorder, InputBorder.none);
+    expect(field.decoration?.disabledBorder, InputBorder.none);
+
+    final shell = tester.widget<Container>(
+      find.byKey(const Key('web-address-input-shell')),
+    );
+    final decoration = shell.decoration! as BoxDecoration;
+    expect(decoration.border, isNotNull);
+    expect(decoration.borderRadius, BorderRadius.circular(12));
+  });
 }

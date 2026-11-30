@@ -214,6 +214,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
               children: [
                 Expanded(
                   child: Container(
+                    key: const Key('web-address-input-shell'),
                     height: 56,
                     padding: const EdgeInsets.only(
                       left: AppSpacing.sm,
@@ -221,8 +222,11 @@ class _WebAddressBarState extends State<WebAddressBar> {
                     ),
                     decoration: BoxDecoration(
                       color: scheme.surfaceContainerHighest,
-                      // 只保留底色和圆角，不再画外边框。
                       borderRadius: BorderRadius.circular(12),
+                      // 外框保留；内层输入框本身不再有边框。
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.7),
+                      ),
                     ),
                     child: Row(
                       children: [
@@ -255,6 +259,9 @@ class _WebAddressBarState extends State<WebAddressBar> {
                               isDense: true,
                               hintText: '输入网址或搜索',
                               border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              disabledBorder: InputBorder.none,
                               contentPadding: EdgeInsets.zero,
                               hintStyle: textTheme.bodyLarge?.copyWith(
                                 color: scheme.onSurfaceVariant,
