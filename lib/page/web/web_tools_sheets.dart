@@ -11,84 +11,6 @@ import 'package:gstore/core/webview/site_permissions_store.dart';
 import 'package:gstore/core/webview/web_share.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-/// 字体大小调节（Android `textZoom`）。拖动即生效，关闭弹层保留最后值。
-Future<void> showWebFontSizeSheet(
-  BuildContext context, {
-  required int current,
-  required ValueChanged<int> onChanged,
-}) {
-  return AppSheet.show<void>(
-    context: context,
-    title: '字体大小',
-    icon: const Icon(TablerIcons.typography),
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-    content: _FontSizeContent(current: current, onChanged: onChanged),
-  );
-}
-
-class _FontSizeContent extends StatefulWidget {
-  const _FontSizeContent({required this.current, required this.onChanged});
-
-  final int current;
-  final ValueChanged<int> onChanged;
-
-  @override
-  State<_FontSizeContent> createState() => _FontSizeContentState();
-}
-
-class _FontSizeContentState extends State<_FontSizeContent> {
-  static const int _min = 70;
-  static const int _max = 200;
-  static const int _step = 10;
-
-  late int _value = widget.current.clamp(_min, _max);
-
-  void _apply(int next) {
-    final value = next.clamp(_min, _max);
-    if (value == _value) return;
-    setState(() => _value = value);
-    widget.onChanged(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconButton(
-              tooltip: '减小',
-              icon: const Icon(TablerIcons.minus),
-              onPressed: _value <= _min ? null : () => _apply(_value - _step),
-            ),
-            SizedBox(
-              width: 96,
-              child: Text(
-                '$_value%',
-                textAlign: TextAlign.center,
-                style: text.titleMedium,
-              ),
-            ),
-            IconButton(
-              tooltip: '增大',
-              icon: const Icon(TablerIcons.plus),
-              onPressed: _value >= _max ? null : () => _apply(_value + _step),
-            ),
-          ],
-        ),
-        Text(
-          '只影响网页正文，不影响 App 界面',
-          style: text.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-      ],
-    );
-  }
-}
-
 /// 页面源码（当前 DOM 的 outerHTML），可复制。
 Future<void> showWebSourceSheet(
   BuildContext context, {
@@ -297,8 +219,10 @@ class _ResourceItem {
 
   String get host => uri.host;
 
-  List<String> get _segments =>
-      [for (final segment in uri.pathSegments) if (segment.isNotEmpty) segment];
+  List<String> get _segments => [
+        for (final segment in uri.pathSegments)
+          if (segment.isNotEmpty) segment
+      ];
 
   /// 文件名（解码后）；没有路径时退回域名。
   String get fileName {
@@ -323,7 +247,16 @@ class _ResourceItem {
 
   _ResourceKind get kind {
     const images = {
-      'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic',
+      'jpg',
+      'jpeg',
+      'png',
+      'gif',
+      'webp',
+      'svg',
+      'bmp',
+      'ico',
+      'avif',
+      'heic',
     };
     const videos = {'mp4', 'webm', 'mkv', 'mov', 'm3u8', 'ts', 'avi', 'flv'};
     const audios = {'mp3', 'm4a', 'aac', 'ogg', 'wav', 'flac', 'opus'};
@@ -388,7 +321,10 @@ class _ResourcesBodyState extends State<_ResourcesBody> {
     }
     final visible = _filter == null
         ? _items
-        : [for (final item in _items) if (item.kind == _filter) item];
+        : [
+            for (final item in _items)
+              if (item.kind == _filter) item
+          ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -454,7 +390,6 @@ class _ResourcesBodyState extends State<_ResourcesBody> {
         _ResourceKind.file => '文件',
       };
 }
-
 
 /// 当前页面的二维码（扫码在手机上打开/分享）。
 Future<void> showWebQrSheet(

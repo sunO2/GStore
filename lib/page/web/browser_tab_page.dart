@@ -2225,30 +2225,53 @@ img, video, picture, canvas, svg, iframe {
   Future<void> _openSettings() async {
     final before = _settings;
     final beforeHome = _homeConfig;
+    final beforeScripts = _scriptsSignature(_pageScripts);
     await context.push(AppRoute.webViewSettings);
     if (!mounted) return;
+
     await WebViewSettingsStore.instance.load(force: true);
     await WebHomeStore.instance.load(force: true);
     await WebUserScriptStore.instance.load(force: true);
+    if (!mounted) return;
+
     final next = WebViewSettingsStore.instance.settings;
     final home = WebHomeStore.instance.config;
+    final scripts = WebUserScriptStore.instance.scriptsForUrl(_currentUrl);
     final homeChanged =
         beforeHome.mode != home.mode || beforeHome.location != home.location;
+    final settingsChanged =
+        jsonEncode(next.toJson()) != jsonEncode(before.toJson());
+    final scriptsChanged = _scriptsSignature(scripts) != beforeScripts;
+
+    // 只是进去看了一眼就返回：不重建页面、不碰 WebView。
+    // （之前无条件重建整页 + setSettings + removeAll/addUserScripts，
+    // 这些全落在返回转场上，表现为卡几百毫秒。）
+    if (!settingsChanged && !homeChanged && !scriptsChanged) return;
+
+    // 等返回转场（Material 300ms）跑完再应用，避免和路由动画抢帧。
+    await Future<void>.delayed(const Duration(milliseconds: 320));
+    if (!mounted) return;
+
     setState(() {
       _settings = next;
       _homeConfig = home;
-      _pageScripts = WebUserScriptStore.instance.scriptsForUrl(_currentUrl);
+      _pageScripts = scripts;
     });
-    // 设置页里可能刚启停过用户脚本，回来就重建注入列表。
-    await _refreshUserScripts();
     if (homeChanged && _atHome) {
       await _openHome();
       return;
     }
     final controller = _controller;
     if (controller == null) return;
-    await controller.setSettings(settings: _webViewSettings());
-    await _applyNightMode();
+    if (settingsChanged) {
+      await controller.setSettings(settings: _webViewSettings());
+    }
+    if (scriptsChanged) {
+      await _refreshUserScripts();
+    }
+    if (before.nightMode != next.nightMode) {
+      await _applyNightMode();
+    }
     if (before.desktopMode != next.desktopMode ||
         before.javaScriptEnabled != next.javaScriptEnabled ||
         before.cacheEnabled != next.cacheEnabled ||
@@ -2257,6 +2280,10 @@ img, video, picture, canvas, svg, iframe {
       await controller.reload();
     }
   }
+
+  /// 用户脚本「是否需要重新注入」的签名（列表或启用状态变化才算变）。
+  String _scriptsSignature(List<WebUserScript> scripts) =>
+      scripts.map((s) => '${s.id}:${s.enabled}:${s.updatedAt}').join('|');
 
   String _decodeJsString(dynamic raw) {
     final text = raw?.toString() ?? '';
@@ -2281,6 +2308,8 @@ img, video, picture, canvas, svg, iframe {
       pageScriptCount: _pageScripts.where((script) => script.enabled).length,
       canGoBack: _canGoBack,
       canGoForward: _canGoForward,
+      textZoom: _settings.textZoom,
+      onTextZoomChanged: _changeFontSize,
     );
     if (action == null || !mounted) return;
     switch (action) {
@@ -2296,12 +2325,6 @@ img, video, picture, canvas, svg, iframe {
         await _toggleNightMode();
       case WebMoreAction.desktopMode:
         await _toggleDesktopMode();
-      case WebMoreAction.fontSize:
-        await showWebFontSizeSheet(
-          context,
-          current: _settings.textZoom,
-          onChanged: _changeFontSize,
-        );
       case WebMoreAction.viewSource:
         await _showSource();
       case WebMoreAction.pageInfo:

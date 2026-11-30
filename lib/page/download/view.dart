@@ -35,10 +35,14 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
   @override
   void initState() {
     super.initState();
-    // 首次挂载加载任务（等价原 GetxController.onReady）
-    Future.microtask(
-      () => ref.read(downloadManagerProvider.notifier).load(),
-    );
+    // 首次挂载加载任务（等价原 GetxController.onReady）。
+    // 列表首帧布局较重（分组卡片 + 固定头部），如果在入场转场里立刻拉数据，
+    // 数据一到就整页重建 + 布局，和 300ms 的路由动画抢帧，看起来就是卡顿。
+    // 先让转场跑完，再加载。
+    Future<void>.delayed(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      ref.read(downloadManagerProvider.notifier).load();
+    });
   }
 
   @override
