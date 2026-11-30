@@ -56,6 +56,9 @@ class _BrowserTabHandle {
   /// 超出保活上限后释放 WebView，切回时按 [url] 重新加载。
   bool suspended = false;
 
+  /// 防止同一标签页的截图任务并发重叠。
+  bool capturing = false;
+
   int lastUsed;
 }
 
@@ -70,8 +73,13 @@ class _WebPageState extends State<WebPage> {
   int _nextId = 1;
   int _clock = 0;
   Timer? _persistTimer;
+  Timer? _thumbTimer;
+  bool _tabsSheetOpen = false;
   _BrowserTabHandle? _lastClosed;
   int _lastClosedIndex = 0;
+
+  /// 空闲抓图防抖：页面标题/URL 稳定 1.2s 后补一张缩略图。
+  static const Duration _thumbRefreshDelay = Duration(milliseconds: 1200);
 
   @override
   void initState() {
@@ -82,6 +90,7 @@ class _WebPageState extends State<WebPage> {
   @override
   void dispose() {
     _persistTimer?.cancel();
+    _thumbTimer?.cancel();
     // 退出浏览器时把当前标签页落盘，下次打开继续。
     unawaited(_persistNow());
     _tabCards.dispose();
@@ -179,16 +188,52 @@ class _WebPageState extends State<WebPage> {
   }
 
   /// 抓缩略图（已降采样）并单独落盘，内存里只留小图。
+  ///
+  /// 截图先拿原始帧，随后在后台异步降采样/编码；同一标签页不并发。
   Future<void> _captureThumbnail(_BrowserTabHandle tab) async {
-    final bytes = await tab.key.currentState?.captureThumbnail();
-    if (bytes == null || bytes.isEmpty) return;
-    tab.thumbnail = bytes;
-    // 先把图解码进 ImageCache，标签页面板打开时就不用现场解码。
-    unawaited(_precache(bytes));
-    tab.thumbFile =
-        await BrowserSessionStore.instance.saveThumbnail(tab.id, bytes);
-    _syncCards();
-    _schedulePersist();
+    if (tab.capturing) return;
+    final state = tab.key.currentState;
+    if (state == null) return;
+    tab.capturing = true;
+    try {
+      final raw = await state.captureRawScreenshot();
+      if (raw == null || raw.isEmpty) return;
+      final bytes = await BrowserTabPageState.encodeThumbnail(raw);
+      if (bytes == null || bytes.isEmpty || !mounted) return;
+      tab.thumbnail = bytes;
+      // 先把图解码进 ImageCache，标签页面板打开时就不用现场解码。
+      unawaited(_precache(bytes));
+      final thumbFile =
+          await BrowserSessionStore.instance.saveThumbnail(tab.id, bytes);
+      if (!mounted) return;
+      tab.thumbFile = thumbFile;
+      _syncCards();
+      _schedulePersist();
+    } finally {
+      tab.capturing = false;
+    }
+  }
+
+  /// 只有当前活动页才值得补图；防抖后如果已经切走就放弃。
+  void _scheduleActiveThumbnail(
+    _BrowserTabHandle tab, {
+    Duration delay = _thumbRefreshDelay,
+  }) {
+    if (tab.suspended) return;
+    _thumbTimer?.cancel();
+    _thumbTimer = Timer(delay, () {
+      if (!mounted || tab.suspended || _tabs.isEmpty) return;
+      if (!identical(_tabs[_active], tab)) return;
+      unawaited(_captureThumbnail(tab));
+    });
+  }
+
+  /// 标签页面板打开后（动画结束）补抓当前页，卡片会通过 tabCards 实时刷新。
+  Future<void> _captureActiveAfterSheet() async {
+    await Future<void>.delayed(const Duration(milliseconds: 260));
+    if (!mounted || !_tabsSheetOpen || _tabs.isEmpty) return;
+    final tab = _tabs[_active];
+    if (!tab.suspended) await _captureThumbnail(tab);
   }
 
   Future<void> _precache(Uint8List bytes) async {
@@ -241,6 +286,8 @@ class _WebPageState extends State<WebPage> {
     });
     _syncCards();
     _schedulePersist();
+    _scheduleActiveThumbnail(_tabs[_active],
+        delay: const Duration(milliseconds: 500));
     await _enforceLimit();
   }
 
@@ -254,6 +301,8 @@ class _WebPageState extends State<WebPage> {
     });
     _syncCards();
     _schedulePersist();
+    _scheduleActiveThumbnail(_tabs[_active],
+        delay: const Duration(milliseconds: 500));
     unawaited(_enforceLimit());
   }
 
@@ -261,8 +310,8 @@ class _WebPageState extends State<WebPage> {
     if (index == _active || index < 0 || index >= _tabs.length) return;
     final outgoing = _tabs[_active];
     _refreshTabMeta(outgoing);
-    await _captureThumbnail(outgoing);
-    if (!mounted) return;
+    // 切页不再等待截屏：缩略图由空闲防抖/打开面板时异步补。
+    _thumbTimer?.cancel();
     setState(() {
       final target = _tabs[index];
       target.suspended = false;
@@ -271,6 +320,10 @@ class _WebPageState extends State<WebPage> {
     });
     _syncCards();
     _schedulePersist();
+    _scheduleActiveThumbnail(
+      _tabs[index],
+      delay: const Duration(milliseconds: 350),
+    );
     await _enforceLimit();
   }
 
@@ -297,6 +350,8 @@ class _WebPageState extends State<WebPage> {
     });
     _syncCards();
     _schedulePersist();
+    _scheduleActiveThumbnail(_tabs[_active],
+        delay: const Duration(milliseconds: 500));
     _lastClosed = removed;
     _lastClosedIndex = removedIndex;
     final title = (removed.title ?? '').trim();
@@ -326,10 +381,13 @@ class _WebPageState extends State<WebPage> {
     });
     _syncCards();
     _schedulePersist();
+    _scheduleActiveThumbnail(_tabs[_active],
+        delay: const Duration(milliseconds: 500));
     await _enforceLimit();
   }
 
   Future<void> _closeAllTabs() async {
+    _thumbTimer?.cancel();
     final ok = await AppDialogs.showConfirmSheet(
       title: '关闭全部标签页',
       message: '将关闭所有标签页并退出浏览器。',
@@ -363,19 +421,25 @@ class _WebPageState extends State<WebPage> {
   Future<void> _openTabs() async {
     final current = _tabs[_active];
     _refreshTabMeta(current);
-    // 打开面板时不抓图：takeScreenshot 会渲染整页，和弹层动画抢线程。
-    // 卡片用上一次切换时留下的缩略图。
     _syncCards();
     if (!mounted) return;
-    await showBrowserTabsSheet(
-      context,
-      cards: _tabCards,
-      onSelect: (index) => unawaited(_activate(index)),
-      onClose: (index) => unawaited(_closeTab(index)),
-      onNewTab: () => unawaited(_newTab()),
-      onCloseAll: () => unawaited(_closeAllTabs()),
-      onUndo: () => unawaited(_undoClose()),
-    );
+    _thumbTimer?.cancel();
+    _tabsSheetOpen = true;
+    // 先让面板立即出现；动画结束后再补当前页快照，避免和弹出动画抢线程。
+    unawaited(_captureActiveAfterSheet());
+    try {
+      await showBrowserTabsSheet(
+        context,
+        cards: _tabCards,
+        onSelect: (index) => unawaited(_activate(index)),
+        onClose: (index) => unawaited(_closeTab(index)),
+        onNewTab: () => unawaited(_newTab()),
+        onCloseAll: () => unawaited(_closeAllTabs()),
+        onUndo: () => unawaited(_undoClose()),
+      );
+    } finally {
+      _tabsSheetOpen = false;
+    }
     if (mounted) _syncCards();
   }
 
@@ -402,6 +466,9 @@ class _WebPageState extends State<WebPage> {
         tab.url = isWebHomeUrl(url) ? null : url;
         tab.title = title;
         _schedulePersist();
+        if (identical(_tabs[_active], tab)) {
+          _scheduleActiveThumbnail(tab);
+        }
       },
     );
   }

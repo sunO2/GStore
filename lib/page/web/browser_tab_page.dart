@@ -272,16 +272,29 @@ img, video, picture, canvas, svg, iframe {
     if (_addressVisible) _closeAddressBar();
   }
 
-  /// 切换标签前抓一张缩略图；隐藏的 WebView 抓不到图，所以只在可见时调用。
+  /// 只抓原始截屏（平台调用），不做解码/编码。
   ///
-  /// 原图是 1080×1823 的 PNG（1–3MB，解码后近 8MB），直接留在内存里几张就很
-  /// 可观。这里按 [targetWidth] 缩到卡片尺寸再编码，通常 30–80KB。
-  Future<Uint8List?> captureThumbnail({int targetWidth = 320}) async {
+  /// 切换标签时先拿到这一帧就可以立刻切页，降采样/PNG 编码放到后台异步做，
+  /// 避免整页快照拖慢标签切换。带超时，截屏卡住时不阻塞交互。
+  Future<Uint8List?> captureRawScreenshot() async {
     final controller = _controller;
     if (controller == null) return null;
     try {
-      final raw = await controller.takeScreenshot();
-      if (raw == null || raw.isEmpty) return null;
+      return await controller
+          .takeScreenshot()
+          .timeout(const Duration(milliseconds: 900), onTimeout: () => null);
+    } catch (error) {
+      debugPrint('WebPage: 截屏失败 - $error');
+      return null;
+    }
+  }
+
+  /// 缩略图降采样 + PNG 编码（纯引擎侧异步处理，可在切页后继续）。
+  static Future<Uint8List?> encodeThumbnail(
+    Uint8List raw, {
+    int targetWidth = 320,
+  }) async {
+    try {
       final codec = await ui.instantiateImageCodec(
         raw,
         targetWidth: targetWidth,
@@ -292,12 +305,18 @@ img, video, picture, canvas, svg, iframe {
       );
       frame.image.dispose();
       codec.dispose();
-      if (data == null) return null;
-      return data.buffer.asUint8List();
+      return data?.buffer.asUint8List();
     } catch (error) {
-      debugPrint('WebPage: 生成缩略图失败 - $error');
+      debugPrint('WebPage: 缩略图编码失败 - $error');
       return null;
     }
+  }
+
+  /// 兼容入口：截屏 + 编码（挂起标签页等确需完整结果的场景）。
+  Future<Uint8List?> captureThumbnail({int targetWidth = 320}) async {
+    final raw = await captureRawScreenshot();
+    if (raw == null || raw.isEmpty) return null;
+    return encodeThumbnail(raw, targetWidth: targetWidth);
   }
 
   void _notifyMeta() {

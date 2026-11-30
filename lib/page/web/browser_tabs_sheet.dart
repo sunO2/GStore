@@ -72,9 +72,9 @@ class _TabsSheet extends StatefulWidget {
 }
 
 class _TabsSheetState extends State<_TabsSheet> {
-  /// 缩略图解码会占用首帧：等弹出动画结束再显示，动画期间先用字母块。
+  /// 首帧先放占位，下一帧立刻换成缩略图（不再人为等 220ms）。
+  /// 缩略图已由浏览器页在后台预热进 ImageCache，这里解码开销很小。
   bool _showThumbnails = false;
-  Timer? _timer;
   final TextEditingController _search = TextEditingController();
   String _query = '';
   bool _closedOne = false;
@@ -83,15 +83,12 @@ class _TabsSheetState extends State<_TabsSheet> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _timer = Timer(const Duration(milliseconds: 220), () {
-        if (mounted) setState(() => _showThumbnails = true);
-      });
+      if (mounted) setState(() => _showThumbnails = true);
     });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -167,7 +164,9 @@ class _TabsSheetState extends State<_TabsSheet> {
               ? items
               : [
                   for (final item in items)
-                    if ('${item.title} ${item.url}'.toLowerCase().contains(query))
+                    if ('${item.title} ${item.url}'
+                        .toLowerCase()
+                        .contains(query))
                       item,
                 ];
           return Column(
