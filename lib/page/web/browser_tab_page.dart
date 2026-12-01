@@ -16,6 +16,7 @@ import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
 import 'package:gstore/core/webview/web_favicon_store.dart';
 import 'package:gstore/core/webview/browser_nav_history.dart';
+import 'package:gstore/core/webview/browser_tab_state.dart';
 import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_download.dart';
 import 'package:gstore/core/webview/web_search_history_store.dart';
@@ -54,15 +55,11 @@ class BrowserTabPage extends StatefulWidget {
     super.key,
     this.initialUrl,
     this.title,
-    required this.tabId,
+    required this.tab,
     required this.tabCount,
     required this.onOpenTabs,
     required this.onNewTab,
-    required this.onTabMeta,
     required this.onOpenInNewTab,
-    this.initialHistory = const <BrowserSessionHistoryEntry>[],
-    this.initialHistoryIndex = 0,
-    this.onHistoryChanged,
   });
 
   /// 要打开的地址；可以是裸域名，内部会补 `https://`。为空时从主页开始。
@@ -71,8 +68,8 @@ class BrowserTabPage extends StatefulWidget {
   /// 标题栏文案；为空时用网页标题或域名。
   final String? title;
 
-  /// 标签页 id（shell 分配，跨重启稳定）；页面问答按它绑定会话。
-  final int tabId;
+  /// 这个标签页的运行时状态：地址/标题/站点色/历史都写在这一个对象里。
+  final BrowserTabState tab;
 
   /// 当前标签页总数（底部标签按钮上的数字）。
   final int tabCount;
@@ -80,19 +77,8 @@ class BrowserTabPage extends StatefulWidget {
   final VoidCallback onOpenTabs;
   final VoidCallback onNewTab;
 
-  /// URL/标题变化时回传给 shell，供标签页列表展示。
-  final void Function(String url, String title) onTabMeta;
-
   /// 命中 `target=_blank` / `window.open` 时让 shell 开一个新标签页。
   final ValueChanged<String> onOpenInNewTab;
-
-  /// 恢复的前进/后退记录（重启后靠它继续后退）。
-  final List<BrowserSessionHistoryEntry> initialHistory;
-  final int initialHistoryIndex;
-
-  /// 前进/后退记录变化时回传给 shell，由会话存储落盘。
-  final void Function(List<BrowserSessionHistoryEntry> history, int index)?
-      onHistoryChanged;
 
   @override
   State<BrowserTabPage> createState() => BrowserTabPageState();
@@ -211,13 +197,11 @@ img, video, picture, canvas, svg, iframe {
 
   bool _addressVisible = false;
 
-  /// 当前站点的主题色（原始色，着色强度在 build 里按主题决定）。
-  Color? _siteColor;
-
-  /// 上一次取色 / 缓存命中的域名，用于跳转时快速切换、避免重复取色。
-  String _siteColorHost = '';
+  /// 取色节流：同一域名 1.5s 内只探测一次。
   String _siteColorProbeHost = '';
   DateTime? _siteColorProbeAt;
+
+  /// 取色请求序号：切页后丢弃过期结果。
   int _siteColorRequestId = 0;
 
   bool _findVisible = false;
@@ -253,7 +237,7 @@ img, video, picture, canvas, svg, iframe {
       WebSiteColorStore.instance.load().then((_) {
         if (!mounted) return;
         _syncSiteColorCache(_currentUrl);
-        if (_siteColor != null) setState(() {});
+        setState(() {});
       }),
     );
     if (_startsWithUserScript) {
@@ -389,11 +373,12 @@ img, video, picture, canvas, svg, iframe {
 
   /// 恢复会话里的前进/后退记录，并保证「当前地址」在记录里。
   void _restoreHistory() {
+    final tab = widget.tab;
     final aligned = alignRestoredHistory(
-      restored: widget.initialHistory,
-      index: widget.initialHistoryIndex,
+      restored: tab.history,
+      index: tab.historyIndex,
       currentUrl: _initialUrl,
-      title: widget.title ?? '',
+      title: widget.title ?? tab.title,
     );
     _history = aligned.history;
     _historyIndex = aligned.index;
@@ -439,7 +424,7 @@ img, video, picture, canvas, svg, iframe {
   }
 
   void _notifyHistory() {
-    widget.onHistoryChanged?.call(List.unmodifiable(_history), _historyIndex);
+    widget.tab.setHistory(List.unmodifiable(_history), _historyIndex);
   }
 
   void closeAddressBarForBack() {
@@ -509,11 +494,10 @@ img, video, picture, canvas, svg, iframe {
 
   void _notifyMeta() {
     _pageChatMeta?.value = (url: _currentUrl, title: _displayTitle);
-    try {
-      widget.onTabMeta(_currentUrl, _displayTitle);
-    } catch (_) {
-      // shell 已经销毁时忽略。
-    }
+    widget.tab.setLocation(
+      url: _atHome ? null : _currentUrl,
+      title: _displayTitle,
+    );
   }
 
   Brightness? _lastBrightness;
@@ -1220,23 +1204,24 @@ img, video, picture, canvas, svg, iframe {
     _atHome = home;
     _isBookmarked = home ? false : WebBrowserStore.instance.isBookmarked(next);
     _pageScripts = WebUserScriptStore.instance.scriptsForUrl(next);
-    _syncSiteColorCache(next);
     _notifyMeta();
+    _syncSiteColorCache(next);
   }
 
   /// 跳到另一个站点时立刻换成缓存的站点色（没缓存就先回到主题色），
   /// 避免短时间显示上一个站点的颜色。
+  ///
+  /// 颜色存在标签页对象里（[BrowserTabState]），标签页列表读同一份。
   void _syncSiteColorCache(String url) {
     if (_atHome) {
-      _siteColorHost = '';
-      _siteColor = null;
+      widget.tab.setSiteColor(null, url: url);
+      widget.tab.applyLocationColor(kWebHomeOrigin, null);
       return;
     }
     final host = _hostOf(url);
-    if (host == _siteColorHost) return;
-    _siteColorHost = host;
-    _siteColor =
+    final cached =
         host.isEmpty ? null : WebSiteColorStore.instance.colorFor(host);
+    widget.tab.applyLocationColor(url, cached);
   }
 
   String _hostOf(String? url) {
@@ -1249,32 +1234,50 @@ img, video, picture, canvas, svg, iframe {
   ///
   /// 只在页面加载完 / SPA 换了地址时跑一次 JS，同一域名 1.5s 内不重复取；
   /// 第一次没取到时（SPA 顶栏可能比 load 事件晚一帧）会隔 700ms 再补一次。
-  Future<void> _refreshSiteColor(
+  Future<bool> _refreshSiteColor(
     InAppWebViewController controller,
     String? url, {
     bool allowRetry = true,
     bool force = false,
   }) async {
-    if (!_settings.siteColorEnabled) return;
+    if (!_settings.siteColorEnabled) return false;
     final host = _hostOf(url ?? _currentUrl);
-    if (host.isEmpty) return;
+    if (host.isEmpty) return false;
     final now = DateTime.now();
     final last = _siteColorProbeAt;
     if (!force &&
         last != null &&
         host == _siteColorProbeHost &&
         now.difference(last) < const Duration(milliseconds: 1500)) {
-      return;
+      return widget.tab.siteColor != null;
     }
     _siteColorProbeAt = now;
     _siteColorProbeHost = host;
     final id = ++_siteColorRequestId;
-    final applied = await _probeSiteColor(controller, host, id);
-    if (applied || !allowRetry || !mounted) return;
-    if (id != _siteColorRequestId) return;
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (!mounted || id != _siteColorRequestId) return;
-    await _refreshSiteColor(controller, url, allowRetry: false, force: true);
+    final applied = await _probeSiteColor(
+      controller,
+      host,
+      id,
+      url ?? _currentUrl,
+    );
+    if (applied) return true;
+    // 期间又开始了新的取色/跳转：交给后来者处理，不要清色。
+    if (!mounted || id != _siteColorRequestId) return true;
+    if (allowRetry) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (!mounted || id != _siteColorRequestId) return true;
+      final retried = await _refreshSiteColor(
+        controller,
+        url,
+        allowRetry: false,
+        force: true,
+      );
+      if (retried) return true;
+      if (!mounted || id != _siteColorRequestId) return true;
+    }
+    // 这个页面没有可用颜色：把上一个页面留下的颜色清掉。
+    widget.tab.clearSiteColorIfStale(url ?? _currentUrl);
+    return false;
   }
 
   /// 跑一次取色脚本，命中可用颜色时返回 true。
@@ -1282,6 +1285,7 @@ img, video, picture, canvas, svg, iframe {
     InAppWebViewController controller,
     String host,
     int id,
+    String url,
   ) async {
     final raw = await controller.evaluateJavascript(
       source: siteColorProbeScript,
@@ -1298,8 +1302,8 @@ img, video, picture, canvas, svg, iframe {
     final picked = pickSiteColor(decoded);
     if (picked == null) return false;
     unawaited(WebSiteColorStore.instance.put(host, picked));
-    if (!mounted || host != _siteColorHost) return false;
-    if (_siteColor != picked) setState(() => _siteColor = picked);
+    if (!mounted || widget.tab.host != host) return false;
+    widget.tab.setSiteColor(picked, url: url);
     return true;
   }
 
@@ -1564,7 +1568,7 @@ img, video, picture, canvas, svg, iframe {
         title: _displayTitle,
         url: _currentUrl,
         text: text,
-        sessionId: widget.tabId,
+        sessionId: widget.tab.id,
         pageToolHandler: _handlePageWebViewTool,
         pageMeta: meta,
       );
@@ -2085,7 +2089,7 @@ img, video, picture, canvas, svg, iframe {
       'title': title.isEmpty ? _displayTitle : title,
       'url': _currentUrl,
       'text': text,
-      'sessionId': widget.tabId,
+      'sessionId': widget.tab.id,
     });
   }
 
@@ -3027,9 +3031,8 @@ img, video, picture, canvas, svg, iframe {
 
   /// 底栏 / 状态栏实际使用的底色：取到什么颜色就用什么颜色。
   Color _effectiveBarColor(ColorScheme scheme) {
-    final site = _siteColor;
-    if (site == null || !_settings.siteColorEnabled) return scheme.surface;
-    return siteBarColor(site);
+    if (!_settings.siteColorEnabled) return scheme.surface;
+    return widget.tab.barColor ?? scheme.surface;
   }
 
   Widget _buildBottomBar(
@@ -3038,7 +3041,7 @@ img, video, picture, canvas, svg, iframe {
     Color barColor,
   ) {
     final theme = Theme.of(context);
-    final tinted = _siteColor != null && _settings.siteColorEnabled;
+    final tinted = widget.tab.siteColor != null && _settings.siteColorEnabled;
     // 站点色可能很亮也可能很暗：整条底栏（文字/图标/描边）统一用派生前景色，
     // 不再假设是浅色主题。
     final onBar = tinted ? siteBarForeground(barColor) : scheme.onSurface;

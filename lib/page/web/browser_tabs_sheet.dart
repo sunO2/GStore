@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/webview/web_site_color.dart';
 
 /// 标签页切换器里的一张卡片。
 class BrowserTabCardData {
@@ -14,6 +15,7 @@ class BrowserTabCardData {
     required this.active,
     required this.suspended,
     this.thumbnail,
+    this.siteColor,
   });
 
   final int index;
@@ -25,6 +27,9 @@ class BrowserTabCardData {
   final bool suspended;
 
   final Uint8List? thumbnail;
+
+  /// 这个标签页取到的站点主色；卡片标题条会用它上色。
+  final Color? siteColor;
 }
 
 /// Chrome 风格的标签页切换器（底部弹层，2 列卡片）。
@@ -237,6 +242,9 @@ class _TabCard extends StatelessWidget {
     final title = data.title.trim().isEmpty
         ? (host.isEmpty ? '新标签页' : host)
         : data.title.trim();
+    // 标签卡标题条用这个页面取到的站点色，和底栏/状态栏是同一个颜色。
+    final tint = data.siteColor == null ? null : siteBarColor(data.siteColor!);
+    final onTint = tint == null ? null : siteBarForeground(tint);
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainer,
@@ -255,18 +263,31 @@ class _TabCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
+              Container(
+                decoration: tint == null
+                    ? null
+                    : BoxDecoration(
+                        color: tint,
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(13),
+                        ),
+                      ),
                 padding: const EdgeInsets.fromLTRB(8, 4, 0, 4),
                 child: Row(
                   children: [
-                    _Favicon(host: host, size: 18),
+                    _Favicon(
+                      host: host,
+                      size: 18,
+                      foreground: onTint,
+                      background: onTint?.withValues(alpha: 0.16),
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: textTheme.labelMedium,
+                        style: textTheme.labelMedium?.copyWith(color: onTint),
                       ),
                     ),
                     SizedBox(
@@ -277,6 +298,7 @@ class _TabCard extends StatelessWidget {
                         iconSize: 16,
                         visualDensity: VisualDensity.compact,
                         tooltip: '关闭标签页',
+                        color: onTint,
                         onPressed: onClose,
                         icon: const Icon(TablerIcons.x),
                       ),
@@ -326,10 +348,19 @@ class _TabCard extends StatelessWidget {
 }
 
 class _Favicon extends StatelessWidget {
-  const _Favicon({required this.host, this.size = 20});
+  const _Favicon({
+    required this.host,
+    this.size = 20,
+    this.foreground,
+    this.background,
+  });
 
   final String host;
   final double size;
+
+  /// 有站点色时用派生前景/背景，避免彩色标题条上还挂一个主题色徽标。
+  final Color? foreground;
+  final Color? background;
 
   @override
   Widget build(BuildContext context) {
@@ -342,7 +373,7 @@ class _Favicon extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: scheme.primaryContainer,
+        color: background ?? scheme.primaryContainer,
         borderRadius: BorderRadius.circular(size * 0.3),
       ),
       child: Text(
@@ -350,7 +381,7 @@ class _Favicon extends StatelessWidget {
         style: TextStyle(
           fontSize: size * 0.55,
           fontWeight: FontWeight.w600,
-          color: scheme.onPrimaryContainer,
+          color: foreground ?? scheme.onPrimaryContainer,
         ),
       ),
     );

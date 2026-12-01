@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/browser_session_store.dart';
-import 'package:gstore/core/webview/web_home.dart';
+import 'package:gstore/core/webview/browser_tab_state.dart';
 import 'package:gstore/core/webview/web_page_chat_store.dart';
 
 import 'browser_tab_page.dart';
@@ -31,34 +31,19 @@ class WebPage extends StatefulWidget {
 }
 
 /// 一个标签页在外壳里的句柄。
-class _BrowserTabHandle {
+/// shell 侧的标签页句柄：状态（地址/标题/站点色/历史/缩略图）都在
+/// [BrowserTabState] 里，这里只额外挂 UI 相关的东西（key、LRU 时钟）。
+class _BrowserTabHandle extends BrowserTabState {
   _BrowserTabHandle({
-    required this.id,
-    this.url,
-    this.title,
+    required super.id,
+    super.url,
+    super.title,
+    super.history,
+    super.historyIndex,
     required this.lastUsed,
   });
 
-  final int id;
   final GlobalKey<BrowserTabPageState> key = GlobalKey<BrowserTabPageState>();
-
-  /// 标签页当前地址；为空表示主页（恢复时重新加载主页而不是 gstore.home）。
-  String? url;
-  String? title;
-
-  /// 切换出去时抓的截图，标签页列表用它当缩略图。
-  Uint8List? thumbnail;
-
-  /// 缩略图在 `web_tabs/` 下的文件名（持久化用）。
-  String thumbFile = '';
-
-  /// 标签页内的前进/后退记录（持久化用，重启后还能继续后退）。
-  List<BrowserSessionHistoryEntry> history =
-      const <BrowserSessionHistoryEntry>[];
-  int historyIndex = 0;
-
-  /// 超出保活上限后释放 WebView，切回时按 [url] 重新加载。
-  bool suspended = false;
 
   /// 防止同一标签页的截图任务并发重叠。
   bool capturing = false;
@@ -77,6 +62,9 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
   int _nextId = 1;
   int _clock = 0;
   Timer? _persistTimer;
+
+  /// 正在落盘（期间各标签页的 meta 刷新不再重排落盘）。
+  bool _persisting = false;
   Timer? _thumbTimer;
   bool _tabsSheetOpen = false;
   _BrowserTabHandle? _lastClosed;
@@ -117,7 +105,10 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     final session = await BrowserSessionStore.instance.load();
     if (!mounted) return;
     debugPrint('[hist] restore-session '
-        '${[for (final t in session.tabs) '${t.id}:${t.history.length}@${t.historyIndex}'].join(',')}');
+        '${[
+      for (final t in session.tabs)
+        '${t.id}:${t.history.length}@${t.historyIndex}'
+    ].join(',')}');
     final handles = <_BrowserTabHandle>[];
     final usedIds = <int>{};
     for (final saved in session.tabs) {
@@ -188,18 +179,25 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     _persistTimer?.cancel();
     _persistTimer = null;
     if (_tabs.isEmpty) return;
-    for (final tab in _tabs) {
-      _refreshTabMeta(tab);
+    _persisting = true;
+    try {
+      for (final tab in _tabs) {
+        _refreshTabMeta(tab);
+      }
+    } finally {
+      _persisting = false;
     }
     debugPrint('[hist] persist '
-        '${[for (final t in _tabs) '${t.id}:${t.history.length}@${t.historyIndex}'].join(',')}');
+        '${[
+      for (final t in _tabs) '${t.id}:${t.history.length}@${t.historyIndex}'
+    ].join(',')}');
     await BrowserSessionStore.instance.save(
       tabs: [
         for (final tab in _tabs)
           BrowserSessionTab(
             id: tab.id,
             url: tab.url,
-            title: tab.title ?? '',
+            title: tab.title,
             thumbFile: tab.thumbFile,
             history: tab.history,
             historyIndex: tab.historyIndex,
@@ -277,14 +275,27 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
   }) {
     final tabId = id ?? _nextId;
     if (tabId >= _nextId) _nextId = tabId + 1;
-    return _BrowserTabHandle(
+    final handle = _BrowserTabHandle(
       id: tabId,
       url: url,
-      title: title,
+      title: title ?? '',
+      history: history,
+      historyIndex: historyIndex,
       lastUsed: ++_clock,
-    )
-      ..history = history
-      ..historyIndex = historyIndex;
+    );
+    // 页面直接改这个对象；shell 负责刷新卡片和落盘（都做了防抖）。
+    handle.addListener(() => _onTabChanged(handle));
+    return handle;
+  }
+
+  void _onTabChanged(_BrowserTabHandle tab) {
+    if (!mounted) return;
+    _syncCards();
+    // 落盘时会顺手刷新各标签页的 meta，会再次触发通知；这里不再重排落盘。
+    if (!_persisting) _schedulePersist();
+    if (!tab.suspended && _tabs.isNotEmpty && identical(_tabs[_active], tab)) {
+      _scheduleActiveThumbnail(tab);
+    }
   }
 
   void _syncCards() {
@@ -292,11 +303,12 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
       for (var index = 0; index < _tabs.length; index++)
         BrowserTabCardData(
           index: index,
-          title: _tabs[index].title ?? '',
+          title: _tabs[index].title,
           url: _tabs[index].url ?? '',
           thumbnail: _tabs[index].thumbnail,
           active: index == _active,
           suspended: _tabs[index].suspended,
+          siteColor: _tabs[index].siteColor,
         ),
     ];
   }
@@ -304,8 +316,10 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
   void _refreshTabMeta(_BrowserTabHandle tab) {
     final state = tab.key.currentState;
     if (state == null) return;
-    tab.url = state.isShowingHome ? null : state.currentUrl;
-    tab.title = state.currentTitle;
+    tab.setLocation(
+      url: state.isShowingHome ? null : state.currentUrl,
+      title: state.currentTitle,
+    );
   }
 
   Future<void> _newTab() async {
@@ -385,7 +399,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
         delay: const Duration(milliseconds: 500));
     _lastClosed = removed;
     _lastClosedIndex = removedIndex;
-    final title = (removed.title ?? '').trim();
+    final title = removed.title.trim();
     AppDialogs.showSuccess(
       '已关闭「${title.isEmpty ? '标签页' : title}」',
       actionLabel: '撤销',
@@ -486,28 +500,13 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     }
     return BrowserTabPage(
       key: tab.key,
-      tabId: tab.id,
+      tab: tab,
       initialUrl: tab.url,
-      title: tab.title,
+      title: tab.title.isEmpty ? null : tab.title,
       tabCount: _tabs.length,
-      initialHistory: tab.history,
-      initialHistoryIndex: tab.historyIndex,
-      onHistoryChanged: (history, index) {
-        tab.history = history;
-        tab.historyIndex = index;
-        _schedulePersist();
-      },
       onOpenTabs: () => unawaited(_openTabs()),
       onNewTab: () => unawaited(_newTab()),
       onOpenInNewTab: _openInNewTab,
-      onTabMeta: (url, title) {
-        tab.url = isWebHomeUrl(url) ? null : url;
-        tab.title = title;
-        _schedulePersist();
-        if (identical(_tabs[_active], tab)) {
-          _scheduleActiveThumbnail(tab);
-        }
-      },
     );
   }
 
