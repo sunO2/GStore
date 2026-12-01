@@ -173,4 +173,138 @@ void main() {
       expect(aligned.index, 0);
     });
   });
+
+  group('nativeHistorySteps', () {
+    const urls = [
+      'https://a.com/',
+      'https://a.com/redirect', // 原生栈里的中间页（记录里已合并掉）
+      'https://a.com/x',
+      'https://b.com/',
+    ];
+
+    test('相邻页直接 -1 / +1', () {
+      expect(
+        nativeHistorySteps(
+          urls: urls,
+          currentIndex: 2,
+          delta: -1,
+          targetUrl: 'https://a.com/redirect',
+        ),
+        -1,
+      );
+      expect(
+        nativeHistorySteps(
+          urls: urls,
+          currentIndex: 1,
+          delta: 1,
+          targetUrl: 'https://a.com/x',
+        ),
+        1,
+      );
+    });
+
+    test('跳过重定向页：目标在两步之外', () {
+      expect(
+        nativeHistorySteps(
+          urls: urls,
+          currentIndex: 2,
+          delta: -1,
+          targetUrl: 'https://a.com',
+        ),
+        -2,
+      );
+    });
+
+    test('忽略 hash / 末尾斜杠', () {
+      expect(
+        nativeHistorySteps(
+          urls: urls,
+          currentIndex: 1,
+          delta: 1,
+          targetUrl: 'https://a.com/x/#top',
+        ),
+        1,
+      );
+    });
+
+    test('找不到 / 越界 / 超过跳过上限返回 null', () {
+      expect(
+        nativeHistorySteps(
+          urls: urls,
+          currentIndex: 3,
+          delta: -1,
+          targetUrl: 'https://nope.com',
+        ),
+        isNull,
+      );
+      expect(
+        nativeHistorySteps(
+          urls: urls,
+          currentIndex: 0,
+          delta: -1,
+          targetUrl: 'https://a.com',
+        ),
+        isNull,
+      );
+      expect(
+        nativeHistorySteps(
+          urls: urls,
+          currentIndex: 3,
+          delta: -1,
+          targetUrl: 'https://a.com',
+          maxSkip: 2,
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('isInPageHistoryStep', () {
+    test('同文档的 hash 路由算页内路由', () {
+      const urls = [
+        'https://a.com/istore/#/application',
+        'https://a.com/istore/#/aboutApplication',
+      ];
+      expect(
+        isInPageHistoryStep(
+          urls: urls,
+          currentIndex: 1,
+          delta: -1,
+          currentUrl: 'https://a.com/istore/#/aboutApplication',
+        ),
+        isTrue,
+      );
+      expect(
+        isInPageHistoryStep(
+          urls: urls,
+          currentIndex: 0,
+          delta: 1,
+          currentUrl: 'https://a.com/istore/#/application',
+        ),
+        isTrue,
+      );
+    });
+
+    test('真正的换页不算页内路由', () {
+      const urls = ['https://a.com/list', 'https://a.com/detail'];
+      expect(
+        isInPageHistoryStep(
+          urls: urls,
+          currentIndex: 1,
+          delta: -1,
+          currentUrl: 'https://a.com/detail',
+        ),
+        isFalse,
+      );
+      expect(
+        isInPageHistoryStep(
+          urls: urls,
+          currentIndex: 0,
+          delta: -1,
+          currentUrl: 'https://a.com/list',
+        ),
+        isFalse,
+      );
+    });
+  });
 }

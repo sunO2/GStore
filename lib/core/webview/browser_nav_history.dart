@@ -35,6 +35,43 @@ bool sameHistoryUrl(String a, String b) {
   return norm(a) == norm(b);
 }
 
+/// 原生栈里的相邻项是不是「当前页面内的另一条路由」。
+///
+/// Vue/React 的 hash 路由（`/istore/#/a` → `/istore/#/b`）会在原生栈里
+/// 生成多条记录，但它们属于同一个页面。这种一步直接交给原生走，
+/// 不占用按「页面」记录的历史。
+bool isInPageHistoryStep({
+  required List<String> urls,
+  required int currentIndex,
+  required int delta,
+  required String currentUrl,
+}) {
+  final index = currentIndex + delta;
+  if (index < 0 || index >= urls.length) return false;
+  return sameHistoryUrl(urls[index], currentUrl);
+}
+
+/// 在原生历史栈里定位「记录里的目标页」，返回需要移动的步数（负数=后退）。
+///
+/// 原生栈里可能夹着重定向页（我们记录时合并成了一条），所以允许一次跳过
+/// 若干条，只要落点 URL 和记录一致即可。找不到返回 null，交给本地记录跳转。
+int? nativeHistorySteps({
+  required List<String> urls,
+  required int currentIndex,
+  required int delta,
+  required String targetUrl,
+  int maxSkip = 6,
+}) {
+  if (delta == 0) return null;
+  if (currentIndex < 0 || currentIndex >= urls.length) return null;
+  for (var step = 1; step <= maxSkip; step++) {
+    final index = currentIndex + delta * step;
+    if (index < 0 || index >= urls.length) return null;
+    if (sameHistoryUrl(urls[index], targetUrl)) return delta * step;
+  }
+  return null;
+}
+
 /// 把一次「导航落定」应用到前进/后退记录上。
 ///
 /// 规则：

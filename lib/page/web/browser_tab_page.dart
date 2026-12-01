@@ -138,6 +138,10 @@ img, video, picture, canvas, svg, iframe {
   bool _homeReady = false;
 
   String _currentUrl = '';
+
+  /// WebView 原生历史栈的前进/后退可用性（SPA 页内路由只存在于原生栈）。
+  bool _canGoBack = false;
+  bool _canGoForward = false;
   String _pageTitle = '';
   double _progress = 0;
   // WebView 首次创建（系统 WebView 冷启动）期间不会有任何回调，
@@ -156,8 +160,6 @@ img, video, picture, canvas, svg, iframe {
 
   /// `blob:` 下载的分片缓冲：id → bytes。
   final Map<String, BytesBuilder> _blobTransfers = <String, BytesBuilder>{};
-  bool _canGoBack = false;
-  bool _canGoForward = false;
   bool _isBookmarked = false;
 
   /// 标签页内的前进/后退记录。WebView 重启后原生栈是空的，
@@ -165,10 +167,6 @@ img, video, picture, canvas, svg, iframe {
   List<BrowserSessionHistoryEntry> _history =
       const <BrowserSessionHistoryEntry>[];
   int _historyIndex = 0;
-
-  /// 一旦我们用自己的记录做过跳转，WebView 原生栈就和记录对不上了
-  /// （loadUrl 会生成新的前进项）。此后前进/后退一律走本地记录。
-  bool _localHistoryOnly = false;
 
   /// 当前这条记录是不是「本次加载中」新建的；用于把重定向链合并成一条，
   /// 而不是每次 302 都记一条（termux.dev/ → termux.dev/en/ 之类）。
@@ -318,62 +316,113 @@ img, video, picture, canvas, svg, iframe {
   bool get isAddressBarOpen => _addressVisible;
 
   bool get canGoBackNow =>
-      (_canGoBack && !_localHistoryOnly) || _historyIndex > 0;
+      _atHome ? _history.isNotEmpty : (_canGoBack || _historyIndex > 0);
 
   bool get canGoForwardNow =>
-      (_canGoForward && !_localHistoryOnly) ||
-      _historyIndex + 1 < _history.length;
+      !_atHome && (_canGoForward || _historyIndex + 1 < _history.length);
 
+  /// 后退：优先让 WebView 在原生历史栈里走（有 BFCache，不重新请求），
+  /// 原生栈对不上（重启恢复、重定向页）才用本地记录重新加载。
   Future<void> goBackForBack() async {
-    if (await _canUseNativeHistory(-1)) {
-      await _controller?.goBack();
+    if (_atHome) {
+      // 主页不占历史记录：后退回到进主页之前的那个网页。
+      if (_history.isEmpty) return;
+      final target = _historyIndex.clamp(0, _history.length - 1);
+      final controller = _controller;
+      final native =
+          controller == null ? null : await _nativeHistory(controller);
+      final steps = native == null
+          ? null
+          : nativeHistorySteps(
+              urls: native.urls,
+              currentIndex: native.currentIndex,
+              delta: -1,
+              targetUrl: _history[target].url,
+            );
+      if (steps != null) {
+        await controller!.goBackOrForward(steps: steps);
+        return;
+      }
+      await _loadHistoryUrl(target);
       return;
     }
-    await _jumpHistory(-1);
+    await _navigateHistory(-1);
   }
 
-  /// 前进（原生栈不可用时走持久化的历史记录）。
-  Future<void> goForward() async {
-    if (await _canUseNativeHistory(1)) {
-      await _controller?.goForward();
-      return;
-    }
-    await _jumpHistory(1);
-  }
+  Future<void> goForward() => _navigateHistory(1);
 
-  /// 原生历史栈的相邻项正好就是记录里的相邻项时，优先用原生的
-  /// `goBack/goForward`（有 BFCache，不重新请求）。
-  ///
-  /// 重启恢复后原生栈是空的、或者中间夹着重定向页时都对不上，
-  /// 这时改走本地记录，保证「后退/前进」不会点不动或跳错。
-  Future<bool> _canUseNativeHistory(int delta) async {
-    if (_localHistoryOnly) return false;
-    final target = _historyIndex + delta;
-    if (target < 0 || target >= _history.length) return false;
+  Future<void> _navigateHistory(int delta) async {
     final controller = _controller;
-    if (controller == null) return false;
+    final native = controller == null ? null : await _nativeHistory(controller);
+    if (native != null) {
+      // 1) 同一页面内的路由（Vue hash / 同文档 pushState）：直接走原生，
+      //    不占用按「页面」记录的历史。
+      if (isInPageHistoryStep(
+        urls: native.urls,
+        currentIndex: native.currentIndex,
+        delta: delta,
+        currentUrl: _currentUrl,
+      )) {
+        await controller!.goBackOrForward(steps: delta);
+        return;
+      }
+      // 2) 记录里的上一页/下一页，允许跳过重定向中间页。
+      final target = _historyIndex + delta;
+      if (target >= 0 && target < _history.length) {
+        final steps = nativeHistorySteps(
+          urls: native.urls,
+          currentIndex: native.currentIndex,
+          delta: delta,
+          targetUrl: _history[target].url,
+        );
+        if (steps != null) {
+          await controller!.goBackOrForward(steps: steps);
+          return;
+        }
+      }
+    }
+    // 3) 原生栈对不上（重启恢复、重定向页）：用记录重新加载。
+    await _jumpHistory(delta);
+  }
+
+  Future<({List<String> urls, int currentIndex})?> _nativeHistory(
+    InAppWebViewController controller,
+  ) async {
     try {
       final history = await controller.getCopyBackForwardList();
       final items = history?.list;
-      final current = history?.currentIndex ?? -1;
-      if (items == null || current < 0) return false;
-      final index = current + delta;
-      if (index < 0 || index >= items.length) return false;
-      final nativeUrl = items[index].url?.toString() ?? '';
-      return sameHistoryUrl(nativeUrl, _history[target].url);
+      if (items == null) return null;
+      return (
+        urls: [for (final item in items) item.url?.toString() ?? ''],
+        currentIndex: history?.currentIndex ?? -1,
+      );
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
+  /// 刷新原生前进/后退可用状态（SPA 页内路由只存在于原生栈）。
+  Future<void> _syncNativeHistory(InAppWebViewController controller) async {
+    final back = await controller.canGoBack();
+    final forward = await controller.canGoForward();
+    if (!mounted) return;
+    if (back == _canGoBack && forward == _canGoForward) return;
+    setState(() {
+      _canGoBack = back;
+      _canGoForward = forward;
+    });
+  }
+
   /// 用本地历史记录跳转（WebView 原生栈已经到底 / 重启后为空）。
-  Future<void> _jumpHistory(int delta) async {
-    final target = _historyIndex + delta;
+  Future<void> _jumpHistory(int delta) =>
+      _loadHistoryUrl(_historyIndex + delta);
+
+  /// 用本地记录里的地址重新加载（原生栈对不上时的兜底）。
+  Future<void> _loadHistoryUrl(int target) async {
     if (target < 0 || target >= _history.length) return;
     final controller = _controller;
     if (controller == null) return;
     _historyIndex = target;
-    _localHistoryOnly = true;
     _notifyHistory();
     if (mounted) setState(() {});
     await controller.loadUrl(
@@ -1192,16 +1241,6 @@ img, video, picture, canvas, svg, iframe {
         return null;
       },
     );
-  }
-
-  Future<void> _syncNavigationState(InAppWebViewController controller) async {
-    final canBack = await controller.canGoBack();
-    final canForward = await controller.canGoForward();
-    if (!mounted) return;
-    setState(() {
-      _canGoBack = canBack;
-      _canGoForward = canForward;
-    });
   }
 
   void _syncUrl(String? url) {
@@ -2868,7 +2907,7 @@ img, video, picture, canvas, svg, iframe {
                                     _syncUrl(url?.toString());
                                   });
                                   _recordVisit();
-                                  _syncNavigationState(controller);
+                                  unawaited(_syncNativeHistory(controller));
                                   unawaited(
                                     _refreshSiteColor(
                                         controller, url?.toString()),
@@ -2899,7 +2938,7 @@ img, video, picture, canvas, svg, iframe {
                                     url?.toString(),
                                     isReload: isReload ?? false,
                                   );
-                                  _syncNavigationState(controller);
+                                  unawaited(_syncNativeHistory(controller));
                                   unawaited(
                                     _refreshSiteColor(
                                         controller, url?.toString()),
