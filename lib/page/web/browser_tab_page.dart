@@ -172,6 +172,9 @@ img, video, picture, canvas, svg, iframe {
   /// 而不是每次 302 都记一条（termux.dev/ → termux.dev/en/ 之类）。
   bool _historyEntryInLoad = false;
 
+  /// 上一次读到的 `history.length`；用来区分 SPA 的 push 和 replace。
+  int? _nativeHistoryLength;
+
   static const int _maxHistoryEntries = BrowserSessionTab.maxHistory;
 
   WebViewSettings _settings = WebViewSettings.defaults;
@@ -442,8 +445,43 @@ img, video, picture, canvas, svg, iframe {
     _historyIndex = aligned.index;
   }
 
+  /// 导航落定后更新记录。先读一下 `history.length`：SPA 的 `replaceState`
+  /// 也会触发 onUpdateVisitedHistory，但不会新增条目，不能当成新页面。
+  Future<void> _recordNavigationWithLength(
+    InAppWebViewController controller,
+    String? rawUrl, {
+    required bool isReload,
+  }) async {
+    int? delta;
+    if (!isReload) {
+      final length = await _readHistoryLength(controller);
+      if (length != null) {
+        final last = _nativeHistoryLength;
+        _nativeHistoryLength = length;
+        if (last != null && length >= last) delta = length - last;
+      }
+    }
+    if (!mounted) return;
+    _recordTabNavigation(rawUrl, isReload: isReload, lengthDelta: delta);
+  }
+
+  Future<int?> _readHistoryLength(InAppWebViewController controller) async {
+    try {
+      final value =
+          await controller.evaluateJavascript(source: 'history.length');
+      if (value is num) return value.toInt();
+      return int.tryParse(value?.toString() ?? '');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 导航落定后更新标签页内的前进/后退记录。
-  void _recordTabNavigation(String? rawUrl, {bool isReload = false}) {
+  void _recordTabNavigation(
+    String? rawUrl, {
+    bool isReload = false,
+    int? lengthDelta,
+  }) {
     final url = rawUrl?.trim() ?? '';
     if (url.isEmpty || isWebHomeUrl(url)) return;
     if (isReload) {
@@ -457,6 +495,7 @@ img, video, picture, canvas, svg, iframe {
       title: _pageTitle,
       loading: _loading,
       entryInLoad: _historyEntryInLoad,
+      lengthDelta: lengthDelta,
       maxEntries: _maxHistoryEntries,
     );
     final changed = step.index != _historyIndex ||
@@ -1303,37 +1342,26 @@ img, video, picture, canvas, svg, iframe {
     _siteColorProbeAt = now;
     _siteColorProbeHost = host;
     final id = ++_siteColorRequestId;
-    final applied = await _probeSiteColor(
-      controller,
-      host,
-      id,
-      url ?? _currentUrl,
-    );
-    if (applied) return true;
+    final pageUrl = url ?? _currentUrl;
+    if (await _probeSiteColor(controller, host, id, pageUrl)) return true;
     // 期间又开始了新的取色/跳转：交给后来者处理，不要清色。
     if (!mounted || id != _siteColorRequestId) return true;
+    // SPA 的首屏常常比 onLoadStop 晚：多补两次再下结论。
     if (allowRetry) {
-      await Future<void>.delayed(const Duration(milliseconds: 700));
-      if (!mounted || id != _siteColorRequestId) return true;
-      final retried = await _refreshSiteColor(
-        controller,
-        url,
-        allowRetry: false,
-        force: true,
-      );
-      if (retried) return true;
-      if (!mounted || id != _siteColorRequestId) return true;
+      for (final delay in const [
+        Duration(milliseconds: 700),
+        Duration(milliseconds: 1500),
+      ]) {
+        await Future<void>.delayed(delay);
+        if (!mounted || id != _siteColorRequestId) return true;
+        if (await _probeSiteColor(controller, host, id, pageUrl)) return true;
+        if (!mounted || id != _siteColorRequestId) return true;
+      }
     }
     if (widget.tab.host != host) return false;
-    if (widget.tab.siteColorFromProbe) {
-      // 这一页现取到过颜色，这次没取到多半是还没稳定（或 SPA 换路由），
-      // 不要闪回主题色。
-      widget.tab.clearSiteColorIfStale(url ?? _currentUrl);
-      return false;
-    }
-    // 颜色是从域名缓存套上的，但页面确实没有主色：缓存是脏的，清掉。
-    widget.tab.clearSiteColor();
-    unawaited(WebSiteColorStore.instance.remove(host));
+    // 这个页面没有主色：只清「上一页留下的」颜色，缓存按域名共享，
+    // 不要因为一次探测失败就把整站的颜色删掉（慢 SPA 会误伤）。
+    widget.tab.clearSiteColorIfStale(pageUrl);
     return false;
   }
 
@@ -2934,9 +2962,12 @@ img, video, picture, canvas, svg, iframe {
                                     (controller, url, isReload) {
                                   if (!mounted) return;
                                   setState(() => _syncUrl(url?.toString()));
-                                  _recordTabNavigation(
-                                    url?.toString(),
-                                    isReload: isReload ?? false,
+                                  unawaited(
+                                    _recordNavigationWithLength(
+                                      controller,
+                                      url?.toString(),
+                                      isReload: isReload ?? false,
+                                    ),
                                   );
                                   unawaited(_syncNativeHistory(controller));
                                   unawaited(

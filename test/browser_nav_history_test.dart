@@ -27,13 +27,30 @@ BrowserNavStep _record(
 
 void main() {
   group('sameHistoryUrl', () {
-    test('忽略末尾斜杠与 hash', () {
+    test('忽略末尾斜杠和空的 #', () {
       expect(sameHistoryUrl('https://a.com', 'https://a.com/'), isTrue);
+      expect(sameHistoryUrl('https://a.com/p#', 'https://a.com/p'), isTrue);
+      expect(sameHistoryUrl('https://a.com/p', 'https://a.com/q'), isFalse);
+    });
+
+    test('hash 路由算两条记录', () {
       expect(
         sameHistoryUrl('https://a.com/p#x', 'https://a.com/p'),
+        isFalse,
+      );
+      expect(
+        sameHistoryUrl('https://a.com/p#/a', 'https://a.com/p#/b'),
+        isFalse,
+      );
+      // 但它们是同一个页面。
+      expect(
+        sameHistoryDocument('https://a.com/p#/a', 'https://a.com/p#/b'),
         isTrue,
       );
-      expect(sameHistoryUrl('https://a.com/p', 'https://a.com/q'), isFalse);
+      expect(
+        sameHistoryDocument('https://a.com/p', 'https://a.com/q'),
+        isFalse,
+      );
     });
   });
 
@@ -215,15 +232,27 @@ void main() {
       );
     });
 
-    test('忽略 hash / 末尾斜杠', () {
+    test('末尾斜杠不影响匹配，但 hash 路由要精确匹配', () {
       expect(
         nativeHistorySteps(
           urls: urls,
           currentIndex: 1,
           delta: 1,
-          targetUrl: 'https://a.com/x/#top',
+          targetUrl: 'https://a.com/x/',
         ),
         1,
+      );
+      expect(
+        nativeHistorySteps(
+          urls: const [
+            'https://a.com/p#/a',
+            'https://a.com/p#/b',
+          ],
+          currentIndex: 1,
+          delta: -1,
+          targetUrl: 'https://a.com/p#/a',
+        ),
+        -1,
       );
     });
 
@@ -305,6 +334,79 @@ void main() {
         ),
         isFalse,
       );
+    });
+  });
+
+  group('SPA 路由：push / replace', () {
+    test('pushState：history.length +1 时新增一条', () {
+      final step = applyHistoryNavigation(
+        history: [_e('https://a.com/app'), _e('https://a.com/app/1')],
+        index: 1,
+        url: 'https://a.com/app/2',
+        title: 'T2',
+        loading: false,
+        entryInLoad: false,
+        lengthDelta: 1,
+      );
+      expect(step.history.map((e) => e.url),
+          ['https://a.com/app', 'https://a.com/app/1', 'https://a.com/app/2']);
+      expect(step.index, 2);
+    });
+
+    test('replaceState：length 不变时改写当前一条', () {
+      final step = applyHistoryNavigation(
+        history: [_e('https://a.com/app'), _e('https://a.com/app/1')],
+        index: 1,
+        url: 'https://a.com/app/1?from=push',
+        title: 'T1',
+        loading: false,
+        entryInLoad: false,
+        lengthDelta: 0,
+      );
+      expect(step.history, hasLength(2));
+      expect(step.history.last.url, 'https://a.com/app/1?from=push');
+      expect(step.index, 1);
+    });
+
+    test('hash 路由 push：不忽略 hash，会新增一条', () {
+      final step = applyHistoryNavigation(
+        history: [_e('https://a.com/istore/#/list')],
+        index: 0,
+        url: 'https://a.com/istore/#/detail',
+        title: 'Detail',
+        loading: false,
+        entryInLoad: false,
+        lengthDelta: 1,
+      );
+      expect(step.history, hasLength(2));
+      expect(step.history.last.url, 'https://a.com/istore/#/detail');
+      expect(step.index, 1);
+    });
+
+    test('hash 路由 replace：只改写当前一条', () {
+      final step = applyHistoryNavigation(
+        history: [_e('https://a.com/istore/#/list')],
+        index: 0,
+        url: 'https://a.com/istore/#/list?tab=1',
+        title: 'List',
+        loading: false,
+        entryInLoad: false,
+        lengthDelta: 0,
+      );
+      expect(step.history, hasLength(1));
+      expect(step.history.single.url, 'https://a.com/istore/#/list?tab=1');
+    });
+
+    test('长度未知时保持旧行为（追加）', () {
+      final step = applyHistoryNavigation(
+        history: [_e('https://a.com/app')],
+        index: 0,
+        url: 'https://a.com/app/2',
+        title: 'T2',
+        loading: false,
+        entryInLoad: false,
+      );
+      expect(step.history, hasLength(2));
     });
   });
 }

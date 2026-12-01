@@ -61,6 +61,13 @@ const String siteColorProbeScript = r"""
       out.colors.push(color);
     }
 
+    // 顶栏经常用渐变（background-image）而不是纯色，取第一个色标。
+    function pushGradient(image, seen) {
+      if (!image || image === 'none') return;
+      var match = image.match(/rgba?\([^)]*\)|#[0-9a-fA-F]{3,8}/);
+      if (match) pushColor(match[0], seen);
+    }
+
     // 2) 屏幕顶部实际渲染出来的那条色带
     var seen = {};
     var probeYs = [6, 20, 36, 56];
@@ -69,11 +76,20 @@ const String siteColorProbeScript = r"""
       var guard = 0;
       while (hit && guard++ < 16) {
         var rect = hit.getBoundingClientRect();
-        var bg = window.getComputedStyle(hit).backgroundColor;
-        if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
+        var style = window.getComputedStyle(hit);
+        var bg = style.backgroundColor;
+        var isSolid = bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)';
+        var hasGradient = style.backgroundImage &&
+          style.backgroundImage !== 'none';
+        if (isSolid || hasGradient) {
           // 顶栏应该够宽，且不是整页大容器。
           if (rect.width >= vw * 0.5 && rect.height >= 8 && rect.height <= 240) {
-            pushColor(bg, seen);
+            if (isSolid) {
+              pushColor(bg, seen);
+            }
+            if (hasGradient) {
+              pushGradient(style.backgroundImage, seen);
+            }
           }
           break;
         }
@@ -92,7 +108,9 @@ const String siteColorProbeScript = r"""
       if (!el) continue;
       var r = el.getBoundingClientRect();
       if (r.width < 200 || r.height < 24) continue;
-      pushColor(window.getComputedStyle(el).backgroundColor, seen);
+      var style = window.getComputedStyle(el);
+      pushColor(style.backgroundColor, seen);
+      pushGradient(style.backgroundImage, seen);
     }
 
     // 4) body 背景

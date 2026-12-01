@@ -17,23 +17,33 @@ class BrowserNavStep {
   final bool entryInLoad;
 }
 
-/// 比较两条历史 URL：忽略 hash 与末尾斜杠。
+/// 规范化历史 URL：去掉空 fragment（单独的 `#`）与末尾斜杠。
 ///
-/// 页面常见 `https://a.com/x` 与 `https://a.com/x/`、带锚点等差异，
-/// 若按字面比较会误判为新导航，导致前进记录被截断。
-bool sameHistoryUrl(String a, String b) {
-  String norm(String raw) {
-    var value = raw.trim();
-    final hash = value.indexOf('#');
-    if (hash >= 0) value = value.substring(0, hash);
-    while (value.endsWith('/')) {
-      value = value.substring(0, value.length - 1);
-    }
-    return value;
+/// [keepHash] 为 false 时把 hash 整个去掉（用于判断「是不是同一个页面」）。
+String _normalizeHistoryUrl(String raw, {bool keepHash = true}) {
+  var value = raw.trim();
+  final hash = value.indexOf('#');
+  if (hash >= 0) {
+    final fragment = value.substring(hash + 1);
+    if (!keepHash || fragment.isEmpty) value = value.substring(0, hash);
   }
-
-  return norm(a) == norm(b);
+  while (value.endsWith('/')) {
+    value = value.substring(0, value.length - 1);
+  }
+  return value;
 }
+
+/// 比较两条历史 URL（hash 参与比较：`#/a` 和 `#/b` 是两条路由）。
+///
+/// 末尾斜杠与空的 `#` 忽略，避免 `https://a.com/x` 与 `https://a.com/x/`
+/// 被当成两次导航、前进记录被截断。
+bool sameHistoryUrl(String a, String b) =>
+    _normalizeHistoryUrl(a) == _normalizeHistoryUrl(b);
+
+/// 两个地址是不是同一个页面（忽略 hash，只看页面本身）。
+bool sameHistoryDocument(String a, String b) =>
+    _normalizeHistoryUrl(a, keepHash: false) ==
+    _normalizeHistoryUrl(b, keepHash: false);
 
 /// 原生栈里的相邻项是不是「当前页面内的另一条路由」。
 ///
@@ -48,7 +58,7 @@ bool isInPageHistoryStep({
 }) {
   final index = currentIndex + delta;
   if (index < 0 || index >= urls.length) return false;
-  return sameHistoryUrl(urls[index], currentUrl);
+  return sameHistoryDocument(urls[index], currentUrl);
 }
 
 /// 在原生历史栈里定位「记录里的目标页」，返回需要移动的步数（负数=后退）。
@@ -75,10 +85,15 @@ int? nativeHistorySteps({
 /// 把一次「导航落定」应用到前进/后退记录上。
 ///
 /// 规则：
-/// - 与当前记录同页（忽略 hash/末尾斜杠）→ 只更新标题；
+/// - 与当前记录同一条（忽略末尾斜杠/空 `#`）→ 只更新标题；
 /// - 命中相邻记录 → 视为后退/前进，只移动指针；
 /// - 仍在同一次加载中（重定向）→ 覆盖当前这条，不新增；
+/// - [lengthDelta] == 0（`history.length` 没变）→ `replaceState` 或
+///   replace 路由：改写当前这条，不新增；
 /// - 其它 → 丢掉前进记录后追加，并限制总条数。
+///
+/// [lengthDelta] 由页面层读 `history.length` 得到（未知时传 null），
+/// 用来区分 SPA 的 `pushState`（+1）和 `replaceState`（0）。
 BrowserNavStep applyHistoryNavigation({
   required List<BrowserSessionHistoryEntry> history,
   required int index,
@@ -86,6 +101,7 @@ BrowserNavStep applyHistoryNavigation({
   required String title,
   required bool loading,
   required bool entryInLoad,
+  int? lengthDelta,
   int maxEntries = BrowserSessionTab.maxHistory,
 }) {
   final safeIndex = history.isEmpty ? 0 : index.clamp(0, history.length - 1);
@@ -119,6 +135,13 @@ BrowserNavStep applyHistoryNavigation({
     final next = List<BrowserSessionHistoryEntry>.of(history);
     next[safeIndex] = BrowserSessionHistoryEntry(url: url, title: title);
     return BrowserNavStep(history: next, index: safeIndex, entryInLoad: true);
+  }
+  // SPA 的 replaceState / replace 路由：地址变了但没新增历史条目。
+  if (lengthDelta == 0) {
+    final next = List<BrowserSessionHistoryEntry>.of(history);
+    next[safeIndex] = BrowserSessionHistoryEntry(url: url, title: title);
+    return BrowserNavStep(
+        history: next, index: safeIndex, entryInLoad: entryInLoad);
   }
   final next = safeIndex + 1 < history.length
       ? history.sublist(0, safeIndex + 1)
