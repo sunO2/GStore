@@ -3029,7 +3029,7 @@ img, video, picture, canvas, svg, iframe {
   Color _effectiveBarColor(ColorScheme scheme) {
     final site = _siteColor;
     if (site == null || !_settings.siteColorEnabled) return scheme.surface;
-    return site;
+    return siteBarColor(site);
   }
 
   Widget _buildBottomBar(
@@ -3047,11 +3047,9 @@ img, video, picture, canvas, svg, iframe {
             surface: barColor,
             onSurface: onBar,
             onSurfaceVariant: onBar.withValues(alpha: 0.75),
-            // 标题胶囊：在同色上抬/压一点，保留层级。
-            surfaceContainerHighest:
-                Color.alphaBlend(onBar.withValues(alpha: 0.12), barColor),
+            // 标题胶囊：在同色上压一点，保留层级且不牺牲对比度。
+            surfaceContainerHighest: siteBarCapsuleColor(barColor, onBar),
             outline: onBar.withValues(alpha: 0.42),
-            outlineVariant: onBar.withValues(alpha: 0.26),
           )
         : scheme;
 
@@ -3063,32 +3061,23 @@ img, video, picture, canvas, svg, iframe {
       child: Material(
         type: MaterialType.transparency,
         child: Builder(
-          builder: (barContext) => Container(
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(
-                  color: barScheme.outlineVariant.withValues(alpha: 0.6),
-                ),
-              ),
+          builder: (barContext) => SafeArea(
+            top: false,
+            minimum: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
             ),
-            child: SafeArea(
-              top: false,
-              minimum: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm,
-                vertical: AppSpacing.xs,
-              ),
-              child: Row(
-                children: [
-                  Expanded(child: _buildTitleCapsule(barContext)),
-                  const SizedBox(width: AppSpacing.xs),
-                  _TabsButton(
-                    count: widget.tabCount,
-                    onPressed: widget.onOpenTabs,
-                    onLongPress: _openHome,
-                  ),
-                  _buildMoreButton(barContext),
-                ],
-              ),
+            child: Row(
+              children: [
+                Expanded(child: _buildTitleCapsule(barContext)),
+                const SizedBox(width: AppSpacing.xs),
+                _TabsButton(
+                  count: widget.tabCount,
+                  onPressed: widget.onOpenTabs,
+                  onLongPress: _openHome,
+                ),
+                _buildMoreButton(barContext),
+              ],
             ),
           ),
         ),

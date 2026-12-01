@@ -183,6 +183,87 @@ void main() {
     });
   });
 
+  group('siteBarColor（方案 C：饱和中间调压暗 + 白字）', () {
+    test('浅色、中性色、已经很暗的颜色都原样使用', () {
+      const white = Color(0xFFFFFFFF);
+      const dark = Color(0xFF0D1117);
+      const gray = Color(0xFF808080);
+      const pale = Color(0xFFE3F2FD);
+      for (final color in [white, dark, gray, pale]) {
+        expect(siteBarColor(color), color);
+      }
+      // 浅色/灰色底 -> 黑字，暗底 -> 白字。
+      expect(siteBarForeground(pale), const Color(0xFF000000));
+      expect(siteBarForeground(gray), const Color(0xFF000000));
+      expect(siteBarForeground(dark), const Color(0xFFFFFFFF));
+    });
+
+    test('饱和中间调压暗到白字可用，色相保留', () {
+      const pink = Color(0xFFDE698C); // bilibili
+      const orange = Color(0xFFF37938); // 平安 istore
+      for (final color in [pink, orange]) {
+        final bar = siteBarColor(color);
+        expect(bar, isNot(color));
+        expect(
+          bar.computeLuminance(),
+          lessThanOrEqualTo(kSiteBarWhiteLuminanceLimit + 0.001),
+        );
+        expect(siteBarForeground(bar), const Color(0xFFFFFFFF));
+        expect(
+          siteColorContrast(bar, const Color(0xFFFFFFFF)),
+          greaterThanOrEqualTo(kSiteBarMinContrast),
+        );
+        // 色相基本不变（只压亮度，不换色）。
+        expect(
+          HSLColor.fromColor(bar).hue,
+          closeTo(HSLColor.fromColor(color).hue, 2),
+        );
+      }
+    });
+
+    test('压暗幅度不过分（保留品牌感）', () {
+      final bar = siteBarColor(const Color(0xFFDE698C));
+      final hsl = HSLColor.fromColor(bar);
+      expect(hsl.lightness, greaterThan(0.3));
+      expect(hsl.lightness, lessThan(0.6));
+    });
+  });
+
+  group('siteBarCapsuleColor', () {
+    test('胶囊和前景色至少 4.5:1', () {
+      final cases = [
+        (const Color(0xFFFFFFFF), const Color(0xFF000000)),
+        (const Color(0xFF0D1117), const Color(0xFFFFFFFF)),
+        (siteBarColor(const Color(0xFFDE698C)), const Color(0xFFFFFFFF)),
+      ];
+      for (final (bar, fg) in cases) {
+        final capsule = siteBarCapsuleColor(bar, fg);
+        expect(capsule, isNot(bar));
+        expect(
+          siteColorContrast(capsule, fg),
+          greaterThanOrEqualTo(kSiteBarMinContrast),
+        );
+      }
+    });
+
+    test('浅底变暗、暗底变亮', () {
+      final whiteCapsule = siteBarCapsuleColor(
+        const Color(0xFFFFFFFF),
+        const Color(0xFF000000),
+      );
+      expect(whiteCapsule.computeLuminance(), lessThan(1.0));
+
+      final darkCapsule = siteBarCapsuleColor(
+        const Color(0xFF0D1117),
+        const Color(0xFFFFFFFF),
+      );
+      expect(
+        darkCapsule.computeLuminance(),
+        greaterThan(const Color(0xFF0D1117).computeLuminance()),
+      );
+    });
+  });
+
   group('WebSiteColorStore', () {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});

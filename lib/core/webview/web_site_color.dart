@@ -265,20 +265,84 @@ Color? pickSiteColor(Object? payload) {
 /// WCAG AA 对正文的最小对比度。
 const double kSiteBarMinContrast = 4.5;
 
+/// 白字达到 AA 的最大相对亮度（≈0.183，此时黑白对比度相同）。
+const double kSiteBarWhiteLuminanceLimit = 1.05 / kSiteBarMinContrast - 0.05;
+
+/// 站点色是否「有彩度」。白/灰/黑这类中性色不需要压暗。
+bool isVividSiteColor(Color color) =>
+    HSLColor.fromColor(color).saturation >= 0.25;
+
+/// 底栏 / 状态栏的最终底色。
+///
+/// - 很暗（白字本来就够）：原样；
+/// - 浅色（正文用黑字）：原样；
+/// - 中间调 + 有彩度（粉、橙、红这类）：压暗到白字刚好 4.5:1，走「品牌色 + 白字」，
+///   比直接换黑字更接近浏览器工具栏的观感；
+/// - 中间调 + 灰阶：原样，用黑字。
+Color siteBarColor(Color site) {
+  final luminance = site.computeLuminance();
+  if (luminance <= kSiteBarWhiteLuminanceLimit) return site;
+  if (luminance >= 0.5) return site;
+  if (!isVividSiteColor(site)) return site;
+  return _darkenUntilWhiteReadable(site);
+}
+
+/// 逐步混黑，直到白字对比度达标（保留色相，只压亮度）。
+Color _darkenUntilWhiteReadable(Color color) {
+  const black = Color(0xFF000000);
+  var low = 0.0;
+  var high = 0.75;
+  for (var i = 0; i < 16; i++) {
+    final mid = (low + high) / 2;
+    final blended = Color.alphaBlend(black.withValues(alpha: mid), color);
+    if (blended.computeLuminance() > kSiteBarWhiteLuminanceLimit) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return Color.alphaBlend(black.withValues(alpha: high), color);
+}
+
 /// 站点色上的前景色（文字/图标）。
 ///
 /// 规则：**白字优先，白字达不到 AA（4.5:1）时才用黑字**。
-/// 也就是「深色/暗色底 → 白字，浅色/亮色底 → 黑字」，但判断依据是 WCAG 相对
-/// 亮度而不是眼睛看到的明度：橙色、粉色看着「亮」，相对亮度只有 0.3 左右，
-/// 白字对比度只有 3:1，必须用黑字才读得清。
+/// 判断依据是 WCAG 相对亮度而不是眼睛看到的明度：橙色、粉色看着「亮」，
+/// 相对亮度只有 0.3 左右，白字只有 3:1——这类颜色由 [siteBarColor] 先压暗，
+/// 压暗后这里会自然选中白字。
 ///
-/// 这样任何底色都至少保证 4.5:1（黑白两档的交叉点在 L≈0.183，对比度 4.58:1）。
+/// 任何底色都至少保证 4.5:1（黑白两档的交叉点在 L≈0.183，正好 4.58:1）。
 Color siteBarForeground(Color barColor) {
   final luminance = barColor.computeLuminance();
   if (_contrastWithWhite(luminance) >= kSiteBarMinContrast) {
     return const Color(0xFFFFFFFF);
   }
   return const Color(0xFF000000);
+}
+
+/// 两个颜色的 WCAG 对比度。
+double siteColorContrast(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final hi = la > lb ? la : lb;
+  final lo = la > lb ? lb : la;
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/// 标题胶囊色：在底色上偏移一点，且不牺牲和前景色的对比度。
+Color siteBarCapsuleColor(Color bar, Color foreground) {
+  const black = Color(0xFF000000);
+  const white = Color(0xFFFFFFFF);
+  final lighter = Color.alphaBlend(white.withValues(alpha: 0.12), bar);
+  final darker = Color.alphaBlend(black.withValues(alpha: 0.12), bar);
+  final lightOk = siteColorContrast(lighter, foreground) >= kSiteBarMinContrast;
+  final darkOk = siteColorContrast(darker, foreground) >= kSiteBarMinContrast;
+  if (lightOk && !darkOk) return lighter;
+  if (darkOk && !lightOk) return darker;
+  // 都可用时选和底色差别更明显的那个（纯白底就只能变暗）。
+  return siteColorContrast(lighter, bar) >= siteColorContrast(darker, bar)
+      ? lighter
+      : darker;
 }
 
 double _contrastWithWhite(double luminance) => 1.05 / (luminance + 0.05);
