@@ -122,6 +122,50 @@ void main() {
   });
 
   group('siteBarForeground / siteBarIconBrightness', () {
+    double contrast(Color a, Color b) {
+      final la = a.computeLuminance();
+      final lb = b.computeLuminance();
+      final hi = la > lb ? la : lb;
+      final lo = la > lb ? lb : la;
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    test('任何底色选出的前景都至少 4.5:1', () {
+      final colors = [
+        const Color(0xFFFFFFFF),
+        const Color(0xFF000000),
+        const Color(0xFFDE698C), // bilibili
+        const Color(0xFFF37938), // 平安 istore
+        const Color(0xFFFB7299),
+        const Color(0xFF1E88E5),
+        const Color(0xFF0D1117),
+        const Color(0xFF7F7F7F),
+        const Color(0xFF18321F),
+        Color(0xFF000000 | (0x2B << 16) | (0x9C << 8) | 0x3C),
+      ];
+      for (final bar in colors) {
+        final fg = siteBarForeground(bar);
+        expect(
+          contrast(bar, fg),
+          greaterThanOrEqualTo(kSiteBarMinContrast),
+          reason: '底色 ${bar.toARGB32().toRadixString(16)} 的前景对比度不足',
+        );
+      }
+    });
+
+    test('深色底白字，浅色/亮色底黑字', () {
+      // 深色：白字。
+      expect(
+          siteBarForeground(const Color(0xFF0D1117)), const Color(0xFFFFFFFF));
+      expect(
+          siteBarForeground(const Color(0xFF02203D)), const Color(0xFFFFFFFF));
+      // 粉/橙这类「看着亮但亮度不高」：白字只有 3:1，用黑字。
+      expect(
+          siteBarForeground(const Color(0xFFDE698C)), const Color(0xFF000000));
+      expect(
+          siteBarForeground(const Color(0xFFF37938)), const Color(0xFF000000));
+    });
+
     test('浅底用深色前景，深底用浅色前景', () {
       expect(
           siteBarForeground(const Color(0xFFFFFFFF)), const Color(0xFF000000));

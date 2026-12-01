@@ -262,13 +262,26 @@ Color? pickSiteColor(Object? payload) {
   return null;
 }
 
-/// 站点色上的前景色（文字/图标）：在黑白之间选对比度更高的那个。
+/// WCAG AA 对正文的最小对比度。
+const double kSiteBarMinContrast = 4.5;
+
+/// 站点色上的前景色（文字/图标）。
 ///
-/// 不用 `ThemeData.estimateBrightnessForColor`——它按 Material 的 3:1 阈值
-/// 判定，橙红这类中间亮度的颜色会选白字，正文反而更难读。
-Color siteBarForeground(Color barColor) => barColor.computeLuminance() > 0.179
-    ? const Color(0xFF000000)
-    : const Color(0xFFFFFFFF);
+/// 规则：**白字优先，白字达不到 AA（4.5:1）时才用黑字**。
+/// 也就是「深色/暗色底 → 白字，浅色/亮色底 → 黑字」，但判断依据是 WCAG 相对
+/// 亮度而不是眼睛看到的明度：橙色、粉色看着「亮」，相对亮度只有 0.3 左右，
+/// 白字对比度只有 3:1，必须用黑字才读得清。
+///
+/// 这样任何底色都至少保证 4.5:1（黑白两档的交叉点在 L≈0.183，对比度 4.58:1）。
+Color siteBarForeground(Color barColor) {
+  final luminance = barColor.computeLuminance();
+  if (_contrastWithWhite(luminance) >= kSiteBarMinContrast) {
+    return const Color(0xFFFFFFFF);
+  }
+  return const Color(0xFF000000);
+}
+
+double _contrastWithWhite(double luminance) => 1.05 / (luminance + 0.05);
 
 /// 底色上该用深色还是浅色状态栏图标。
 Brightness siteBarIconBrightness(Color barColor) =>
