@@ -321,6 +321,10 @@ java.lang.SecurityException: uid 10483 does not have
 未登记时弹「Failed to get asset links」）。`browser` 模式保留给将来获得
 特权权限/Google 白名单的构建。
 
+> 2026-12-01 更正：`CREDENTIAL_MANAGER_SET_ORIGIN` 在 AOSP（Android 14/15/16）
+> 是 **normal** 级权限，manifest 声明即在安装时授予，不需要特权签名。已在
+> manifest 声明并默认切回 `browser` 模式，详见文末「WebAuthn 恢复 browser 模式」。
+
 ### 注册为浏览器候选 / 接收外部链接（2026-11-28）
 
 MainActivity 增加两组 intent-filter：
@@ -547,3 +551,21 @@ assetlinks（app 模式）或 Google 的 privileged browser 白名单。
   不再只显示 "Bad state"；429/超长上下文/401 也有专门提示。
 - 网关侧建议：nginx 反代关掉 `proxy_buffering`，`proxy_read_timeout` 调大
   （≥300s），new-api 的上游超时同步调大。
+
+### WebAuthn 恢复 browser 模式并声明 origin 权限（2026-12-01）
+
+之前判断 `CREDENTIAL_MANAGER_SET_ORIGIN` 是 `signature|privileged`、普通包拿不到，
+因此默认退回 `app` 模式。复核 AOSP `core/res/AndroidManifest.xml`
+（android-14.0.0_r1 / 15 / 16）后确认：该权限是 **`normal`** 级，只要 manifest
+声明，安装时即授予；`CREDENTIAL_MANAGER_SET_ALLOWED_PROVIDERS` 同样是 normal。
+
+- manifest 新增 `<uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />`；
+- `com.suno2.gstore.webauthn_mode` 默认值改回 `browser`；
+- 真机（Pixel 4 / Android 13 / WebView 151.0.7922.18）验证：webauthn.io
+  注册/认证可用。该机型系统未定义此权限，插件实际走的是降级后的 `app` 路径，
+  因此这条验证只证明整条链路可用，不等于 `browser` 分支在 Android 14+ 已放行。
+
+注意：Android 13 及以下系统未定义该权限，`checkSelfPermission` 仍为 DENIED，
+插件会自动降级为 `app` 模式（此时依赖 assetlinks）；`browser` 模式的实际能力
+在 Android 14+ 才完整。另外 Google Password Manager 处理第三方站点凭据仍可能
+要求其自身的浏览器白名单，换 provider（如 Bitwarden）时以该 provider 的名单为准。

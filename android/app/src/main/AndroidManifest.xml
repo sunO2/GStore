@@ -28,6 +28,10 @@
     <!-- APK 安装：PackageInstaller / 系统安装 Intent 需要显式声明（不再只依赖
          app_installer 插件合并进来的同名权限）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- WebAuthn「browser 模式」：允许以其他 RP 的 origin 调用 Credential Manager。
+         AOSP 定义为 normal 级，声明即授予；Android 13 及以下系统未定义该权限，
+         checkSelfPermission 为 DENIED，插件会自动降级为 app 模式。 -->
+    <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
 
     <application
         android:label="GStore"
@@ -45,7 +49,7 @@
              Manager allow-listing), app = only sites with assetlinks. -->
         <meta-data
             android:name="com.suno2.gstore.webauthn_mode"
-            android:value="app" />
+            android:value="browser" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
