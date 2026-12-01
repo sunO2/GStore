@@ -1255,7 +1255,7 @@ img, video, picture, canvas, svg, iframe {
     bool allowRetry = true,
     bool force = false,
   }) async {
-    if (_settings.siteColorStrength == SiteColorStrength.off) return;
+    if (!_settings.siteColorEnabled) return;
     final host = _hostOf(url ?? _currentUrl);
     if (host.isEmpty) return;
     final now = DateTime.now();
@@ -2258,6 +2258,9 @@ img, video, picture, canvas, svg, iframe {
     setState(() {
       _currentUrl = url;
       _atHome = false;
+      // 地址栏/书签跳转直接改 _currentUrl，onLoadStart 里 _syncUrl 会因为
+      // 地址相同提前返回，这里要自己同步一次站点色，否则会沿用上一个站点的颜色。
+      _syncSiteColorCache(url);
       _loading = true;
       _progress = 0;
       _bottomBarHidden = false;
@@ -3022,17 +3025,11 @@ img, video, picture, canvas, svg, iframe {
     );
   }
 
-  /// 底栏 / 状态栏实际使用的底色：站点色按当前强度混进主题 surface。
+  /// 底栏 / 状态栏实际使用的底色：取到什么颜色就用什么颜色。
   Color _effectiveBarColor(ColorScheme scheme) {
     final site = _siteColor;
-    if (site == null || _settings.siteColorStrength == SiteColorStrength.off) {
-      return scheme.surface;
-    }
-    return resolveSiteBarColor(
-      site: site,
-      scheme: scheme,
-      strength: _settings.siteColorStrength,
-    );
+    if (site == null || !_settings.siteColorEnabled) return scheme.surface;
+    return site;
   }
 
   Widget _buildBottomBar(
@@ -3040,58 +3037,83 @@ img, video, picture, canvas, svg, iframe {
     ColorScheme scheme,
     Color barColor,
   ) {
-    return AnimatedContainer(
+    final theme = Theme.of(context);
+    final tinted = _siteColor != null && _settings.siteColorEnabled;
+    // 站点色可能很亮也可能很暗：整条底栏（文字/图标/描边）统一用派生前景色，
+    // 不再假设是浅色主题。
+    final onBar = tinted ? siteBarForeground(barColor) : scheme.onSurface;
+    final barScheme = tinted
+        ? scheme.copyWith(
+            surface: barColor,
+            onSurface: onBar,
+            onSurfaceVariant: onBar.withValues(alpha: 0.75),
+            // 标题胶囊：在同色上抬/压一点，保留层级。
+            surfaceContainerHighest:
+                Color.alphaBlend(onBar.withValues(alpha: 0.12), barColor),
+            outline: onBar.withValues(alpha: 0.42),
+            outlineVariant: onBar.withValues(alpha: 0.26),
+          )
+        : scheme;
+
+    final bar = AnimatedContainer(
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
       color: barColor,
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(
-              color: scheme.outlineVariant.withValues(alpha: 0.6),
+      // 透明 Material 撑起 InkWell 的水波纹（底色在下面一层）。
+      child: Material(
+        type: MaterialType.transparency,
+        child: Builder(
+          builder: (barContext) => Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: barScheme.outlineVariant.withValues(alpha: 0.6),
+                ),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sm,
+                vertical: AppSpacing.xs,
+              ),
+              child: Row(
+                children: [
+                  Expanded(child: _buildTitleCapsule(barContext)),
+                  const SizedBox(width: AppSpacing.xs),
+                  _TabsButton(
+                    count: widget.tabCount,
+                    onPressed: widget.onOpenTabs,
+                    onLongPress: _openHome,
+                  ),
+                  _buildMoreButton(barContext),
+                ],
+              ),
             ),
           ),
         ),
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.sm,
-            vertical: AppSpacing.xs,
-          ),
-          child: Row(
-            children: [
-              Expanded(child: _buildTitleCapsule(context)),
-              const SizedBox(width: AppSpacing.xs),
-              _TabsButton(
-                count: widget.tabCount,
-                onPressed: widget.onOpenTabs,
-                onLongPress: _openHome,
-              ),
-              _buildMoreButton(context),
-            ],
-          ),
-        ),
       ),
+    );
+
+    if (!tinted) return bar;
+    return Theme(
+      data: theme.copyWith(
+        colorScheme: barScheme,
+        iconTheme: IconThemeData(color: onBar),
+        textTheme: theme.textTheme.apply(bodyColor: onBar, displayColor: onBar),
+      ),
+      child: bar,
     );
   }
 
   Widget _buildTitleCapsule(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    // 有站点色时让胶囊保留原本的层级感，只带一点点底栏色。
-    final barColor = _effectiveBarColor(scheme);
-    final capsuleColor = _siteColor == null ||
-            _settings.siteColorStrength == SiteColorStrength.off
-        ? scheme.surfaceContainerHighest
-        : Color.alphaBlend(
-            scheme.surfaceContainerHighest.withValues(alpha: 0.82),
-            barColor,
-          );
     return Container(
       height: 44,
       decoration: BoxDecoration(
         // 无边框小圆角胶囊。
-        color: capsuleColor,
+        color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(

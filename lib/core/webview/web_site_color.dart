@@ -4,25 +4,6 @@ import 'dart:math' as math;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-/// 网站主题色的着色强度。
-///
-/// - [off] 不读站点色，底栏/状态栏保持主题色；
-/// - [soft]（默认）把站点色淡染到主题色 surface 上，几乎不改变文字对比度；
-/// - [strong]「沉浸」：保留站点色相，压低饱和度并把亮度对齐主题。
-enum SiteColorStrength { off, soft, strong }
-
-const Map<SiteColorStrength, String> kSiteColorStrengthLabels = {
-  SiteColorStrength.off: '关闭',
-  SiteColorStrength.soft: '淡染',
-  SiteColorStrength.strong: '沉浸',
-};
-
-const Map<SiteColorStrength, String> kSiteColorStrengthHints = {
-  SiteColorStrength.off: '底栏和状态栏只用应用主题色',
-  SiteColorStrength.soft: '把网站主色很淡地混进底栏，文字对比度不变',
-  SiteColorStrength.strong: '底栏改成网站主色的柔和版本',
-};
-
 /// 在页面里取站点主色。
 ///
 /// 依次尝试：
@@ -281,36 +262,16 @@ Color? pickSiteColor(Object? payload) {
   return null;
 }
 
-/// 站点主色 → 底栏 / 状态栏的底色（与当前主题兼容，文字仍用主题 token）。
-Color resolveSiteBarColor({
-  required Color site,
-  required ColorScheme scheme,
-  required SiteColorStrength strength,
-}) {
-  final base = scheme.surface;
-  switch (strength) {
-    case SiteColorStrength.off:
-      return base;
-    case SiteColorStrength.soft:
-      return Color.alphaBlend(site.withValues(alpha: 0.14), base);
-    case SiteColorStrength.strong:
-      final hsl = HSLColor.fromColor(site);
-      // 站点色本身是灰阶（黑白灰）时不硬套色相，退化成淡染。
-      if (hsl.saturation < 0.06) {
-        return Color.alphaBlend(site.withValues(alpha: 0.18), base);
-      }
-      final dark = scheme.brightness == Brightness.dark;
-      return HSLColor.fromAHSL(
-        1,
-        hsl.hue,
-        (hsl.saturation * 0.8).clamp(0.25, 0.55),
-        dark ? 0.2 : 0.88,
-      ).toColor();
-  }
-}
+/// 站点色上的前景色（文字/图标）：在黑白之间选对比度更高的那个。
+///
+/// 不用 `ThemeData.estimateBrightnessForColor`——它按 Material 的 3:1 阈值
+/// 判定，橙红这类中间亮度的颜色会选白字，正文反而更难读。
+Color siteBarForeground(Color barColor) => barColor.computeLuminance() > 0.179
+    ? const Color(0xFF000000)
+    : const Color(0xFFFFFFFF);
 
 /// 底色上该用深色还是浅色状态栏图标。
 Brightness siteBarIconBrightness(Color barColor) =>
-    ThemeData.estimateBrightnessForColor(barColor) == Brightness.dark
+    siteBarForeground(barColor) == const Color(0xFFFFFFFF)
         ? Brightness.light
         : Brightness.dark;

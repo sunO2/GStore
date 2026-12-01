@@ -121,72 +121,22 @@ void main() {
     });
   });
 
-  group('resolveSiteBarColor', () {
-    const site = Color(0xFF1E88E5);
-    const lightScheme = ColorScheme.light();
-    const darkScheme = ColorScheme.dark();
-
-    test('关闭时直接用主题 surface', () {
+  group('siteBarForeground / siteBarIconBrightness', () {
+    test('浅底用深色前景，深底用浅色前景', () {
       expect(
-        resolveSiteBarColor(
-          site: site,
-          scheme: lightScheme,
-          strength: SiteColorStrength.off,
-        ),
-        lightScheme.surface,
-      );
-    });
-
-    test('淡染：和 surface 混合，但仍然明显不同于原色', () {
-      final bar = resolveSiteBarColor(
-        site: site,
-        scheme: lightScheme,
-        strength: SiteColorStrength.soft,
-      );
+          siteBarForeground(const Color(0xFFFFFFFF)), const Color(0xFF000000));
       expect(
-        bar,
-        Color.alphaBlend(
-          site.withValues(alpha: 0.14),
-          lightScheme.surface,
-        ),
-      );
-      expect(bar, isNot(lightScheme.surface));
-      // 淡染后仍有足够对比度给正文/图标。
-      expect(HSLColor.fromColor(bar).lightness, greaterThan(0.7));
+          siteBarForeground(const Color(0xFFE8731F)), const Color(0xFF000000));
+      expect(
+          siteBarForeground(const Color(0xFF0D1117)), const Color(0xFFFFFFFF));
+      expect(
+          siteBarForeground(const Color(0xFF0D47A1)), const Color(0xFFFFFFFF));
     });
 
-    test('沉浸：保留色相，亮度对齐主题', () {
-      final light = resolveSiteBarColor(
-        site: site,
-        scheme: lightScheme,
-        strength: SiteColorStrength.strong,
-      );
-      expect(HSLColor.fromColor(light).hue, closeTo(207, 6));
-      expect(HSLColor.fromColor(light).lightness, closeTo(0.88, 0.02));
-
-      final dark = resolveSiteBarColor(
-        site: site,
-        scheme: darkScheme,
-        strength: SiteColorStrength.strong,
-      );
-      expect(HSLColor.fromColor(dark).lightness, closeTo(0.2, 0.02));
+    test('状态栏图标亮度跟着底色走', () {
+      expect(siteBarIconBrightness(const Color(0xFFFFFFFF)), Brightness.dark);
+      expect(siteBarIconBrightness(const Color(0xFF000000)), Brightness.light);
     });
-
-    test('沉浸：灰阶站点退化成淡染，不会变成纯灰块', () {
-      final bar = resolveSiteBarColor(
-        site: const Color(0xFF777777),
-        scheme: darkScheme,
-        strength: SiteColorStrength.strong,
-      );
-      final base = HSLColor.fromColor(darkScheme.surface).lightness;
-      expect(HSLColor.fromColor(bar).saturation, lessThan(0.05));
-      expect(HSLColor.fromColor(bar).lightness, greaterThan(base));
-    });
-  });
-
-  test('状态栏图标亮度跟着底色走', () {
-    expect(siteBarIconBrightness(const Color(0xFFFFFFFF)), Brightness.dark);
-    expect(siteBarIconBrightness(const Color(0xFF000000)), Brightness.light);
   });
 
   group('WebSiteColorStore', () {
@@ -231,37 +181,31 @@ void main() {
     });
   });
 
-  group('WebViewSettings.siteColorStrength', () {
-    test('默认淡染', () {
-      expect(const WebViewSettings().siteColorStrength, SiteColorStrength.soft);
+  group('WebViewSettings.siteColorEnabled', () {
+    test('默认开启', () {
+      expect(const WebViewSettings().siteColorEnabled, isTrue);
     });
 
     test('往返序列化', () {
-      final next = const WebViewSettings().copyWith(
-        siteColorStrength: SiteColorStrength.strong,
-      );
-      expect(
-        WebViewSettings.fromJson(next.toJson()).siteColorStrength,
-        SiteColorStrength.strong,
-      );
+      final next = const WebViewSettings().copyWith(siteColorEnabled: false);
+      expect(WebViewSettings.fromJson(next.toJson()).siteColorEnabled, isFalse);
     });
 
-    test('旧配置没有该字段时回落到淡染', () {
-      final json = const WebViewSettings().toJson()
-        ..remove('siteColorStrength');
-      expect(
-        WebViewSettings.fromJson(json).siteColorStrength,
-        SiteColorStrength.soft,
-      );
+    test('旧配置没有该字段时默认开启', () {
+      final json = const WebViewSettings().toJson()..remove('siteColorEnabled');
+      expect(WebViewSettings.fromJson(json).siteColorEnabled, isTrue);
     });
 
-    test('无法识别的值也回落到淡染', () {
+    test('兼容上一版的 siteColorStrength: off', () {
       final json = const WebViewSettings().toJson()
-        ..['siteColorStrength'] = 'rainbow';
-      expect(
-        WebViewSettings.fromJson(json).siteColorStrength,
-        SiteColorStrength.soft,
-      );
+        ..remove('siteColorEnabled')
+        ..['siteColorStrength'] = 'off';
+      expect(WebViewSettings.fromJson(json).siteColorEnabled, isFalse);
+
+      final json2 = const WebViewSettings().toJson()
+        ..remove('siteColorEnabled')
+        ..['siteColorStrength'] = 'soft';
+      expect(WebViewSettings.fromJson(json2).siteColorEnabled, isTrue);
     });
   });
 }

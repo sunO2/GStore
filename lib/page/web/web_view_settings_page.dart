@@ -12,7 +12,6 @@ import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/web_download_location.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_search_history_store.dart';
-import 'package:gstore/core/webview/web_site_color.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
 
@@ -136,15 +135,6 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
       customSearchTemplate: template,
       searchEngine: WebSearchEngine.custom,
     ));
-  }
-
-  Future<void> _pickSiteColorStrength() async {
-    final picked = await showSiteColorStrengthSheet(
-      context,
-      current: _settings.siteColorStrength,
-    );
-    if (picked == null) return;
-    await _update(_settings.copyWith(siteColorStrength: picked));
   }
 
   Future<void> _pickHomeMode() async {
@@ -420,27 +410,13 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                       onChanged: (v) =>
                           _update(_settings.copyWith(desktopMode: v)),
                     ),
-                    ListTile(
+                    SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('网站主题色'),
-                      subtitle: Text(
-                        kSiteColorStrengthHints[_settings.siteColorStrength] ??
-                            '',
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            kSiteColorStrengthLabels[
-                                    _settings.siteColorStrength] ??
-                                '',
-                            style: textTheme.labelLarge,
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          const Icon(TablerIcons.chevron_right, size: 18),
-                        ],
-                      ),
-                      onTap: _pickSiteColorStrength,
+                      subtitle: const Text('底栏和状态栏用网页自己的颜色，取到什么用什么'),
+                      value: _settings.siteColorEnabled,
+                      onChanged: (v) =>
+                          _update(_settings.copyWith(siteColorEnabled: v)),
                     ),
                     ListTile(
                       contentPadding: EdgeInsets.zero,

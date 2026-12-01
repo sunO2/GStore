@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gstore/core/webview/web_site_color.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
 import 'package:gstore/page/web/web_view_settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -85,30 +84,24 @@ void main() {
     expect(WebViewSettingsStore.instance.settings.textZoom, greaterThan(100));
   });
 
-  testWidgets('网站主题色强度可切换并持久化', (tester) async {
+  testWidgets('网站主题色开关立即持久化', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: WebViewSettingsPage()),
     );
     await tester.pumpAndSettle();
 
-    final entry = find.text('网站主题色');
+    final toggle = find.widgetWithText(SwitchListTile, '网站主题色');
     await tester.scrollUntilVisible(
-      entry,
+      toggle,
       200,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    expect(find.text('淡染'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
 
-    await tester.tap(entry);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('沉浸'));
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
 
-    expect(
-      WebViewSettingsStore.instance.settings.siteColorStrength,
-      SiteColorStrength.strong,
-    );
-    expect(find.text('沉浸'), findsOneWidget);
+    expect(WebViewSettingsStore.instance.settings.siteColorEnabled, isFalse);
   });
 }
