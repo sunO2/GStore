@@ -215,6 +215,9 @@ img, video, picture, canvas, svg, iframe {
   @override
   void initState() {
     super.initState();
+    // 标签页状态（地址/标题/站点色/历史）是唯一数据源，外部（取色、前进后退、
+    // 标签页卡片）改了它，这里就刷新一次，不依赖「碰巧来了个 setState」。
+    widget.tab.addListener(_onTabStateChanged);
     _restoreHistory();
     _atHome = _startsAtHome;
     _currentUrl = _initialUrl ?? (_startsAtHome ? kWebHomeOrigin : '');
@@ -292,9 +295,15 @@ img, video, picture, canvas, svg, iframe {
 
   @override
   void dispose() {
+    widget.tab.removeListener(_onTabStateChanged);
     _findController.dispose();
     _findFocus.dispose();
     super.dispose();
+  }
+
+  void _onTabStateChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   /// 当前地址（shell 用来做标签页卡片）。
