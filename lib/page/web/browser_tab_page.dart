@@ -1241,6 +1241,7 @@ img, video, picture, canvas, svg, iframe {
     bool force = false,
   }) async {
     if (!_settings.siteColorEnabled) return false;
+    if (_atHome) return false;
     final host = _hostOf(url ?? _currentUrl);
     if (host.isEmpty) return false;
     final now = DateTime.now();
@@ -1275,8 +1276,16 @@ img, video, picture, canvas, svg, iframe {
       if (retried) return true;
       if (!mounted || id != _siteColorRequestId) return true;
     }
-    // 这个页面没有可用颜色：把上一个页面留下的颜色清掉。
-    widget.tab.clearSiteColorIfStale(url ?? _currentUrl);
+    if (widget.tab.host != host) return false;
+    if (widget.tab.siteColorFromProbe) {
+      // 这一页现取到过颜色，这次没取到多半是还没稳定（或 SPA 换路由），
+      // 不要闪回主题色。
+      widget.tab.clearSiteColorIfStale(url ?? _currentUrl);
+      return false;
+    }
+    // 颜色是从域名缓存套上的，但页面确实没有主色：缓存是脏的，清掉。
+    widget.tab.clearSiteColor();
+    unawaited(WebSiteColorStore.instance.remove(host));
     return false;
   }
 
@@ -1299,6 +1308,7 @@ img, video, picture, canvas, svg, iframe {
     } catch (_) {
       return false;
     }
+    if (!siteColorPayloadMatchesHost(decoded, host)) return false;
     final picked = pickSiteColor(decoded);
     if (picked == null) return false;
     unawaited(WebSiteColorStore.instance.put(host, picked));
@@ -2265,6 +2275,7 @@ img, video, picture, canvas, svg, iframe {
       // 地址栏/书签跳转直接改 _currentUrl，onLoadStart 里 _syncUrl 会因为
       // 地址相同提前返回，这里要自己同步一次站点色，否则会沿用上一个站点的颜色。
       _syncSiteColorCache(url);
+      _notifyMeta();
       _loading = true;
       _progress = 0;
       _bottomBarHidden = false;

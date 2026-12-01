@@ -59,6 +59,13 @@ class WebSiteColorStore {
     await _persist();
   }
 
+  /// 删掉某个域名的缓存（探测确认没有颜色时用来清理脏数据）。
+  Future<void> remove(String host) async {
+    final key = _normalizeHost(host);
+    if (key.isEmpty || _colors.remove(key) == null) return;
+    await _persist();
+  }
+
   Future<void> clear() async {
     _colors.clear();
     await _persist();

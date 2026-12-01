@@ -101,6 +101,45 @@ void main() {
     });
   });
 
+  test('区分「现取的颜色」和「缓存套上的颜色」', () {
+    final tab = BrowserTabState(id: 1);
+    tab.applyLocationColor('https://a.com/1', const Color(0xFF1E88E5));
+    expect(tab.siteColorFromProbe, isFalse);
+
+    tab.setSiteColor(const Color(0xFF1E88E5), url: 'https://a.com/1');
+    expect(tab.siteColorFromProbe, isTrue);
+
+    tab.applyLocationColor('https://a.com/2', const Color(0xFF1E88E5));
+    expect(tab.siteColorFromProbe, isTrue, reason: '同站子页面保留现取的颜色');
+
+    tab.clearSiteColor();
+    expect(tab.siteColor, isNull);
+    expect(tab.siteColorFromProbe, isFalse);
+  });
+
+  group('取色结果归属校验', () {
+    test('href 域名和期望一致才接受', () {
+      expect(
+        siteColorPayloadMatchesHost(
+          {'href': 'https://cn.bing.com/search?q=a', 'color': '#fff'},
+          'cn.bing.com',
+        ),
+        isTrue,
+      );
+      // 导航竞态：脚本还跑在上一个页面上。
+      expect(
+        siteColorPayloadMatchesHost(
+          {'href': 'https://m.bilibili.com/', 'color': '#de698c'},
+          'cn.bing.com',
+        ),
+        isFalse,
+      );
+      expect(siteColorPayloadMatchesHost({'href': ''}, 'a.com'), isFalse);
+      expect(siteColorPayloadMatchesHost(null, 'a.com'), isFalse);
+      expect(siteColorPayloadMatchesHost('oops', 'a.com'), isFalse);
+    });
+  });
+
   group('host / 文档判定', () {
     test('siteHostOf 去掉 www 并小写', () {
       expect(siteHostOf('https://WWW.Example.com/a'), 'example.com');

@@ -18,7 +18,7 @@ import 'package:flutter/material.dart';
 const String siteColorProbeScript = r"""
 (function () {
   try {
-    var out = { color: '', source: '', colors: [] };
+    var out = { color: '', source: '', colors: [], href: location.href };
     var dark = false;
     try {
       dark = !!(window.matchMedia &&
@@ -107,7 +107,7 @@ const String siteColorProbeScript = r"""
     }
     return JSON.stringify(out);
   } catch (e) {
-    return '{"color":"","source":"","colors":[]}';
+    return '{"color":"","source":"","colors":[],"href":""}';
   }
 })()
 """;

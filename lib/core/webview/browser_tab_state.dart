@@ -38,6 +38,9 @@ class BrowserTabState extends ChangeNotifier {
   String _host = '';
   Color? _siteColor;
   String _siteColorUrl = '';
+
+  /// 当前颜色是这一页现取的（true），还是从域名缓存套上的（false）。
+  bool _siteColorFromProbe = false;
   List<BrowserSessionHistoryEntry> _history;
   int _historyIndex;
 
@@ -60,6 +63,9 @@ class BrowserTabState extends ChangeNotifier {
 
   /// 取到 [siteColor] 时所在的地址。
   String get siteColorUrl => _siteColorUrl;
+
+  /// 颜色是不是当前页面现取到的（false 表示来自缓存）。
+  bool get siteColorFromProbe => _siteColorFromProbe;
 
   /// 底栏 / 状态栏 / 标签卡实际用的底色；null 表示没有站点色（用主题色）。
   Color? get barColor => _siteColor == null ? null : siteBarColor(_siteColor!);
@@ -94,15 +100,31 @@ class BrowserTabState extends ChangeNotifier {
     if (_siteColor == cached && _siteColorUrl == nextUrl) return;
     _siteColor = cached;
     _siteColorUrl = nextUrl;
+    _siteColorFromProbe = false;
     notifyListeners();
   }
 
   /// 探测到的站点色；[url] 是取色时所在的页面。
   void setSiteColor(Color? color, {required String url}) {
     final nextUrl = color == null ? '' : url;
-    if (_siteColor == color && _siteColorUrl == nextUrl) return;
+    final fromProbe = color != null;
+    if (_siteColor == color &&
+        _siteColorUrl == nextUrl &&
+        _siteColorFromProbe == fromProbe) {
+      return;
+    }
     _siteColor = color;
     _siteColorUrl = nextUrl;
+    _siteColorFromProbe = color != null;
+    notifyListeners();
+  }
+
+  /// 直接清掉站点色（探测确认这个页面没有主色时用）。
+  void clearSiteColor() {
+    if (_siteColor == null) return;
+    _siteColor = null;
+    _siteColorUrl = '';
+    _siteColorFromProbe = false;
     notifyListeners();
   }
 
@@ -115,6 +137,7 @@ class BrowserTabState extends ChangeNotifier {
     if (isSameSiteDocument(_siteColorUrl, url)) return;
     _siteColor = null;
     _siteColorUrl = '';
+    _siteColorFromProbe = false;
     notifyListeners();
   }
 
@@ -131,6 +154,17 @@ String siteHostOf(String url) {
   final uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return '';
   return uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+}
+
+/// 取色脚本的结果是否来自期望的页面。
+///
+/// 导航过程中 JS 可能还在上一个页面上执行，那样的结果不能记到新域名头上，
+/// 否则会把上一页的颜色缓存给新站（切到搜索页还留着旧颜色就是这么来的）。
+bool siteColorPayloadMatchesHost(Object? payload, String host) {
+  if (payload is! Map) return false;
+  final href = payload['href']?.toString().trim() ?? '';
+  if (href.isEmpty) return false;
+  return siteHostOf(href) == host;
 }
 
 /// 两个地址是不是同一个「文档」：忽略 query / hash / 末尾斜杠。
