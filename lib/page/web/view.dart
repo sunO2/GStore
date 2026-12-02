@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
+import 'package:gstore/core/browser/browser_open_requests.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/browser_session_store.dart';
 import 'package:gstore/core/webview/browser_tab_state.dart';
@@ -99,7 +101,57 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_restoreTabs());
+    AppShellNavigator.browserVisible.addListener(_onBrowserVisibilityChanged);
+    unawaited(_restoreTabs().whenComplete(() {
+      _attachBrowserRequests();
+      _onBrowserVisibilityChanged();
+    }));
+  }
+
+  /// 切回首页分支时暂停 WebView（保留页面状态，停止脚本/媒体/定时器）。
+  void _onBrowserVisibilityChanged() {
+    if (!mounted) return;
+    final visible = AppShellNavigator.browserVisible.value;
+    for (var i = 0; i < _tabs.length; i++) {
+      final state = _tabs[i].key.currentState;
+      if (state == null) continue;
+      if (visible && i == _active) {
+        unawaited(state.resumeWebView());
+      } else if (!visible) {
+        unawaited(state.pauseWebView());
+      }
+    }
+  }
+
+  /// 恢复完成后再监听外部打开请求（恢复期间的请求由 [_onBrowserOpenRequest]
+  /// 首次消费，不会丢）。
+  void _attachBrowserRequests() {
+    if (!mounted) return;
+    BrowserOpenRequests.addListener(_onBrowserOpenRequest);
+    _onBrowserOpenRequest();
+  }
+
+  /// 外部链接/AI 链接：在浏览器常驻分支里新开标签页。
+  void _onBrowserOpenRequest() {
+    final request = BrowserOpenRequests.consume();
+    if (request == null || !mounted) return;
+    final url = request.url.trim();
+    if (url.isEmpty) return;
+    final handle = _createTab(url: url, title: request.title);
+    setState(() {
+      if (_tabs.isEmpty) {
+        _tabs.add(handle);
+        _active = 0;
+      } else {
+        _tabs.insert(_active + 1, handle);
+        _active = _tabs.indexOf(handle);
+      }
+    });
+    _syncCards();
+    _schedulePersist();
+    _scheduleActiveThumbnail(_tabs[_active],
+        delay: const Duration(milliseconds: 400));
+    _scheduleEnforceLimit();
   }
 
   @override
@@ -111,9 +163,18 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     }
   }
 
+  /// 回首页分支：不销毁 WebPage/WebView，浏览器状态保留。
+  void _goHome() {
+    if (!mounted) return;
+    AppShellNavigator.showHome();
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AppShellNavigator.browserVisible
+        .removeListener(_onBrowserVisibilityChanged);
+    BrowserOpenRequests.removeListener(_onBrowserOpenRequest);
     _persistTimer?.cancel();
     _thumbTimer?.cancel();
     _limitTimer?.cancel();
@@ -400,6 +461,14 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
       delay: const Duration(milliseconds: 350),
     );
     _scheduleEnforceLimit();
+    final state = _tabs[index].key.currentState;
+    if (state != null) {
+      if (AppShellNavigator.browserVisible.value) {
+        unawaited(state.resumeWebView());
+      } else {
+        unawaited(state.pauseWebView());
+      }
+    }
   }
 
   Future<void> _closeTab(int index) async {
@@ -409,8 +478,9 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
       await BrowserSessionStore.instance.clear();
       await WebPageChatStore.instance.clearAll();
       if (!mounted) return;
-      // 关掉标签页后就没有浏览器页面了：退到首页（同时把标签页面板一起关掉）。
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      // 关掉最后一个标签页：给浏览器留一个空白新标签页，切回首页分支。
+      _resetToNewTab();
+      _goHome();
       return;
     }
     final removed = _tabs[index];
@@ -471,7 +541,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     _thumbTimer?.cancel();
     final ok = await AppDialogs.showConfirmSheet(
       title: '关闭全部标签页',
-      message: '将关闭所有标签页并退出浏览器。',
+      message: '将关闭所有标签页并回到首页。',
       confirmText: '关闭',
       isDangerous: true,
     );
@@ -482,7 +552,20 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     await BrowserSessionStore.instance.clear();
     await WebPageChatStore.instance.clearAll();
     if (!mounted) return;
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    _resetToNewTab();
+    _goHome();
+  }
+
+  /// 清空后保留一个空白标签页；切回首页再回来时浏览器可用。
+  void _resetToNewTab() {
+    setState(() {
+      _tabs
+        ..clear()
+        ..add(_createTab());
+      _active = 0;
+    });
+    _syncCards();
+    _schedulePersist();
   }
 
   /// 关闭 tab 时把工作区移入回收站；30s 后清理，撤销期间可恢复。
@@ -632,7 +715,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
       unawaited(state.goBackForBack());
       return;
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) _goHome();
   }
 
   @override

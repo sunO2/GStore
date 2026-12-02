@@ -104,4 +104,66 @@ void main() {
 
     expect(WebViewSettingsStore.instance.settings.siteColorEnabled, isFalse);
   });
+
+  testWidgets('切换内置 UA 并持久化', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: WebViewSettingsPage()),
+    );
+    await tester.pumpAndSettle();
+
+    final entry = find.text('当前 UA');
+    await tester.scrollUntilVisible(
+      entry,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Android · Pixel 10'), findsOneWidget);
+    expect(find.text('iOS 18 · Pro Max'), findsOneWidget);
+    expect(find.text('HarmonyOS'), findsOneWidget);
+
+    await tester.tap(find.text('iOS 18 · Pro Max'));
+    await tester.pumpAndSettle();
+
+    final saved = WebViewSettingsStore.instance.settings;
+    expect(saved.userAgent, contains('iPhone OS 18_0'));
+    expect(saved.userAgentLabel, 'iOS 18 · Pro Max');
+    expect(saved.desktopMode, isFalse);
+  });
+
+  testWidgets('添加自定义 UA 后立即选中', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: WebViewSettingsPage()),
+    );
+    await tester.pumpAndSettle();
+
+    final entry = find.text('当前 UA');
+    await tester.scrollUntilVisible(
+      entry,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+
+    final addCustom = find.text('添加自定义 UA');
+    await tester.ensureVisible(addCustom);
+    await tester.pumpAndSettle();
+    await tester.tap(addCustom);
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(2));
+    await tester.enterText(fields.first, '测试 UA');
+    await tester.enterText(fields.last, 'Mozilla/5.0 CustomTest');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    final saved = WebViewSettingsStore.instance.settings;
+    expect(saved.userAgent, 'Mozilla/5.0 CustomTest');
+    expect(saved.customUserAgents.single.name, '测试 UA');
+    expect(saved.userAgentLabel, '测试 UA');
+  });
 }

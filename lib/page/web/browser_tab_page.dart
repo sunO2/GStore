@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/webview/web_browser_store.dart';
@@ -84,10 +85,6 @@ class BrowserTabPage extends StatefulWidget {
 }
 
 class BrowserTabPageState extends State<BrowserTabPage> {
-  static const String _desktopUserAgent =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-
   static const String _nightCss = '''
 html { filter: invert(1) hue-rotate(180deg) !important; background: #111 !important; }
 img, video, picture, canvas, svg, iframe {
@@ -668,8 +665,7 @@ img, video, picture, canvas, svg, iframe {
         safeBrowsingEnabled: true,
         mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
         textZoom: textZoom ?? _settings.textZoom,
-        userAgent:
-            userAgent ?? (_settings.desktopMode ? _desktopUserAgent : null),
+        userAgent: userAgent ?? _settings.effectiveUserAgent,
         // 网页问答打开时才开启 XHR 拦截，避免日常浏览的无谓开销。
         useShouldInterceptAjaxRequest: _toolCaptureEnabled,
         interceptOnlyAsyncAjaxRequests: true,
@@ -2465,13 +2461,18 @@ img, video, picture, canvas, svg, iframe {
   Future<void> _toggleDesktopMode() async {
     final controller = _controller;
     if (controller == null) return;
-    final next = _settings.copyWith(desktopMode: !_settings.desktopMode);
+    final enable = !_settings.desktopMode;
+    final next = _settings.copyWith(
+      desktopMode: enable,
+      // 电脑模式与自定义 UA 互斥：开启电脑模式时回到系统 UA。
+      userAgent: enable ? '' : null,
+    );
     setState(() => _settings = next);
     await WebViewSettingsStore.instance.save(next);
     await controller.setSettings(settings: _webViewSettings());
     await controller.reload();
     if (mounted) {
-      AppDialogs.showSuccess(next.desktopMode ? '已切换到电脑模式' : '已切回手机模式');
+      AppDialogs.showSuccess(enable ? '已切换到电脑模式' : '已切回手机模式');
     }
   }
 
@@ -2620,7 +2621,8 @@ img, video, picture, canvas, svg, iframe {
     if (before.nightMode != next.nightMode) {
       await _applyNightMode();
     }
-    if (before.desktopMode != next.desktopMode ||
+    if (before.userAgent != next.userAgent ||
+        before.desktopMode != next.desktopMode ||
         before.javaScriptEnabled != next.javaScriptEnabled ||
         before.cacheEnabled != next.cacheEnabled ||
         before.thirdPartyCookies != next.thirdPartyCookies ||
@@ -3217,7 +3219,7 @@ img, video, picture, canvas, svg, iframe {
   Widget _buildMoreButton(BuildContext context) {
     return Semantics(
       button: true,
-      label: '更多，长按退出浏览器',
+      label: '更多，长按回首页',
       child: SizedBox(
         width: 48,
         height: 48,
@@ -3245,7 +3247,28 @@ img, video, picture, canvas, svg, iframe {
 
   void _exitBrowser() {
     if (!mounted) return;
-    Navigator.of(context).pop();
+    // 浏览器是常驻分支：回首页只切分支，标签页/WebView 状态保留。
+    AppShellNavigator.showHome();
+  }
+
+  /// 浏览器分支退到后台：暂停 WebView 定时器/媒体，但保留页面状态。
+  Future<void> pauseWebView() async {
+    try {
+      await _controller?.pauseTimers();
+      await _controller?.pause();
+    } catch (_) {
+      // WebView 正在销毁/重建时忽略。
+    }
+  }
+
+  /// 浏览器分支回到前台：恢复 WebView。
+  Future<void> resumeWebView() async {
+    try {
+      await _controller?.resume();
+      await _controller?.resumeTimers();
+    } catch (_) {
+      // WebView 正在销毁/重建时忽略。
+    }
   }
 
   Widget _buildFindBar(ColorScheme scheme, TextTheme textTheme) {

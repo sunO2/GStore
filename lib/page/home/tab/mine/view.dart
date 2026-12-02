@@ -14,6 +14,7 @@ import 'package:gstore/core/design/app_borders.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/theme/app_theme_config.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/page/backup/logic.dart';
 import 'package:gstore/page/backup/state.dart';
 import 'package:gstore/page/home/tab/mine/widgets/github_login_check_sheet.dart';
@@ -575,7 +576,7 @@ class _MinePageState extends ConsumerState<MinePage>
                     subtitle: const Text('内置标签页 / 用户脚本 / 页面问答'),
                     trailing: const Icon(TablerIcons.chevron_right,
                         size: AppTypography.iconSM),
-                    onTap: () => context.push(AppRoute.webView),
+                    onTap: () => AppShellNavigator.showBrowser(),
                   ),
                   const Divider(height: 1),
                   ListTile(

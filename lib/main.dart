@@ -27,6 +27,8 @@ import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/perf/battery_history_gate.dart';
 import 'package:gstore/core/browser/browser_intents.dart';
 import 'package:gstore/core/webview/webview_warmup.dart';
+import 'package:gstore/core/config/startup_preferences.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/router/app_router.dart';
 import 'package:gstore/core/service/proxy_connect_controller.dart';
 import 'package:gstore/core/service/proxy_connect_intent_bridge.dart';
@@ -304,6 +306,10 @@ main() async {
   bootMark('main-enter');
 
   WidgetsFlutterBinding.ensureInitialized();
+  // 首页/浏览器双根分支切换器的兜底路由（shell 首帧前也能导航）。
+  AppShellNavigator.attachRouter(() => appRouter);
+  // 启动页偏好：首帧前同步可用，GoRouter 首次 redirect 据此进入首页/浏览器。
+  await StartupPreferences.load();
   bootMark('binding-ready');
 
   // 图片缓存上限：默认 1000 条 / 100MB 对长会话（抓包截图、README 图、
@@ -325,6 +331,10 @@ main() async {
   // 在首帧后跳转缓存管理页（返回键回首页）；后台恢复场景由 Router 监听处理。
   // 实测 0ms，保留在 runApp 之前以维持既有语义（首帧即可知道要不要跳转）。
   _ManageSpaceRouterState.coldHit = await _consumeManageSpaceEntry();
+  if (_ManageSpaceRouterState.coldHit) {
+    // 管理空间是显式入口，优先于「启动进浏览器」。
+    StartupPreferences.cancelColdStartRedirect();
+  }
   bootMark('manage-space');
 
   // 电池/功耗历史采样器（Scene `power8` 等价，todo 19）：**默认 OFF**，仅当用户

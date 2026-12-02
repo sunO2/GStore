@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -7,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/channel/impl/channel_loader.dart';
 import 'package:gstore/core/channel/impl/channel_package.dart';
+import 'package:gstore/core/config/startup_preferences.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/script/rust_script_lane.dart';
 import 'package:gstore/core/script/script_api.dart';
@@ -52,6 +52,9 @@ typedef _ImportedChannel = ({
 class _SettingsPageState extends State<SettingsPage> {
   /// theme 模块是否在线（随模块上下线实时更新；下线时主题入口禁用）
   bool _themeModuleOnline = false;
+
+  /// 冷启动是否先进入浏览器（下次启动生效）。
+  bool _openBrowserOnStart = StartupPreferences.openBrowser;
 
   /// theme 模块上下线事件订阅（dispose 取消，防泄漏）
   StreamSubscription<ModuleEvent>? _themeSub;
@@ -116,6 +119,11 @@ class _SettingsPageState extends State<SettingsPage> {
           // Appearance section
           _buildSectionHeader('外观'),
           _buildAppearanceSection(context),
+          const SizedBox(height: AppSpacing.xxl),
+
+          // Startup section
+          _buildSectionHeader('启动'),
+          _buildStartupSection(context),
           const SizedBox(height: AppSpacing.xxl),
 
           // Data & Sync section
@@ -195,6 +203,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 : null,
           ),
         ],
+      ),
+    );
+  }
+
+  /// 启动页：冷启动进入首页还是浏览器（热启动保持当前分支）。
+  Widget _buildStartupSection(BuildContext context) {
+    return Card(
+      margin: AppSpacing.allLG,
+      child: SwitchListTile(
+        key: const Key('settings-startup-browser-switch'),
+        secondary: const Icon(TablerIcons.browser, size: AppTypography.iconMD),
+        title: const Text('启动时进入浏览器'),
+        subtitle: const Text('关闭时进入首页；仅冷启动/进程重建生效'),
+        value: _openBrowserOnStart,
+        onChanged: (value) async {
+          setState(() => _openBrowserOnStart = value);
+          await StartupPreferences.setOpenBrowser(value);
+        },
       ),
     );
   }
@@ -410,8 +436,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         }
                         final pkg = ChannelPackage.decode(picked.bytes);
                         if (pkg == null) {
-                          AppDialogs.showError(
-                              '无效的渠道包：zip 根目录必须直接包含 entry.js'
+                          AppDialogs.showError('无效的渠道包：zip 根目录必须直接包含 entry.js'
                               '（不要套文件夹；detail.js / meta.json 也必须提供）');
                           return;
                         }
@@ -730,8 +755,8 @@ class _SettingsPageState extends State<SettingsPage> {
         leading: const Icon(TablerIcons.download, size: AppTypography.iconMD),
         title: const Text('下载设置'),
         subtitle: const Text('多段下载 · 并发数 · 仅 WiFi · 重试次数 · GitHub 代理'),
-        trailing: const Icon(TablerIcons.chevron_right,
-            size: AppTypography.iconSM),
+        trailing:
+            const Icon(TablerIcons.chevron_right, size: AppTypography.iconSM),
         onTap: () => showDownloadSettingsSheet(context),
       ),
     );

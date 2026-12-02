@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/icons/Icons.dart';
 import 'package:gstore/page/web/browser.dart';
 import 'package:gstore/core/design/app_borders.dart';
@@ -125,7 +126,7 @@ class AppListState extends ConsumerState<ApplistPage>
           IconButton(
             tooltip: '内置浏览器',
             icon: const Icon(TablerIcons.world),
-            onPressed: () => context.push(AppRoute.webView),
+            onPressed: () => AppShellNavigator.showBrowser(),
           ),
           IconButton(
             tooltip: "应用更新",
@@ -249,8 +250,7 @@ class _UserActionButton extends ConsumerWidget {
           shareState: CustomTabsShareState.SHARE_STATE_ON,
           barCollapsingEnabled: true,
         );
-        inAppBrowser.open(
-            url: WebUri(user.htmlUrl ?? ""), settings: settings);
+        inAppBrowser.open(url: WebUri(user.htmlUrl ?? ""), settings: settings);
       }
     }
 
@@ -344,8 +344,7 @@ class _ApplistBody extends ConsumerWidget {
     // 整个网格在每个滚动帧重建）。
     final gridCrossAxisExtent =
         MediaQuery.sizeOf(context).width - AppSpacing.sm * 2;
-    final gridCrossAxisCount =
-        (gridCrossAxisExtent / 90).floor().clamp(3, 6);
+    final gridCrossAxisCount = (gridCrossAxisExtent / 90).floor().clamp(3, 6);
 
     return RefreshIndicator(
       // 下拉刷新走静默刷新：不置 isLoading，保留旧列表

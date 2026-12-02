@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
+import 'package:gstore/core/browser/browser_open_requests.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/webview_url_normalizer.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -324,10 +326,12 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
     final normalized = normalizeWebViewUrl(url);
     if (normalized == null) return;
     final host = Uri.tryParse(normalized)?.host ?? '';
-    context.push(AppRoute.webView, extra: {
-      'url': normalized,
-      'title': host.isEmpty ? '链接' : host,
-    });
+    BrowserOpenRequests.push(BrowserOpenRequest(
+      url: normalized,
+      title: host.isEmpty ? '链接' : host,
+    ));
+    // 浏览器是常驻分支：切分支 + 由已挂载的 WebPage 新建标签页。
+    AppShellNavigator.showBrowser();
   }
 }
 

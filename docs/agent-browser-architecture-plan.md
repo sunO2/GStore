@@ -1424,7 +1424,7 @@ P5 不重写 `AgentService` 的回合循环，先把 UI 依赖收敛到契约，
 - 定向回归：275 + 62 + 8（delegateTasks schema/兼容）条测试全部通过（覆盖子 Agent 写脚本/审批冒泡、Web 工具、Cookie 策略/审计/TTL、日志脱敏、会话中心导出、页面问答 Runner）。
 - `dart analyze lib/`：0 error（仅既有 warning/info）。
 - `flutter build apk --release --target-platform android-arm64`：成功，`build/app/outputs/flutter-apk/app-release.apk`（74.4MB）。
-- SHA-256：`9abd03faf6dbce6eeb4c397555f6c287d1c1cd2dc942afd4e9174324e36dea68`。
+- SHA-256：`a6f483147ef9e96095d286e514f2a4d5811c5ff49cfc13e88536f2e538fe8839`。
 
 ### 19.2 delegateTasks 参数 Schema 修复（2026-12-02）
 
@@ -1490,3 +1490,50 @@ P5 不重写 `AgentService` 的回合循环，先把 UI 依赖收敛到契约，
    代码卡片。
 4. `AgentMarkdownMessage` 按 `text + streaming` 缓存已解析 Widget；同一回合
    时间轴重建时，未变化的旧文本块直接复用，不再重复解析。
+
+### 19.7 首页/浏览器双根分支（2026-12-02）
+
+- `app_router.dart` 改为 `StatefulShellRoute.indexedStack`：
+  - branch 0：`/` 首页（原有 HomePage / 底部导航 / AI tab）
+  - branch 1：`/GStore/webView` 浏览器
+- 两个分支的 Navigator 由 Shell 保活：回首页只 `goBranch(0)`，不 pop
+  `WebPage`，标签页/WebView/滚动/表单状态保留；再进浏览器 `goBranch(1)`
+  恢复上次 RouteMatchList。
+- 新增 `AppShellNavigator`（`lib/core/navigation/app_shell_navigator.dart`）：
+  - `showHome()` / `showBrowser()` 优先 `goBranch`，shell 未挂载时回退 GoRouter；
+  - `browserVisible` 通知 WebPage 在首页时 pause WebView（保留状态，停脚本/媒体/定时器），回来 resume。
+- 新增 `BrowserOpenRequests`：浏览器分支已存在时 `GoRouter.extra` 不会重新执行
+  `initState`，外部链接/AI 链接改为先放请求，再由已挂载 WebPage 新建标签页。
+- 返回键：Shell 把系统返回交给当前分支 Navigator；浏览器先处理地址栏/网页历史，
+  到根后切回首页；首页 AI tab 仍先回来源 tab，其余情况退出 App。
+- 关闭最后一个/全部标签页：清空会话后保留一个空白标签页并切回首页，不再 pop 浏览器分支。
+- 测试：`app_router_branch_test`（路由归属）、`app_shell_navigator_test`
+  （分支切换 state 保留）、`browser_open_requests_test`（跨分支 URL 传递）。
+
+### 19.8 启动页偏好（2026-12-02）
+
+- 设置 → 启动 → “启动时进入浏览器”（`SwitchListTile`，默认关闭）。
+- 偏好用 SharedPreferences 轻量存储（`startup.open_browser`），`main()` 在
+  `runApp` 前 `await StartupPreferences.load()`，避免受 Rust ConfigService
+  水合时机影响。
+- GoRouter 首次 `redirect` 消费一次：设置开启时把 `/` 改到 `/GStore/webView`，
+  只影响冷启动/进程重建；之后回首页不会再次重定向。
+- 显式入口优先：管理空间冷启动会 `cancelColdStartRedirect`；外部链接仍由
+  `BrowserIntents` 打开浏览器。
+- 测试：`startup_preferences_test`（默认值、持久化、单次消费、redirect）。
+
+### 19.9 浏览器 UA 预设与自定义（2026-12-02）
+
+- 浏览器设置新增「浏览器标识（UA）」分区：
+  - 系统默认
+  - Android · Pixel 10
+  - iOS 18 · Pro Max
+  - HarmonyOS
+  - 用户自定义 UA（可添加/删除，添加后立即选中）
+- 长按任意有值的 UA 复制到剪贴板。
+- `WebViewSettings` 新增 `userAgent` 与 `customUserAgents`：
+  - 优先级：显式 UA（预设/自定义）> 电脑模式 > 系统默认；
+  - 开启电脑模式会清空显式 UA，选择预设/自定义会关闭电脑模式；
+  - 设置变化返回浏览器后 `setSettings + reload` 生效。
+- 测试：`web_view_settings_test`（优先级/JSON 往返）、
+  `web_view_settings_page_test`（选择预设、添加自定义 UA）。

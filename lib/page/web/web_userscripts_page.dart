@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/browser_script_repository.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
@@ -51,7 +52,7 @@ class _WebUserScriptsPageState extends State<WebUserScriptsPage> {
         FilledButton(
           onPressed: () {
             AppDialogs.popSheet<void>(null);
-            context.push(AppRoute.webView);
+            AppShellNavigator.showBrowser();
           },
           child: const Text('打开浏览器'),
         ),
@@ -122,7 +123,9 @@ class _WebUserScriptsPageState extends State<WebUserScriptsPage> {
     if (!mounted) return;
     setState(() {});
     AppDialogs.showSuccess(
-      result.updated ? '已更新：${result.script.name}' : '已安装：${result.script.name}',
+      result.updated
+          ? '已更新：${result.script.name}'
+          : '已安装：${result.script.name}',
     );
   }
 

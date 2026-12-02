@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
@@ -135,6 +136,15 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
       customSearchTemplate: template,
       searchEngine: WebSearchEngine.custom,
     ));
+  }
+
+  Future<void> _pickUserAgent() async {
+    final next = await AppSheet.showCustom<WebViewSettings>(
+      context: context,
+      builder: (_) => _UserAgentSheet(settings: _settings),
+    );
+    if (next == null) return;
+    await _update(next);
   }
 
   Future<void> _pickHomeMode() async {
@@ -407,8 +417,11 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                       title: const Text('电脑模式'),
                       subtitle: const Text('使用桌面浏览器标识，页面按桌面版渲染'),
                       value: _settings.desktopMode,
-                      onChanged: (v) =>
-                          _update(_settings.copyWith(desktopMode: v)),
+                      onChanged: (v) => _update(_settings.copyWith(
+                        desktopMode: v,
+                        // 电脑模式与自定义 UA 互斥。
+                        userAgent: v ? '' : null,
+                      )),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -433,6 +446,32 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                       trailing: Text(
                         '${_settings.textZoom}%',
                         style: textTheme.labelLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.md),
+                _SectionCard(
+                  icon: TablerIcons.user,
+                  title: '浏览器标识（UA）',
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('当前 UA'),
+                      subtitle: Text(
+                        '${_settings.userAgentLabel}\n'
+                        '${_settings.effectiveUserAgent ?? '系统默认'}',
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(TablerIcons.chevron_right, size: 18),
+                      onTap: _pickUserAgent,
+                    ),
+                    Text(
+                      '内置 Android / iOS / HarmonyOS 预设，可长按复制，也可添加自定义 UA。'
+                      '自定义 UA 会覆盖电脑模式。',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -747,6 +786,226 @@ class _TemplateSheetState extends State<_TemplateSheet> {
             },
             decoration: InputDecoration(
               hintText: 'https://example.com/search?q=%s',
+              errorText: _error,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// UA 选择弹层：系统默认 + 3 个内置预设 + 自定义 UA。
+///
+/// 长按任意有值的 UA 可复制；自定义 UA 可删除；「添加自定义 UA」会立即选中。
+class _UserAgentSheet extends StatefulWidget {
+  const _UserAgentSheet({required this.settings});
+
+  final WebViewSettings settings;
+
+  @override
+  State<_UserAgentSheet> createState() => _UserAgentSheetState();
+}
+
+class _UserAgentSheetState extends State<_UserAgentSheet> {
+  late final List<WebUserAgentEntry> _customs =
+      List<WebUserAgentEntry>.of(widget.settings.customUserAgents);
+
+  void _select(WebUserAgentEntry entry) {
+    Navigator.of(context).pop(widget.settings.copyWith(
+      userAgent: entry.value,
+      desktopMode: false,
+      customUserAgents: _customs,
+    ));
+  }
+
+  Future<void> _copy(String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    AppDialogs.showSuccess('UA 已复制');
+  }
+
+  Future<void> _addCustom() async {
+    final entry = await AppSheet.showCustom<WebUserAgentEntry>(
+      context: context,
+      builder: (_) => const _CustomUserAgentSheet(),
+    );
+    if (entry == null || !mounted) return;
+    final next = [..._customs, entry];
+    Navigator.of(context).pop(widget.settings.copyWith(
+      userAgent: entry.value,
+      desktopMode: false,
+      customUserAgents: next,
+    ));
+  }
+
+  void _deleteCustom(WebUserAgentEntry entry) {
+    final next = [
+      for (final item in _customs)
+        if (item.id != entry.id) item,
+    ];
+    final selected = widget.settings.userAgent.trim() == entry.value.trim();
+    Navigator.of(context).pop(widget.settings.copyWith(
+      userAgent: selected ? '' : null,
+      desktopMode: selected ? false : null,
+      customUserAgents: next,
+    ));
+  }
+
+  Widget _tile(
+    WebUserAgentEntry entry, {
+    required bool selected,
+    bool removable = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(entry.name),
+      subtitle: Text(
+        entry.value.isEmpty ? '跟随系统 WebView' : entry.value,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: () => _select(entry),
+      onLongPress: entry.value.trim().isEmpty ? null : () => _copy(entry.value),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (removable)
+            IconButton(
+              tooltip: '删除自定义 UA',
+              icon: Icon(TablerIcons.trash, size: 18, color: scheme.error),
+              onPressed: () => _deleteCustom(entry),
+            ),
+          if (selected)
+            Icon(TablerIcons.check, size: 18, color: scheme.primary),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final userAgent = widget.settings.userAgent.trim();
+    final systemSelected = userAgent.isEmpty && !widget.settings.desktopMode;
+    return AppSheetScaffold(
+      title: '浏览器 UA',
+      subtitle: '长按 UA 可复制；自定义 UA 会覆盖电脑模式',
+      icon: const Icon(TablerIcons.user),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+      ],
+      content: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _tile(
+              const WebUserAgentEntry(
+                id: 'system',
+                name: '系统默认',
+                value: '',
+                builtin: true,
+              ),
+              selected: systemSelected,
+            ),
+            for (final entry in kWebUserAgentPresets)
+              _tile(entry, selected: userAgent == entry.value),
+            if (_customs.isNotEmpty) const Divider(height: 1),
+            for (final entry in _customs)
+              _tile(
+                entry,
+                selected: userAgent == entry.value.trim(),
+                removable: true,
+              ),
+            const Divider(height: 1),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(TablerIcons.plus, size: 20),
+              title: const Text('添加自定义 UA'),
+              subtitle: const Text('保存后可随时切换/长按复制'),
+              onTap: _addCustom,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 自定义 UA 输入：名称（可选）+ UA 字符串。
+class _CustomUserAgentSheet extends StatefulWidget {
+  const _CustomUserAgentSheet();
+
+  @override
+  State<_CustomUserAgentSheet> createState() => _CustomUserAgentSheetState();
+}
+
+class _CustomUserAgentSheetState extends State<_CustomUserAgentSheet> {
+  final TextEditingController _name = TextEditingController();
+  final TextEditingController _value = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _value.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _value.text.trim();
+    if (value.isEmpty) {
+      setState(() => _error = 'UA 不能为空');
+      return;
+    }
+    final name = _name.text.trim();
+    Navigator.of(context).pop(WebUserAgentEntry(
+      id: 'custom-${DateTime.now().microsecondsSinceEpoch}',
+      name: name.isEmpty ? '自定义 UA' : name,
+      value: value,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppSheetScaffold(
+      title: '添加自定义 UA',
+      subtitle: '例如某个 App 的内置浏览器标识',
+      icon: const Icon(TablerIcons.user_plus),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
+      ],
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _name,
+            autofocus: true,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: '名称（可选）',
+              hintText: '例如 某 App 内嵌浏览器',
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          TextField(
+            controller: _value,
+            minLines: 3,
+            maxLines: 6,
+            keyboardType: TextInputType.multiline,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            decoration: InputDecoration(
+              labelText: 'User-Agent',
+              hintText: 'Mozilla/5.0 (...)',
               errorText: _error,
             ),
           ),
