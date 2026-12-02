@@ -80,9 +80,10 @@ const List<WebUserAgentEntry> kWebUserAgentPresets = [
   WebUserAgentEntry(
     id: 'harmonyos',
     name: 'HarmonyOS',
-    value: 'Mozilla/5.0 (Linux; Android 12; HarmonyOS; NOH-AN00; '
-        'HMSCore 6.13.0.302) AppleWebKit/537.36 (KHTML, like Gecko) '
-        'Chrome/114.0.0.0 Safari/537.36',
+    value: 'Mozilla/5.0 (Phone; OpenHarmony 5.0)'
+        'AppleWebKit/537.36 (KHTML, like Gecko)'
+        'Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 '
+        'Mobile HuaweiBrowser/5.0.3.351',
     builtin: true,
   ),
 ];

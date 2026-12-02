@@ -1424,7 +1424,7 @@ P5 不重写 `AgentService` 的回合循环，先把 UI 依赖收敛到契约，
 - 定向回归：275 + 62 + 8（delegateTasks schema/兼容）条测试全部通过（覆盖子 Agent 写脚本/审批冒泡、Web 工具、Cookie 策略/审计/TTL、日志脱敏、会话中心导出、页面问答 Runner）。
 - `dart analyze lib/`：0 error（仅既有 warning/info）。
 - `flutter build apk --release --target-platform android-arm64`：成功，`build/app/outputs/flutter-apk/app-release.apk`（74.4MB）。
-- SHA-256：`a6f483147ef9e96095d286e514f2a4d5811c5ff49cfc13e88536f2e538fe8839`。
+- SHA-256：`ab37e8242db48350a9feefdda5eec02c0de4c3db8c1d196492c62a2b330addfe`。
 
 ### 19.2 delegateTasks 参数 Schema 修复（2026-12-02）
 

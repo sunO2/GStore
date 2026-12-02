@@ -60,6 +60,19 @@ void main() {
       expect(preset.userAgentLabel, kWebUserAgentPresets.first.name);
     });
 
+    test('HarmonyOS 预设使用 OpenHarmony ArkWeb UA', () {
+      final entry = kWebUserAgentPresets.firstWhere(
+        (item) => item.id == 'harmonyos',
+      );
+      expect(
+        entry.value,
+        'Mozilla/5.0 (Phone; OpenHarmony 5.0)'
+        'AppleWebKit/537.36 (KHTML, like Gecko)'
+        'Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 '
+        'Mobile HuaweiBrowser/5.0.3.351',
+      );
+    });
+
     test('textZoom 限制在 70–200', () {
       const s = WebViewSettings();
       expect(s.copyWith(textZoom: 10).textZoom, 70);
