@@ -429,7 +429,8 @@ class RequestDebugStore {
         },
         'collections': collections.map((e) => e.toJson()).toList(),
         'environments': environments.map((e) => e.toJson()).toList(),
-        'history': history.map((e) => e.toJson()).toList(),
+        // 历史只用于回看/导出，落盘前脱敏；收藏的请求保持完整以支持重放。
+        'history': history.map(redactedHistoryEntryJson).toList(),
         'rules': rules.map((e) => e.toJson()).toList(),
       };
 

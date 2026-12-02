@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gstore/core/agent/agent_cookie_policy.dart';
 import 'package:gstore/core/agent/agent_cookie_settings.dart';
 import 'package:gstore/core/agent/genkit_read_only_shadow.dart';
 import 'package:gstore/core/agent/openai_model_catalog.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/rust/ModuleLoader.dart';
 import 'package:gstore/core/websearch/web_search_config.dart';
+import 'package:gstore/page/agent/agent_cookie_audit_page.dart';
 import 'package:gstore/page/agent/agent_tool_overview.dart';
 import 'package:gstore/page/agent/a2ui_lab_page.dart';
 import 'package:gstore/page/agent/agent_webview_debug_page.dart';
@@ -40,8 +42,11 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
   /// 是否允许 AI 访问文件工作区（用于卡片开关）
   bool _fileAccessEnabled = false;
 
-  /// httpRequest 是否自动携带 WebView 登录 Cookie
-  bool _useWebViewCookies = true;
+  /// httpRequest 携带 WebView 登录 Cookie 的模式（关闭 / 同站点）
+  AgentCookieMode _cookieMode = AgentCookieMode.sameSite;
+
+  /// 已授权（跨站也允许带 Cookie）的域名列表
+  Set<String> _allowedCookieDomains = <String>{};
 
   /// 本地推理模块是否可用（APK 内置或已下载）；不可用则不显示入口
   late final Future<bool> _llmAvailable =
@@ -64,13 +69,15 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
     final service = ModuleManager.instance.get<AgentService>();
     final fileAccessEnabled = service?.fileAccessEnabled.value ??
         await AgentFileSettings.loadEnabled();
-    final useWebViewCookies = await AgentCookieSettings.loadEnabled();
+    final cookieMode = await AgentCookieSettings.loadMode();
+    final allowedCookieDomains = await AgentCookieSettings.loadAllowedDomains();
     if (mounted) {
       setState(() {
         _store = store;
         _webSearchConfig = webSearchConfig;
         _fileAccessEnabled = fileAccessEnabled;
-        _useWebViewCookies = useWebViewCookies;
+        _cookieMode = cookieMode;
+        _allowedCookieDomains = allowedCookieDomains;
         _loading = false;
       });
     }
@@ -86,9 +93,55 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
     if (mounted) setState(() => _fileAccessEnabled = enabled);
   }
 
-  Future<void> _toggleWebViewCookies(bool enabled) async {
-    await AgentCookieSettings.saveEnabled(enabled);
-    if (mounted) setState(() => _useWebViewCookies = enabled);
+  /// 切换 Cookie 发送模式（关闭 / 同站点 / 仅白名单）。
+  Future<void> _setCookieMode(AgentCookieMode mode) async {
+    if (mode == _cookieMode) return;
+    await AgentCookieSettings.saveMode(mode);
+    if (mounted) setState(() => _cookieMode = mode);
+  }
+
+  /// 当前模式的一句话说明（卡片副标题）。
+  String get _cookieModeDescription {
+    return switch (_cookieMode) {
+      AgentCookieMode.off => '已关闭：httpRequest 不读取/写入 WebView Cookie',
+      AgentCookieMode.sameSite => '同站点（含子域）自动携带；跨站首次会先询问',
+      AgentCookieMode.allowlist => '仅已授权域名携带；其他站点首次会先询问',
+    };
+  }
+
+  /// 打开凭证边界审计（只读日志，不涉及 Cookie 值）。
+  void _openCookieAudit() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const AgentCookieAuditPage(),
+      ),
+    );
+  }
+
+  /// 添加授权域名（统一底部弹层输入）。
+  Future<void> _addAllowedCookieDomain() async {
+    final domain = await AppSheet.showCustom<String>(
+      context: context,
+      builder: (_) => const _CookieDomainSheet(),
+    );
+    if (domain == null || !mounted) return;
+    await AgentCookieSettings.addAllowedDomain(domain);
+    final domains = await AgentCookieSettings.loadAllowedDomains();
+    if (mounted) setState(() => _allowedCookieDomains = domains);
+  }
+
+  /// 移除授权域名（下次跨站请求重新询问）。
+  Future<void> _removeAllowedCookieDomain(String domain) async {
+    final confirmed = await AppDialogs.showConfirmSheet(
+      title: '移除授权域名？',
+      message: '移除后 $domain 的跨站请求需要重新确认才会携带登录 Cookie。',
+      confirmText: '移除',
+      isDangerous: true,
+    );
+    if (confirmed != true || !mounted) return;
+    await AgentCookieSettings.removeAllowedDomain(domain);
+    final domains = await AgentCookieSettings.loadAllowedDomains();
+    if (mounted) setState(() => _allowedCookieDomains = domains);
   }
 
   Future<void> _openWebSearchSettings() async {
@@ -324,6 +377,36 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
         ),
 
         // 回合记录（P3-1 可观测性）
+        Card(
+          elevation: 0,
+          margin: const EdgeInsets.only(bottom: AppSpacing.md),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            side: BorderSide(
+              color: Theme.of(context)
+                  .colorScheme
+                  .outlineVariant
+                  .withValues(alpha: 0.5),
+            ),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              onTap: () => context.push(AppRoute.agentConversations),
+              leading: CircleAvatar(
+                backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                child: Icon(
+                  TablerIcons.messages,
+                  color: Theme.of(context).colorScheme.onPrimaryContainer,
+                ),
+              ),
+              title: const Text('会话中心'),
+              subtitle: const Text('跨模块查看完整会话、搜索与追踪'),
+              trailing: const Icon(TablerIcons.chevron_right),
+            ),
+          ),
+        ),
+
         Card(
           elevation: 0,
           margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -610,7 +693,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           ),
         ),
 
-        // httpRequest 是否复用 WebView 登录态
+        // httpRequest 是否复用 WebView 登录态 + 域名授权（三态）
         Card(
           elevation: 0,
           margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -625,23 +708,112 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           ),
           child: Material(
             type: MaterialType.transparency,
-            child: SwitchListTile(
-              value: _useWebViewCookies,
-              onChanged: _toggleWebViewCookies,
-              secondary: Icon(
-                _useWebViewCookies
-                    ? TablerIcons.cookie
-                    : TablerIcons.cookie_off,
-                color: _useWebViewCookies
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-              title: const Text('httpRequest 携带 WebView 登录态'),
-              subtitle: Text(
-                _useWebViewCookies
-                    ? '同域接口请求自动复用 WebView 登录 Cookie'
-                    : '已关闭：httpRequest 不读取/写入 WebView Cookie',
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: _cookieMode != AgentCookieMode.off
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                    child: Icon(
+                      _cookieMode != AgentCookieMode.off
+                          ? TablerIcons.cookie
+                          : TablerIcons.cookie_off,
+                      color: _cookieMode != AgentCookieMode.off
+                          ? Theme.of(context).colorScheme.onPrimaryContainer
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  title: const Text('httpRequest 同站点登录态'),
+                  subtitle: Text(_cookieModeDescription),
+                ),
+                Padding(
+                  padding: AppSpacing.onlyHorizontalXL +
+                      const EdgeInsets.only(bottom: AppSpacing.md),
+                  child: SegmentedButton<AgentCookieMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: AgentCookieMode.off,
+                        label: Text('关闭'),
+                      ),
+                      ButtonSegment(
+                        value: AgentCookieMode.sameSite,
+                        label: Text('同站点'),
+                      ),
+                      ButtonSegment(
+                        value: AgentCookieMode.allowlist,
+                        label: Text('仅白名单'),
+                      ),
+                    ],
+                    selected: {_cookieMode},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (selection) {
+                      if (selection.isNotEmpty) {
+                        _setCookieMode(selection.first);
+                      }
+                    },
+                  ),
+                ),
+                if (_cookieMode != AgentCookieMode.off) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(TablerIcons.shield_check),
+                    title: const Text('已授权域名'),
+                    subtitle: Text(
+                      _allowedCookieDomains.isEmpty
+                          ? (_cookieMode == AgentCookieMode.allowlist
+                              ? '暂无授权域名：所有站点都会先询问'
+                              : '暂无。跨站请求首次确认后可加入这里')
+                          : (_cookieMode == AgentCookieMode.allowlist
+                              ? '${_allowedCookieDomains.length} 个域名可携带登录 Cookie；'
+                                  '其余站点首次会先询问'
+                              : '${_allowedCookieDomains.length} 个域名可跨站携带登录 Cookie'),
+                    ),
+                    trailing: TextButton.icon(
+                      onPressed: _addAllowedCookieDomain,
+                      icon: const Icon(TablerIcons.plus, size: 18),
+                      label: const Text('添加'),
+                    ),
+                  ),
+                  for (final domain in (_allowedCookieDomains.toList()..sort()))
+                    ListTile(
+                      dense: true,
+                      contentPadding: AppSpacing.onlyHorizontalXL,
+                      leading: const Icon(TablerIcons.world, size: 20),
+                      title: Text(domain),
+                      trailing: IconButton(
+                        tooltip: '移除授权',
+                        icon: const Icon(TablerIcons.trash, size: 20),
+                        color: Theme.of(context).colorScheme.error,
+                        onPressed: () => _removeAllowedCookieDomain(domain),
+                      ),
+                    ),
+                  Padding(
+                    padding: AppSpacing.onlyHorizontalXL +
+                        const EdgeInsets.only(bottom: AppSpacing.md),
+                    child: Text(
+                      '主助手没有页面上下文时默认不带 Cookie；跨站请求需要授权。'
+                      '授权只记录域名，不保存任何 Cookie 值。',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ),
+                ],
+                const Divider(height: 1),
+                ListTile(
+                  onTap: _openCookieAudit,
+                  leading: Icon(
+                    TablerIcons.shield_lock,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  title: const Text('查看凭证边界审计'),
+                  subtitle: const Text('只记录域名与判定，不保存 Cookie 值'),
+                  trailing: const Icon(TablerIcons.chevron_right),
+                ),
+              ],
             ),
           ),
         ),
@@ -1129,5 +1301,66 @@ class ModelEditSheetState extends State<ModelEditSheet> {
     if (mounted) {
       Navigator.pop(context, model);
     }
+  }
+}
+
+/// 添加「已授权域名」的底部弹层表单。
+///
+/// 只接受域名（可带 scheme / 端口 / `www.`），保存前统一规范化；返回规范化后的
+/// 域名，取消返回 null。
+class _CookieDomainSheet extends StatefulWidget {
+  const _CookieDomainSheet();
+
+  @override
+  State<_CookieDomainSheet> createState() => _CookieDomainSheetState();
+}
+
+class _CookieDomainSheetState extends State<_CookieDomainSheet> {
+  final TextEditingController _controller = TextEditingController();
+  String? _error;
+
+  void _submit() {
+    final normalized = AgentCookiePolicy.normalizeDomain(_controller.text);
+    if (normalized == null) {
+      setState(() => _error = '请输入合法域名，例如 api.example.com');
+      return;
+    }
+    Navigator.of(context).pop(normalized);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppSheetScaffold(
+      title: '添加授权域名',
+      subtitle: '只记录域名，不保存任何 Cookie 值',
+      icon: const Icon(TablerIcons.world),
+      contentPadding: AppSpacing.onlyHorizontalXL,
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          labelText: '域名',
+          hintText: 'api.example.com',
+          errorText: _error,
+          border: const OutlineInputBorder(),
+          prefixIcon: const Icon(TablerIcons.world),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('添加')),
+      ],
+    );
   }
 }

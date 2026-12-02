@@ -17,6 +17,7 @@ import 'package:gstore/core/design/app_sheet.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/request_debug/debug_cookie_jar.dart';
+import 'package:gstore/core/request_debug/debug_models.dart';
 
 /// Cookie jar 管理弹层。
 class CookieManagerSheet extends StatefulWidget {
@@ -43,10 +44,19 @@ class CookieManagerSheet extends StatefulWidget {
 }
 
 class _CookieManagerSheetState extends State<CookieManagerSheet> {
+  /// 默认打码占位：固定长度，不按真实值长度暴露信息。
+  static const String maskedValue = '••••••';
+
   final TextEditingController _host = TextEditingController();
   final TextEditingController _name = TextEditingController();
   final TextEditingController _value = TextEditingController();
   String? _error;
+
+  /// 已二次确认揭开的 cookie（键见 [_revealKey]），仅逐条生效。
+  final Set<String> _revealed = <String>{};
+
+  String _revealKey(String host, DebugCookie cookie) =>
+      '$host\u0000${cookie.name}\u0000${cookie.path ?? ''}';
 
   @override
   void dispose() {
@@ -68,13 +78,35 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
     }
     await widget.jar.clearAllCookies(includeWebView: true);
     if (!mounted) return;
-    setState(() => _error = null);
+    setState(() {
+      _revealed.clear();
+      _error = null;
+    });
   }
 
   Future<void> _clearHost(String host) async {
     await widget.jar.clearHostCookies(host, includeWebView: true);
     if (!mounted) return;
-    setState(() => _error = null);
+    setState(() {
+      _revealed.clear();
+      _error = null;
+    });
+  }
+
+  /// 显示 / 隐藏单条 cookie 值：显示需二次确认，隐藏立即生效。
+  Future<void> _toggleReveal(String host, DebugCookie cookie) async {
+    final key = _revealKey(host, cookie);
+    if (_revealed.contains(key)) {
+      setState(() => _revealed.remove(key));
+      return;
+    }
+    final confirmed = await AppDialogs.showConfirmSheet(
+      title: '显示 Cookie 值',
+      message: 'Cookie 可能包含登录态，确认仅在本人设备查看？',
+      confirmText: '显示',
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _revealed.add(key));
   }
 
   Future<void> _add() async {
@@ -101,6 +133,7 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
       _host.clear();
       _name.clear();
       _value.clear();
+      _revealed.clear();
       _error = null;
     });
   }
@@ -110,6 +143,12 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final snapshot = widget.jar.snapshot();
+    // jar 内容变化（新增 / 清除 / 外部刷新）后恢复默认打码。
+    final presentKeys = <String>{
+      for (final entry in snapshot.entries)
+        for (final cookie in entry.value) _revealKey(entry.key, cookie),
+    };
+    _revealed.removeWhere((key) => !presentKeys.contains(key));
     return AppSheetScaffold(
       title: 'Cookie 管理',
       subtitle: '与 WebView 登录态同步，持久化到安全存储',
@@ -153,9 +192,42 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
                 Padding(
                   key: Key('cookie-manager-item-${entry.key}-${cookie.name}'),
                   padding: AppSpacing.onlyVerticalXS,
-                  child: Text(
-                    '${cookie.name} = ${cookie.value}',
-                    style: AppTypography.code,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${cookie.name} = '
+                          '${_revealed.contains(_revealKey(entry.key, cookie)) ? cookie.value : maskedValue}',
+                          key: Key(
+                            'cookie-manager-value-${entry.key}-${cookie.name}',
+                          ),
+                          style: AppTypography.code,
+                        ),
+                      ),
+                      IconButton(
+                        key: Key(
+                          'cookie-manager-reveal-${entry.key}-${cookie.name}',
+                        ),
+                        tooltip: _revealed.contains(
+                          _revealKey(entry.key, cookie),
+                        )
+                            ? '隐藏'
+                            : '显示',
+                        icon: Icon(
+                          _revealed.contains(_revealKey(entry.key, cookie))
+                              ? TablerIcons.eye_off
+                              : TablerIcons.eye,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        iconSize: AppTypography.iconSM,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
+                        onPressed: () => _toggleReveal(entry.key, cookie),
+                      ),
+                    ],
                   ),
                 ),
               const Divider(height: 1),

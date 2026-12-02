@@ -393,6 +393,23 @@ void main() {
             .data,
         'sid',
       );
+      // 默认打码：Cookie 值不直接暴露。
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const Key('response-cookie-sid-value')),
+            )
+            .data,
+        '••••••',
+      );
+      // 行尾「显示」→ 二次确认 → 才转明文。
+      await tester.tap(
+        find.byKey(const Key('response-cookie-reveal-sid-0')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('显示 Cookie 值'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '显示'));
+      await tester.pumpAndSettle();
       expect(
         tester
             .widget<SelectableText>(

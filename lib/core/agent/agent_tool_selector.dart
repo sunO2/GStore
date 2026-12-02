@@ -58,6 +58,8 @@ class AgentToolSelector {
     'forget',
     'webSearch',
     'webFetch',
+    // 多来源调研/多应用对比时主助手需要稳定看到子 Agent 编排入口。
+    'delegateTasks',
   };
 
   /// 单轮最多下发的工具数（含核心工具）。

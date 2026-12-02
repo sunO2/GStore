@@ -238,6 +238,10 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) => const AgentTracesPage(),
     ),
     GoRoute(
+      path: AppRoute.agentConversations,
+      builder: (context, state) => const AgentConversationsPage(),
+    ),
+    GoRoute(
       path: AppRoute.agentShadowCompare,
       builder: (context, state) => const GenkitShadowComparePage(),
     ),

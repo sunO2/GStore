@@ -17,6 +17,11 @@ use crate::error::Error;
 static NEXT_MEMORY: AtomicU64 = AtomicU64::new(1);
 
 /// One persisted conversation.
+///
+/// Since schema v9 a session carries its owner (`owner_module` /
+/// `owner_instance`), the model profile and the sub-agent tree. Every new field
+/// has a `serde(default)`, so JSON written before v9 still deserializes and
+/// lands on the assistant/main/active defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSession {
@@ -25,6 +30,31 @@ pub struct AgentSession {
     pub title: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// `assistant` | `browser.page_qa` | `browser.script_author` | ...
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
+    /// Owning module id (`assistant`, `browser.page_qa`, ...).
+    #[serde(default = "default_owner_module")]
+    pub owner_module: String,
+    /// Owner instance inside that module (`main`, `tab:<id>`, `task:<id>`).
+    #[serde(default = "default_owner_instance")]
+    pub owner_instance: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub root_id: Option<String>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    /// `active` | `archived` | `deleted`
+    #[serde(default = "default_status")]
+    pub status: String,
+    /// Free-form owner context (page url/title, tab id, ...) as JSON text.
+    #[serde(default)]
+    pub context_json: Option<String>,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
+    #[serde(default)]
+    pub deleted_at: Option<i64>,
     #[serde(default)]
     pub messages: Vec<AgentMessage>,
 }
@@ -40,6 +70,8 @@ pub struct AgentMessage {
     pub text: String,
     #[serde(default)]
     pub is_tool_result: bool,
+    #[serde(default)]
+    pub is_error: bool,
     #[serde(default)]
     pub tool_type: Option<String>,
     #[serde(default)]
@@ -132,6 +164,47 @@ fn default_true() -> bool {
     true
 }
 
+fn default_profile_id() -> String {
+    "assistant".to_string()
+}
+
+fn default_owner_module() -> String {
+    "assistant".to_string()
+}
+
+fn default_owner_instance() -> String {
+    "main".to_string()
+}
+
+fn default_status() -> String {
+    "active".to_string()
+}
+
+/// Column list shared by every session query; the order matches
+/// [`session_from_row`].
+const SESSION_COLUMNS: &str = "id,title,created_at,updated_at,profile_id,owner_module,\
+     owner_instance,parent_id,root_id,workspace_id,status,context_json,archived_at,deleted_at";
+
+fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentSession> {
+    Ok(AgentSession {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        created_at: row.get(2)?,
+        updated_at: row.get(3)?,
+        profile_id: row.get(4)?,
+        owner_module: row.get(5)?,
+        owner_instance: row.get(6)?,
+        parent_id: row.get(7)?,
+        root_id: row.get(8)?,
+        workspace_id: row.get(9)?,
+        status: row.get(10)?,
+        context_json: row.get(11)?,
+        archived_at: row.get(12)?,
+        deleted_at: row.get(13)?,
+        messages: Vec::new(),
+    })
+}
+
 /// Agent store over the core database.
 pub struct AgentStore {
     db: DbHandle,
@@ -143,31 +216,140 @@ impl AgentStore {
     }
 
     /// All sessions, newest-updated first, with messages ordered by seq.
+    ///
+    /// Used by the Dart bulk load/migration path; owner-scoped listings should
+    /// prefer [`AgentStore::sessions_for`].
     pub fn sessions(&self) -> Result<Vec<AgentSession>, Error> {
         let conn = self.db.reader().map_err(db_error)?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id,title,created_at,updated_at FROM agent_session \
-                 ORDER BY updated_at DESC, id ASC",
-            )
-            .map_err(sql_error)?;
+        self.select_sessions(&conn, None, None, None, None, 0)
+    }
+
+    /// Sessions for one owner (or one status), newest-updated first.
+    ///
+    /// `owner_module` / `owner_instance` narrow the owner; `status` is
+    /// `None` for the default "active only" listing, `Some("all")` (or `Some("*")`)
+    /// for every status, or an exact `active` / `archived` / `deleted`.
+    pub fn sessions_for(
+        &self,
+        owner_module: Option<&str>,
+        owner_instance: Option<&str>,
+        status: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<AgentSession>, Error> {
+        let conn = self.db.reader().map_err(db_error)?;
+        self.select_sessions(
+            &conn,
+            owner_module,
+            owner_instance,
+            status,
+            Some(limit.clamp(1, 1000)),
+            offset.max(0),
+        )
+    }
+
+    fn select_sessions(
+        &self,
+        conn: &rusqlite::Connection,
+        owner_module: Option<&str>,
+        owner_instance: Option<&str>,
+        status: Option<&str>,
+        limit: Option<i64>,
+        offset: i64,
+    ) -> Result<Vec<AgentSession>, Error> {
+        use rusqlite::types::Value;
+
+        let mut sql = format!("SELECT {SESSION_COLUMNS} FROM agent_session");
+        let mut clauses: Vec<&str> = Vec::new();
+        let mut args: Vec<Value> = Vec::new();
+        if let Some(module) = owner_module {
+            clauses.push("owner_module=?");
+            args.push(Value::Text(module.to_string()));
+        }
+        if let Some(instance) = owner_instance {
+            clauses.push("owner_instance=?");
+            args.push(Value::Text(instance.to_string()));
+        }
+        match status {
+            None => clauses.push("status='active'"),
+            Some("all" | "*") => {}
+            Some(status) => {
+                clauses.push("status=?");
+                args.push(Value::Text(status.to_string()));
+            }
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY updated_at DESC, id ASC");
+        if let Some(limit) = limit {
+            sql.push_str(" LIMIT ? OFFSET ?");
+            args.push(Value::Integer(limit));
+            args.push(Value::Integer(offset));
+        }
+
+        let mut stmt = conn.prepare(&sql).map_err(sql_error)?;
         let mut sessions: Vec<AgentSession> = stmt
-            .query_map([], |row| {
-                Ok(AgentSession {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    created_at: row.get(2)?,
-                    updated_at: row.get(3)?,
-                    messages: Vec::new(),
-                })
-            })
+            .query_map(rusqlite::params_from_iter(args.iter()), session_from_row)
             .map_err(sql_error)?
             .collect::<Result<_, _>>()
             .map_err(sql_error)?;
         for session in &mut sessions {
-            session.messages = self.messages_for(&conn, &session.id)?;
+            session.messages = self.messages_for(conn, &session.id)?;
         }
         Ok(sessions)
+    }
+
+    /// Conversation full-text search: returns matching session ids, newest
+    /// updated first.
+    ///
+    /// Queries with three or more characters use the trigram `agent_message_fts`
+    /// index; shorter ones (and a miss) fall back to a `LIKE` scan over message
+    /// text, so two-character Chinese queries still work.
+    pub fn search_sessions(&self, query: &str, limit: i64) -> Result<Vec<String>, Error> {
+        let limit = limit.clamp(1, 200);
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.db.reader().map_err(db_error)?;
+        let mut found: Vec<String> = Vec::new();
+        if trimmed.chars().count() >= 3 {
+            let match_query = format!("\"{}\"", trimmed.replace('"', "\"\""));
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT m.session_id FROM agent_message_fts \
+                 JOIN agent_message m ON m.rowid=agent_message_fts.rowid \
+                 LEFT JOIN agent_session s ON s.id=m.session_id \
+                 WHERE agent_message_fts MATCH ?1 \
+                 GROUP BY m.session_id \
+                 ORDER BY COALESCE(MAX(s.updated_at), 0) DESC, m.session_id ASC LIMIT ?2",
+            ) {
+                if let Ok(rows) =
+                    stmt.query_map(params![match_query, limit], |row| row.get::<_, String>(0))
+                {
+                    found = rows.filter_map(Result::ok).collect();
+                }
+            }
+        }
+        if found.is_empty() {
+            let pattern = format!("%{}%", trimmed.replace('%', "\\%").replace('_', "\\_"));
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.session_id FROM agent_message m \
+                     LEFT JOIN agent_session s ON s.id=m.session_id \
+                     WHERE m.text LIKE ?1 ESCAPE '\\' \
+                     GROUP BY m.session_id \
+                     ORDER BY COALESCE(MAX(s.updated_at), 0) DESC, m.session_id ASC LIMIT ?2",
+                )
+                .map_err(sql_error)?;
+            found = stmt
+                .query_map(params![pattern, limit], |row| row.get::<_, String>(0))
+                .map_err(sql_error)?
+                .filter_map(Result::ok)
+                .collect();
+        }
+        Ok(found)
     }
 
     fn messages_for(
@@ -179,7 +361,8 @@ impl AgentStore {
             .prepare(
                 "SELECT seq,time,is_user,text,reasoning,is_tool_result,tool_type,tool_status,\
                  tool_detail,tool_name,tool_args,tool_result,turn_id,confirm_options,\
-                 confirm_multi_select FROM agent_message WHERE session_id=?1 ORDER BY seq ASC",
+                 confirm_multi_select,is_error FROM agent_message WHERE session_id=?1 \
+                 ORDER BY seq ASC",
             )
             .map_err(sql_error)?;
         let rows = stmt
@@ -192,6 +375,7 @@ impl AgentStore {
                     text: row.get(3)?,
                     reasoning: row.get(4)?,
                     is_tool_result: row.get::<_, i64>(5)? != 0,
+                    is_error: row.get::<_, i64>(15)? != 0,
                     tool_type: row.get(6)?,
                     tool_status: row.get(7)?,
                     tool_detail: row.get(8)?,
@@ -231,10 +415,32 @@ impl AgentStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         tx.execute(
-            "INSERT INTO agent_session(id,title,created_at,updated_at) VALUES (?1,?2,?3,?4) \
+            "INSERT INTO agent_session(id,title,created_at,updated_at,profile_id,owner_module,\
+             owner_instance,parent_id,root_id,workspace_id,status,context_json,archived_at,deleted_at) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) \
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, \
-                 created_at=excluded.created_at, updated_at=excluded.updated_at",
-            params![session.id, session.title, session.created_at, session.updated_at],
+                 created_at=excluded.created_at, updated_at=excluded.updated_at, \
+                 profile_id=excluded.profile_id, owner_module=excluded.owner_module, \
+                 owner_instance=excluded.owner_instance, parent_id=excluded.parent_id, \
+                 root_id=excluded.root_id, workspace_id=excluded.workspace_id, \
+                 status=excluded.status, context_json=excluded.context_json, \
+                 archived_at=excluded.archived_at, deleted_at=excluded.deleted_at",
+            params![
+                session.id,
+                session.title,
+                session.created_at,
+                session.updated_at,
+                session.profile_id,
+                session.owner_module,
+                session.owner_instance,
+                session.parent_id,
+                session.root_id,
+                session.workspace_id,
+                session.status,
+                session.context_json,
+                session.archived_at,
+                session.deleted_at,
+            ],
         )
         .map_err(sql_error)?;
         tx.execute("DELETE FROM agent_message WHERE session_id=?1", [&session.id])
@@ -641,8 +847,25 @@ impl AgentStore {
 
 fn insert_session(tx: &rusqlite::Transaction<'_>, session: &AgentSession) -> Result<(), Error> {
     tx.execute(
-        "INSERT INTO agent_session(id,title,created_at,updated_at) VALUES (?1,?2,?3,?4)",
-        params![session.id, session.title, session.created_at, session.updated_at],
+        "INSERT INTO agent_session(id,title,created_at,updated_at,profile_id,owner_module,\
+         owner_instance,parent_id,root_id,workspace_id,status,context_json,archived_at,deleted_at) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        params![
+            session.id,
+            session.title,
+            session.created_at,
+            session.updated_at,
+            session.profile_id,
+            session.owner_module,
+            session.owner_instance,
+            session.parent_id,
+            session.root_id,
+            session.workspace_id,
+            session.status,
+            session.context_json,
+            session.archived_at,
+            session.deleted_at,
+        ],
     )
     .map_err(sql_error)?;
     for (index, message) in session.messages.iter().enumerate() {
@@ -667,9 +890,9 @@ fn insert_message(
         .map_err(|error| Error::Serialization(error.to_string()))?;
     tx.execute(
         "INSERT INTO agent_message(session_id,seq,time,is_user,text,reasoning,is_tool_result,\
-         tool_type,tool_status,tool_detail,tool_name,tool_args,tool_result,turn_id,\
+         is_error,tool_type,tool_status,tool_detail,tool_name,tool_args,tool_result,turn_id,\
          confirm_options,confirm_multi_select) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
         params![
             session_id,
             seq,
@@ -678,6 +901,7 @@ fn insert_message(
             message.text,
             message.reasoning,
             i64::from(message.is_tool_result),
+            i64::from(message.is_error),
             message.tool_type,
             message.tool_status,
             message.tool_detail,
@@ -759,6 +983,16 @@ mod tests {
             title: "测试会话".to_string(),
             created_at: 1000,
             updated_at: 2000,
+            profile_id: "assistant".to_string(),
+            owner_module: "assistant".to_string(),
+            owner_instance: "main".to_string(),
+            parent_id: None,
+            root_id: None,
+            workspace_id: None,
+            status: "active".to_string(),
+            context_json: None,
+            archived_at: None,
+            deleted_at: None,
             messages: vec![
                 AgentMessage {
                     seq: 0,
@@ -766,6 +1000,7 @@ mod tests {
                     is_user: true,
                     text: "你好".to_string(),
                     is_tool_result: false,
+                    is_error: false,
                     tool_type: None,
                     tool_status: None,
                     tool_detail: None,
@@ -783,6 +1018,7 @@ mod tests {
                     is_user: false,
                     text: "确认卸载？".to_string(),
                     is_tool_result: true,
+                    is_error: false,
                     tool_type: Some("confirm".to_string()),
                     tool_status: Some("running".to_string()),
                     tool_detail: Some("确认卸载".to_string()),
@@ -840,6 +1076,182 @@ mod tests {
         let seqs: Vec<i64> = loaded[0].messages.iter().map(|m| m.seq).collect();
         assert_eq!(seqs, vec![0, 1], "duplicate legacy seq must not collide");
         assert_eq!(loaded[0].messages[1].text, "确认卸载？");
+    }
+
+    #[test]
+    fn legacy_session_json_defaults_to_assistant_main_active() {
+        // Pre-v9 payloads carry no owner/profile/status fields at all.
+        let legacy: AgentSession = serde_json::from_str(
+            r#"{"id":"old","title":"旧会话","createdAt":1,"updatedAt":2,
+                "messages":[{"seq":0,"time":1,"isUser":true,"text":"你好"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.profile_id, "assistant");
+        assert_eq!(legacy.owner_module, "assistant");
+        assert_eq!(legacy.owner_instance, "main");
+        assert_eq!(legacy.status, "active");
+        assert_eq!(legacy.parent_id, None);
+        assert_eq!(legacy.context_json, None);
+        assert_eq!(legacy.archived_at, None);
+        assert_eq!(legacy.deleted_at, None);
+
+        // Round trip through the DB keeps those defaults readable.
+        let (dir, store) = store();
+        store.upsert_session(&legacy).unwrap();
+        let loaded = store.sessions().unwrap();
+        assert_eq!(loaded[0].owner_module, "assistant");
+        assert_eq!(loaded[0].owner_instance, "main");
+        assert_eq!(loaded[0].status, "active");
+        drop(dir);
+    }
+
+    fn owned_session(id: &str, module: &str, instance: &str, updated_at: i64) -> AgentSession {
+        AgentSession {
+            id: id.to_string(),
+            title: format!("{module}/{instance}"),
+            created_at: 1000,
+            updated_at,
+            profile_id: module.to_string(),
+            owner_module: module.to_string(),
+            owner_instance: instance.to_string(),
+            parent_id: None,
+            root_id: Some("root-1".to_string()),
+            workspace_id: Some("ws-1".to_string()),
+            status: "active".to_string(),
+            context_json: Some("{\"url\":\"https://example.com\"}".to_string()),
+            archived_at: None,
+            deleted_at: None,
+            messages: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sessions_for_filters_owner_status_and_pages() {
+        let (_dir, store) = store();
+        store
+            .upsert_session(&owned_session("a1", "assistant", "main", 100))
+            .unwrap();
+        store
+            .upsert_session(&owned_session("a2", "assistant", "main", 200))
+            .unwrap();
+        store
+            .upsert_session(&owned_session("p1", "browser.page_qa", "tab:1", 300))
+            .unwrap();
+        store
+            .upsert_session(&owned_session("p2", "browser.page_qa", "tab:2", 400))
+            .unwrap();
+
+        // Owner scoped, newest first, defaults to active only.
+        let page = store
+            .sessions_for(Some("browser.page_qa"), None, None, 10, 0)
+            .unwrap();
+        assert_eq!(
+            page.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["p2", "p1"]
+        );
+        assert_eq!(page[0].owner_instance, "tab:2");
+        assert_eq!(page[0].root_id.as_deref(), Some("root-1"));
+        assert_eq!(page[0].workspace_id.as_deref(), Some("ws-1"));
+        assert_eq!(
+            page[0].context_json.as_deref(),
+            Some("{\"url\":\"https://example.com\"}")
+        );
+
+        // Instance scoping and paging.
+        let tab2 = store
+            .sessions_for(Some("browser.page_qa"), Some("tab:2"), None, 10, 0)
+            .unwrap();
+        assert_eq!(tab2.len(), 1);
+        assert_eq!(tab2[0].id, "p2");
+        let paged = store
+            .sessions_for(Some("assistant"), None, None, 1, 1)
+            .unwrap();
+        assert_eq!(paged.len(), 1);
+        assert_eq!(paged[0].id, "a1", "offset skips the newest session");
+
+        // Archiving hides a session from the default listing but not from "all".
+        let mut archived = owned_session("p1", "browser.page_qa", "tab:1", 300);
+        archived.status = "archived".to_string();
+        archived.archived_at = Some(1234);
+        store.upsert_session(&archived).unwrap();
+        let active = store
+            .sessions_for(Some("browser.page_qa"), None, None, 10, 0)
+            .unwrap();
+        assert_eq!(
+            active.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["p2"]
+        );
+        let all = store
+            .sessions_for(Some("browser.page_qa"), None, Some("all"), 10, 0)
+            .unwrap();
+        assert_eq!(all.len(), 2);
+        let archived_only = store
+            .sessions_for(Some("browser.page_qa"), None, Some("archived"), 10, 0)
+            .unwrap();
+        assert_eq!(archived_only.len(), 1);
+        assert_eq!(archived_only[0].archived_at, Some(1234));
+    }
+
+    #[test]
+    fn search_sessions_matches_messages_with_fts_and_like_fallback() {
+        let (_dir, store) = store();
+        let mut zh = owned_session("s-zh", "assistant", "main", 100);
+        zh.messages.push(AgentMessage {
+            seq: 0,
+            time: 1,
+            is_user: true,
+            text: "帮我找 F-Droid 渠道的应用".to_string(),
+            is_tool_result: false,
+            is_error: false,
+            tool_type: None,
+            tool_status: None,
+            tool_detail: None,
+            tool_name: None,
+            tool_args: None,
+            tool_result: None,
+            turn_id: None,
+            confirm_options: None,
+            confirm_multi_select: false,
+            reasoning: None,
+        });
+        store.upsert_session(&zh).unwrap();
+        let mut other = owned_session("s-other", "assistant", "main", 200);
+        other.messages.push(AgentMessage {
+            seq: 0,
+            time: 1,
+            is_user: true,
+            text: "下载保存到 /sdcard/Download".to_string(),
+            is_tool_result: false,
+            is_error: false,
+            tool_type: None,
+            tool_status: None,
+            tool_detail: None,
+            tool_name: None,
+            tool_args: None,
+            tool_result: None,
+            turn_id: None,
+            confirm_options: None,
+            confirm_multi_select: false,
+            reasoning: None,
+        });
+        store.upsert_session(&other).unwrap();
+
+        // >= 3 chars goes through the trigram FTS index.
+        assert_eq!(
+            store.search_sessions("F-Droid", 10).unwrap(),
+            vec!["s-zh".to_string()]
+        );
+        // <= 2 chars falls back to LIKE.
+        assert_eq!(
+            store.search_sessions("下载", 10).unwrap(),
+            vec!["s-other".to_string()]
+        );
+        // No hit / empty query.
+        assert!(store
+            .search_sessions("zzz-not-there", 10)
+            .unwrap()
+            .is_empty());
+        assert!(store.search_sessions("   ", 10).unwrap().is_empty());
     }
 
     #[test]

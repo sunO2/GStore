@@ -2,6 +2,7 @@ package com.suno2.gstore
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -20,6 +21,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.UUID
+import java.util.zip.ZipFile
 
 /**
  * Android install execution layer driven by Dart over `gstore/install_events`.
@@ -40,6 +43,8 @@ object InstallerBridge {
     private const val PREFS_NAME = "gstore_installer"
     private const val PREFS_KEY_PREFIX = "session_"
     private const val STAGE_DIR = "/data/local/tmp"
+    private const val MAX_XAPK_APKS = 64
+    private const val MAX_XAPK_APK_BYTES = 2L * 1024 * 1024 * 1024
 
     /** Bounded wait for an asynchronous install before a `timeout` result. */
     private const val TIMEOUT_MS = 120_000L
@@ -121,14 +126,14 @@ object InstallerBridge {
     }.getOrDefault(false)
 
     /**
-     * Installs `apkPath` under `sessionId`.
+     * Installs an APK or XAPK under `sessionId`.
      *
      * Returns a stable JSON payload:
      * `{"method":"...","status":"installed|denied|failed|pending","packageName":...,"versionName":...,"error":...}`.
      * Never blocks for a user response.
      */
     @JvmStatic
-    fun install(apkPath: String, sessionId: String): String {
+    fun install(packagePath: String, sessionId: String): String {
         if (!isInitialized()) {
             return resultJson(
                 "package_installer",
@@ -136,30 +141,191 @@ object InstallerBridge {
                 error = "CORE_E_INSTALL_BRIDGE: InstallerBridge not initialized"
             )
         }
-        val file = File(apkPath)
+        val file = File(packagePath)
         if (!file.isFile) {
             return resultJson(
                 "package_installer",
                 "failed",
-                error = "CORE_E_INSTALL_APK_MISSING: $apkPath"
+                error = "CORE_E_INSTALL_APK_MISSING: $packagePath"
             )
         }
+        return if (file.name.endsWith(".xapk", ignoreCase = true)) {
+            installXapk(file, sessionId)
+        } else {
+            installApk(file, sessionId)
+        }
+    }
 
+    private fun installApk(file: File, sessionId: String): String {
         val archive = archiveInfo(file)
         val packageName = archive?.packageName
         val archiveVersion = archive?.versionName
 
         // (a) Shizuku silent install.
         if (ShizukuExecBridge.isAvailable()) {
-            val shizuku = installViaShizuku(file, sessionId, packageName, archiveVersion)
+            val shizuku = installViaShizuku(
+                listOf(file), sessionId, packageName, archiveVersion
+            )
             if (shizuku != null) {
                 return shizuku
             }
         }
 
         // (b) PackageInstaller session, (c) system intent fallback.
-        return installViaPackageInstaller(file, sessionId, packageName)
+        return installViaPackageInstaller(file, listOf(file), sessionId, packageName)
     }
+
+    /** XAPK 没有系统 Intent 安装器，必须拆成 base + split APK 后安装。 */
+    private fun installXapk(file: File, sessionId: String): String {
+        val extracted = try {
+            extractXapk(file)
+        } catch (t: Throwable) {
+            return rememberTerminal(
+                sessionId,
+                "package_installer",
+                "failed",
+                null,
+                null,
+                "CORE_E_INSTALL_XAPK_INVALID: ${t.message ?: t.javaClass.simpleName}"
+            )
+        }
+        val packageName = extracted.baseInfo.packageName
+        val archiveVersion = extracted.baseInfo.versionName
+
+        if (ShizukuExecBridge.isAvailable()) {
+            val shizuku = installViaShizuku(
+                extracted.apks,
+                sessionId,
+                packageName,
+                archiveVersion,
+                extracted.directory,
+            )
+            if (shizuku != null) return shizuku
+            // The Shizuku worker removes its extracted directory in finally.
+            // Re-extract a fresh set before falling back to PackageInstaller.
+            val fallback = try {
+                extractXapk(file)
+            } catch (t: Throwable) {
+                return rememberTerminal(
+                    sessionId,
+                    "package_installer",
+                    "failed",
+                    packageName,
+                    null,
+                    "CORE_E_INSTALL_XAPK_INVALID: ${t.message ?: t.javaClass.simpleName}"
+                )
+            }
+            return installViaPackageInstaller(
+                file,
+                fallback.apks,
+                sessionId,
+                packageName,
+                fallback.directory,
+            )
+        }
+
+        return installViaPackageInstaller(
+            file,
+            extracted.apks,
+            sessionId,
+            packageName,
+            extracted.directory,
+        )
+    }
+
+    /**
+     * Extracts only APK entries to a generated directory (never trusts ZIP entry
+     * paths), then selects a parseable base APK and matching split APKs.
+     */
+    private fun extractXapk(file: File): ExtractedApks {
+        val ctx = context()
+            ?: throw IllegalStateException("CORE_E_INSTALL_BRIDGE: context missing")
+        // External app-specific storage is readable by the Shizuku shell user;
+        // PackageInstaller can also read it directly from this process.
+        val root = ctx.getExternalFilesDir(null) ?: ctx.cacheDir
+        val directory = File(root, "xapk_install_${UUID.randomUUID()}")
+        if (!directory.mkdirs()) {
+            throw IllegalStateException("cannot create XAPK extraction directory")
+        }
+
+        try {
+            val extracted = ZipFile(file).use { zip ->
+                val entries = zip.entries().asSequence()
+                    .filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
+                    .toList()
+                if (entries.isEmpty()) {
+                    throw IllegalArgumentException("XAPK contains no APK entries")
+                }
+                if (entries.size > MAX_XAPK_APKS) {
+                    throw IllegalArgumentException("XAPK contains too many APK entries")
+                }
+
+                var totalBytes = 0L
+                entries.mapIndexed { index, entry ->
+                    if (entry.size >= 0 && entry.size > MAX_XAPK_APK_BYTES - totalBytes) {
+                        throw IllegalArgumentException("XAPK APK payload is too large")
+                    }
+                    val output = File(directory, "part_$index.apk")
+                    zip.getInputStream(entry).use { input ->
+                        output.outputStream().use { target -> input.copyTo(target) }
+                    }
+                    totalBytes += output.length()
+                    if (totalBytes > MAX_XAPK_APK_BYTES) {
+                        throw IllegalArgumentException("XAPK APK payload is too large")
+                    }
+                    ParsedApk(output, entry.name)
+                }
+            }
+
+            val parsed = extracted.map { candidate ->
+                val info = archiveInfo(candidate.file)
+                    ?: throw IllegalArgumentException(
+                        "invalid APK entry: ${candidate.entryName}"
+                    )
+                ArchiveApk(candidate.file, candidate.entryName, info)
+            }
+            val base = parsed.firstOrNull {
+                it.entryName.substringAfterLast('/').equals("base.apk", ignoreCase = true) &&
+                    it.info.splitNames.isNullOrEmpty()
+            } ?: parsed.firstOrNull { it.info.splitNames.isNullOrEmpty() }
+                ?: throw IllegalArgumentException("XAPK contains no base APK")
+
+            val apks = buildList {
+                add(base.file)
+                for (candidate in parsed) {
+                    if (candidate === base) continue
+                    val info = candidate.info
+                    if (!info.splitNames.isNullOrEmpty() &&
+                        info.packageName == base.info.packageName &&
+                        info.versionCodeValue() == base.info.versionCodeValue()
+                    ) {
+                        add(candidate.file)
+                    }
+                }
+            }
+            return ExtractedApks(directory, apks, base.info)
+        } catch (t: Throwable) {
+            runCatching { directory.deleteRecursively() }
+            throw t
+        }
+    }
+
+    private data class ParsedApk(
+        val file: File,
+        val entryName: String,
+    )
+
+    private data class ArchiveApk(
+        val file: File,
+        val entryName: String,
+        val info: PackageInfo,
+    )
+
+    private data class ExtractedApks(
+        val directory: File,
+        val apks: List<File>,
+        val baseInfo: PackageInfo,
+    )
 
     /**
      * Shizuku silent install with a caller-side bound.
@@ -168,19 +334,33 @@ object InstallerBridge {
      * shell call runs on a daemon worker. The caller waits at most
      * [SHIZUKU_TIMEOUT_SECONDS] and then returns one terminal `timeout` result.
      * The abandoned worker cannot be force-killed, but it always removes the
-     * staged APK in its own `finally` path once the shell call returns.
+     * staged APKs and extracted XAPK directory in its own `finally` path once
+     * the shell call returns.
      */
     private fun installViaShizuku(
-        file: File,
+        apks: List<File>,
         sessionId: String,
         packageName: String?,
-        archiveVersion: String?
+        archiveVersion: String?,
+        extractedDir: File? = null,
     ): String? {
-        val staged = File(STAGE_DIR, "gstore_install_${safeName(sessionId)}.apk")
-        val command =
-            "cp ${quote(file.absolutePath)} ${quote(staged.absolutePath)} && " +
-                "pm install -r ${quote(staged.absolutePath)}; " +
-                "rm -f ${quote(staged.absolutePath)}"
+        val stagePrefix = "gstore_install_${safeName(sessionId)}"
+        val staged = apks.mapIndexed { index, _ ->
+            File(
+                STAGE_DIR,
+                if (apks.size == 1) "$stagePrefix.apk" else "${stagePrefix}_$index.apk",
+            )
+        }
+        val copy = apks.mapIndexed { index, apk ->
+            "cp ${quote(apk.absolutePath)} ${quote(staged[index].absolutePath)} && "
+        }.joinToString("")
+        val install = if (apks.size == 1) {
+            "pm install -r ${quote(staged.single().absolutePath)}"
+        } else {
+            "pm install-multiple -r ${staged.joinToString(" ") { quote(it.absolutePath) }}"
+        }
+        val cleanup = staged.joinToString(" ") { "rm -f ${quote(it.absolutePath)}" }
+        val command = "$copy$install; $cleanup"
 
         val worker = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "gstore-shizuku-install").apply { isDaemon = true }
@@ -192,15 +372,15 @@ object InstallerBridge {
                 } catch (t: Throwable) {
                     "Error: ${t.message ?: t.javaClass.simpleName}"
                 } finally {
-                    // Always remove the staged APK, including after a slow shell
+                    // Always remove staged APKs, including after a slow shell
                     // call that outlived the caller's bounded wait.
-                    runCatching {
-                        ShizukuExecBridge.exec("rm -f ${quote(staged.absolutePath)}")
-                    }
+                    runCatching { ShizukuExecBridge.exec(cleanup) }
+                    extractedDir?.let { runCatching { it.deleteRecursively() } }
                 }
             })
         } catch (t: Throwable) {
             worker.shutdownNow()
+            extractedDir?.let { runCatching { it.deleteRecursively() } }
             Log.w(TAG, "Shizuku worker could not start: ${t.message}")
             return null
         }
@@ -247,11 +427,14 @@ object InstallerBridge {
     }
 
     private fun installViaPackageInstaller(
-        file: File,
+        sourceFile: File,
+        apks: List<File>,
         sessionId: String,
-        packageName: String?
+        packageName: String?,
+        extractedDir: File? = null,
     ): String {
         if (!canInstall()) {
+            extractedDir?.let { runCatching { it.deleteRecursively() } }
             return rememberTerminal(
                 sessionId,
                 "package_installer",
@@ -262,8 +445,9 @@ object InstallerBridge {
             )
         }
 
-        val ctx = context()
-            ?: return rememberTerminal(
+        val ctx = context() ?: run {
+            extractedDir?.let { runCatching { it.deleteRecursively() } }
+            return rememberTerminal(
                 sessionId,
                 "package_installer",
                 "failed",
@@ -271,6 +455,7 @@ object InstallerBridge {
                 null,
                 "CORE_E_INSTALL_BRIDGE: context missing"
             )
+        }
 
         var session: PackageInstaller.Session? = null
         try {
@@ -283,10 +468,12 @@ object InstallerBridge {
             val created = installer.openSession(sessionIdInt)
             session = created
 
-            FileInputStream(file).use { input ->
-                created.openWrite("gstore.apk", 0L, -1L).use { output ->
-                    input.copyTo(output)
-                    created.fsync(output)
+            apks.forEachIndexed { index, apk ->
+                FileInputStream(apk).use { input ->
+                    created.openWrite("gstore_$index.apk", 0L, -1L).use { output ->
+                        input.copyTo(output)
+                        created.fsync(output)
+                    }
                 }
             }
 
@@ -311,17 +498,31 @@ object InstallerBridge {
                 sessionId,
                 packageName,
                 "package_installer",
-                file.absolutePath,
+                sourceFile.absolutePath,
                 sessionIdInt
             )
             created.commit(pendingIntent.intentSender)
             armTimeout(sessionId, "package_installer")
             return pendingJson("package_installer", packageName)
         } catch (t: Throwable) {
-            Log.w(TAG, "PackageInstaller failed, falling back to intent: ${t.message}")
+            Log.w(TAG, "PackageInstaller failed: ${t.message}")
             runCatching { session?.abandon() }
+            // Android's generic ACTION_VIEW installer cannot consume an XAPK
+            // or a split set. Only the single-APK path may use that fallback.
+            if (apks.size == 1) {
+                return installViaIntent(ctx, sourceFile, sessionId, packageName)
+            }
+            return rememberTerminal(
+                sessionId,
+                "package_installer",
+                "failed",
+                packageName,
+                null,
+                "CORE_E_INSTALL_XAPK_SESSION: ${t.message ?: t.javaClass.simpleName}"
+            )
+        } finally {
             runCatching { session?.close() }
-            return installViaIntent(ctx, file, sessionId, packageName)
+            extractedDir?.let { runCatching { it.deleteRecursively() } }
         }
     }
 
@@ -551,6 +752,14 @@ object InstallerBridge {
         @Suppress("DEPRECATION")
         packageManager()?.getPackageArchiveInfo(file.absolutePath, 0)
     }.getOrNull()
+
+    @Suppress("DEPRECATION")
+    private fun PackageInfo.versionCodeValue(): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            longVersionCode
+        } else {
+            versionCode.toLong()
+        }
 
     private fun packageUpdatedSince(packageName: String?, createdAt: Long): Boolean {
         if (packageName.isNullOrEmpty()) return false

@@ -1,4 +1,3 @@
-
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -472,15 +471,16 @@ class DetailLogic
     }
   }
 
-  /// 安装已下载完成的 APK（Shizuku 优先，回退系统安装）
+  /// 安装已下载完成的 APK / XAPK（Shizuku 优先，回退系统安装）
   Future<void> installCurrentTask(DownloadTask task) async {
     final manager = ModuleManager.instance.get<InstallManager>();
     if (manager == null) {
       AppDialogs.showWarning('安装模块未启用');
       return;
     }
+    final fileName = task.fileName.toLowerCase();
     if (defaultTargetPlatform == TargetPlatform.android &&
-        task.fileName.endsWith('.apk')) {
+        (fileName.endsWith('.apk') || fileName.endsWith('.xapk'))) {
       await manager.installApk(task.filePath);
     }
   }

@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/agent/agent_tool_selector.dart';
 import 'package:gstore/core/agent/agent_tool_spec.dart';
+import 'package:gstore/core/agent/tools/agent_file_tools.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -200,5 +202,231 @@ void main() {
     expect(await AgentFileSettings.loadEnabled(), isTrue);
     await agent.setFileAccessEnabled(false);
     expect(await AgentFileSettings.loadEnabled(), isFalse);
+  });
+
+  group('AgentFileTools（独立执行体）', () {
+    late Directory dir;
+    late AgentWorkspaceService workspace;
+    late ValueNotifier<bool> enabled;
+    late ValueNotifier<AgentWorkspaceInfo?> current;
+    late List<String> questions;
+    late String answer;
+    late String? subdir;
+    late AgentFileTools tools;
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('gstore_file_tools_unit_');
+      workspace = AgentWorkspaceService(workspaceRoot: dir, supportRoot: dir);
+      enabled = ValueNotifier<bool>(true);
+      current = ValueNotifier<AgentWorkspaceInfo?>(null);
+      questions = <String>[];
+      answer = '允许';
+      subdir = null;
+      tools = AgentFileTools(
+        workspaceService: () => workspace,
+        fileAccessEnabled: enabled,
+        currentWorkspace: current,
+        requestConfirmation: (question, {options, bool multiSelect = false}) async {
+          questions.add(question);
+          return answer;
+        },
+        writeSubdir: () => subdir,
+      );
+    });
+
+    tearDown(() async {
+      enabled.dispose();
+      current.dispose();
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+    });
+
+    test('handles 只认领文件工具', () {
+      expect(AgentFileTools.toolNames.length, 8);
+      for (final name in AgentFileTools.toolNames) {
+        expect(tools.handles(name), isTrue, reason: name);
+      }
+      expect(tools.handles('scriptList'), isFalse);
+      expect(tools.handles('runJsChannel'), isFalse);
+    });
+
+    test('fileApprove → fileWrite → fileRead 全链路', () async {
+      final approved = await tools.execute('fileApprove', {
+        'action': 'write',
+        'path': 'scripts/a.user.js',
+        'content': 'console.log(1);',
+      });
+      expect(approved, contains('已通过用户审批'));
+      expect(questions.single, contains('AI 请求写入文件'));
+      expect(questions.single, contains('scripts/a.user.js'));
+
+      final approvalId =
+          RegExp(r'approvalId=(\S+)').firstMatch(approved)?.group(1);
+      expect(approvalId, isNotNull);
+
+      final written = await tools.execute('fileWrite', {
+        'approvalId': approvalId,
+        'path': 'scripts/a.user.js',
+        'content': 'console.log(1);',
+      });
+      expect(written, contains('已写入 scripts/a.user.js'));
+
+      final read = await tools.execute('fileRead', {'path': 'scripts/a.user.js'});
+      expect(read, contains('console.log(1);'));
+
+      final list = await tools.execute('fileList', {'dir': 'scripts'});
+      expect(list, contains('[F] scripts/a.user.js'));
+    });
+
+    test('fileApprove 取消时不创建审批', () async {
+      answer = '取消';
+      final result = await tools.execute('fileApprove', {
+        'action': 'write',
+        'path': 'notes.txt',
+        'content': 'x',
+      });
+      expect(result, contains('用户已取消文件操作'));
+      expect(await tools.execute('fileRead', {'path': 'notes.txt'}),
+          contains('读取文件失败'));
+    });
+
+    test('页面问答写入 scope：只允许 scripts/', () async {
+      subdir = 'scripts';
+
+      final denied = await tools.execute('fileApprove', {
+        'action': 'write',
+        'path': 'outside/x.txt',
+        'content': 'x',
+      });
+      expect(denied, contains('页面问答只允许写入「scripts/」目录'));
+      expect(questions, isEmpty, reason: '越权请求不应弹确认框');
+
+      final allowed = await tools.execute('fileApprove', {
+        'action': 'write',
+        'path': 'scripts/x.txt',
+        'content': 'ok',
+      });
+      expect(allowed, contains('已通过用户审批'));
+      final approvalId =
+          RegExp(r'approvalId=(\S+)').firstMatch(allowed)?.group(1);
+      expect(
+        await tools.execute('fileWrite', {
+          'approvalId': approvalId,
+          'path': 'scripts/x.txt',
+          'content': 'ok',
+        }),
+        contains('已写入 scripts/x.txt'),
+      );
+
+      // 即使审批来自其它入口，scope 检查仍会拦住越权写入。
+      final outsideApproval = await workspace.createApproval(
+        action: 'write',
+        path: 'outside/x.txt',
+        content: 'x',
+      );
+      final blocked = await tools.execute('fileWrite', {
+        'approvalId': outsideApproval.id,
+        'path': 'outside/x.txt',
+        'content': 'x',
+      });
+      expect(blocked, contains('页面问答只允许写入「scripts/」目录'));
+
+      // move 的 target 同样受 scope 约束。
+      final moveDenied = await tools.execute('fileApprove', {
+        'action': 'move',
+        'path': 'scripts/x.txt',
+        'target': 'outside/x.txt',
+      });
+      expect(moveDenied, contains('页面问答只允许写入「scripts/」目录'));
+    });
+
+    test('writeSubdir 变化立即生效（回调而非快照）', () async {
+      subdir = 'scripts';
+      expect(
+        await tools.execute('fileApprove', {
+          'action': 'write',
+          'path': 'docs/a.md',
+          'content': 'x',
+        }),
+        contains('页面问答只允许写入'),
+      );
+
+      subdir = null;
+      expect(
+        await tools.execute('fileApprove', {
+          'action': 'write',
+          'path': 'docs/a.md',
+          'content': 'x',
+        }),
+        contains('已通过用户审批'),
+      );
+    });
+
+    test('文件访问关闭时 fileList / fileWrite 返回未启用', () async {
+      enabled.value = false;
+      expect(
+        await tools.execute('fileList', {}),
+        contains('文件访问未启用'),
+      );
+      expect(
+        await tools.execute('fileWrite', {
+          'approvalId': 'fake',
+          'path': 'a.txt',
+          'content': 'x',
+        }),
+        contains('文件访问未启用'),
+      );
+      expect(
+        await tools.execute('fileRead', {'path': 'a.txt'}),
+        contains('文件访问未启用'),
+      );
+    });
+
+    test('fileMkdir / fileDelete / fileMove 走审批', () async {
+      expect(await tools.execute('fileMkdir', {'path': 'docs'}),
+          contains('已创建目录 docs'));
+
+      final writeApproval = await workspace.createApproval(
+        action: 'write',
+        path: 'docs/a.txt',
+        content: 'a',
+      );
+      await tools.execute('fileWrite', {
+        'approvalId': writeApproval.id,
+        'path': 'docs/a.txt',
+        'content': 'a',
+      });
+
+      final moveApproval = await workspace.createApproval(
+        action: 'move',
+        path: 'docs/a.txt',
+        target: 'docs/b.txt',
+      );
+      expect(
+        await tools.execute('fileMove', {
+          'approvalId': moveApproval.id,
+          'path': 'docs/a.txt',
+          'target': 'docs/b.txt',
+        }),
+        contains('已移动 docs/a.txt → docs/b.txt'),
+      );
+
+      final deleteApproval = await workspace.createApproval(
+        action: 'delete',
+        path: 'docs/b.txt',
+      );
+      expect(
+        await tools.execute('fileDelete', {
+          'approvalId': deleteApproval.id,
+          'path': 'docs/b.txt',
+        }),
+        contains('已删除 docs/b.txt'),
+      );
+    });
+
+    test('未知工具名返回可读文本而非抛异常', () async {
+      expect(await tools.execute('fileNope', {}), contains('未知文件工具'));
+    });
   });
 }

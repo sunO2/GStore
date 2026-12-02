@@ -43,6 +43,7 @@ BackupOptions _$BackupOptionsFromJson(Map<String, dynamic> json) =>
       compressed: json['compressed'] as bool? ?? false,
       enabledOnly: json['enabledOnly'] as bool? ?? false,
       includeAppConfig: json['includeAppConfig'] as bool? ?? false,
+      includeUserScripts: json['includeUserScripts'] as bool? ?? true,
     );
 
 Map<String, dynamic> _$BackupOptionsToJson(BackupOptions instance) =>
@@ -54,6 +55,7 @@ Map<String, dynamic> _$BackupOptionsToJson(BackupOptions instance) =>
       'compressed': instance.compressed,
       'enabledOnly': instance.enabledOnly,
       'includeAppConfig': instance.includeAppConfig,
+      'includeUserScripts': instance.includeUserScripts,
     };
 
 BackupAppItem _$BackupAppItemFromJson(Map<String, dynamic> json) =>

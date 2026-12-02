@@ -5340,6 +5340,37 @@ impl AgentStoreApi {
         encode_json(&self.store.sessions().map_err(core_err)?)
     }
 
+    /// Sessions for one owner/status, newest-updated first.
+    ///
+    /// `status` null → `active` only, `all`/`*` → every status (schema v9).
+    pub fn sessions_json_filtered(
+        &self,
+        owner_module: Option<String>,
+        owner_instance: Option<String>,
+        status: Option<String>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<String, String> {
+        encode_json(
+            &self
+                .store
+                .sessions_for(
+                    owner_module.as_deref(),
+                    owner_instance.as_deref(),
+                    status.as_deref(),
+                    limit,
+                    offset,
+                )
+                .map_err(core_err)?,
+        )
+    }
+
+    /// Conversation full-text search (`agent_message_fts`); returns matching
+    /// session ids as a JSON array, newest updated first.
+    pub fn search_sessions_json(&self, query: String, limit: i64) -> Result<String, String> {
+        encode_json(&self.store.search_sessions(&query, limit).map_err(core_err)?)
+    }
+
     pub fn replace_sessions_json(&self, json: String) -> Result<(), String> {
         let sessions: Vec<AgentSession> = decode_json(&json)?;
         self.store.replace_sessions(&sessions).map_err(core_err)

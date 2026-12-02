@@ -32,6 +32,58 @@ class AgentWorkspaceApproval {
 
 enum AgentWorkspaceType { internal, saf }
 
+/// 工作区归属者类型（`AgentWorkspaceInfo.ownerType`）。
+///
+/// 空串表示无归属（默认工作区、用户手动创建的工作区、外部 SAF 目录）。
+class AgentWorkspaceOwnerType {
+  AgentWorkspaceOwnerType._();
+
+  static const String none = '';
+  static const String browserTab = 'browser_tab';
+  static const String session = 'session';
+}
+
+/// 工作区来源：影响生命周期与 UI 展示，不影响文件后端。
+enum AgentWorkspaceKind {
+  /// 全局默认工作区，不可移除/不可回收。
+  defaultWorkspace,
+
+  /// 用户手动创建（含外部 SAF 目录）。
+  user,
+
+  /// 浏览器标签页专属，关闭 tab 进回收站。
+  browserTab,
+
+  /// 会话/临时工作区，随时可回收。
+  temporary,
+}
+
+/// `kind` 的注册表字符串值（`default` 是 Dart 关键字，故枚举值另起名）。
+String _workspaceKindName(AgentWorkspaceKind kind) => switch (kind) {
+      AgentWorkspaceKind.defaultWorkspace => 'default',
+      AgentWorkspaceKind.user => 'user',
+      AgentWorkspaceKind.browserTab => 'browserTab',
+      AgentWorkspaceKind.temporary => 'temporary',
+    };
+
+/// 兼容旧注册表：缺少 `kind` 时按 id 推断（default 或用户创建）。
+AgentWorkspaceKind _workspaceKindFromJson(Object? raw, String id) {
+  switch (raw?.toString()) {
+    case 'default':
+    case 'defaultWorkspace':
+      return AgentWorkspaceKind.defaultWorkspace;
+    case 'user':
+      return AgentWorkspaceKind.user;
+    case 'browserTab':
+      return AgentWorkspaceKind.browserTab;
+    case 'temporary':
+      return AgentWorkspaceKind.temporary;
+  }
+  return id == AgentWorkspaceService.defaultWorkspaceId
+      ? AgentWorkspaceKind.defaultWorkspace
+      : AgentWorkspaceKind.user;
+}
+
 class AgentWorkspaceInfo {
   const AgentWorkspaceInfo({
     required this.id,
@@ -40,6 +92,10 @@ class AgentWorkspaceInfo {
     required this.updatedAt,
     this.type = AgentWorkspaceType.internal,
     this.uri,
+    this.kind = AgentWorkspaceKind.user,
+    this.ownerType = AgentWorkspaceOwnerType.none,
+    this.ownerId = '',
+    this.autoDelete = false,
   });
 
   final String id;
@@ -51,7 +107,28 @@ class AgentWorkspaceInfo {
   /// SAF tree URI（仅 type=saf）
   final String? uri;
 
+  /// 工作区来源（默认/用户/浏览器标签页/临时）。
+  final AgentWorkspaceKind kind;
+
+  /// 归属者类型：'' | [AgentWorkspaceOwnerType.browserTab] |
+  /// [AgentWorkspaceOwnerType.session]。
+  final String ownerType;
+
+  /// 归属者 ID：tab id / session id；无归属为空串。
+  final String ownerId;
+
+  /// 归属者消失（关闭 tab）后是否可直接自动回收。
+  final bool autoDelete;
+
   bool get isExternal => type == AgentWorkspaceType.saf;
+
+  bool get isDefaultKind => kind == AgentWorkspaceKind.defaultWorkspace;
+
+  /// 是否绑定到某个动态归属者（tab / 会话）。
+  bool get isOwned => ownerType.isNotEmpty && ownerId.isNotEmpty;
+
+  bool isOwnedBy(String ownerType, String ownerId) =>
+      isOwned && this.ownerType == ownerType && this.ownerId == ownerId;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -59,13 +136,18 @@ class AgentWorkspaceInfo {
         'createdAt': createdAt,
         'updatedAt': updatedAt,
         'type': type.name,
+        'kind': _workspaceKindName(kind),
+        if (ownerType.isNotEmpty) 'ownerType': ownerType,
+        if (ownerId.isNotEmpty) 'ownerId': ownerId,
+        if (autoDelete) 'autoDelete': true,
         if (uri != null) 'uri': uri,
       };
 
   factory AgentWorkspaceInfo.fromJson(Map<String, dynamic> json) {
     int asInt(Object? v) => v is num ? v.toInt() : 0;
+    final id = json['id']?.toString() ?? '';
     return AgentWorkspaceInfo(
-      id: json['id']?.toString() ?? '',
+      id: id,
       name: json['name']?.toString() ?? '',
       createdAt: asInt(json['createdAt']),
       updatedAt: asInt(json['updatedAt']),
@@ -73,10 +155,21 @@ class AgentWorkspaceInfo {
           ? AgentWorkspaceType.saf
           : AgentWorkspaceType.internal,
       uri: json['uri']?.toString(),
+      kind: _workspaceKindFromJson(json['kind'], id),
+      ownerType: json['ownerType']?.toString() ?? AgentWorkspaceOwnerType.none,
+      ownerId: json['ownerId']?.toString() ?? '',
+      autoDelete: json['autoDelete'] == true,
     );
   }
 
-  AgentWorkspaceInfo copyWith({String? name, int? updatedAt}) =>
+  AgentWorkspaceInfo copyWith({
+    String? name,
+    int? updatedAt,
+    AgentWorkspaceKind? kind,
+    String? ownerType,
+    String? ownerId,
+    bool? autoDelete,
+  }) =>
       AgentWorkspaceInfo(
         id: id,
         name: name ?? this.name,
@@ -84,6 +177,44 @@ class AgentWorkspaceInfo {
         updatedAt: updatedAt ?? this.updatedAt,
         type: type,
         uri: uri,
+        kind: kind ?? this.kind,
+        ownerType: ownerType ?? this.ownerType,
+        ownerId: ownerId ?? this.ownerId,
+        autoDelete: autoDelete ?? this.autoDelete,
+      );
+}
+
+/// 回收站条目：注册表已移除、目录已移动到 `agent_workspaces_trash/`。
+///
+/// SAF 工作区没有应用内目录，只在回收站保留注册信息，恢复时重新登记。
+class AgentWorkspaceTrashEntry {
+  const AgentWorkspaceTrashEntry({
+    required this.info,
+    required this.trashedAt,
+  });
+
+  final AgentWorkspaceInfo info;
+
+  /// 进入回收站的时间（毫秒时间戳）。
+  final int trashedAt;
+
+  String get id => info.id;
+
+  DateTime get trashedTime =>
+      DateTime.fromMillisecondsSinceEpoch(trashedAt);
+
+  bool isOwnedBy(String ownerType, String ownerId) =>
+      info.isOwnedBy(ownerType, ownerId);
+
+  Map<String, dynamic> toJson() => {
+        ...info.toJson(),
+        'trashedAt': trashedAt,
+      };
+
+  factory AgentWorkspaceTrashEntry.fromJson(Map<String, dynamic> json) =>
+      AgentWorkspaceTrashEntry(
+        info: AgentWorkspaceInfo.fromJson(json),
+        trashedAt: (json['trashedAt'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -173,6 +304,19 @@ class AgentWorkspaceService {
 
   static const String defaultWorkspaceId = 'default';
   static const String _registryKey = 'agent_workspaces_v1';
+  static const String _trashRegistryKey = 'agent_workspaces_trash_v1';
+
+  /// 回收站目录名（位于 support 目录下，**在** `agent_workspaces/` 之外）。
+  static const String trashDirName = 'agent_workspaces_trash';
+
+  /// 标签页工作区默认回收保留时长。
+  static const Duration defaultTrashTtl = Duration(seconds: 30);
+
+  /// 浏览器标签页工作区 ID 前缀：`ws-tab-<tabId>`。
+  static const String browserTabWorkspacePrefix = 'ws-tab-';
+
+  /// 会话工作区 ID 前缀：`ws-session-<sessionId>`。
+  static const String sessionWorkspacePrefix = 'ws-session-';
 
   final Directory? _workspaceRootOverride;
   final Directory? _supportRootOverride;
@@ -222,6 +366,22 @@ class AgentWorkspaceService {
     return dir;
   }
 
+  /// 回收站根目录（与 `agent_workspaces/` 平级，不会被工作区扫描/迁移误处理）。
+  Future<Directory> _trashBaseDir() async {
+    final dir = Directory(p.join((await _supportDir()).path, trashDirName));
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// 归属工作区的约定 ID（`ws-tab-<tabId>` / `ws-session-<sessionId>`）。
+  String _ownedWorkspaceId(String ownerType, String ownerId) =>
+      switch (ownerType) {
+        AgentWorkspaceOwnerType.browserTab =>
+          '$browserTabWorkspacePrefix$ownerId',
+        AgentWorkspaceOwnerType.session => '$sessionWorkspacePrefix$ownerId',
+        _ => 'ws-$ownerType-$ownerId',
+      };
+
   Future<List<AgentWorkspaceInfo>> workspaces() => _loadRegistry();
 
   Future<AgentWorkspaceInfo> currentWorkspace() async {
@@ -258,6 +418,7 @@ class AgentWorkspaceService {
           : '工作区 ${list.length}',
       createdAt: now,
       updatedAt: now,
+      kind: AgentWorkspaceKind.user,
     );
     list.add(info);
     await _saveRegistry(list);
@@ -290,6 +451,7 @@ class AgentWorkspaceService {
       updatedAt: now,
       type: AgentWorkspaceType.saf,
       uri: uri,
+      kind: AgentWorkspaceKind.user,
     );
     list.add(info);
     await _saveRegistry(list);
@@ -333,8 +495,283 @@ class AgentWorkspaceService {
     if (_workspaceId == id) {
       _workspaceId = list.isNotEmpty ? list.first.id : defaultWorkspaceId;
       _fs = null;
-      _approvals.clear();
     }
+    // 审批 token 绑定相对路径；工作区被移除后必须全部失效。
+    _approvals.clear();
+  }
+
+  /// 获取（必要时懒创建）归属某个 tab / 会话的工作区。
+  ///
+  /// 幂等：同一 (ownerType, ownerId) 只会存在一个工作区，重复调用返回既有
+  /// 条目且不改变其创建时间/名称。
+  ///
+  /// ID 规则：
+  /// * `browser_tab` → `ws-tab-<ownerId>`（[autoDelete] = true）
+  /// * `session` → `ws-session-<ownerId>`（[autoDelete] = true）
+  Future<AgentWorkspaceInfo> ensureOwnedWorkspace({
+    required String ownerType,
+    required String ownerId,
+    String? name,
+  }) async {
+    final type = ownerType.trim();
+    final owner = ownerId.trim();
+    if (type.isEmpty || owner.isEmpty) {
+      throw const AgentWorkspaceException('ownerType / ownerId 不能为空');
+    }
+    final kind = switch (type) {
+      AgentWorkspaceOwnerType.browserTab => AgentWorkspaceKind.browserTab,
+      AgentWorkspaceOwnerType.session => AgentWorkspaceKind.temporary,
+      _ => AgentWorkspaceKind.temporary,
+    };
+    final id = _ownedWorkspaceId(type, owner);
+
+    final list = await _loadRegistry();
+    for (final item in list) {
+      // 归属匹配优先（兼容历史上自定义 id 的条目），其次按约定 id 匹配。
+      if (item.isOwnedBy(type, owner) || item.id == id) return item;
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final trimmedName = name?.trim() ?? '';
+    // 名称由调用方决定（通常是 tab 标题）；缺省用 owner 便于排查。
+    final info = AgentWorkspaceInfo(
+      id: id,
+      name: trimmedName.isNotEmpty ? trimmedName : owner,
+      createdAt: now,
+      updatedAt: now,
+      kind: kind,
+      ownerType: type,
+      ownerId: owner,
+      autoDelete: true,
+    );
+    list.add(info);
+    await _saveRegistry(list);
+    if (_workspaceRootOverride == null) {
+      await _workspaceDir(id);
+    }
+    return info;
+  }
+
+  /// 把归属某个 tab / 会话的工作区移入回收站（保留 [defaultTrashTtl] 供撤销）。
+  ///
+  /// * 内部工作区：目录整体移到 `<support>/[trashDirName]/<id>`，注册表条目
+  ///   移除，回收站记录 `trashedAt`。
+  /// * 外部 SAF 工作区：只移除注册表条目（用户目录绝不移动/删除），回收站
+  ///   仅保留登记信息，[restoreOwnedWorkspace] 会重新登记。
+  /// * 默认工作区禁止回收。
+  ///
+  /// 未找到归属工作区时抛 [AgentWorkspaceException]（先判断再调用可避免噪音）。
+  Future<void> trashOwnedWorkspace(String ownerType, String ownerId) async {
+    final type = ownerType.trim();
+    final owner = ownerId.trim();
+    if (type.isEmpty || owner.isEmpty) {
+      throw const AgentWorkspaceException('ownerType / ownerId 不能为空');
+    }
+    if (owner == defaultWorkspaceId || type == AgentWorkspaceOwnerType.none) {
+      throw const AgentWorkspaceException('默认工作区不可回收');
+    }
+
+    final list = await _loadRegistry();
+    final index = list.indexWhere(
+      (item) =>
+          item.isOwnedBy(type, owner) ||
+          item.id == _ownedWorkspaceId(type, owner),
+    );
+    if (index < 0) {
+      throw AgentWorkspaceException('没有归属 $type/$owner 的工作区');
+    }
+    final info = list[index];
+    if (info.id == defaultWorkspaceId || info.isDefaultKind) {
+      throw const AgentWorkspaceException('默认工作区不可回收');
+    }
+
+    list.removeAt(index);
+    await _saveRegistry(list);
+
+    if (!info.isExternal) {
+      try {
+        await _moveWorkspaceDirToTrash(info.id);
+      } catch (_) {
+        // 目录移动失败也要保留回收站条目，避免留下无主目录。
+      }
+    }
+
+    final trash = await _loadTrash();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    trash.removeWhere((item) => item.id == info.id);
+    trash.add(AgentWorkspaceTrashEntry(info: info, trashedAt: now));
+    await _saveTrash(trash);
+
+    if (_workspaceId == info.id) {
+      _workspaceId = defaultWorkspaceId;
+      _fs = null;
+    }
+    _approvals.clear();
+  }
+
+  /// 从回收站恢复归属某个 tab / 会话的工作区（撤销关闭）。
+  ///
+  /// 目标冲突（注册表已有同 id 条目、或 `agent_workspaces/<id>` 目录已存在）
+  /// 会抛出带原因说明的 [AgentWorkspaceException]。
+  Future<void> restoreOwnedWorkspace(String ownerType, String ownerId) async {
+    final type = ownerType.trim();
+    final owner = ownerId.trim();
+    if (type.isEmpty || owner.isEmpty) {
+      throw const AgentWorkspaceException('ownerType / ownerId 不能为空');
+    }
+
+    final trash = await _loadTrash();
+    final index = trash.indexWhere((item) => item.isOwnedBy(type, owner));
+    if (index < 0) {
+      throw AgentWorkspaceException('回收站中没有归属 $type/$owner 的工作区');
+    }
+    final entry = trash[index];
+    final info = entry.info;
+
+    final list = await _loadRegistry();
+    if (list.any((item) => item.id == info.id)) {
+      throw AgentWorkspaceException('工作区 ${info.id} 已存在，无法恢复');
+    }
+
+    if (!info.isExternal) {
+      final base = await _workspaceBaseDir();
+      final target = Directory(p.join(base.path, info.id));
+      if (await target.exists()) {
+        throw AgentWorkspaceException(
+          '工作区目录 ${info.id} 已存在，无法恢复',
+        );
+      }
+      final source = Directory(p.join((await _trashBaseDir()).path, info.id));
+      if (await source.exists()) {
+        await source.rename(target.path);
+      } else {
+        // 回收站目录缺失（例如被外部删除）：至少恢复注册表条目与空目录。
+        await target.create(recursive: true);
+      }
+    }
+
+    list.add(info.copyWith(updatedAt: DateTime.now().millisecondsSinceEpoch));
+    await _saveRegistry(list);
+    trash.removeAt(index);
+    await _saveTrash(trash);
+    _approvals.clear();
+  }
+
+  /// 永久删除回收站中超过 [olderThan] 的工作区（默认 30s TTL）。
+  ///
+  /// `olderThan: Duration.zero` 会清空整个回收站（测试/手动清理用）。
+  Future<void> purgeTrash({
+    Duration olderThan = defaultTrashTtl,
+  }) async {
+    final trash = await _loadTrash();
+    if (trash.isEmpty) return;
+    final now = DateTime.now();
+    final keep = <AgentWorkspaceTrashEntry>[];
+    for (final entry in trash) {
+      final trashedAt = entry.trashedTime;
+      final expired = olderThan <= Duration.zero ||
+          now.difference(trashedAt) >= olderThan;
+      if (!expired) {
+        keep.add(entry);
+        continue;
+      }
+      // SAF 工作区没有应用内目录，删掉回收站条目即可。
+      if (entry.info.isExternal) continue;
+      try {
+        final dir = Directory(
+          p.join((await _trashBaseDir()).path, entry.id),
+        );
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } catch (_) {
+        // 尽力删除；条目仍然移除，避免回收站无限增长。
+      }
+    }
+    await _saveTrash(keep);
+  }
+
+  /// 清理无主的浏览器标签页工作区（启动时调用，对比会话里存活的 tab id）。
+  ///
+  /// 只处理 `ownerType == browser_tab` 且 `ownerId` 不在 [liveTabIds] 中的
+  /// 内部工作区；默认工作区、用户工作区与 SAF 目录一律不动。
+  Future<void> purgeOrphans({required Set<String> liveTabIds}) async {
+    final list = await _loadRegistry();
+    final live = liveTabIds.map((e) => e.trim()).toSet();
+    final removed = <AgentWorkspaceInfo>[];
+    list.removeWhere((item) {
+      if (item.ownerType != AgentWorkspaceOwnerType.browserTab) return false;
+      if (item.id == defaultWorkspaceId || item.isDefaultKind) return false;
+      if (item.isExternal) return false;
+      if (item.ownerId.isEmpty) return false;
+      if (live.contains(item.ownerId)) return false;
+      removed.add(item);
+      return true;
+    });
+    if (removed.isEmpty) return;
+    await _saveRegistry(list);
+
+    for (final info in removed) {
+      if (_workspaceRootOverride != null) continue;
+      try {
+        final base = await _workspaceBaseDir();
+        final dir = Directory(p.join(base.path, info.id));
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } catch (_) {
+        // 尽力删除；注册表已移除，不会再次出现在 UI 中。
+      }
+    }
+
+    final activeIds = removed.map((e) => e.id).toSet();
+    if (activeIds.contains(_workspaceId)) {
+      _workspaceId = defaultWorkspaceId;
+      _fs = null;
+    }
+    _approvals.clear();
+  }
+
+  /// 回收站快照（按进入时间升序），供 UI 展示撤销倒计时。
+  Future<List<AgentWorkspaceTrashEntry>> listTrash() async {
+    final trash = await _loadTrash();
+    trash.sort((a, b) => a.trashedAt.compareTo(b.trashedAt));
+    return List.unmodifiable(trash);
+  }
+
+  Future<void> _moveWorkspaceDirToTrash(String id) async {
+    final base = await _workspaceBaseDir();
+    final source = Directory(p.join(base.path, id));
+    if (!await source.exists()) return;
+    final trashBase = await _trashBaseDir();
+    final target = Directory(p.join(trashBase.path, id));
+    if (await target.exists()) await target.delete(recursive: true);
+    await source.rename(target.path);
+  }
+
+  Future<List<AgentWorkspaceTrashEntry>> _loadTrash() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_trashRegistryKey);
+    final list = <AgentWorkspaceTrashEntry>[];
+    if (raw == null || raw.isEmpty) return list;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        for (final item in decoded) {
+          if (item is Map) {
+            final entry = AgentWorkspaceTrashEntry.fromJson(
+              Map<String, dynamic>.from(item),
+            );
+            if (entry.id.isNotEmpty) list.add(entry);
+          }
+        }
+      }
+    } catch (_) {}
+    return list;
+  }
+
+  Future<void> _saveTrash(List<AgentWorkspaceTrashEntry> list) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _trashRegistryKey,
+      jsonEncode(list.map((e) => e.toJson()).toList()),
+    );
   }
 
   Future<List<AgentWorkspaceInfo>> _loadRegistry() async {
@@ -365,6 +802,7 @@ class AgentWorkspaceService {
           name: '默认工作区',
           createdAt: now,
           updatedAt: now,
+          kind: AgentWorkspaceKind.defaultWorkspace,
         ),
       );
       await _saveRegistry(list);

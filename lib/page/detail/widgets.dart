@@ -1324,12 +1324,13 @@ class DownloadsSection extends StatelessWidget {
   });
 
   /// 过滤出当前平台的可下载文件
-  /// 只显示 .apk、.aab (Android App Bundle) 或 .zip 文件
+  /// 显示 .apk、.xapk、.aab (Android App Bundle) 或 .zip 文件
   List<DownloadInfo> _filterPlatformDownloads(List<DownloadInfo> downloads) {
     return downloads.where((download) {
       final fileName = download.name.toLowerCase();
       // 检查文件扩展名
       if (fileName.endsWith('.apk')) return true;
+      if (fileName.endsWith('.xapk')) return true; // Android 分包安装包
       if (fileName.endsWith('.aab')) return true; // Android App Bundle
       if (fileName.endsWith('.ipa')) return true; // iOS
       if (fileName.endsWith('.hap')) return true; // Harmony

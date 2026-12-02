@@ -168,6 +168,7 @@ flutter:
      - assets/skills/js-channel-development/SKILL.md
      - assets/skills/js-channel-method-execution/SKILL.md
      - assets/skills/version-diff-analysis/SKILL.md
+     - assets/skills/browser-userscript/SKILL.md
      - assets/app/db/
      - assets/channels/
      - assets/lcrules/

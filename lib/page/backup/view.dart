@@ -303,6 +303,16 @@ class _BackupPageState extends State<BackupPage> {
               onChanged: (value) => logic.toggleIncludeAppConfig(value),
             ),
 
+            // 导出时是否包含浏览器用户脚本（默认包含）
+            SwitchListTile(
+              title: const Text('导出时包含用户脚本'),
+              subtitle: const Text(
+                '浏览器用户脚本会一起备份；脚本较大时导出前会再次确认',
+              ),
+              value: state.includeUserScripts,
+              onChanged: (value) => logic.toggleIncludeUserScripts(value),
+            ),
+
             const Divider(height: 1),
 
             // 导出内容选项（展开区域）

@@ -149,6 +149,7 @@ class WebUserScript {
     String? sourceUrl,
     bool? enabled,
     Map<String, Object?>? values,
+    int? installedAt,
     int? updatedAt,
   }) {
     return WebUserScript(
@@ -170,7 +171,7 @@ class WebUserScript {
       sourceUrl: sourceUrl ?? this.sourceUrl,
       enabled: enabled ?? this.enabled,
       values: values ?? this.values,
-      installedAt: installedAt,
+      installedAt: installedAt ?? this.installedAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }

@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
+import 'package:gstore/core/webview/browser_script_repository.dart';
 import 'package:gstore/page/backup/state.dart';
 import 'package:gstore/page/backup/widgets/backup_progress_sheet.dart';
 import 'package:gstore/page/backup/widgets/backup_restore_sheet.dart';
@@ -152,6 +153,8 @@ class BackupLogic extends ChangeNotifier {
       if (context.mounted) AppDialogs.showWarning('备份模块未启用');
       return;
     }
+    if (!await _confirmUserScriptsSize(context)) return;
+    if (!context.mounted) return;
     try {
       appLog.info('BackupLogic: 开始导出压缩备份');
       _update(_state.copyWith(isExporting: true));
@@ -163,6 +166,31 @@ class BackupLogic extends ChangeNotifier {
       appLog.error('BackupLogic: 堆栈跟踪: $stackTrace');
       _update(_state.copyWith(isExporting: false));
       AppDialogs.showError('导出数据失败: $e', title: '导出失败');
+    }
+  }
+
+  /// 用户脚本总大小超过 8MB 时先确认，避免备份包意外过大。
+  Future<bool> _confirmUserScriptsSize(BuildContext context) async {
+    if (!_state.includeUserScripts) return true;
+    try {
+      final repository = BrowserScriptRepository.instance;
+      await repository.ensureLoaded();
+      if (repository.scripts.isEmpty) return true;
+      final files = await repository.exportFiles();
+      final bytes = files.values.fold<int>(0, (sum, item) => sum + item.length);
+      const threshold = 8 * 1024 * 1024;
+      if (bytes <= threshold) return true;
+      if (!context.mounted) return true;
+      final ok = await AppDialogs.showConfirmSheet(
+        title: '用户脚本较大',
+        message: '用户脚本共 ${(bytes / 1024 / 1024).toStringAsFixed(1)}MB，'
+            '备份包会明显变大。是否仍然包含？',
+        confirmText: '继续导出',
+      );
+      return ok == true;
+    } catch (error) {
+      debugPrint('BackupLogic: 计算用户脚本大小失败 - $error');
+      return true;
     }
   }
 
@@ -233,6 +261,24 @@ class BackupLogic extends ChangeNotifier {
       appLog.error('BackupLogic: 收集渠道包失败（不影响应用数据导出）- $e');
     }
 
+    // 用户脚本文件库：`userscripts/<relative>`，恢复时由 BackupService 识别。
+    if (_state.includeUserScripts) {
+      try {
+        final files = await BrowserScriptRepository.instance.exportFiles();
+        for (final entry in files.entries) {
+          final name = 'userscripts/${entry.key}';
+          archive.addFile(
+            ArchiveFile(name, entry.value.length, entry.value),
+          );
+        }
+        if (files.isNotEmpty) {
+          debugPrint('BackupLogic: 用户脚本 ${files.length} 个文件已打包');
+        }
+      } catch (e) {
+        appLog.error('BackupLogic: 收集用户脚本失败（不影响应用数据导出）- $e');
+      }
+    }
+
     // 将 Archive 编码为 tar 字节
     final tarBytes = TarEncoder().encode(archive);
 
@@ -293,6 +339,11 @@ class BackupLogic extends ChangeNotifier {
     _update(_state.copyWith(includeAppConfig: value));
   }
 
+  /// 切换是否包含浏览器用户脚本
+  void toggleIncludeUserScripts(bool value) {
+    _update(_state.copyWith(includeUserScripts: value));
+  }
+
   /// 切换导出选项：图标 URL
   void toggleIncludeIconUrls(bool value) {
     _update(_state.copyWith(includeIconUrls: value));
@@ -327,6 +378,7 @@ class BackupLogic extends ChangeNotifier {
       includeExtra: _state.includeExtra,
       enabledOnly: _state.enabledOnly,
       includeAppConfig: _state.includeAppConfig,
+      includeUserScripts: _state.includeUserScripts,
     );
   }
 

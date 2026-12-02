@@ -40,8 +40,7 @@ void main() {
       // reverse 列表：最新消息在视觉底部（Y 坐标最大）
       final oldY = tester.getTopLeft(find.text('最早')).dy;
       final newY = tester.getTopLeft(find.text('最新')).dy;
-      expect(newY, greaterThan(oldY),
-          reason: 'reverse 列表最新消息应在底部（Y 更大）');
+      expect(newY, greaterThan(oldY), reason: 'reverse 列表最新消息应在底部（Y 更大）');
     });
 
     testWidgets('空消息显示欢迎页', (tester) async {
@@ -135,7 +134,8 @@ void main() {
     testWidgets('未变化的 item 不重建（缓存实例保持同一 identity）', (tester) async {
       final controller = ScrollController();
       final m1 = _userMsg(id: 'm1', text: '问题');
-      final a1 = _agentMsg(id: 'a1', text: '```dart\nvoid main(){}\n```', turnId: 't1');
+      final a1 = _agentMsg(
+          id: 'a1', text: '```dart\nvoid main(){}\n```', turnId: 't1');
       final messages = ValueNotifier<List<AgentMessage>>([m1, a1]);
       addTearDown(controller.dispose);
       addTearDown(messages.dispose);
@@ -236,8 +236,7 @@ void main() {
       a1.text = '初始回复 加上大量积攒的内容';
       messages.value = List.of(messages.value);
       await tester.pump();
-      expect(find.text('初始回复 加上大量积攒的内容'), findsNothing,
-          reason: '挂起期间不上屏');
+      expect(find.text('初始回复 加上大量积攒的内容'), findsNothing, reason: '挂起期间不上屏');
 
       // 解除挂起（重建 widget 传 uiPaused=false）
       await tester.pumpWidget(MaterialApp(
@@ -268,8 +267,7 @@ void main() {
         _agentMsg(id: 'a2', text: '新增回复', turnId: 't2'),
       ];
       await tester.pump();
-      expect(find.text('新增回复'), findsNothing,
-          reason: '挂起时新增消息不上屏');
+      expect(find.text('新增回复'), findsNothing, reason: '挂起时新增消息不上屏');
 
       // 解除挂起
       await tester.pumpWidget(MaterialApp(
@@ -286,6 +284,43 @@ void main() {
       await tester.pump();
       expect(find.text('新增回复'), findsOneWidget);
     });
+  });
+
+  testWidgets('生成中高频 chunk 合并更新，最终文本不丢', (tester) async {
+    final controller = ScrollController();
+    final messages = ValueNotifier<List<AgentMessage>>([
+      _userMsg(id: 'u1', text: '问题'),
+      _agentMsg(id: 'a1', text: 'a', turnId: 't1'),
+    ]);
+    addTearDown(controller.dispose);
+    addTearDown(messages.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AgentChatListView(
+          messages: messages,
+          scrollController: controller,
+          isGenerating: true,
+          hasMoreHistory: false,
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    // 80ms 窗口内的多个 chunk 只触发一次 UI 更新。
+    messages.value = [
+      messages.value[0],
+      _agentMsg(id: 'a1', text: 'ab', turnId: 't1'),
+    ];
+    await tester.pump(const Duration(milliseconds: 20));
+    messages.value = [
+      messages.value[0],
+      _agentMsg(id: 'a1', text: 'abc', turnId: 't1'),
+    ];
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(find.text('abc'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   group('可点击建议', () {
@@ -414,8 +449,7 @@ void main() {
 
       expect(find.byType(A2uiToolCard), findsOneWidget);
       expect(tester.takeException(), isNull);
-      final cardBottom =
-          tester.getBottomLeft(find.byType(A2uiToolCard)).dy;
+      final cardBottom = tester.getBottomLeft(find.byType(A2uiToolCard)).dy;
       final textTop = tester.getTopLeft(find.text('已渲染')).dy;
       expect(textTop, greaterThanOrEqualTo(cardBottom),
           reason: 'A2UI 卡片不能压住后续步骤');
@@ -452,8 +486,7 @@ void main() {
 
       expect(find.byType(A2uiInlineCard), findsOneWidget);
       expect(tester.takeException(), isNull);
-      final cardBottom =
-          tester.getBottomLeft(find.byType(A2uiInlineCard)).dy;
+      final cardBottom = tester.getBottomLeft(find.byType(A2uiInlineCard)).dy;
       final textTop = tester.getTopLeft(find.text('已生成表单')).dy;
       expect(textTop, greaterThanOrEqualTo(cardBottom),
           reason: '内联 A2UI 卡片不能压住后续步骤');
@@ -534,6 +567,7 @@ btnLabel = Text("开始筛选")
   }
   return out;
 }
+
 AgentMessage _toolMsg({
   required String id,
   required Map<String, dynamic> toolArgs,

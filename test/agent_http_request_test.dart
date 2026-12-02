@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/core/agent/agent_cookie_settings.dart';
+import 'package:gstore/core/agent/agent_profile.dart';
 import 'package:gstore/core/agent/agent_service.dart';
 import 'package:gstore/core/agent/agent_tool_spec.dart';
 import 'package:gstore/core/http/cookie_sync.dart';
@@ -44,7 +45,7 @@ void main() {
     return agent;
   }
 
-  test('httpRequest 自动携带同域 WebView Cookie，并回写 Set-Cookie', () async {
+  test('无页面上下文时 httpRequest 不带 Cookie', () async {
     late http.Request captured;
     final agent = installFetchService(handler: (request) async {
       captured = request;
@@ -75,8 +76,54 @@ void main() {
     });
     final text = (result.data as Map)['result'] as String;
 
+    // 默认 sameSite；测试内没有页面上下文时不会带 Cookie（见下一条用例）。
+    expect(captured.headers.containsKey('cookie'), isFalse);
+    expect(text, contains('[HTTP 200]'));
+    expect(text, isNot(contains('server=xyz')));
+  });
+
+  test('页面问答同站点请求自动携带 Cookie，响应 Set-Cookie 不返回给模型', () async {
+    late http.Request captured;
+    final agent = installFetchService(handler: (request) async {
+      captured = request;
+      return http.Response(
+        '{"ok":true}',
+        200,
+        headers: {'set-cookie': 'server=xyz; Path=/; HttpOnly'},
+      );
+    });
+    final pageAgent = AgentService(
+      pageContext: const AgentPageContext(
+        title: 'test',
+        url: 'https://93.184.216.34/page',
+        pageText: '',
+      ),
+    );
+    addTearDown(pageAgent.dispose);
+    final bridge = _FakeCookieBridge();
+    bridge.cookies['https://93.184.216.34/api'] = [
+      SyncCookie(
+        name: 'sid',
+        value: 'web-login',
+        domain: '93.184.216.34',
+        hostOnly: true,
+        secure: true,
+        httpOnly: true,
+      ),
+    ];
+    UnifiedCookieJar.debugSetInstance(DebugCookieJar(bridge: bridge));
+    addTearDown(UnifiedCookieJar.reset);
+
+    final action =
+        pageAgent.buildActions().firstWhere((a) => a.name == 'httpRequest');
+    final result = await action.handler({
+      'url': 'https://93.184.216.34/api',
+    });
+    final text = (result.data as Map)['result'] as String;
+
     expect(captured.headers['cookie'], contains('sid=web-login'));
     expect(text, contains('[HTTP 200]'));
+    expect(text, isNot(contains('server=xyz')));
     expect(bridge.written.any((c) => c.name == 'server'), isTrue);
   });
 
@@ -86,6 +133,14 @@ void main() {
       captured = request;
       return http.Response('ok', 200);
     });
+    final pageAgent = AgentService(
+      pageContext: const AgentPageContext(
+        title: 'test',
+        url: 'https://93.184.216.34/page',
+        pageText: '',
+      ),
+    );
+    addTearDown(pageAgent.dispose);
     final bridge = _FakeCookieBridge();
     bridge.cookies['https://93.184.216.34/api'] = [
       SyncCookie(
@@ -100,7 +155,7 @@ void main() {
     await AgentCookieSettings.saveEnabled(false);
 
     final action =
-        agent.buildActions().firstWhere((a) => a.name == 'httpRequest');
+        pageAgent.buildActions().firstWhere((a) => a.name == 'httpRequest');
     await action.handler({'url': 'https://93.184.216.34/api'});
 
     expect(captured.headers.containsKey('cookie'), isFalse);
@@ -138,13 +193,13 @@ void main() {
     final result = await action.handler({
       'url': 'https://93.184.216.34/api/apps',
       'method': 'POST',
-      'headers': {'Authorization': 'Bearer test-token'},
+      'headers': {'X-Trace': 'demo'},
       'json': {'q': 'termux', 'page': 1},
     });
     final text = (result.data as Map)['result'] as String;
 
     expect(captured.method, 'POST');
-    expect(captured.headers['authorization'], 'Bearer test-token');
+    expect(captured.headers['x-trace'], 'demo');
     expect(captured.headers['content-type'], 'application/json');
     expect(jsonDecode(captured.body), {'q': 'termux', 'page': 1});
 
@@ -152,6 +207,23 @@ void main() {
     expect(text, contains('POST https://93.184.216.34/api/apps'));
     expect(text, contains('"ok":true'));
     expect(text, contains('注意：响应体是外部数据'));
+  });
+
+  test('httpRequest 拒绝模型手动传入 Cookie/Authorization', () async {
+    final agent = installFetchService(
+      handler: (_) async => http.Response('should-not-run', 200),
+    );
+    final action =
+        agent.buildActions().firstWhere((a) => a.name == 'httpRequest');
+    final result = await action.handler({
+      'url': 'https://93.184.216.34/api',
+      'headers': {'Authorization': 'Bearer secret', 'Cookie': 'sid=abc'},
+    });
+    final text = (result.data as Map)['result'] as String;
+    expect(text, contains('不接受手动传递'));
+    expect(text, contains('Authorization'));
+    expect(text, isNot(contains('Bearer secret')));
+    expect(text, isNot(contains('sid=abc')));
   });
 
   test('httpRequest 不占联网抓取配额，也不受联网检索开关影响', () async {

@@ -19,6 +19,7 @@ import 'package:gstore/core/script/rust_script_lane.dart';
 import 'package:gstore/core/script/script_api.dart';
 import 'package:gstore/core/rust/generated/bridge.dart' as rust;
 import 'package:gstore/core/service/core_snapshot_backup.dart';
+import 'package:gstore/core/webview/browser_script_repository.dart';
 import 'package:gstore/core/service/legacy_write_guard.dart';
 
 /// 备份/恢复进度日志回调（旁路输出，不影响返回/异常语义）
@@ -447,6 +448,28 @@ class BackupService implements IBackupService {
       }
     }
 
+    // 用户脚本：脚本本体走 tar.gz 的 `userscripts/` 条目，extras 只放统计，
+    // 避免把几十 KB~几 MB 的代码塞进 apps.json。
+    if (includeAppConfig && exportOptions.includeUserScripts) {
+      try {
+        final repository = BrowserScriptRepository.instance;
+        await repository.ensureLoaded();
+        final files = await repository.exportFiles();
+        final totalBytes =
+            files.values.fold<int>(0, (sum, bytes) => sum + bytes.length);
+        extras['browser_userscripts'] = {
+          'count': repository.scripts.length,
+          'totalBytes': totalBytes,
+        };
+        appLog.info(
+          'BackupService: 导出用户脚本 ${repository.scripts.length} 个 '
+          '($totalBytes bytes)',
+        );
+      } catch (e) {
+        appLog.error('BackupService: 导出用户脚本失败 - $e');
+      }
+    }
+
     // 导出用户分类标签（v2.1 新增）
     List<BackupTagItem>? backupTags;
     try {
@@ -580,6 +603,26 @@ class BackupService implements IBackupService {
         onLog?.call('导出渠道包（${channelFiles.length} 个）');
       }
 
+      // 用户脚本（文件库）：按 `userscripts/<relative>` 放进归档。
+      if (backupData.metadata.options.includeUserScripts) {
+        try {
+          final files =
+              await BrowserScriptRepository.instance.exportFiles();
+          for (final entry in files.entries) {
+            final name = 'userscripts/${entry.key}';
+            archive.addFile(
+              ArchiveFile(name, entry.value.length, entry.value),
+            );
+          }
+          if (files.isNotEmpty) {
+            onLog?.call('导出用户脚本（${files.length} 个文件）');
+          }
+        } catch (e) {
+          appLog.error('BackupService: 打包用户脚本失败 - $e');
+          onLog?.call('用户脚本导出失败: $e', isError: true);
+        }
+      }
+
       // 打包压缩
       onLog?.call('打包压缩备份数据...');
       // 将 Archive 编码为 tar 字节
@@ -675,6 +718,7 @@ class BackupService implements IBackupService {
 
     // 提取文件
     final channelZipEntries = <String, List<int>>{};
+    final userScriptEntries = <String, List<int>>{};
     for (final archiveFile in archive.files) {
       debugPrint('BackupService: 找到文件: ${archiveFile.name} (${archiveFile.size} bytes)');
 
@@ -692,6 +736,14 @@ class BackupService implements IBackupService {
         final fileBytes = archiveFile.content as List<int>;
         channelZipEntries[archiveFile.name] = fileBytes;
         debugPrint('BackupService: 捕获渠道包条目 ${archiveFile.name} (${fileBytes.length} bytes)');
+      } else if (archiveFile.name.startsWith('userscripts/')) {
+        // 用户脚本文件库：暂存，应用数据恢复成功后写入脚本库。
+        final fileBytes = archiveFile.content as List<int>;
+        userScriptEntries[archiveFile.name] = fileBytes;
+        debugPrint(
+          'BackupService: 捕获用户脚本条目 ${archiveFile.name} '
+          '(${fileBytes.length} bytes)',
+        );
       }
     }
 
@@ -767,6 +819,12 @@ class BackupService implements IBackupService {
       onLog?.call('渠道包恢复完成（$restored 个）');
     }
 
+    if (userScriptEntries.isNotEmpty) {
+      final restored = await _restoreUserScripts(userScriptEntries);
+      debugPrint('BackupService: 用户脚本恢复完成 $restored 个');
+      onLog?.call('用户脚本恢复完成（$restored 个）');
+    }
+
     appLog.info('BackupService: ========== 导入完成 ==========');
     appLog.info('BackupService: 成功: ${result.success}');
     debugPrint('BackupService: 总数: ${result.totalCount}');
@@ -804,6 +862,7 @@ class BackupService implements IBackupService {
 
       // 提取文件
       final channelZipEntries = <String, List<int>>{};
+      final userScriptEntries = <String, List<int>>{};
       for (final archiveFile in archive.files) {
         if (archiveFile.name == 'apps.json') {
           final fileBytes = archiveFile.content as List<int>;
@@ -816,6 +875,9 @@ class BackupService implements IBackupService {
           // JS 脚本渠道 zip 包：暂存，数据导入完成后写回渠道包目录
           final fileBytes = archiveFile.content as List<int>;
           channelZipEntries[archiveFile.name] = fileBytes;
+        } else if (archiveFile.name.startsWith('userscripts/')) {
+          final fileBytes = archiveFile.content as List<int>;
+          userScriptEntries[archiveFile.name] = fileBytes;
         }
       }
 
@@ -857,6 +919,11 @@ class BackupService implements IBackupService {
       if (channelZipEntries.isNotEmpty) {
         final restored = await _restoreChannelPackages(channelZipEntries);
         onLog?.call('渠道包恢复完成（$restored 个）');
+      }
+
+      if (userScriptEntries.isNotEmpty) {
+        final restored = await _restoreUserScripts(userScriptEntries);
+        onLog?.call('用户脚本恢复完成（$restored 个）');
       }
 
       onLog?.call('恢复完成');
@@ -1819,6 +1886,23 @@ class BackupService implements IBackupService {
   ///
   /// 返回恢复（写入）的渠道包数量。单包失败不阻塞其他；整个恢复失败仅记日志不抛
   /// （数据导入已完成，渠道包恢复失败不影响应用数据恢复的成败语义）。
+  /// Restores the file-backed user-script library from archive entries.
+  ///
+  /// Entry names are `userscripts/<relative>`; the repository strips the
+  /// prefix and merges by `namespace::name` (same key semantics as install).
+  Future<int> _restoreUserScripts(Map<String, List<int>> entries) async {
+    if (entries.isEmpty) return 0;
+    try {
+      final restored = await BrowserScriptRepository.instance
+          .importFiles(entries, overwrite: true);
+      appLog.info('BackupService: 用户脚本库恢复 $restored 个');
+      return restored;
+    } catch (e) {
+      appLog.error('BackupService: 恢复用户脚本库失败 - $e');
+      return 0;
+    }
+  }
+
   Future<int> _restoreChannelPackages(Map<String, List<int>> channelZipEntries) async {
     if (channelZipEntries.isEmpty) return 0;
     // 渠道包写回 + 重新注册属于渠道域：核心已拥有时 fail-closed，绝不落盘/注册。

@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
+import 'package:gstore/core/security/secret_redactor.dart';
+
 /// 全局日志管理器
 /// 用于在整个应用中记录和查看日志
 class LogManager {
@@ -29,6 +33,10 @@ class LogManager {
   static const int maxLogs = 2000;
 
   /// 添加日志
+  ///
+  /// 写入即脱敏：`message` / `data` 在构造 [LogEntry] 之前就过一遍
+  /// [SecretRedactor]，因此内存 logs、`logsStream`、控制台输出与
+  /// `exportToJson` / `exportToText` 全部共用同一份已脱敏内容。
   void log({
     required LogLevel level,
     required String message,
@@ -36,8 +44,8 @@ class LogManager {
   }) {
     final entry = LogEntry(
       level: level,
-      message: message,
-      data: data,
+      message: _redactMessage(message),
+      data: _redactData(data),
       timestamp: DateTime.now(),
     );
 
@@ -107,6 +115,70 @@ class LogManager {
       buffer.writeln(log.toFormattedString());
     }
     return buffer.toString();
+  }
+
+  /// 单条字符串脱敏：头行 / `Bearer` / 敏感 `key=value` 交给 [SecretRedactor.redactText]，
+  /// URL query（`?token=` 等）交给 [SecretRedactor.redactUrl]。
+  static String _redactString(String text) {
+    final redacted = SecretRedactor.redactText(text);
+    if (!redacted.contains('://')) return redacted;
+    return SecretRedactor.redactUrl(redacted);
+  }
+
+  static String _redactMessage(String message) {
+    try {
+      return _redactString(message);
+    } catch (_) {
+      _warnRedactionFallback('message');
+      return message;
+    }
+  }
+
+  /// `data` 整体脱敏：键名规则 + 字符串值递归，保持 Map 结构不变。
+  static Map<String, dynamic>? _redactData(Map<String, dynamic>? data) {
+    if (data == null) return null;
+    try {
+      final redacted = SecretRedactor.redactJson(data, redactStrings: true);
+      if (redacted is! Map) return data;
+      return Map<String, dynamic>.from(
+        _redactUrlsDeep(redacted) as Map,
+      );
+    } catch (_) {
+      _warnRedactionFallback('data');
+      return data;
+    }
+  }
+
+  /// [SecretRedactor.redactJson] 的字符串通道不覆盖 URL query，这里补一遍。
+  static Object? _redactUrlsDeep(Object? value) {
+    if (value is Map) {
+      return <String, dynamic>{
+        for (final entry in value.entries)
+          entry.key.toString(): _redactUrlsDeep(entry.value),
+      };
+    }
+    if (value is Iterable) {
+      return [for (final item in value) _redactUrlsDeep(item)];
+    }
+    if (value is String && value.contains('://')) {
+      return SecretRedactor.redactUrl(value);
+    }
+    return value;
+  }
+
+  /// 脱敏自身失败时：回退原文（日志系统不能因脱敏崩掉），
+  /// 只打印一条不含原文的告警；带重入保护，避免 debugPrint 重定向回
+  /// [LogManager] 时无限递归。
+  static bool _inRedactionFallback = false;
+
+  static void _warnRedactionFallback(String field) {
+    if (_inRedactionFallback) return;
+    _inRedactionFallback = true;
+    try {
+      debugPrint('[LogManager] 敏感信息脱敏失败，已回退原文（field=$field）');
+    } finally {
+      _inRedactionFallback = false;
+    }
   }
 
   /// 输出到控制台

@@ -49,6 +49,17 @@ class _BrowserTabHandle extends BrowserTabState {
   bool capturing = false;
 
   int lastUsed;
+
+  /// 缓存的子树：切标签只改 IndexedStack.index，复用同一个 widget 实例后
+  /// Flutter 会跳过该子树的 build，其它标签不再跟着整页重建。
+  Widget? child;
+
+  /// [child] 是按哪种状态构建的；挂起状态或标签数量变了才需要重建。
+  bool? childSuspended;
+  int? childTabCount;
+
+  /// [thumbnail] 是在哪个地址截的；地址没变就不必在挂起前重复截屏。
+  String? thumbUrl;
 }
 
 class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
@@ -66,12 +77,23 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
   /// 正在落盘（期间各标签页的 meta 刷新不再重排落盘）。
   bool _persisting = false;
   Timer? _thumbTimer;
+
+  /// 延迟执行的 LRU 释放：快速切页/连续新建时先不销毁 WebView。
+  Timer? _limitTimer;
+  bool _enforcingLimit = false;
+  Timer? _workspacePurgeTimer;
   bool _tabsSheetOpen = false;
   _BrowserTabHandle? _lastClosed;
   int _lastClosedIndex = 0;
 
+  /// 浏览器 tab 工作区：懒创建 + 关闭后 30s 回收站。
+  final AgentWorkspaceService _agentWorkspace = AgentWorkspaceService();
+
   /// 空闲抓图防抖：页面标题/URL 稳定 1.2s 后补一张缩略图。
   static const Duration _thumbRefreshDelay = Duration(milliseconds: 1200);
+
+  /// 切页/新建停稳后再做 LRU 淘汰，避免来回切标签时反复销毁/重建 WebView。
+  static const Duration _limitEnforceDelay = Duration(milliseconds: 800);
 
   @override
   void initState() {
@@ -94,6 +116,8 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _persistTimer?.cancel();
     _thumbTimer?.cancel();
+    _limitTimer?.cancel();
+    _workspacePurgeTimer?.cancel();
     // 退出浏览器时把当前标签页落盘，下次打开继续。
     unawaited(_persistNow());
     _tabCards.dispose();
@@ -148,6 +172,10 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     _schedulePersist();
     // 清掉已关闭窗口残留的问答会话。
     unawaited(WebPageChatStore.instance.retainOnly(usedIds));
+    // 清理没有对应 tab 的工作区；回收站中超过 30s 的也一并清理。
+    final liveTabIds = {for (final tab in _tabs) '${tab.id}'};
+    unawaited(_agentWorkspace.purgeOrphans(liveTabIds: liveTabIds));
+    unawaited(_agentWorkspace.purgeTrash());
     if (session.tabs.isNotEmpty) {
       unawaited(_loadRestoredThumbnails(session.tabs));
     }
@@ -163,6 +191,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
       final bytes = thumbnails[saved[index].id];
       if (bytes == null) continue;
       _tabs[index].thumbnail = bytes;
+      _tabs[index].thumbUrl = _tabs[index].url;
       unawaited(_precache(bytes));
     }
     _syncCards();
@@ -207,20 +236,21 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 抓缩略图（已降采样）并单独落盘，内存里只留小图。
+  /// 抓缩略图并单独落盘，内存里只留小图。
   ///
-  /// 截图先拿原始帧，随后在后台异步降采样/编码；同一标签页不并发。
+  /// 原生侧已经缩到 320px 宽并压成 JPEG，Dart 不再解码/重编码；同一标签页不并发。
   Future<void> _captureThumbnail(_BrowserTabHandle tab) async {
     if (tab.capturing) return;
     final state = tab.key.currentState;
     if (state == null) return;
     tab.capturing = true;
     try {
-      final raw = await state.captureRawScreenshot();
-      if (raw == null || raw.isEmpty) return;
-      final bytes = await BrowserTabPageState.encodeThumbnail(raw);
+      final capturedUrl = tab.url;
+      final bytes = await state.captureThumbnailBytes();
       if (bytes == null || bytes.isEmpty || !mounted) return;
       tab.thumbnail = bytes;
+      // 记录截图时所在的地址：中途导航过的话，挂起前还会再补一张。
+      tab.thumbUrl = capturedUrl;
       // 先把图解码进 ImageCache，标签页面板打开时就不用现场解码。
       unawaited(_precache(bytes));
       final thumbFile =
@@ -333,7 +363,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     _schedulePersist();
     _scheduleActiveThumbnail(_tabs[_active],
         delay: const Duration(milliseconds: 500));
-    await _enforceLimit();
+    _scheduleEnforceLimit();
   }
 
   /// 网页里的 `target=_blank` / `window.open`：在相邻位置开新标签页。
@@ -348,7 +378,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     _schedulePersist();
     _scheduleActiveThumbnail(_tabs[_active],
         delay: const Duration(milliseconds: 500));
-    unawaited(_enforceLimit());
+    _scheduleEnforceLimit();
   }
 
   Future<void> _activate(int index) async {
@@ -369,12 +399,13 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
       _tabs[index],
       delay: const Duration(milliseconds: 350),
     );
-    await _enforceLimit();
+    _scheduleEnforceLimit();
   }
 
   Future<void> _closeTab(int index) async {
     if (index < 0 || index >= _tabs.length) return;
     if (_tabs.length == 1) {
+      await _trashTabWorkspace(_tabs[index].id);
       await BrowserSessionStore.instance.clear();
       await WebPageChatStore.instance.clearAll();
       if (!mounted) return;
@@ -399,19 +430,23 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
         delay: const Duration(milliseconds: 500));
     _lastClosed = removed;
     _lastClosedIndex = removedIndex;
+    await _trashTabWorkspace(removed.id);
+    unawaited(WebPageChatStore.instance.archiveTab(removed.id));
     final title = removed.title.trim();
     AppDialogs.showSuccess(
       '已关闭「${title.isEmpty ? '标签页' : title}」',
       actionLabel: '撤销',
       onAction: () => unawaited(_undoClose()),
     );
-    await _enforceLimit();
+    _scheduleEnforceLimit();
   }
 
   Future<void> _undoClose() async {
     final closed = _lastClosed;
     if (closed == null || !mounted) return;
     _lastClosed = null;
+    await _restoreTabWorkspace(closed.id);
+    unawaited(WebPageChatStore.instance.restoreTab(closed.id));
     final handle = _createTab(
       id: closed.id,
       url: closed.url,
@@ -419,6 +454,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     );
     handle.thumbnail = closed.thumbnail;
     handle.thumbFile = closed.thumbFile;
+    handle.thumbUrl = closed.thumbUrl;
     setState(() {
       final index = _lastClosedIndex.clamp(0, _tabs.length);
       _tabs.insert(index, handle);
@@ -428,7 +464,7 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
     _schedulePersist();
     _scheduleActiveThumbnail(_tabs[_active],
         delay: const Duration(milliseconds: 500));
-    await _enforceLimit();
+    _scheduleEnforceLimit();
   }
 
   Future<void> _closeAllTabs() async {
@@ -440,27 +476,83 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
       isDangerous: true,
     );
     if (ok != true || !mounted) return;
+    for (final tab in _tabs) {
+      await _trashTabWorkspace(tab.id);
+    }
     await BrowserSessionStore.instance.clear();
     await WebPageChatStore.instance.clearAll();
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
+  /// 关闭 tab 时把工作区移入回收站；30s 后清理，撤销期间可恢复。
+  Future<void> _trashTabWorkspace(int tabId) async {
+    try {
+      await _agentWorkspace.trashOwnedWorkspace(
+        AgentWorkspaceOwnerType.browserTab,
+        '$tabId',
+      );
+    } catch (error) {
+      debugPrint('WebPage: 回收 tab 工作区失败 - $error');
+    }
+    _workspacePurgeTimer?.cancel();
+    _workspacePurgeTimer = Timer(const Duration(seconds: 30), () {
+      unawaited(_agentWorkspace.purgeTrash());
+    });
+  }
+
+  Future<void> _restoreTabWorkspace(int tabId) async {
+    _workspacePurgeTimer?.cancel();
+    try {
+      await _agentWorkspace.restoreOwnedWorkspace(
+        AgentWorkspaceOwnerType.browserTab,
+        '$tabId',
+      );
+    } catch (error) {
+      debugPrint('WebPage: 恢复 tab 工作区失败 - $error');
+    }
+  }
+
   /// 超过保活上限时，把最久未使用的非活动标签页挂起。
+  ///
+  /// 由 [_scheduleEnforceLimit] 延迟触发：快速切标签时不会边切边销毁 WebView，
+  /// 等操作停稳后一次把超出的标签都释放掉。
   Future<void> _enforceLimit() async {
-    final live = _tabs.where((tab) => !tab.suspended).toList();
-    if (live.length <= _maxLiveTabs) return;
-    final activeId = _tabs[_active].id;
-    final candidates = live.where((tab) => tab.id != activeId).toList()
-      ..sort((a, b) => a.lastUsed.compareTo(b.lastUsed));
-    if (candidates.isEmpty) return;
-    final victim = candidates.first;
-    _refreshTabMeta(victim);
-    await _captureThumbnail(victim);
-    if (!mounted) return;
-    setState(() => victim.suspended = true);
-    _syncCards();
-    _schedulePersist();
+    if (_enforcingLimit) return;
+    _enforcingLimit = true;
+    try {
+      while (mounted) {
+        final live = _tabs.where((tab) => !tab.suspended).toList();
+        if (live.length <= _maxLiveTabs) return;
+        final activeId = _tabs[_active].id;
+        final candidates = live.where((tab) => tab.id != activeId).toList()
+          ..sort((a, b) => a.lastUsed.compareTo(b.lastUsed));
+        if (candidates.isEmpty) return;
+        final victim = candidates.first;
+        _refreshTabMeta(victim);
+        // 已经有当前地址的缩略图就不再截屏：原生截图要主线程整页 draw，
+        // 每挂起一个标签都截一次会明显抢正在浏览页面的资源。
+        final hasThumbnail = victim.thumbnail != null &&
+            victim.thumbnail!.isNotEmpty &&
+            victim.thumbUrl == victim.url;
+        if (!hasThumbnail) {
+          await _captureThumbnail(victim);
+        }
+        if (!mounted) return;
+        setState(() => victim.suspended = true);
+        _syncCards();
+        _schedulePersist();
+      }
+    } finally {
+      _enforcingLimit = false;
+    }
+  }
+
+  void _scheduleEnforceLimit() {
+    _limitTimer?.cancel();
+    _limitTimer = Timer(_limitEnforceDelay, () {
+      if (mounted) unawaited(_enforceLimit());
+    });
   }
 
   Future<void> _openTabs() async {
@@ -489,25 +581,41 @@ class _WebPageState extends State<WebPage> with WidgetsBindingObserver {
   }
 
   Widget _buildTab(_BrowserTabHandle tab) {
+    // 切标签时 IndexedStack 的 children 会被重新生成；复用同一个 widget 实例，
+    // Element 会直接跳过该子树的 build。只有标签增删（tabCount 变）或挂起状态
+    // 变化时才真正重建，切页成本从「所有存活标签」降到「目标标签」。
+    final cached = tab.child;
+    if (cached != null &&
+        tab.childSuspended == tab.suspended &&
+        tab.childTabCount == _tabs.length) {
+      return cached;
+    }
+    final Widget child;
     if (tab.suspended) {
-      return _SuspendedTab(
+      child = _SuspendedTab(
         title: tab.title,
         url: tab.url,
         thumbnail: tab.thumbnail,
         onRestore: () => unawaited(_activate(_tabs.indexOf(tab))),
         onClose: () => unawaited(_closeTab(_tabs.indexOf(tab))),
       );
+    } else {
+      child = BrowserTabPage(
+        key: tab.key,
+        tab: tab,
+        initialUrl: tab.url,
+        title: tab.title.isEmpty ? null : tab.title,
+        tabCount: _tabs.length,
+        onOpenTabs: () => unawaited(_openTabs()),
+        onNewTab: () => unawaited(_newTab()),
+        onOpenInNewTab: _openInNewTab,
+      );
     }
-    return BrowserTabPage(
-      key: tab.key,
-      tab: tab,
-      initialUrl: tab.url,
-      title: tab.title.isEmpty ? null : tab.title,
-      tabCount: _tabs.length,
-      onOpenTabs: () => unawaited(_openTabs()),
-      onNewTab: () => unawaited(_newTab()),
-      onOpenInNewTab: _openInNewTab,
-    );
+    tab
+      ..child = child
+      ..childSuspended = tab.suspended
+      ..childTabCount = _tabs.length;
+    return child;
   }
 
   /// 系统返回：地址条 → 网页历史 → 退出浏览器。

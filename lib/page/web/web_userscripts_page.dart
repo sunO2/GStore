@@ -1,8 +1,11 @@
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:go_router/go_router.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/webview/browser_script_repository.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
 
@@ -26,6 +29,62 @@ class _WebUserScriptsPageState extends State<WebUserScriptsPage> {
       if (!mounted) return;
       setState(() => _ready = true);
     });
+  }
+
+  /// 用户脚本由「页面问答 + browser-userscript Skill」生成并安装。
+  Future<void> _openAiWriter() async {
+    await AppDialogs.showContentSheet<void>(
+      title: '用 AI 写脚本',
+      subtitle: '页面问答 · browser-userscript Skill',
+      icon: const Icon(TablerIcons.robot),
+      content: Text(
+        '先打开目标网站，再点页面右上角「AI 问答」，直接描述你想要的改动，'
+        '例如「把侧边栏隐藏，正文宽度限制在 720px」。\n\n'
+        'AI 会先在工作区写草稿、校验，再弹确认安装；安装后自动刷新验证。',
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.6),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => AppDialogs.popSheet<void>(null),
+          child: const Text('知道了'),
+        ),
+        FilledButton(
+          onPressed: () {
+            AppDialogs.popSheet<void>(null);
+            context.push(AppRoute.webView);
+          },
+          child: const Text('打开浏览器'),
+        ),
+      ],
+    );
+  }
+
+  /// 导出整个脚本库（zip，含 index.json），用户可选任意保存目录。
+  Future<void> _exportAll() async {
+    try {
+      final repository = BrowserScriptRepository.instance;
+      await repository.ensureLoaded();
+      if (repository.scripts.isEmpty) {
+        AppDialogs.showWarning('还没有可导出的用户脚本');
+        return;
+      }
+      final bytes = await repository.exportZip();
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .split('.')
+          .first;
+      final savedUri = await FilePicker.saveFile(
+        dialogTitle: '导出用户脚本',
+        fileName: 'gstore_userscripts_$stamp.zip',
+        bytes: bytes,
+      );
+      if (savedUri != null && mounted) {
+        AppDialogs.showSuccess('已导出 ${repository.scripts.length} 个脚本');
+      }
+    } catch (error) {
+      if (mounted) AppDialogs.showError('导出脚本失败：$error');
+    }
   }
 
   Future<void> _installFromUrl() async {
@@ -107,6 +166,16 @@ class _WebUserScriptsPageState extends State<WebUserScriptsPage> {
         title: const Text('用户脚本'),
         actions: [
           IconButton(
+            tooltip: '导出全部脚本',
+            icon: const Icon(TablerIcons.download),
+            onPressed: _ready ? _exportAll : null,
+          ),
+          IconButton(
+            tooltip: '用 AI 写脚本',
+            icon: const Icon(TablerIcons.robot),
+            onPressed: _ready ? _openAiWriter : null,
+          ),
+          IconButton(
             tooltip: '从链接安装',
             icon: const Icon(TablerIcons.plus),
             onPressed: _ready ? _installFromUrl : null,
@@ -116,7 +185,10 @@ class _WebUserScriptsPageState extends State<WebUserScriptsPage> {
       body: !_ready
           ? const Center(child: AppLoading())
           : scripts.isEmpty
-              ? _EmptyState(onInstall: _installFromUrl)
+              ? _EmptyState(
+                  onInstall: _installFromUrl,
+                  onAiWrite: _openAiWriter,
+                )
               : ListView.separated(
                   padding: const EdgeInsets.only(bottom: AppSpacing.xxl),
                   itemCount: scripts.length,
@@ -170,9 +242,10 @@ class _WebUserScriptsPageState extends State<WebUserScriptsPage> {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onInstall});
+  const _EmptyState({required this.onInstall, required this.onAiWrite});
 
   final VoidCallback onInstall;
+  final VoidCallback onAiWrite;
 
   @override
   Widget build(BuildContext context) {
@@ -202,6 +275,12 @@ class _EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.lg),
             FilledButton.icon(
+              onPressed: onAiWrite,
+              icon: const Icon(TablerIcons.robot),
+              label: const Text('用 AI 写一个'),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton.icon(
               onPressed: onInstall,
               icon: const Icon(TablerIcons.plus),
               label: const Text('从链接安装'),

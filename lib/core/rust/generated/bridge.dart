@@ -140,7 +140,22 @@ abstract class AgentStoreApi implements RustOpaqueInterface {
   Future<String> searchMemoriesJson(
       {required String query, required PlatformInt64 limit});
 
+  /// Conversation full-text search (`agent_message_fts`); returns matching
+  /// session ids as a JSON array, newest updated first.
+  Future<String> searchSessionsJson(
+      {required String query, required PlatformInt64 limit});
+
   Future<String> sessionsJson();
+
+  /// Sessions for one owner/status, newest-updated first.
+  ///
+  /// `status` null → `active` only, `all`/`*` → every status (schema v9).
+  Future<String> sessionsJsonFiltered(
+      {String? ownerModule,
+      String? ownerInstance,
+      String? status,
+      required PlatformInt64 limit,
+      required PlatformInt64 offset});
 
   Future<void> setCurrentSessionId({String? id});
 

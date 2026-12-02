@@ -14,6 +14,7 @@ import 'package:gstore/core/download/download_facade.dart';
 import 'package:gstore/core/install/install_facade.dart';
 import 'package:gstore/core/rust/generated/bridge.dart' as rust;
 import 'package:gstore/core/service/apk_source_service.dart';
+import 'package:gstore/core/service/app_installer_channel.dart';
 import 'package:gstore/core/service/install_manager.dart';
 
 class _FakeFlagsBackend implements CoreFlagsBackend {
@@ -387,6 +388,73 @@ void main() {
     expect(report.method, 'shizuku');
     expect(report.installedVersion, '1.2.3');
     expect(report.reportedAt, 1700000000123, reason: 'ms clock');
+  });
+
+  test('XAPK request uses the native bundle installer and reports installed',
+      () async {
+    final xapk = File('${temp.path}/app.xapk')
+      ..writeAsBytesSync(<int>[0x50, 0x4B]);
+    backend.start = InstallStart(
+      record: _record(),
+      request: _request(apkPath: xapk.path),
+    );
+    var commandCalls = 0;
+    InstallManager.commandRunnerForTest = (_) async {
+      commandCalls++;
+      return 'Success';
+    };
+    String? nativePath;
+    String? nativeSessionId;
+    InstallManager.xapkInstallerForTest = (path, {sessionId}) async {
+      nativePath = path;
+      nativeSessionId = sessionId;
+      return const AppInstallResult(
+        status: 'installed',
+        method: 'shizuku',
+        packageName: 'com.example.app',
+        versionName: '1.2.3',
+      );
+    };
+    final manager = InstallManager.instance
+      ..setShizukuStateForTest(binder: true, permission: true)
+      ..setIsAndroidForTest(true);
+
+    final result = await manager.installTask('task-1', xapk.path);
+
+    expect(result, (InstallOutcome.installed, InstallMethod.shizuku));
+    expect(nativePath, xapk.path);
+    expect(nativeSessionId, 'session-1');
+    expect(commandCalls, 0, reason: 'single-APK pm install must not see XAPK');
+    expect(backend.reports, hasLength(1));
+    expect(backend.reports.single.status, 'installed');
+    expect(backend.reports.single.method, 'shizuku');
+    expect(backend.reports.single.installedVersion, '1.2.3');
+  });
+
+  test('pending XAPK keeps the core row pending until the install event',
+      () async {
+    final xapk = File('${temp.path}/app.xapk')
+      ..writeAsBytesSync(<int>[0x50, 0x4B]);
+    backend.start = InstallStart(
+      record: _record(),
+      request: _request(apkPath: xapk.path),
+    );
+    InstallManager.installedSnapshotCheckForTest = (_) async => null;
+    InstallManager.xapkInstallerForTest = (path, {sessionId}) async {
+      return const AppInstallResult(
+        status: 'pending',
+        method: 'package_installer',
+        packageName: 'com.example.app',
+      );
+    };
+    final manager = InstallManager.instance
+      ..setIsAndroidForTest(true);
+
+    final result = await manager.installTask('task-1', xapk.path);
+
+    expect(result, (InstallOutcome.launched, InstallMethod.packageInstaller));
+    expect(backend.reports, isEmpty,
+        reason: 'launching PackageInstaller is not a terminal result');
   });
 
   test('a rejected pm install reports denied and skips the system fallback',

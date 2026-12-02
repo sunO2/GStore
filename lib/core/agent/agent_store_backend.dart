@@ -5,6 +5,8 @@
 /// bridge is unavailable (unit tests / desktop tooling).
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -38,8 +40,162 @@ abstract class AgentStoreBackend {
   Future<void> writeMeta(String key, String? value);
 }
 
+/// Owner/status filtered session listing and conversation search.
+///
+/// This is a *separate* optional interface on purpose: every backend keeps
+/// implementing [AgentStoreBackend], and a backend that can push the filter into
+/// SQLite (currently [RustAgentStoreBackend]) additionally implements this one.
+/// Call sites always use the [AgentStoreBackendQueries] extension below, which
+/// picks the pushdown when available and otherwise filters the full JSON in
+/// memory.
+abstract class AgentSessionQueryBackend {
+  /// Sessions for one owner/status, newest-updated first.
+  ///
+  /// `status` null → `active` only; `all`/`*` → every status; otherwise an exact
+  /// `active` / `archived` / `deleted` match (same semantics as Rust
+  /// `AgentStore::sessions_for`).
+  Future<String> sessionsJsonFiltered({
+    String? ownerModule,
+    String? ownerInstance,
+    String? status,
+    int limit = 100,
+    int offset = 0,
+  });
+
+  /// Conversation full-text search; returns the matching session ids as JSON.
+  Future<String> searchSessionsJson(String query, {int limit = 50});
+}
+
+/// In-memory implementation of the filtered listing/search (JSON in → JSON out).
+///
+/// Mirrors `AgentStore::sessions_for` / `AgentStore::search_sessions` closely
+/// enough for the SharedPreferences fallback and for fake backends in tests.
+String filterSessionsJson(
+  String raw, {
+  String? ownerModule,
+  String? ownerInstance,
+  String? status,
+  int limit = 100,
+  int offset = 0,
+}) {
+  final filtered = _sessionsMatching(
+    raw,
+    ownerModule: ownerModule,
+    ownerInstance: ownerInstance,
+    status: status,
+  );
+  final start = offset < 0 ? 0 : offset;
+  if (start >= filtered.length) return '[]';
+  final end =
+      (start + limit) < filtered.length ? start + limit : filtered.length;
+  return jsonEncode(filtered.sublist(start, end));
+}
+
+/// Session ids whose message text contains [query], newest-updated first.
+String searchSessionsInJson(String raw, String query, {int limit = 50}) {
+  final trimmed = query.trim().toLowerCase();
+  if (trimmed.isEmpty) return '[]';
+  final matched = <Map<String, dynamic>>[];
+  for (final session in _sortedDecoded(raw)) {
+    final hit = (session['messages'] as List? ?? []).any((message) {
+      final map = message is Map ? message : const {};
+      return (map['text'] as String? ?? '').toLowerCase().contains(trimmed);
+    });
+    if (hit) matched.add(session);
+  }
+  return jsonEncode([
+    for (final session in matched.take(limit < 1 ? 1 : limit)) session['id'],
+  ]);
+}
+
+List<Map<String, dynamic>> _sessionsMatching(
+  String raw, {
+  String? ownerModule,
+  String? ownerInstance,
+  String? status,
+}) {
+  final all = _sortedDecoded(raw);
+  final wantAllStatuses = status == 'all' || status == '*';
+  final wantStatus = wantAllStatuses ? null : (status ?? 'active');
+  return [
+    for (final session in all)
+      if ((ownerModule == null || session['ownerModule'] == ownerModule) &&
+          (ownerInstance == null ||
+              session['ownerInstance'] == ownerInstance) &&
+          (wantStatus == null || session['status'] == wantStatus))
+        session,
+  ];
+}
+
+List<Map<String, dynamic>> _sortedDecoded(String raw) {
+  if (raw.isEmpty) return [];
+  final List decoded;
+  try {
+    decoded = jsonDecode(raw) as List;
+  } catch (_) {
+    return [];
+  }
+  final sessions = [
+    for (final item in decoded)
+      if (item is Map) Map<String, dynamic>.from(item),
+  ];
+  sessions.sort((a, b) {
+    final byTime = ((b['updatedAt'] as num?) ?? 0)
+        .compareTo((a['updatedAt'] as num?) ?? 0);
+    if (byTime != 0) return byTime;
+    return (a['id'] as String? ?? '').compareTo(b['id'] as String? ?? '');
+  });
+  return sessions;
+}
+
+/// Call-site helpers for the optional [AgentSessionQueryBackend] pushdown.
+extension AgentStoreBackendQueries on AgentStoreBackend {
+  /// Owner/status filtered sessions (see [AgentSessionQueryBackend]).
+  Future<String> sessionsJsonFiltered({
+    String? ownerModule,
+    String? ownerInstance,
+    String? status,
+    int limit = 100,
+    int offset = 0,
+  }) {
+    final self = this;
+    if (self is AgentSessionQueryBackend) {
+      return self.sessionsJsonFiltered(
+        ownerModule: ownerModule,
+        ownerInstance: ownerInstance,
+        status: status,
+        limit: limit,
+        offset: offset,
+      );
+    }
+    return sessionsJson().then(
+      (raw) => filterSessionsJson(
+        raw,
+        ownerModule: ownerModule,
+        ownerInstance: ownerInstance,
+        status: status,
+        limit: limit,
+        offset: offset,
+      ),
+    );
+  }
+
+  /// Conversation search; matches session ids as JSON (see
+  /// [AgentSessionQueryBackend]).
+  Future<String> searchSessionsJson(String query, {int limit = 50}) {
+    final self = this;
+    if (self is AgentSessionQueryBackend) {
+      return self.searchSessionsJson(query, limit: limit);
+    }
+    return sessionsJson().then(
+      (raw) => searchSessionsInJson(raw, query, limit: limit),
+    );
+  }
+}
+
 /// Production backend: Rust core SQLite (`agent_session` / `agent_memory` + FTS5).
-class RustAgentStoreBackend implements AgentStoreBackend {
+class RustAgentStoreBackend
+    implements AgentStoreBackend, AgentSessionQueryBackend {
   RustAgentStoreBackend._(this._api);
 
   final rust.AgentStoreApi _api;
@@ -64,6 +220,29 @@ class RustAgentStoreBackend implements AgentStoreBackend {
   @override
   Future<void> replaceSessionsJson(String json) =>
       _api.replaceSessionsJson(json: json);
+
+  // Schema v9 filtered listing/search run in SQLite via
+  // `AgentStoreApi::sessions_json_filtered` / `search_sessions_json`.
+  @override
+  Future<String> sessionsJsonFiltered({
+    String? ownerModule,
+    String? ownerInstance,
+    String? status,
+    int limit = 100,
+    int offset = 0,
+  }) {
+    return _api.sessionsJsonFiltered(
+      ownerModule: ownerModule,
+      ownerInstance: ownerInstance,
+      status: status,
+      limit: limit,
+      offset: offset,
+    );
+  }
+
+  @override
+  Future<String> searchSessionsJson(String query, {int limit = 50}) =>
+      _api.searchSessionsJson(query: query, limit: limit);
 
   @override
   Future<void> upsertSessionJson(String json) =>

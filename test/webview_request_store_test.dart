@@ -55,10 +55,10 @@ void main() {
     );
 
     final record = store.records.single;
-    expect(record.requestHeaders['Authorization'], 'Bearer ***');
-    expect(record.requestHeaders['Cookie'], '***');
+    expect(record.requestHeaders['Authorization'], '<redacted>');
+    expect(record.requestHeaders['Cookie'], '<redacted: 1 cookies>');
     expect(record.requestHeaders['Accept'], 'application/json');
-    expect(record.responseHeaders['set-cookie'], '***');
+    expect(record.responseHeaders['set-cookie'], '<redacted: 1 cookies>');
     expect(record.responseBody, contains('<截断>'));
     expect(record.responseBody!.length,
         lessThan(WebViewRequestStore.maxBodyChars + 20));

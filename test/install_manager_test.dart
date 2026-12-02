@@ -5,6 +5,7 @@ import 'package:gstore/core/core_flags.dart';
 import 'package:gstore/core/download/download_facade.dart';
 import 'package:gstore/core/install/install_facade.dart';
 import 'package:gstore/core/rust/generated/bridge.dart' as rust;
+import 'package:gstore/core/service/app_installer_channel.dart';
 import 'package:gstore/core/service/install_manager.dart';
 import 'package:gstore/core/service/legacy_write_guard.dart';
 import 'package:shizuku_api/shizuku_api.dart';
@@ -259,6 +260,32 @@ void main() {
 
         expect(result, (InstallOutcome.failed, InstallMethod.system));
         expect(fakeApi.commands, isEmpty);
+      });
+
+      test('XAPK 走原生多 APK 安装，不误用单 APK pm install', () async {
+        final xapk = File(
+          '${Directory.systemTemp.path}/gstore_test_'
+          '${DateTime.now().microsecondsSinceEpoch}.XAPK',
+        )..writeAsBytesSync(<int>[0x50, 0x4B]);
+        addTearDown(() {
+          if (xapk.existsSync()) xapk.deleteSync();
+        });
+        String? installedPath;
+        InstallManager.xapkInstallerForTest = (path, {sessionId}) async {
+          installedPath = path;
+          return const AppInstallResult(
+            status: 'pending',
+            method: 'package_installer',
+            packageName: 'com.example.app',
+          );
+        };
+
+        final result = await InstallManager.instance.installApk(xapk.path);
+
+        expect(installedPath, xapk.path);
+        expect(result, (InstallOutcome.launched, InstallMethod.packageInstaller));
+        expect(fakeApi.commands, isEmpty,
+            reason: 'pm install cannot consume an XAPK archive');
       });
 
       test('install_core_task_missing_row_is_typed', () async {

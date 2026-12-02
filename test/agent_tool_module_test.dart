@@ -40,9 +40,9 @@ class DelegateTool extends AgentToolModule {
 
 void main() {
   group('AgentToolModule 元数据', () {
-    test('内置 35 个工具注册完整', () {
+    test('内置 41 个工具注册完整', () {
       final tools = BuiltinAgentTools.all;
-      expect(tools.length, 35);
+      expect(tools.length, 41);
       final names = tools.map((t) => t.toolName).toSet();
       expect(names, containsAll([
         'searchApp',

@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
-import 'package:gstore/core/agent/agent_service.dart';
+import 'package:gstore/core/agent/agent_session_controller.dart';
 import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_spacing.dart';
@@ -13,16 +13,18 @@ import 'package:gstore/core/agent/agent_session_tokens.dart';
 ///
 /// 环的比例 = 当前会话上下文估算 / 1M（[kAgentSessionContextLimitTokens]），
 /// 菜单里同时展示本会话累计 input/output token 与压缩次数。
+///
+/// 只依赖 [AgentSessionController]（会话契约），不直接持有 `AgentService`。
 class AgentMoreAction extends StatelessWidget {
   const AgentMoreAction({
     super.key,
-    required this.service,
+    required this.controller,
     required this.onNewSession,
     required this.onShowSessions,
     required this.onOpenSettings,
   });
 
-  final AgentService? service;
+  final AgentSessionController? controller;
   final VoidCallback onNewSession;
   final VoidCallback onShowSessions;
   final VoidCallback onOpenSettings;
@@ -32,7 +34,7 @@ class AgentMoreAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final notifier = service?.sessionTokens;
+    final notifier = controller?.sessionTokens;
     final child = notifier == null
         ? _buildButton(context, AgentSessionTokenStats.empty)
         : ValueListenableBuilder<AgentSessionTokenStats>(
@@ -68,7 +70,7 @@ class AgentMoreAction extends StatelessWidget {
           case _MoreAction.settings:
             onOpenSettings();
           case _MoreAction.compact:
-            final compacted = await service?.compactSessionNow() ?? false;
+            final compacted = await controller?.compactSession() ?? false;
             if (!context.mounted) return;
             AppDialogs.showSuccess(
               compacted ? '已压缩上下文' : '当前会话无需压缩',
@@ -76,7 +78,7 @@ class AgentMoreAction extends StatelessWidget {
         }
       },
       itemBuilder: (context) {
-        final current = service?.sessionTokens.value ?? stats;
+        final current = controller?.sessionTokens.value ?? stats;
         return [
           _menuItem(context, _MoreAction.newSession, TablerIcons.message_plus,
               '新建会话'),
@@ -90,7 +92,7 @@ class AgentMoreAction extends StatelessWidget {
           ),
           PopupMenuItem<_MoreAction>(
             value: _MoreAction.compact,
-            enabled: service != null && !service!.isBusy,
+            enabled: controller != null && !controller!.isBusy,
             height: 56,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

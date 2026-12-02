@@ -121,6 +121,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('XAPK 下载文件通过详情页筛选（大小写不敏感）', (tester) async {
+    final info = _FakeDetailInfo()
+      ..downloadsValue = [
+        DownloadInfo(
+          url: 'https://example.com/app.xapk',
+          name: 'app-1.0.0.xapk',
+          version: '1.0.0',
+        ),
+        DownloadInfo(
+          url: 'https://example.com/app.XAPK',
+          name: 'app-2.0.0.XAPK',
+          version: '2.0.0',
+        ),
+        DownloadInfo(
+          url: 'https://example.com/notes.txt',
+          name: 'notes.txt',
+        ),
+      ];
+
+    await pumpDownloads(tester, info);
+
+    expect(find.text('app-1.0.0.xapk'), findsOneWidget);
+    expect(find.text('app-2.0.0.XAPK'), findsOneWidget);
+    expect(find.text('notes.txt'), findsNothing);
+    expect(find.text('2 个文件'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('loading: false 空下载 → 空态文案（无加载指示）', (tester) async {
     final info = _FakeDetailInfo();
 

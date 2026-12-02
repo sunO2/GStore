@@ -100,6 +100,9 @@ class BackupOptions {
   /// 是否包含应用配置
   final bool includeAppConfig;
 
+  /// 是否包含浏览器用户脚本库（默认包含）。
+  final bool includeUserScripts;
+
   const BackupOptions({
     this.includeIconUrls = true,
     this.includeDescription = true,
@@ -108,6 +111,7 @@ class BackupOptions {
     this.compressed = false,
     this.enabledOnly = false,
     this.includeAppConfig = false,
+    this.includeUserScripts = true,
   });
 
   factory BackupOptions.fromJson(Map<String, dynamic> json) =>
@@ -123,6 +127,7 @@ class BackupOptions {
     bool? compressed,
     bool? enabledOnly,
     bool? includeAppConfig,
+    bool? includeUserScripts,
   }) {
     return BackupOptions(
       includeIconUrls: includeIconUrls ?? this.includeIconUrls,
@@ -132,6 +137,7 @@ class BackupOptions {
       compressed: compressed ?? this.compressed,
       enabledOnly: enabledOnly ?? this.enabledOnly,
       includeAppConfig: includeAppConfig ?? this.includeAppConfig,
+      includeUserScripts: includeUserScripts ?? this.includeUserScripts,
     );
   }
 }

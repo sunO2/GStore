@@ -11,6 +11,9 @@ import 'package:gstore/core/rust/core_bootstrap.dart';
 import 'package:gstore/core/shell/rust_shizuku_runner.dart';
 import 'package:shizuku_api/shizuku_api.dart';
 
+/// XAPK 扩展名判断（大小写不敏感）。
+bool isXapkPath(String path) => path.toLowerCase().endsWith('.xapk');
+
 /// pm 命令成功判定：输出以 "Success" 开头（pm install/uninstall/clear/disable 等）
 /// null（命令未执行）/ "Failure [...]" / 空输出 → false
 bool isPmSuccess(String? result) {
@@ -143,6 +146,21 @@ class InstallManager implements IInstallService {
     Future<void> Function(String path) installer,
   ) =>
       _appInstaller = installer;
+
+  /// XAPK 安装接缝。原生侧负责拆包，并返回同步结果或 pending 回执。
+  static Future<AppInstallResult> Function(
+    String path, {
+    String? sessionId,
+  }) _xapkInstaller = AppInstallerChannel.installXapk;
+
+  @visibleForTesting
+  static set xapkInstallerForTest(
+    Future<AppInstallResult> Function(
+      String path, {
+      String? sessionId,
+    }) installer,
+  ) =>
+      _xapkInstaller = installer;
 
   /// 平台校验接缝（旧版：仅版本名）。默认 null → 生产走 [_installedSnapshotCheck]。
   ///
@@ -434,6 +452,7 @@ class InstallManager implements IInstallService {
     installPendingDeadline = const Duration(seconds: 90);
     clock = DateTime.now;
     _appInstaller = AppInstallerChannel.installApk;
+    _xapkInstaller = AppInstallerChannel.installXapk;
     _installedVersionCheck = null;
     _installedSnapshotCheck = _defaultInstalledSnapshot;
   }
@@ -674,13 +693,18 @@ class InstallManager implements IInstallService {
       );
       return (InstallOutcome.failed, method);
     }
-    if (!apkPath.endsWith('.apk') || !File(apkPath).existsSync()) {
+    final lowerPath = apkPath.toLowerCase();
+    if ((!lowerPath.endsWith('.apk') && !isXapkPath(apkPath)) ||
+        !File(apkPath).existsSync()) {
       await _reportRequest(
         request,
         status: InstallReportStatus.failed,
         error: 'CORE_E_INSTALL_APK_MISSING: $apkPath',
       );
       return (InstallOutcome.failed, method);
+    }
+    if (isXapkPath(apkPath)) {
+      return _executeXapkInstallRequest(request, apkPath, method);
     }
 
     var ok = false;
@@ -746,6 +770,78 @@ class InstallManager implements IInstallService {
       error: error,
     );
     return (ok ? InstallOutcome.installed : InstallOutcome.failed, method);
+  }
+
+  /// XAPK 不能交给只接受单个 APK 的 `pm install` / ACTION_VIEW。
+  /// Android 侧会拆出 base + split APK，并复用 InstallerBridge：
+  /// Shizuku 走 `pm install-multiple`，否则走 PackageInstaller 多 APK 会话。
+  Future<(InstallOutcome, InstallMethod)> _executeXapkInstallRequest(
+    InstallRequest request,
+    String xapkPath,
+    InstallMethod fallbackMethod,
+  ) async {
+    late AppInstallResult result;
+    try {
+      result = await _xapkInstaller(xapkPath, sessionId: request.sessionId);
+    } catch (e) {
+      await _reportRequest(
+        request,
+        status: InstallReportStatus.failed,
+        error: 'CORE_E_INSTALL_XAPK: $e',
+      );
+      return (InstallOutcome.failed, fallbackMethod);
+    }
+
+    final packageName = result.packageName;
+    final methodName = result.method;
+    final effectiveRequest = InstallRequest(
+      moduleTaskId: request.moduleTaskId,
+      sessionId: request.sessionId,
+      packageName: packageName != null && packageName.isNotEmpty
+          ? packageName
+          : request.packageName,
+      versionName: request.versionName,
+      apkPath: request.apkPath,
+      method: methodName != null && methodName.isNotEmpty
+          ? methodName
+          : request.method,
+      variant: request.variant,
+    );
+    final method = _mapInstallMethod(effectiveRequest.method);
+
+    if (result.isInstalled) {
+      await _reportRequest(
+        effectiveRequest,
+        status: InstallReportStatus.installed,
+        installedVersion: result.versionName ?? request.versionName,
+      );
+      return (InstallOutcome.installed, method);
+    }
+
+    if (result.isPending) {
+      final preSnapshot = await _capturePreInstallSnapshot(
+        effectiveRequest.packageName,
+      );
+      _maybeStartInstallPoller(
+        request.moduleTaskId,
+        _pendingInstallStatus,
+        request: effectiveRequest,
+        preSnapshot: preSnapshot,
+      );
+      return (InstallOutcome.launched, method);
+    }
+
+    final status = switch (result.status) {
+      'denied' => InstallReportStatus.denied,
+      'timeout' => InstallReportStatus.timeout,
+      _ => InstallReportStatus.failed,
+    };
+    await _reportRequest(
+      effectiveRequest,
+      status: status,
+      error: result.error ?? 'CORE_E_INSTALL_XAPK: ${result.status}',
+    );
+    return (InstallOutcome.failed, method);
   }
 
   Future<void> _reportRequest(
@@ -1174,12 +1270,12 @@ class InstallManager implements IInstallService {
     return null;
   }
 
-  /// 安装 APK
+  /// 安装 APK / XAPK
   ///
   /// Splits by core state, not by the flag mirror: a core download row is
   /// resolved by [dest_path], and only when it exists does the install go
-  /// through [InstallFacade]. Otherwise this is a direct user-picked APK install
-  /// ([_installApkDirect]) that creates no core state.
+  /// through [InstallFacade]. Otherwise this is a direct user-picked package
+  /// install ([_installApkDirect]) that creates no core state.
   ///
   /// [moduleInstall] is retained only for call-site source compatibility; the
   /// split no longer depends on it and the parameter is intentionally unused.
@@ -1203,7 +1299,7 @@ class InstallManager implements IInstallService {
     return _installApkDirect(filePath);
   }
 
-  /// Direct Shizuku/system install for a user-picked APK.
+  /// Direct Shizuku/system install for a user-picked APK or XAPK.
   ///
   /// Deliberately NOT a legacy core-state writer: it never creates or mutates a
   /// core row, so it is not guarded by `LegacyWriteGuard` (after the cutover the
@@ -1211,7 +1307,8 @@ class InstallManager implements IInstallService {
   Future<(InstallOutcome, InstallMethod)> _installApkDirect(
     String filePath,
   ) async {
-    if (!_isAndroid || !filePath.endsWith('.apk')) {
+    final lowerPath = filePath.toLowerCase();
+    if (!_isAndroid || (!lowerPath.endsWith('.apk') && !isXapkPath(filePath))) {
       appLog.error('InstallManager: 直接安装不可用（平台/扩展名）', data: {
         'filePath': filePath,
         'isAndroid': _isAndroid,
@@ -1221,10 +1318,14 @@ class InstallManager implements IInstallService {
 
     final file = File(filePath);
     if (!await file.exists()) {
-      appLog.error('InstallManager: 直接安装的 APK 不存在', data: {
+      appLog.error('InstallManager: 直接安装的安装包不存在', data: {
         'filePath': filePath,
       });
       return (InstallOutcome.failed, _preferredMethod);
+    }
+
+    if (isXapkPath(filePath)) {
+      return _installXapkDirect(filePath);
     }
 
     // 尝试 Shizuku 静默安装（未检测时先检测）
@@ -1276,6 +1377,37 @@ class InstallManager implements IInstallService {
     } catch (e) {
       appLog.error('InstallManager: 系统安装失败 - $e');
       return (InstallOutcome.failed, InstallMethod.system);
+    }
+  }
+
+  /// 直接安装 XAPK：原生侧拆出 base/split APK 后执行安装。
+  ///
+  /// 与核心安装链路不同，这里不创建安装会话；`pending` 只表示安装界面已发起。
+  Future<(InstallOutcome, InstallMethod)> _installXapkDirect(
+    String filePath,
+  ) async {
+    AppDialogs.showLoading(message: '正在准备 XAPK 安装...');
+    try {
+      final result = await _xapkInstaller(filePath);
+      final method = _mapInstallMethod(result.method);
+      if (result.isInstalled) {
+        await refreshInventoryAfterInstall();
+        return (InstallOutcome.installed, method);
+      }
+      if (result.isPending) {
+        return (InstallOutcome.launched, method);
+      }
+      appLog.error('InstallManager: XAPK 安装失败', data: {
+        'filePath': filePath,
+        'status': result.status,
+        'error': result.error,
+      });
+      return (InstallOutcome.failed, method);
+    } catch (e) {
+      appLog.error('InstallManager: XAPK 安装异常 - $e');
+      return (InstallOutcome.failed, _preferredMethod);
+    } finally {
+      AppDialogs.dismissLoading();
     }
   }
 

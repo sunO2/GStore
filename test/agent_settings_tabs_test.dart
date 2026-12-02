@@ -111,7 +111,7 @@ void main() {
     expect(find.text('文件工作区'), findsWidgets);
     expect(find.text('WebView 调试'), findsOneWidget);
     expect(find.text('MCP 服务器'), findsOneWidget);
-    expect(find.text('httpRequest 携带 WebView 登录态'), findsOneWidget);
+    expect(find.text('httpRequest 同站点登录态'), findsOneWidget);
     expect(find.text('回合记录'), findsNothing);
     expect(find.byType(FloatingActionButton), findsNothing);
 

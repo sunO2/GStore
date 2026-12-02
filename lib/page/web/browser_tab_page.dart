@@ -40,7 +40,6 @@ import 'package:gstore/core/webview/webview_url_normalizer.dart';
 
 import 'web_address_bar.dart';
 import 'web_site_permissions.dart';
-import 'web_ai_sheets.dart';
 import 'web_page_chat_sheet.dart';
 import 'web_sheets.dart';
 import 'web_tools_sheets.dart';
@@ -212,6 +211,16 @@ img, video, picture, canvas, svg, iframe {
 
   /// 内置主页模板（`assets/web/home.html`）。
   String _homeTemplate = '';
+
+  /// 构建好的 WebView。`initial*` 参数只在创建时生效，页面自身的 setState
+  /// （加载进度、标题、底栏收起等）不应该反复构造 platform view、序列化设置
+  /// 和注入脚本，所以这里只建一次。
+  InAppWebView? _webView;
+
+  /// 内置主页 HTML 缓存（按主题缓存，重建 WebView/重新回主页时不用重拼）。
+  String? _homeDocumentCache;
+  ColorScheme? _homeDocumentScheme;
+  bool? _homeDocumentDark;
 
   @override
   void initState() {
@@ -528,6 +537,39 @@ img, video, picture, canvas, svg, iframe {
     if (_addressVisible) _closeAddressBar();
   }
 
+  /// 缩略图截图宽度（点）：卡片只有半屏宽，320 已经足够清晰。
+  ///
+  /// 不按 devicePixelRatio 折算：iOS 的 snapshotWidth 单位是点、Android
+  /// 会再乘 pixelRatio，取 320 两边都能保证至少 320 物理像素宽。
+  static const int thumbnailSnapshotWidth = 320;
+
+  /// 缩略图 JPEG 质量（卡片尺寸下肉眼几乎无差别，压缩快很多）。
+  static const int _thumbnailJpegQuality = 82;
+
+  /// 抓当前页的缩略图字节：让原生侧缩到 [thumbnailSnapshotWidth] 宽并压成
+  /// JPEG，Dart 侧不再解码全尺寸 PNG 再重编码。
+  ///
+  /// 原生实现是在 Android 主线程 `webView.draw()` 后压缩；全尺寸 PNG
+  /// （1080×2400 位图 + PNG 100）会和 UI/合成抢线程，是切页卡顿的来源之一。
+  Future<Uint8List?> captureThumbnailBytes() async {
+    final controller = _controller;
+    if (controller == null || !mounted) return null;
+    try {
+      return await controller
+          .takeScreenshot(
+            screenshotConfiguration: ScreenshotConfiguration(
+              snapshotWidth: thumbnailSnapshotWidth.toDouble(),
+              compressFormat: CompressFormat.JPEG,
+              quality: _thumbnailJpegQuality,
+            ),
+          )
+          .timeout(const Duration(milliseconds: 900), onTimeout: () => null);
+    } catch (error) {
+      debugPrint('WebPage: 截屏失败 - $error');
+      return null;
+    }
+  }
+
   /// 只抓原始截屏（平台调用），不做解码/编码。
   ///
   /// 切换标签时先拿到这一帧就可以立刻切页，降采样/PNG 编码放到后台异步做，
@@ -690,7 +732,19 @@ img, video, picture, canvas, svg, iframe {
   /// 构建内置主页文档（主题变量直接写进首帧，避免闪白）。
   String _buildHomeDocument() {
     if (_homeTemplate.isEmpty) return '';
-    return buildWebHomeHtml(css: _homeThemeCss(), dark: _isDark);
+    final scheme = Theme.of(context).colorScheme;
+    final dark = _isDark;
+    final cached = _homeDocumentCache;
+    if (cached != null &&
+        _homeDocumentScheme == scheme &&
+        _homeDocumentDark == dark) {
+      return cached;
+    }
+    final html = buildWebHomeHtml(css: _homeThemeCss(), dark: dark);
+    _homeDocumentCache = html;
+    _homeDocumentScheme = scheme;
+    _homeDocumentDark = dark;
+    return html;
   }
 
   InAppWebViewInitialData? _initialHomeData() {
@@ -2081,80 +2135,6 @@ img, video, picture, canvas, svg, iframe {
     return parsed.clamp(min, max);
   }
 
-  /// 让 AI 针对当前站点写一个用户脚本，安装后立刻刷新验证。
-  Future<void> _aiWriteScript() async {
-    if (_atHome || _currentUrl.isEmpty) return;
-    final agent = _agent;
-    if (agent == null) {
-      AppDialogs.showError('AI 助手未启用');
-      return;
-    }
-    final request = await showAiScriptPromptSheet(
-      context,
-      url: _currentUrl,
-      title: _displayTitle,
-    );
-    if (request == null || !mounted) return;
-    AppDialogs.showLoading(message: 'AI 正在写脚本…');
-    final raw = await agent.completeOnce(
-      _buildScriptPrompt(request),
-      system: '你是 Tampermonkey 用户脚本作者，只输出脚本代码。',
-    );
-    AppDialogs.dismissLoading();
-    if (!mounted) return;
-    if (raw == null) {
-      AppDialogs.showError('AI 没有返回内容（请先在 AI 助手设置里配置模型）');
-      return;
-    }
-    final source = extractUserScriptSource(raw);
-    final parsed = source == null
-        ? null
-        : parseWebUserScript(source, sourceUrl: _currentUrl);
-    if (parsed == null || !parsed.ok) {
-      AppDialogs.showError(parsed?.error ?? 'AI 输出不是合法的用户脚本，请重试');
-      return;
-    }
-    final script = parsed.script!;
-    if (!script.hasMatchers) {
-      AppDialogs.showError('AI 生成的脚本缺少 @match，请重试');
-      return;
-    }
-    final update = WebUserScriptStore.instance.scripts
-        .any((item) => item.key == script.key);
-    final ok = await showUserScriptInstallSheet(
-      context,
-      script,
-      update: update,
-    );
-    if (ok != true || !mounted) return;
-    await WebUserScriptStore.instance.upsert(script);
-    if (!mounted) return;
-    await _refreshUserScripts();
-    AppDialogs.showSuccess('已安装「${script.name}」，正在刷新验证…');
-    await _controller?.reload();
-  }
-
-  String _buildScriptPrompt(String request) {
-    final uri = Uri.tryParse(_currentUrl);
-    final origin = uri == null || uri.host.isEmpty
-        ? _currentUrl
-        : '${uri.scheme}://${uri.host}';
-    return '当前页面：$_currentUrl\n'
-        '页面标题：$_displayTitle\n'
-        '用户需求：$request\n\n'
-        '请输出一个可直接安装的 Tampermonkey 用户脚本，用 ```javascript 代码块包起来，'
-        '只输出代码块，不要解释。要求：\n'
-        '- 包含 // ==UserScript== ... // ==/UserScript== 元数据块\n'
-        '- @name 简短中文；@namespace gstore.ai；@version 1.0.0；@description 一句话\n'
-        '- @match $origin/*\n'
-        '- @run-at document-idle\n'
-        '- 只使用原生 DOM API 和 GM_addStyle / GM_getValue / GM_setValue / '
-        'GM_deleteValue / GM_listValues / GM_log / GM_notification / GM_openInTab / '
-        'GM_setClipboard / GM_xmlhttpRequest（返回 Promise）\n'
-        '- 不使用 chrome.*、@require、@resource、import/export\n'
-        '- 用 IIFE 包裹，元素不存在或异常时安全退出\n';
-  }
-
   /// 阅读模式：抓正文，用原生阅读页展示。
   Future<void> _openReader() async {
     final controller = _controller;
@@ -2713,8 +2693,6 @@ img, video, picture, canvas, svg, iframe {
         await _clearSiteData();
       case WebMoreAction.aiSummary:
         await _aiOpenPageChat();
-      case WebMoreAction.aiScript:
-        await _aiWriteScript();
       case WebMoreAction.pageScripts:
         await _showPageScripts();
       case WebMoreAction.settings:
@@ -2879,7 +2857,9 @@ img, video, picture, canvas, svg, iframe {
                         Expanded(
                           child: Stack(
                             children: [
-                              InAppWebView(
+                              // 只构建一次（含 initialSettings/注入脚本/主页 HTML）；
+                              // 页面自身 setState 时直接复用缓存的 widget 实例。
+                              _webView ??= InAppWebView(
                                 key: const ValueKey('gstore-webview'),
                                 initialUrlRequest: _startsAtHome
                                     ? (_homeConfig.entryUrl != null

@@ -91,7 +91,9 @@ class _AgentReasoningBlockState extends State<AgentReasoningBlock> {
                     const SizedBox(width: AppSpacing.xs),
                   ],
                   Icon(
-                    _isExpanded ? TablerIcons.chevron_up : TablerIcons.chevron_down,
+                    _isExpanded
+                        ? TablerIcons.chevron_up
+                        : TablerIcons.chevron_down,
                     size: AppTypography.iconSM,
                     color: scheme.onSurfaceVariant,
                   ),
@@ -132,6 +134,7 @@ class AgentStepTextBlock extends StatelessWidget {
     this.reasoning = '',
     this.reasoningDone = true,
     this.showReasoning = true,
+    this.streaming = false,
   });
 
   /// 正文（Markdown）
@@ -146,6 +149,9 @@ class AgentStepTextBlock extends StatelessWidget {
   /// 是否渲染思考块（模型配置开关）
   final bool showReasoning;
 
+  /// 是否仍在流式生成（关闭选择/代码卡片重排）。
+  final bool streaming;
+
   @override
   Widget build(BuildContext context) {
     final hasReasoning = showReasoning && reasoning.trim().isNotEmpty;
@@ -157,7 +163,8 @@ class AgentStepTextBlock extends StatelessWidget {
       children: [
         if (hasReasoning)
           AgentReasoningBlock(reasoning: reasoning, done: reasoningDone),
-        if (text.trim().isNotEmpty) AgentMarkdownMessage(text: text),
+        if (text.trim().isNotEmpty)
+          AgentMarkdownMessage(text: text, streaming: streaming),
       ],
     );
   }

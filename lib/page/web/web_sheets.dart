@@ -26,7 +26,6 @@ enum WebMoreAction {
   savePage,
   clearSiteData,
   aiSummary,
-  aiScript,
   pageScripts,
   settings,
   goBack,
@@ -262,7 +261,6 @@ Future<WebMoreAction?> showWebMoreSheet(
 /// 「更多」里默认折叠的次要工具（AI 相关的排在最前）。
 const _aiTools = <({WebMoreAction action, IconData icon, String label})>[
   (action: WebMoreAction.aiSummary, icon: TablerIcons.sparkles, label: 'AI 问答'),
-  (action: WebMoreAction.aiScript, icon: TablerIcons.robot, label: 'AI 写脚本'),
 ];
 
 /// 「更多」里字体大小之后的工具。

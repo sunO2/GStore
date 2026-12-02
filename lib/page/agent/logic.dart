@@ -7,9 +7,12 @@ import 'state.dart';
 
 /// AI 助手页控制器（Riverpod Notifier）。
 ///
-/// 持有页面级 UI 物（输入框/滚动/焦点）与对 [AgentService] 的桥接：
-/// - 订阅 service.busy → isGenerating（生成状态由服务层驱动，页面退出不影响执行）
-/// - 订阅 service.messages → 流式输出自动滚底（分页时跳过）
+/// 持有页面级 UI 物（输入框/滚动/焦点）与会话控制器的桥接：
+/// - 订阅 controller.busy → isGenerating（生成状态由服务层驱动，页面退出不影响执行）
+/// - 订阅 controller.messages → 流式输出自动滚底（分页时跳过）
+/// 会话读写/发送/停止/新建/切换/压缩统一走 [AgentSessionController] 契约；
+/// 只有契约未覆盖的能力（模型信息、分页历史、删除/清空会话、工作区、工具动作）
+/// 才回落到 [AgentService]（[service] getter）。
 /// 服务实例经 ModuleManager 懒取（模块热插拔，下线返回 null → 页面降级）。
 class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   final TextEditingController inputController = TextEditingController();
@@ -73,6 +76,33 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   /// agent_tools 模块下线后返回 null → 消费方降级）
   AgentService? get service => ModuleManager.instance.get<AgentService>();
 
+  /// [controller] 对应的服务实例（用于检测模块上下线导致的实例替换）
+  AgentService? _controllerService;
+
+  /// 当前 service 对应的会话控制器
+  AgentSessionController? _controller;
+
+  /// 会话级控制器（P5 契约）：页面层的消息/busy/发送/停止/新建/切换/压缩都
+  /// 只依赖它，不再直接调用 `AgentService` 的会话动作。
+  ///
+  /// [AgentServiceSessionController] 是无状态适配器（重复创建代价很小），
+  /// 但按 service 实例缓存可保证引用稳定：`ValueListenableBuilder` 不会因为
+  /// 每次 build 换了一个包装器而反复解绑/重绑监听。模块上下线导致 service
+  /// 实例变化（或下线为 null）时自动重建/清空缓存。
+  AgentSessionController? get controller {
+    final svc = service;
+    if (svc == null) {
+      _controllerService = null;
+      _controller = null;
+      return null;
+    }
+    if (!identical(svc, _controllerService)) {
+      _controllerService = svc;
+      _controller = AgentServiceSessionController(svc, AgentOwner.assistant);
+    }
+    return _controller;
+  }
+
   /// Agent 模块是否未启用（服务未注册）
   bool get agentUnavailable => service == null;
 
@@ -89,6 +119,8 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
         l();
       }
       _serviceListeners.clear();
+      _controllerService = null;
+      _controller = null;
       inputController.dispose();
       inputFocusNode.dispose();
       scrollController.dispose();
@@ -103,8 +135,8 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
 
   /// 初始化 Agent（首帧 / 服务尚未初始化时）
   Future<void> _init() async {
-    final svc = service;
-    if (svc == null) {
+    final ctl = controller;
+    if (ctl == null) {
       // 模块未启用：降级提示，不抛异常
       state = state.copyWith(
         isInitialized: false,
@@ -116,17 +148,17 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     // 订阅生成状态（幂等：仅首帧注册）
     if (_serviceListeners.isEmpty) {
       // 生成状态由服务层驱动（页面退出不影响执行，重进自动恢复）
-      _serviceListeners.add(() => svc.busy.removeListener(_onBusyChanged));
-      svc.busy.addListener(_onBusyChanged);
+      _serviceListeners.add(() => ctl.busy.removeListener(_onBusyChanged));
+      ctl.busy.addListener(_onBusyChanged);
       _onBusyChanged();
 
       // 消息变化 → 流式时滚底（分页加载历史时跳过）
       _serviceListeners
-          .add(() => svc.messages.removeListener(_onMessagesChanged));
-      svc.messages.addListener(_onMessagesChanged);
+          .add(() => ctl.messages.removeListener(_onMessagesChanged));
+      ctl.messages.addListener(_onMessagesChanged);
     }
 
-    final ok = await svc.initialize();
+    final ok = await ctl.initialize();
     if (_disposed) return;
     state = state.copyWith(isInitialized: ok, errorMessage: '');
     // 初始化加载完成后允许后续滚动
@@ -138,43 +170,44 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   }
 
   void _onBusyChanged() {
-    final svc = service;
-    if (svc == null) return;
-    state = state.copyWith(isGenerating: svc.busy.value);
+    final ctl = controller;
+    if (ctl == null) return;
+    state = state.copyWith(isGenerating: ctl.busy.value);
   }
 
   void _onMessagesChanged() {
-    final svc = service;
-    if (svc == null) return;
+    final ctl = controller;
+    if (ctl == null) return;
     // 同步消息条数（页面据此重建空态/欢迎页）
-    state = state.copyWith(messageCount: svc.messages.value.length);
-    if (svc.isPaginatingHistory) return;
+    state = state.copyWith(messageCount: ctl.messages.value.length);
+    // 分页加载历史是 AgentService 的专有状态（不在会话契约内），仍取 service
+    if (service?.isPaginatingHistory ?? false) return;
     // 非强制：用户已上翻阅读历史时不抢滚动，改为钉住当前阅读位置
     _scrollToBottom(force: false);
   }
 
   /// 确保 Agent 已初始化（用于会话列表等需要存储已加载的场景）
   Future<void> ensureInitialized() async {
-    final svc = service;
-    if (svc == null || svc.sessionStore == null) {
+    final ctl = controller;
+    if (ctl == null || ctl.sessionStore == null) {
       await _init();
     }
   }
 
   /// 发送消息（fire-and-forget：执行在 AgentService 全局层，退出页面不中断；
-  /// isGenerating 由订阅 service.busy 驱动，不再 await chat 后写本地 state）
+  /// isGenerating 由订阅 controller.busy 驱动，不再 await send 后写本地 state）
   void sendMessage() {
     final text = inputController.text.trim();
     if (text.isEmpty) return;
 
-    final svc = service;
-    if (svc == null) {
+    final ctl = controller;
+    if (ctl == null) {
       state = state.copyWith(errorMessage: 'Agent 模块未启用');
       return;
     }
 
     inputController.clear();
-    _submitAndJumpBottom(() => svc.chat(text));
+    _submitAndJumpBottom(() => ctl.send(text));
   }
 
   /// 发送指定文本（供 AiChatWidget.onSendMessage 使用）
@@ -182,21 +215,21 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
 
-    final svc = service;
-    if (svc == null) {
+    final ctl = controller;
+    if (ctl == null) {
       state = state.copyWith(errorMessage: 'Agent 模块未启用');
       return;
     }
 
     inputController.clear();
-    _submitAndJumpBottom(() => svc.chat(trimmed));
+    _submitAndJumpBottom(() => ctl.send(trimmed));
   }
 
   /// 停止当前生成（对话流 + 工具调用），由输入栏停止按钮调用。
   ///
-  /// 取消结果由 service.busy 驱动回写 isGenerating，无需在本地改 state。
+  /// 取消结果由 controller.busy 驱动回写 isGenerating，无需在本地改 state。
   void stopGenerating() {
-    service?.stopGenerating();
+    controller?.stop();
   }
 
   /// 统一发送路径：先解除挂起（用户在历史中间挂起时发消息，必须恢复 UI
@@ -216,27 +249,30 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
 
   /// 新建会话
   Future<void> newSession() async {
-    final svc = service;
-    if (svc == null) {
+    final ctl = controller;
+    if (ctl == null) {
       state = state.copyWith(errorMessage: 'Agent 模块未启用');
       return;
     }
-    await svc.newSession();
+    await ctl.newSession();
     _scrollToBottom();
   }
 
   /// 切换会话
   Future<void> switchSession(String id) async {
-    final svc = service;
-    if (svc == null) {
+    final ctl = controller;
+    if (ctl == null) {
       state = state.copyWith(errorMessage: 'Agent 模块未启用');
       return;
     }
-    await svc.switchSession(id);
+    await ctl.switchSession(id);
     _scrollToBottom();
   }
 
   /// 删除会话
+  ///
+  /// 会话契约只暴露 currentSession/sessionStore，不提供删除动作，
+  /// 因此仍走 [AgentService]（页面其余会话动作已迁移到 controller）。
   Future<void> deleteSession(String id) async {
     final svc = service;
     if (svc == null) {
@@ -247,7 +283,7 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     AppDialogs.showSuccess('对话已删除');
   }
 
-  /// 清空当前会话
+  /// 清空当前会话（同上：清空动作不在会话契约内，仍走 [AgentService]）
   Future<void> clearCurrentSession() async {
     final svc = service;
     if (svc == null) {

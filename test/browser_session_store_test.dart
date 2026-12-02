@@ -135,6 +135,21 @@ void main() {
     expect(thumbs[7], [1, 2, 3, 4]);
   });
 
+  test('缩略图按文件头选择扩展名', () async {
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0]);
+    expect(
+      await BrowserSessionStore.instance.saveThumbnail(2, jpeg),
+      endsWith('.jpg'),
+    );
+    final png = Uint8List.fromList(
+      [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+    );
+    expect(
+      await BrowserSessionStore.instance.saveThumbnail(3, png),
+      endsWith('.png'),
+    );
+  });
+
   test('clear 会清掉 prefs 与缩略图', () async {
     final name = await BrowserSessionStore.instance.saveThumbnail(
       1,

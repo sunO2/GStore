@@ -4,14 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
-/** 系统 APK 安装器入口（替代 app_installer 插件）。 */
+/** 系统 APK / XAPK 安装器入口（替代 app_installer 插件）。 */
 object AppInstallerChannel {
     private const val TAG = "AppInstallerChannel"
     private const val CHANNEL = "gstore/app_installer"
@@ -60,8 +64,91 @@ object AppInstallerChannel {
                         result.error("INSTALL_FAILED", e.message, null)
                     }
                 }
+
+                "installXapk" -> {
+                    val path = call.argument<String>("path")
+                    val sessionId = call.argument<String>("sessionId")
+                    installXapk(context, path, sessionId, result)
+                }
+
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /**
+     * XAPK 解压与多 APK 安装可能耗时较长，放到后台线程，避免堵塞 Flutter 主线程。
+     * 返回 InstallerBridge 的稳定回执；pending 的终态由 install_events 回传。
+     */
+    private fun installXapk(
+        context: Context,
+        path: String?,
+        requestedSessionId: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (path.isNullOrBlank()) {
+            result.error("ARG", "path required", null)
+            return
+        }
+        val file = File(path)
+        if (!file.isFile) {
+            result.error("FILE_NOT_FOUND", "XAPK not found: $path", null)
+            return
+        }
+        if (!file.name.endsWith(".xapk", ignoreCase = true)) {
+            result.error("ARG", "XAPK file required", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            val settings = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(settings)
+            result.success(
+                mapOf(
+                    "status" to "denied",
+                    "method" to "package_installer",
+                    "error" to "CORE_E_INSTALL_UNKNOWN_SOURCES",
+                )
+            )
+            return
+        }
+
+        val sessionId = requestedSessionId
+            ?.takeIf { it.isNotBlank() }
+            ?: "direct-${UUID.randomUUID()}"
+        val mainHandler = Handler(Looper.getMainLooper())
+        Thread(
+            {
+                val payload = try {
+                    JSONObject(InstallerBridge.install(file.absolutePath, sessionId))
+                } catch (t: Throwable) {
+                    Log.e(TAG, "installXapk failed", t)
+                    JSONObject().put("status", "failed")
+                        .put("method", "package_installer")
+                        .put("error", "CORE_E_INSTALL_XAPK: ${t.message ?: t.javaClass.simpleName}")
+                }
+                mainHandler.post {
+                    result.success(
+                        mapOf(
+                            "status" to payload.optString("status", "failed"),
+                            "method" to jsonString(payload, "method"),
+                            "packageName" to jsonString(payload, "packageName"),
+                            "versionName" to jsonString(payload, "versionName"),
+                            "error" to jsonString(payload, "error"),
+                        )
+                    )
+                }
+            },
+            "gstore-xapk-install",
+        ).apply { isDaemon = true }.start()
+    }
+
+    private fun jsonString(payload: JSONObject, key: String): String? {
+        if (payload.isNull(key)) return null
+        return payload.optString(key).ifEmpty { null }
     }
 }

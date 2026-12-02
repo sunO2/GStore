@@ -30,6 +30,7 @@ class AppRoute {
   static String agentWorkspace = "/GStore/agentWorkspace";
   static String agentMcp = "/GStore/agentMcp";
   static String agentTraces = "/GStore/agentTraces";
+  static String agentConversations = "/GStore/agentConversations";
   static String agentShadowCompare = "/GStore/agentShadowCompare";
   static String a2uiLab = "/GStore/a2uiLab";
   static String localLlm = "/GStore/localLlm";

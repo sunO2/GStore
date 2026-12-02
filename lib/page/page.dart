@@ -23,6 +23,7 @@ export 'package:gstore/page/agent/agent_settings_page.dart';
 export 'package:gstore/page/agent/agent_workspace_page.dart';
 export 'package:gstore/page/agent/mcp_servers_page.dart';
 export 'package:gstore/page/agent/agent_traces_page.dart';
+export 'package:gstore/page/agent/agent_conversations_page.dart';
 export 'package:gstore/page/agent/genkit_shadow_compare_page.dart';
 export 'package:gstore/page/agent/a2ui_lab_page.dart';
 export 'package:gstore/page/local_llm/view.dart';

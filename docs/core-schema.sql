@@ -4,7 +4,8 @@
 -- `rust/gstore_core/migrations/V1__core_schema.sql`,
 -- `V2__catalog_update.sql`, `V3__download_install.sql`,
 -- `V4__inventory_facts.sql`, `V5__gstore_channel.sql`,
--- `V6__config.sql`, and `V7__agent_store.sql` must produce
+-- `V6__config.sql`, `V7__agent_store.sql`, `V8__agent_trace.sql`, and
+-- `V9__agent_conversations.sql` must produce
 -- exactly this structure; `rust/gstore_core/tests/schema_contract.rs` asserts
 -- that by normalizing sqlite_master + PRAGMA table_info/index_list/index_info/
 -- foreign_key_list dumps for a migrated database and for a database created by
@@ -37,6 +38,14 @@
 -- V8 adds `agent_trace`: one row per agent turn (status, latency, token usage,
 -- full trace JSON in `detail`). It is diagnostics-only and not required by the
 -- snapshot manifest.
+--
+-- V9 makes `agent_session` the single conversation table: ownership
+-- (`owner_module` / `owner_instance`), model profile (`profile_id`), sub-agent
+-- tree (`parent_id` / `root_id`), `workspace_id`, `status`
+-- (active | archived | deleted), `context_json` and the archive/delete stamps.
+-- Upgraded rows default to assistant/main/active, so pre-v9 history behaves as
+-- before. It also adds the external-content `agent_message_fts` (trigram) with
+-- its sync triggers for conversation search.
 
 CREATE TABLE IF NOT EXISTS schema_migrations(
     version INT4 PRIMARY KEY,
@@ -361,11 +370,30 @@ CREATE TABLE IF NOT EXISTS agent_session(
     id TEXT NOT NULL PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '新对话',
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    profile_id TEXT NOT NULL DEFAULT 'assistant',
+    owner_module TEXT NOT NULL DEFAULT 'assistant',
+    owner_instance TEXT NOT NULL DEFAULT 'main',
+    parent_id TEXT,
+    root_id TEXT,
+    workspace_id TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    context_json TEXT,
+    archived_at INTEGER,
+    deleted_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS ix_agent_session_updated
     ON agent_session(updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS ix_agent_session_owner
+    ON agent_session(owner_module, owner_instance, status, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS ix_agent_session_profile
+    ON agent_session(profile_id, status, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS ix_agent_session_root
+    ON agent_session(root_id);
 
 CREATE TABLE IF NOT EXISTS agent_message(
     session_id TEXT NOT NULL,
@@ -384,11 +412,34 @@ CREATE TABLE IF NOT EXISTS agent_message(
     turn_id TEXT,
     confirm_options TEXT,
     confirm_multi_select INTEGER NOT NULL DEFAULT 0 CHECK(confirm_multi_select IN (0,1)),
+    is_error INTEGER NOT NULL DEFAULT 0 CHECK(is_error IN (0,1)),
     PRIMARY KEY(session_id, seq)
 );
 
 CREATE INDEX IF NOT EXISTS ix_agent_message_session_time
     ON agent_message(session_id, time);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS agent_message_fts USING fts5(
+    text,
+    content='agent_message',
+    content_rowid='rowid',
+    tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS agent_message_fts_ai AFTER INSERT ON agent_message BEGIN
+    INSERT INTO agent_message_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS agent_message_fts_ad AFTER DELETE ON agent_message BEGIN
+    INSERT INTO agent_message_fts(agent_message_fts, rowid, text)
+        VALUES ('delete', old.rowid, old.text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS agent_message_fts_au AFTER UPDATE ON agent_message BEGIN
+    INSERT INTO agent_message_fts(agent_message_fts, rowid, text)
+        VALUES ('delete', old.rowid, old.text);
+    INSERT INTO agent_message_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
 
 CREATE TABLE IF NOT EXISTS agent_meta(
     k TEXT NOT NULL PRIMARY KEY,
@@ -457,4 +508,4 @@ CREATE TABLE IF NOT EXISTS agent_trace(
 CREATE INDEX IF NOT EXISTS ix_agent_trace_created
     ON agent_trace(created_at DESC);
 
-PRAGMA user_version = 8;
+PRAGMA user_version = 9;

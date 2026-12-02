@@ -274,7 +274,9 @@ class BrowserSessionStore {
   Future<String> saveThumbnail(int tabId, Uint8List bytes) async {
     try {
       final directory = await _ensureDirectory();
-      final name = 'tab_${tabId}_${DateTime.now().millisecondsSinceEpoch}.png';
+      final extension = _imageExtension(bytes);
+      final name =
+          'tab_${tabId}_${DateTime.now().millisecondsSinceEpoch}.$extension';
       final file = File('${directory.path}/$name');
       await file.writeAsBytes(bytes, flush: true);
       return name;
@@ -282,6 +284,28 @@ class BrowserSessionStore {
       debugPrint('BrowserSessionStore: 写缩略图失败 - $error');
       return '';
     }
+  }
+
+  /// 按文件头判断缩略图格式（原生截图现在会直接给 JPEG）。
+  static String _imageExtension(Uint8List bytes) {
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'jpg';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 && // R
+        bytes[1] == 0x49 && // I
+        bytes[2] == 0x46 && // F
+        bytes[3] == 0x46 && // F
+        bytes[8] == 0x57 && // W
+        bytes[9] == 0x45 && // E
+        bytes[10] == 0x42 && // B
+        bytes[11] == 0x50) {
+      return 'webp';
+    }
+    return 'png';
   }
 
   Uint8List? _readThumbnail(String name) {

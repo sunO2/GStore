@@ -53,6 +53,9 @@ class BackupState {
   /// 是否包含应用配置（导出时）
   final bool includeAppConfig;
 
+  /// 是否包含浏览器用户脚本（导出时，默认包含）
+  final bool includeUserScripts;
+
   /// 是否恢复应用配置（导入时）
   final bool restoreAppConfig;
 
@@ -83,6 +86,7 @@ class BackupState {
     this.isUploadingWebDav = false,
     this.webDavStatus = WebDavConnectionStatus.notConfigured,
     this.includeAppConfig = true,
+    this.includeUserScripts = true,
     this.restoreAppConfig = true,
     this.includeIconUrls = true,
     this.includeDescription = true,
@@ -102,6 +106,7 @@ class BackupState {
     bool? isUploadingWebDav,
     WebDavConnectionStatus? webDavStatus,
     bool? includeAppConfig,
+    bool? includeUserScripts,
     bool? restoreAppConfig,
     bool? includeIconUrls,
     bool? includeDescription,
@@ -120,6 +125,7 @@ class BackupState {
       isUploadingWebDav: isUploadingWebDav ?? this.isUploadingWebDav,
       webDavStatus: webDavStatus ?? this.webDavStatus,
       includeAppConfig: includeAppConfig ?? this.includeAppConfig,
+      includeUserScripts: includeUserScripts ?? this.includeUserScripts,
       restoreAppConfig: restoreAppConfig ?? this.restoreAppConfig,
       includeIconUrls: includeIconUrls ?? this.includeIconUrls,
       includeDescription: includeDescription ?? this.includeDescription,

@@ -16,17 +16,18 @@ library;
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:gstore/core/agent/agent_suggestions.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/download/model/download_task.dart';
+import 'package:gstore/core/security/secret_redactor.dart';
 
 import 'a2ui_inline_card.dart';
 import 'a2ui_tool_card.dart';
 import 'inline_card_registry.dart';
 import 'step_text.dart';
+import 'sub_agent_tasks_card.dart';
 import 'user_bubble.dart';
 import 'widgets/agent_control_card.dart';
 
@@ -42,7 +43,7 @@ class AgentChatListView extends StatefulWidget {
   final bool isGenerating;
 
   /// **流式 UI 挂起标志**（来自 AgentNotifier.uiPaused）。
-  /// 用户交互期间（手指按下/滑动阅读）为 true → _sync 只更新数据、
+  /// 用户交互期间（手指按下/滑动阅读）为 true → _syncNow 只更新数据、
   /// 跳过 setState（UI 冻结，读历史零打扰）；解除时一次性重建。
   final bool uiPaused;
 
@@ -61,6 +62,13 @@ class AgentChatListView extends StatefulWidget {
   /// 空态视图；null 时使用 AI 助手的默认欢迎页。
   final Widget? welcome;
 
+  /// 确认卡片解析入口。
+  ///
+  /// 页面问答/内嵌 Surface 使用 ephemeral `AgentService`，不能走
+  /// `ModuleManager.get<AgentService>()`（那是主助手实例）。为 null 时回退
+  /// 到主助手实例，保持既有页面行为。
+  final void Function(String msgId, String choice)? onResolveConfirmation;
+
   const AgentChatListView({
     super.key,
     required this.messages,
@@ -72,6 +80,7 @@ class AgentChatListView extends StatefulWidget {
     this.onSendExample,
     this.bottomPadding = 0,
     this.welcome,
+    this.onResolveConfirmation,
   });
 
   @override
@@ -93,11 +102,19 @@ class AgentChatListViewState extends State<AgentChatListView> {
   /// 渲染 key 顺序（reverse 列表：index 0 = 底部最新）
   List<String> _keys = const [];
 
-  /// 待重建的 item key（_sync 标记，_renderItem build 阶段消费）
+  /// 待重建的 item key（_syncNow 标记，_renderItem build 阶段消费）
   final Set<String> _dirtyKeys = {};
 
   /// 订阅句柄
   VoidCallback? _messagesSub;
+
+  /// 流式 UI 合并窗口：首个 chunk 立即上屏，窗口内的后续 chunk 合并到一次
+  /// setState/Markdown 解析（默认 ~12fps），避免每个 token 都重排整页。
+  static const Duration _syncInterval = Duration(milliseconds: 80);
+
+  Timer? _syncTimer;
+  bool _syncPending = false;
+  DateTime _lastSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// 测试辅助：读取 item 缓存快照（key → widget 实例）。
   /// 用于验证"未变化的 item 保持同一 identity（零重建）"。
@@ -107,9 +124,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
   @override
   void initState() {
     super.initState();
-    _messagesSub = () => widget.messages.removeListener(_sync);
-    widget.messages.addListener(_sync);
-    _sync();
+    _messagesSub = () => widget.messages.removeListener(_onMessages);
+    widget.messages.addListener(_onMessages);
+    _syncNow();
   }
 
   @override
@@ -118,22 +135,62 @@ class AgentChatListViewState extends State<AgentChatListView> {
     // 消息数据源引用变化（会话切换等）→ 重新订阅
     if (oldWidget.messages != widget.messages) {
       _messagesSub?.call();
-      _messagesSub = () => widget.messages.removeListener(_sync);
-      widget.messages.addListener(_sync);
-      _sync();
+      _messagesSub = () => widget.messages.removeListener(_onMessages);
+      widget.messages.addListener(_onMessages);
+      _flushSync();
       return;
     }
-    // 挂起解除（true → false）：一次性重建积攒的 chunk。
-    // _sync 在挂起期只更新数据没 setState，这里补一次重建让最新内容上屏。
-    if (oldWidget.uiPaused && !widget.uiPaused) {
-      if (mounted) setState(() {});
+    // 生成结束 / 挂起解除：立即把最后一个合并窗口 flush 上屏。
+    if ((oldWidget.isGenerating && !widget.isGenerating) ||
+        (oldWidget.uiPaused && !widget.uiPaused)) {
+      _flushSync();
     }
   }
 
   @override
   void dispose() {
     _messagesSub?.call();
+    _syncTimer?.cancel();
     super.dispose();
+  }
+
+  /// 消息变化：首个 chunk 立即同步；80ms 窗口内的后续 chunk 合并。
+  ///
+  /// 流式输出时 Markdown 解析 + 列表布局是主要成本；合并后每秒最多约 12 次
+  /// UI 更新，文本增长速度不变的观感下，CPU/掉帧显著下降。
+  void _onMessages() {
+    if (widget.uiPaused) {
+      // 挂起期只更新数据，不 setState（用户读历史时冻结 UI）。
+      _syncNow();
+      return;
+    }
+    // 非流式（用户/工具消息、会话切换）立即刷新；只合并生成中的高频 chunk。
+    if (!widget.isGenerating) {
+      _flushSync();
+      return;
+    }
+    final elapsed = DateTime.now().difference(_lastSyncAt);
+    if (elapsed >= _syncInterval) {
+      _syncTimer?.cancel();
+      _syncTimer = null;
+      _syncPending = false;
+      _syncNow();
+      return;
+    }
+    if (_syncPending) return;
+    _syncPending = true;
+    _syncTimer = Timer(_syncInterval - elapsed, () {
+      _syncTimer = null;
+      _syncPending = false;
+      if (mounted) _syncNow();
+    });
+  }
+
+  void _flushSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _syncPending = false;
+    if (mounted) _syncNow();
   }
 
   /// 消息变化：重新分组 + 签名 diff，标记需要重建的 item。
@@ -142,9 +199,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
   ///
   /// **挂起态（uiPaused）：数据照常更新（分组/签名/缓存全同步），
   /// 但跳过 setState** → UI 冻结（读历史时最新消息增长不上屏）。
-  /// 恢复态由 didUpdateWidget 检测 uiPaused false→false→true 变化触发
-  /// 一次性重建。
-  void _sync() {
+  /// 恢复态由 didUpdateWidget 检测 uiPaused true→false 后强制 flush。
+  void _syncNow() {
+    _lastSyncAt = DateTime.now();
     final msgs = widget.messages.value;
     final grouped = _groupTimeline(msgs);
     // reverse 列表：index 0 = 视觉底部 = 最新消息。
@@ -173,7 +230,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
     }
 
     _keys = newKeys;
-    _signatures..clear()..addAll(newSigs);
+    _signatures
+      ..clear()
+      ..addAll(newSigs);
     // 挂起态冻结 UI；恢复态才重建（didUpdateWidget 兜底，见下）
     if (!widget.uiPaused && mounted) setState(() {});
   }
@@ -218,6 +277,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
       userText: item.userText,
       onSendText: widget.onSendExample,
       isGenerating: widget.isGenerating,
+      onResolveConfirmation: widget.onResolveConfirmation,
     );
   }
 
@@ -254,7 +314,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
         : const <AgentSuggestion>[];
     final extra = suggestions.isEmpty ? 0 : 1;
     return ListView.builder(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(600), controller: widget.scrollController,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+      controller: widget.scrollController,
       reverse: true,
       // 底部避让悬浮输入栏（reverse 列表：bottom padding 在视觉底部，
       // 即 offset 0 一端 = 最新消息下方留白）
@@ -292,10 +353,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
   List<AgentSuggestion> _tailSuggestions(_ChatItem item) {
     final msgs = item.turnMsgs;
     if (msgs == null || msgs.isEmpty) return const [];
-    final text = msgs
-        .where((m) => !m.isToolResult)
-        .map((m) => m.text)
-        .join('\n');
+    final text =
+        msgs.where((m) => !m.isToolResult).map((m) => m.text).join('\n');
     return AgentSuggestions.extract(text);
   }
 
@@ -453,8 +512,7 @@ class _WelcomeView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(TablerIcons.robot,
-              size: 56, color: scheme.onSurfaceVariant),
+          Icon(TablerIcons.robot, size: 56, color: scheme.onSurfaceVariant),
           const SizedBox(height: 12),
           Text('GStore AI 助手',
               style: Theme.of(context)
@@ -527,11 +585,15 @@ class _TurnTimeline extends StatelessWidget {
   /// 当前是否正在生成（生成中禁用 A2UI 操作）。
   final bool isGenerating;
 
+  /// 确认卡片解析入口（页面问答交给自己的 ephemeral service）。
+  final void Function(String msgId, String choice)? onResolveConfirmation;
+
   const _TurnTimeline({
     required this.turnMsgs,
     this.userText,
     this.onSendText,
     this.isGenerating = false,
+    this.onResolveConfirmation,
   });
 
   @override
@@ -549,10 +611,8 @@ class _TurnTimeline extends StatelessWidget {
         if (referenced != null) existingKeys.add(referenced.configKey);
       }
     }
-    final assistantText = turnMsgs
-        .where((m) => !m.isToolResult)
-        .map((m) => m.text)
-        .join('\n');
+    final assistantText =
+        turnMsgs.where((m) => !m.isToolResult).map((m) => m.text).join('\n');
     final manualSpecs = AgentInlineCards.controlsInText(
       '${userText ?? ''}\n$assistantText',
     ).where((s) => !existingKeys.contains(s.configKey)).toList();
@@ -609,7 +669,11 @@ class _TurnTimeline extends StatelessWidget {
           ? (msg.toolType == AgentToolType.confirm
               ? _buildConfirmNode(context, msg)
               : _buildToolOrControl(context, msg))
-          : _buildText(context, msg),
+          : _buildText(
+              context,
+              msg,
+              streaming: isGenerating && isLast,
+            ),
     );
 
     final node = Container(
@@ -689,7 +753,11 @@ class _TurnTimeline extends StatelessWidget {
     );
   }
 
-  Widget _buildText(BuildContext context, AgentMessage msg) {
+  Widget _buildText(
+    BuildContext context,
+    AgentMessage msg, {
+    bool streaming = false,
+  }) {
     final showReasoning =
         ModuleManager.instance.get<AgentService>()?.model?.showReasoning ??
             true;
@@ -699,6 +767,7 @@ class _TurnTimeline extends StatelessWidget {
       reasoning: msg.reasoning,
       reasoningDone: msg.reasoningDone,
       showReasoning: showReasoning,
+      streaming: streaming,
     );
     final a2ui = msg.a2uiMessages;
     if (a2ui == null || a2ui.isEmpty) return textBlock;
@@ -726,8 +795,7 @@ class _TurnTimeline extends StatelessWidget {
     final options = msg.confirmOptions ?? const <String>[];
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-          horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
         color: pending
             ? scheme.primaryContainer.withValues(alpha: 0.6)
@@ -746,7 +814,9 @@ class _TurnTimeline extends StatelessWidget {
               Icon(
                 pending
                     ? TablerIcons.help_circle
-                    : (confirmed ? TablerIcons.circle_check_filled : TablerIcons.circle_x),
+                    : (confirmed
+                        ? TablerIcons.circle_check_filled
+                        : TablerIcons.circle_x),
                 size: 16,
                 color: pending
                     ? scheme.primary
@@ -760,8 +830,7 @@ class _TurnTimeline extends StatelessWidget {
                       : (msg.toolDetail ?? '已${confirmed ? "确认" : "取消"}'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: scheme.onSurface,
-                        fontWeight:
-                            pending ? FontWeight.w600 : FontWeight.w400,
+                        fontWeight: pending ? FontWeight.w600 : FontWeight.w400,
                       ),
                 ),
               ),
@@ -823,8 +892,7 @@ class _TurnTimeline extends StatelessWidget {
             ),
           ),
           style: OutlinedButton.styleFrom(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             alignment: Alignment.centerLeft,
             backgroundColor: scheme.surface.withValues(alpha: 0.6),
             side: BorderSide(color: scheme.outlineVariant),
@@ -835,6 +903,11 @@ class _TurnTimeline extends StatelessWidget {
   }
 
   void _resolve(BuildContext context, String msgId, String choice) {
+    final handler = onResolveConfirmation;
+    if (handler != null) {
+      handler(msgId, choice);
+      return;
+    }
     final service = ModuleManager.instance.get<AgentService>();
     if (service == null) {
       AppDialogs.showError('Agent 模块未启用');
@@ -846,6 +919,13 @@ class _TurnTimeline extends StatelessWidget {
   /// 工具节点：显式 `showConfigControl`/`showConfigSwitch` 消息渲染为配置控件卡片，
   /// 其余保持原工具胶囊。
   Widget _buildToolOrControl(BuildContext context, AgentMessage msg) {
+    // 子 Agent（delegateTasks）：还原任务列表 + 逐任务结果，替代一行工具胶囊。
+    if (msg.toolType == AgentToolType.subagent) {
+      return SubAgentTasksCard(
+        key: SubAgentTasksCard.cardKey(msg.id),
+        message: msg,
+      );
+    }
     final a2ui = _a2uiToolCard(
       msg,
       enabled: !isGenerating,
@@ -880,7 +960,9 @@ class _TurnTimeline extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              isError ? TablerIcons.alert_circle : _timelineToolIcon(tool.toolType),
+              isError
+                  ? TablerIcons.alert_circle
+                  : _timelineToolIcon(tool.toolType),
               size: 14,
               color: isError ? scheme.error : color,
             ),
@@ -916,7 +998,8 @@ class _TurnTimeline extends StatelessWidget {
 /// 提取为顶层函数，供时间轴与独立工具消息（含配置控件卡片）共用，
 /// 保证内联卡片仍可查看原始工具调用参数与结果。
 void _showToolDetailSheet(BuildContext context, AgentMessage tool) {
-  final detailText = _buildToolDetailText(tool, _timelineToolLabel(tool.toolType));
+  final detailText =
+      _buildToolDetailText(tool, _timelineToolLabel(tool.toolType));
 
   AppSheet.show<void>(
     context: context,
@@ -994,13 +1077,11 @@ class _ToolBubble extends StatelessWidget {
                       children: [
                         Text(
                           _toolLabelOf(msg.toolType),
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelMedium
-                              ?.copyWith(
-                                color: color,
-                                fontWeight: FontWeight.w600,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.labelMedium?.copyWith(
+                                    color: color,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                         ),
                         const SizedBox(width: 8),
                         Text(
@@ -1040,15 +1121,15 @@ class _ToolBubble extends StatelessWidget {
         child: LinearProgressIndicator(
           value: progress,
           minHeight: 6,
-          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+          backgroundColor:
+              Theme.of(context).colorScheme.surfaceContainerHighest,
           color: Colors.orange,
         ),
       ),
     );
   }
 
-  static Color _toolColorOf(AgentToolType? type) =>
-      _timelineToolColor(type);
+  static Color _toolColorOf(AgentToolType? type) => _timelineToolColor(type);
 }
 
 // ---------------------------------------------------------------------------
@@ -1085,6 +1166,10 @@ Color _timelineToolColor(AgentToolType? type) {
       return Colors.blueGrey;
     case AgentToolType.files:
       return Colors.brown;
+    case AgentToolType.script:
+      return Colors.indigo;
+    case AgentToolType.subagent:
+      return Colors.teal;
     case AgentToolType.snapshot:
       return Colors.deepPurple;
     case AgentToolType.mcp:
@@ -1135,6 +1220,10 @@ IconData _timelineToolIcon(AgentToolType? type) {
       return TablerIcons.settings;
     case AgentToolType.files:
       return TablerIcons.folder;
+    case AgentToolType.script:
+      return TablerIcons.code;
+    case AgentToolType.subagent:
+      return TablerIcons.users;
     case AgentToolType.snapshot:
       return TablerIcons.camera;
     case AgentToolType.mcp:
@@ -1185,6 +1274,10 @@ String _timelineToolLabel(AgentToolType? type) {
       return '配置管理';
     case AgentToolType.files:
       return '文件工作区';
+    case AgentToolType.script:
+      return '用户脚本';
+    case AgentToolType.subagent:
+      return '子 Agent';
     case AgentToolType.snapshot:
       return '应用快照';
     case AgentToolType.mcp:
@@ -1225,13 +1318,14 @@ String _buildToolDetailText(AgentMessage msg, String label) {
   }
   final args = msg.toolArgs;
   if (args != null && args.isNotEmpty) {
+    final safeArgs = SecretRedactor.redactJson(args, redactStrings: true);
     buffer.writeln('参数：');
-    buffer.writeln(const JsonEncoder.withIndent('  ').convert(args));
+    buffer.writeln(const JsonEncoder.withIndent('  ').convert(safeArgs));
   }
   final result = msg.toolResult ?? msg.toolDetail;
   if (result != null && result.isNotEmpty) {
     buffer.writeln('结果：');
-    buffer.writeln(result);
+    buffer.writeln(SecretRedactor.redactText(result));
   }
   if (msg.downloadStatus != null) {
     buffer.writeln('下载状态：${_downloadStatusLabel(msg.downloadStatus!.status)}');
@@ -1256,6 +1350,7 @@ String _downloadStatusLabel(DownloadStatusEnum status) {
       return '已取消';
   }
 }
+
 /// 回复末尾的可点击建议（点击后作为用户消息发送）
 class _SuggestionChips extends StatelessWidget {
   final List<AgentSuggestion> suggestions;

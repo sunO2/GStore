@@ -10,9 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
     AgentModelStore.resetForTest();
+    await WebPageChatStore.instance.debugReset();
   });
 
   testWidgets('从浏览器打开页面问答：底部 sheet、不跳页、带输入框', (tester) async {

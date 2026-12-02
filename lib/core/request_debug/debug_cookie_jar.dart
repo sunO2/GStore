@@ -18,6 +18,12 @@
 /// * **Secure**：仅经 https 回发；`HttpOnly` 服务端语义（不在 JS 暴露），
 ///   对发送无影响（解析后忽略）；`SameSite` 解析并存储（模型无字段，内部保留）。
 /// * **跨子域同名**：回发时按「名 + Path」去重，避免重复发送。
+///
+/// 隐私：持久化引入会话 Cookie 的 **TTL**（`sessionCookieTtl`，默认 30 天）。
+/// 会话 Cookie（无 `Expires` / `Max-Age`）超过 TTL 后视同过期，在加载 / 回发 /
+/// 快照 / 导出 / 落盘时剔除；带过期时间的普通 Cookie 仍只按 `Expires` /
+/// `Max-Age` 判定，不受 TTL 影响。旧持久化数据缺少 `storedAt` 时以「本次加载
+/// 时间」补齐，避免升级后一次性清空登录态。
 library;
 
 import 'dart:async';
@@ -39,11 +45,12 @@ class _StoredCookie {
     this.secure = false,
     this.httpOnly = false,
     this.sameSite,
-  });
+    DateTime? storedAt,
+  }) : storedAt = storedAt ?? DateTime.now();
 
   final DebugCookie cookie;
 
-  /// `null` = 会话 cookie（不过期）。
+  /// `null` = 会话 cookie（无显式过期时间，仅受 [storedAt] + TTL 约束）。
   final DateTime? expiresAt;
 
   /// 无 `Domain` 属性 → host-only（仅精确匹配原 host）。
@@ -60,10 +67,34 @@ class _StoredCookie {
   /// 模型 [DebugCookie] 无该字段，故仅内部存储，供诊断 / 未来回发策略使用。
   final String? sameSite;
 
-  bool get isExpired {
+  /// 首次写入 / 内容最近一次变化的时间（持久化后跨重启保留）。
+  ///
+  /// 仅用于会话 Cookie 的 TTL 判定；从 WebView 反复读回同一 Cookie 不会刷新
+  /// 该时间（避免 TTL 被读取路径无限续期）。
+  final DateTime storedAt;
+
+  /// 是否已过期。
+  ///
+  /// * 带 [expiresAt]（`Expires` / `Max-Age`）：只按该时间判定；
+  /// * 会话 Cookie（[expiresAt] 为 `null`）：[sessionTtl] 为正值时，超过
+  ///   `storedAt + sessionTtl` 即过期；`null` / 非正值表示不限制（旧行为）。
+  bool isExpired({Duration? sessionTtl}) {
     final at = expiresAt;
-    return at != null && !at.isAfter(DateTime.now());
+    if (at != null) return !at.isAfter(DateTime.now());
+    if (sessionTtl == null || sessionTtl <= Duration.zero) return false;
+    return !storedAt.add(sessionTtl).isAfter(DateTime.now());
   }
+
+  /// 返回只替换 [storedAt] 的副本（保留其余属性）。
+  _StoredCookie withStoredAt(DateTime value) => _StoredCookie(
+        cookie,
+        expiresAt,
+        hostOnly: hostOnly,
+        secure: secure,
+        httpOnly: httpOnly,
+        sameSite: sameSite,
+        storedAt: value,
+      );
 }
 
 /// 手写 Cookie jar：解析 `Set-Cookie`、按 host 存、可查看 / 清除 / 回发。
@@ -75,11 +106,19 @@ class DebugCookieJar implements CookieSyncPort {
   DebugCookieJar({
     CookieBridgePort? bridge,
     CookiePersistencePort? persistence,
+    Duration sessionCookieTtl = const Duration(days: 30),
   })  : _bridge = bridge,
-        _persistence = persistence;
+        _persistence = persistence,
+        _sessionCookieTtl = sessionCookieTtl;
 
   final CookieBridgePort? _bridge;
   final CookiePersistencePort? _persistence;
+
+  /// 会话 Cookie（无 `Expires` / `Max-Age`）的最长保留时长。
+  ///
+  /// `<= 0` 表示不限制（保留旧的「会话 Cookie 永不过期」行为）；带显式
+  /// 过期时间的 Cookie 不受此值影响。
+  final Duration _sessionCookieTtl;
 
   /// 是否已完成持久化 Cookie 的首次加载。
   bool _loaded = false;
@@ -126,14 +165,14 @@ class DebugCookieJar implements CookieSyncPort {
       )) {
         if (!_isAllowedForHost(stored, hostKey)) continue;
         final key = _cookieKey(stored.cookie);
-        if (stored.isExpired) {
+        if (_isExpired(stored)) {
           bucket.remove(key);
         } else {
           bucket[key] = stored;
         }
       }
     }
-    bucket.removeWhere((_, value) => value.isExpired);
+    bucket.removeWhere((_, value) => _isExpired(value));
     if (bucket.isEmpty) _byHost.remove(hostKey);
   }
 
@@ -161,13 +200,8 @@ class DebugCookieJar implements CookieSyncPort {
   ///
   /// 模型 [DebugCookie] 无该字段，此访问器用于诊断与测试（T12）。
   String? sameSiteFor(String host, String name) {
-    final hostKey = _canonicalHost(host);
-    for (final bucket in _byHost.values) {
-      for (final stored in bucket.values) {
-        if (stored.cookie.name != name) continue;
-        if (!_hostMatches(stored, hostKey)) continue;
-        return stored.sameSite;
-      }
+    for (final stored in _collect(host, includeSecure: true)) {
+      if (stored.cookie.name == name) return stored.sameSite;
     }
     return null;
   }
@@ -198,17 +232,16 @@ class DebugCookieJar implements CookieSyncPort {
   ///
   /// host 为**存储该 cookie 的请求 host**（host-only cookie 的 `domain` 即此
   /// host；带 `Domain` 的 cookie 归入设置它的 host 桶）。返回的 map 与列表
-  /// 均为不可变视图，修改快照不影响 jar；过期条目在生成时被剔除。
+  /// 均为不可变视图，修改快照不影响 jar；过期（含超过会话 TTL）条目在生成
+  /// 时被剔除。
   Map<String, List<DebugCookie>> snapshot() {
+    _purgeExpired();
     final result = <String, List<DebugCookie>>{};
     for (final entry in _byHost.entries) {
-      final bucket = entry.value;
-      bucket.removeWhere((_, value) => value.isExpired);
-      if (bucket.isEmpty) continue;
-      result[entry.key] =
-          List<DebugCookie>.unmodifiable(bucket.values.map((s) => s.cookie));
+      result[entry.key] = List<DebugCookie>.unmodifiable(
+        entry.value.values.map((s) => s.cookie),
+      );
     }
-    _byHost.removeWhere((_, bucket) => bucket.isEmpty);
     return Map<String, List<DebugCookie>>.unmodifiable(result);
   }
 
@@ -243,22 +276,25 @@ class DebugCookieJar implements CookieSyncPort {
         }
       }
     }
+    // 加载后立即清理超过 TTL 的会话 Cookie，避免其继续参与回发 / 展示。
+    _purgeExpired();
     _loaded = true;
   }
 
-  /// 导出可持久化的完整状态（含属性、过期时间与 host-only 标记）。
+  /// 导出可持久化的完整状态（含属性、过期时间、host-only 标记与写入时间）。
   String exportJson() {
+    _purgeExpired();
     final cookies = <Map<String, dynamic>>[];
     for (final entry in _byHost.entries) {
-      entry.value.removeWhere((_, value) => value.isExpired);
       for (final stored in entry.value.values) {
         cookies.add(<String, dynamic>{
           'host': entry.key,
           ..._toSyncCookie(stored).toJson(),
+          // 会话 Cookie 的 TTL 基准；旧数据读回时缺失则按加载时间补齐。
+          'storedAt': stored.storedAt.millisecondsSinceEpoch,
         });
       }
     }
-    _byHost.removeWhere((_, bucket) => bucket.isEmpty);
     return jsonEncode(<String, dynamic>{
       'version': 1,
       'updatedAt': DateTime.now().millisecondsSinceEpoch,
@@ -277,8 +313,14 @@ class DebugCookieJar implements CookieSyncPort {
       if (cookie.name.isEmpty || cookie.isExpired) continue;
       final host = (map['host']?.toString() ?? cookie.domain ?? '').trim();
       if (host.isEmpty) continue;
-      _putSyncCookie(host, cookie, persist: false);
+      final rawStoredAt = map['storedAt'];
+      // 旧格式无 storedAt：以本次加载时间为准，避免升级后立即清空登录态。
+      final storedAt = rawStoredAt is num
+          ? DateTime.fromMillisecondsSinceEpoch(rawStoredAt.toInt())
+          : null;
+      _putSyncCookie(host, cookie, persist: false, storedAt: storedAt);
     }
+    _purgeExpired();
   }
 
   /// 从 WebView 导入一批 Cookie（同 host 下按 domain/path/name 覆盖）。
@@ -348,7 +390,7 @@ class DebugCookieJar implements CookieSyncPort {
         if (!_isAllowedForHost(stored, hostKey)) continue;
         final key = _cookieKey(stored.cookie);
         final sync = _toSyncCookie(stored);
-        if (stored.isExpired) {
+        if (_isExpired(stored)) {
           bucket.remove(key);
           expired.add(sync);
         } else {
@@ -357,7 +399,7 @@ class DebugCookieJar implements CookieSyncPort {
         }
       }
     }
-    bucket.removeWhere((_, value) => value.isExpired);
+    bucket.removeWhere((_, value) => _isExpired(value));
     if (bucket.isEmpty) _byHost.remove(hostKey);
 
     if (accepted.isNotEmpty || expired.isNotEmpty) {
@@ -432,7 +474,11 @@ class DebugCookieJar implements CookieSyncPort {
         httpOnly: true,
       );
 
-  _StoredCookie _storedFromSync(String hostKey, SyncCookie cookie) =>
+  _StoredCookie _storedFromSync(
+    String hostKey,
+    SyncCookie cookie, {
+    DateTime? storedAt,
+  }) =>
       _StoredCookie(
         DebugCookie(
           name: cookie.name,
@@ -445,6 +491,7 @@ class DebugCookieJar implements CookieSyncPort {
         secure: cookie.secure,
         httpOnly: cookie.httpOnly,
         sameSite: cookie.sameSite,
+        storedAt: storedAt,
       );
 
   /// 以 WebView 为准，删除该 URL 路径生效但 WebView 已不存在的 Cookie。
@@ -480,33 +527,54 @@ class DebugCookieJar implements CookieSyncPort {
     String host,
     SyncCookie cookie, {
     bool persist = true,
+    DateTime? storedAt,
   }) {
     final hostKey = _canonicalHost(host);
     if (hostKey.isEmpty || cookie.name.isEmpty) return false;
-    final stored = _storedFromSync(hostKey, cookie);
-    if (!_isAllowedForHost(stored, hostKey)) return false;
+    final incoming = _storedFromSync(hostKey, cookie, storedAt: storedAt);
+    if (!_isAllowedForHost(incoming, hostKey)) return false;
 
     final bucket =
         _byHost.putIfAbsent(hostKey, () => <String, _StoredCookie>{});
-    final key = _cookieKey(stored.cookie);
-    if (stored.isExpired) {
+    final key = _cookieKey(incoming.cookie);
+    final previous = bucket[key];
+    // 内容未变化（例如每次请求从 WebView 读回同一 Cookie）时沿用原
+    // `storedAt`，防止读取路径把会话 Cookie 的 TTL 无限续期。
+    final stored = previous != null && _sameCookieContent(previous, incoming)
+        ? incoming.withStoredAt(previous.storedAt)
+        : incoming;
+    if (_isExpired(stored)) {
       final existed = bucket.remove(key) != null;
       if (bucket.isEmpty) _byHost.remove(hostKey);
       if (persist && existed) unawaited(_persist());
       return existed;
     }
 
-    final previous = bucket[key];
-    final changed = previous == null ||
-        previous.cookie.value != stored.cookie.value ||
-        previous.expiresAt != stored.expiresAt ||
-        previous.hostOnly != stored.hostOnly ||
-        previous.secure != stored.secure ||
-        previous.httpOnly != stored.httpOnly ||
-        previous.sameSite != stored.sameSite;
+    final changed = previous == null || !_sameCookieContent(previous, stored);
     bucket[key] = stored;
     if (persist && changed) unawaited(_persist());
     return changed;
+  }
+
+  /// 两条 Cookie 的「值 + 属性」是否相同（`storedAt` 不参与比较）。
+  static bool _sameCookieContent(_StoredCookie a, _StoredCookie b) =>
+      a.cookie.value == b.cookie.value &&
+      a.expiresAt == b.expiresAt &&
+      a.hostOnly == b.hostOnly &&
+      a.secure == b.secure &&
+      a.httpOnly == b.httpOnly &&
+      a.sameSite == b.sameSite;
+
+  /// 是否已过期（含会话 Cookie 超过 TTL）。
+  bool _isExpired(_StoredCookie stored) =>
+      stored.isExpired(sessionTtl: _sessionCookieTtl);
+
+  /// 原地清理所有已过期（含超过会话 TTL）的条目与空 host 桶。
+  void _purgeExpired() {
+    _byHost.removeWhere((_, bucket) {
+      bucket.removeWhere((_, value) => _isExpired(value));
+      return bucket.isEmpty;
+    });
   }
 
   Future<void> _persist() {
@@ -665,7 +733,7 @@ class DebugCookieJar implements CookieSyncPort {
     final hostKey = _canonicalHost(host);
     final result = <_StoredCookie>[];
     _byHost.forEach((_, bucket) {
-      bucket.removeWhere((_, value) => value.isExpired);
+      bucket.removeWhere((_, value) => _isExpired(value));
       for (final stored in bucket.values) {
         if (!_hostMatches(stored, hostKey)) continue;
         if (stored.secure && !includeSecure) continue;

@@ -11,7 +11,7 @@ import 'package:gstore/core/core.dart';
 import 'package:gstore/core/design/app_borders.dart';
 
 import 'logic.dart';
-import 'chat_list_view.dart';
+import 'agent_surface.dart';
 import 'keyboard_inset_layout.dart';
 import 'agent_more_action.dart';
 import 'model_picker_sheet.dart';
@@ -179,11 +179,12 @@ class _AgentPageState extends ConsumerState<AgentPage>
           message: '功能预留：后续将支持从相册选择图片并发送给 AI。',
         );
       case 'compact':
-        if (service == null) {
+        final controller = logic.controller;
+        if (controller == null) {
           AppDialogs.showError('Agent 模块未启用');
           return;
         }
-        final compacted = await service.compactSessionNow();
+        final compacted = await controller.compactSession();
         AppDialogs.showSuccess(compacted ? '已压缩上下文' : '当前会话无需压缩');
       case 'new':
         await logic.newSession();
@@ -410,7 +411,10 @@ class _AgentPageState extends ConsumerState<AgentPage>
   }
 
   /// 触发加载更早历史（自绘列表顶部触发；loadMoreHistory 会更新
-  /// service.messages → 自绘列表签名 diff 自动增量插入）
+  /// controller.messages → 自绘列表签名 diff 自动增量插入）
+  ///
+  /// 分页（hasMoreHistory/loadedHistoryCount/loadMoreHistory/isPaginatingHistory）
+  /// 不在会话契约内，仍直接用 [AgentService]。
   void _triggerLoadMore() {
     if (_notifier.agentUnavailable) return;
     final svc = _notifier.service!;
@@ -475,7 +479,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
         ),
         actions: [
           AgentMoreAction(
-            service: logic.service,
+            controller: logic.controller,
             onNewSession: logic.newSession,
             onShowSessions: () => _showSessionList(context, logic),
             onOpenSettings: logic.openSettings,
@@ -528,7 +532,6 @@ class _AgentPageState extends ConsumerState<AgentPage>
                           },
                           child: _buildChatArea(
                             context,
-                            isGenerating,
                             errorMessage,
                             logic.uiPaused,
                             logic,
@@ -692,7 +695,6 @@ class _AgentPageState extends ConsumerState<AgentPage>
   /// 聊天区：模块未启用占位 / 自绘消息列表 + 工具调用系统
   Widget _buildChatArea(
     BuildContext context,
-    bool isGenerating,
     String errorMessage,
     bool uiPaused,
     AgentNotifier logic, {
@@ -721,21 +723,23 @@ class _AgentPageState extends ConsumerState<AgentPage>
         ),
       );
     }
+    // 工具系统（buildActions/actionController）与分页历史（hasMoreHistory）
+    // 是 AgentService 专有能力（会话契约不覆盖），页面其余会话状态走 controller。
     final svc = logic.service!;
+    final controller = logic.controller!;
     // 原生工具调用系统：注册 Agent 工具到 AiActionProvider
     return AiActionProvider(
       config: AiActionConfig(
         actions: svc.buildActions(),
       ),
       controller: svc.actionController,
-      // 自绘消息列表（item 缓存 + 签名 diff，流式更新零全量重建）
-      child: AgentChatListView(
-        messages: svc.messages,
-        scrollController: logic.scrollController,
-        isGenerating: isGenerating,
+      // 统一 AgentSurface：消息列表 + 确认卡片解析走同一契约。
+      // AI 页自己维护滚动/手势状态，故关闭 Surface 的自动滚底。
+      child: AgentSurface(
+        controller: controller,
+        showInput: false,
+        autoScroll: false,
         hasMoreHistory: svc.hasMoreHistory,
-        // 用户交互期间挂起流式 UI（读历史零打扰），
-        // 由 logic 手势状态机驱动（onPointerUp 三路判定）
         uiPaused: uiPaused,
         onLoadMore: _triggerLoadMore,
         onSendExample: (text) {
@@ -1002,8 +1006,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
     // 确保 Agent 已初始化（会话存储已加载）
     await logic.ensureInitialized();
 
-    final svc = logic.service;
-    if (svc == null) return;
+    final controller = logic.controller;
+    if (controller == null) return;
 
     showModalBottomSheet(
       context: context,
@@ -1011,14 +1015,17 @@ class _AgentPageState extends ConsumerState<AgentPage>
       builder: (context) {
         // 消息变化时刷新列表（会话增删/切换）
         return ValueListenableBuilder<List<AgentMessage>>(
-          valueListenable: svc.messages,
+          valueListenable: controller.messages,
           builder: (context, _, __) {
-            final service = logic.service;
-            if (service == null) {
+            final current = logic.controller;
+            if (current == null) {
               return const SizedBox.shrink();
             }
-            final currentId = service.currentSessionId;
-            final sessions = service.sessions;
+            final currentId = current.currentSessionId;
+            // 页面问答/子 Agent 归属各自模块，不混进主助手会话列表。
+            final sessions =
+                current.sessionStore?.sessionsFor(AgentOwner.assistant) ??
+                    const <AgentSession>[];
             return Padding(
               padding: AppSpacing.allMD,
               child: Column(

@@ -5,8 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await WebPageChatStore.instance.debugReset();
   });
 
   test('保存后能按标签页恢复对话', () async {
@@ -58,7 +59,7 @@ void main() {
     expect((await WebPageChatStore.instance.load(2))!.messages.single.text, 'b');
   });
 
-  test('超过上限只保留最近的消息', () async {
+  test('统一会话完整保留，不再按 60 条裁剪', () async {
     await WebPageChatStore.instance.save(
       3,
       WebPageChatSession(
@@ -72,9 +73,8 @@ void main() {
     );
 
     final session = await WebPageChatStore.instance.load(3);
-    expect(session!.messages, hasLength(WebPageChatStore.maxMessages));
-    // 最早 5 条被裁掉。
-    expect(session.messages.first.text, 'm5');
+    expect(session!.messages, hasLength(WebPageChatStore.maxMessages + 5));
+    expect(session.messages.first.text, 'm0');
   });
 
   test('remove / retainOnly / clearAll 清理会话', () async {

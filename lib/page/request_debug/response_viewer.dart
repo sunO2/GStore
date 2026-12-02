@@ -94,9 +94,18 @@ class ResponseViewer extends StatefulWidget {
 }
 
 class _ResponseViewerState extends State<ResponseViewer> {
+  /// Cookie 值默认打码占位：固定长度，不按真实值长度暴露信息。
+  static const String _maskedCookieValue = '••••••';
+
   ResponseViewerTab _tab = ResponseViewerTab.body;
   ResponseBodyFormat _format = ResponseBodyFormat.formatted;
   bool _saving = false;
+
+  /// 已二次确认揭开的 Cookie 值（键见 [_cookieRevealKey]），仅逐条生效。
+  final Set<String> _revealedCookies = <String>{};
+
+  /// 已二次确认揭开的 `Set-Cookie` 头值（键见 [_headerRevealKey]），仅逐条生效。
+  final Set<String> _revealedHeaders = <String>{};
 
   DebugResponse get _response => widget.response;
 
@@ -108,8 +117,47 @@ class _ResponseViewerState extends State<ResponseViewer> {
     if (!identical(oldWidget.response, widget.response)) {
       _tab = ResponseViewerTab.body;
       _format = ResponseBodyFormat.formatted;
+      _revealedCookies.clear();
+      _revealedHeaders.clear();
     }
   }
+
+  String _cookieRevealKey(ResponseCookieRow row, int index) =>
+      '${row.cookie.domain ?? ''}\u0000${row.cookie.name}\u0000$index';
+
+  String _headerRevealKey(String name, int index) =>
+      '${name.toLowerCase()}\u0000$index';
+
+  /// 显示 / 隐藏单条 Cookie 值：显示需二次确认，隐藏立即生效。
+  Future<void> _toggleCookieReveal(ResponseCookieRow row, int index) async {
+    final key = _cookieRevealKey(row, index);
+    if (_revealedCookies.contains(key)) {
+      setState(() => _revealedCookies.remove(key));
+      return;
+    }
+    final confirmed = await _showRevealConfirm();
+    if (confirmed != true || !mounted) return;
+    setState(() => _revealedCookies.add(key));
+  }
+
+  /// 显示 / 隐藏单条 `Set-Cookie` 头值：显示需二次确认，隐藏立即生效。
+  Future<void> _toggleHeaderReveal(String name, int index) async {
+    final key = _headerRevealKey(name, index);
+    if (_revealedHeaders.contains(key)) {
+      setState(() => _revealedHeaders.remove(key));
+      return;
+    }
+    final confirmed = await _showRevealConfirm();
+    if (confirmed != true || !mounted) return;
+    setState(() => _revealedHeaders.add(key));
+  }
+
+  /// 揭开敏感值前的二次确认（Cookie 值 / Set-Cookie 头共用）。
+  Future<bool?> _showRevealConfirm() => AppDialogs.showConfirmSheet(
+        title: '显示 Cookie 值',
+        message: 'Cookie 可能包含登录态，确认仅在本人设备查看？',
+        confirmText: '显示',
+      );
 
   // ==================== 纯逻辑（可单测） ====================
 
@@ -410,6 +458,11 @@ class _ResponseViewerState extends State<ResponseViewer> {
               ),
             ],
             onChanged: (value) => setState(() {
+              // 切换页签后恢复默认打码，避免明文随页签切换被无成本带出。
+              if (value != _tab) {
+                _revealedCookies.clear();
+                _revealedHeaders.clear();
+              }
               _tab = value;
             }),
           ),
@@ -463,13 +516,23 @@ class _ResponseViewerState extends State<ResponseViewer> {
       }
     });
     if (rows.isEmpty) {
+      _revealedHeaders.clear();
       return _buildEmptyState(context, '无响应头');
     }
+    // 响应头列表变化（重载 / 换响应）后恢复默认打码。
+    final presentKeys = <String>{
+      for (var i = 0; i < rows.length; i++) _headerRevealKey(rows[i].key, i),
+    };
+    _revealedHeaders.removeWhere((key) => !presentKeys.contains(key));
     return ListView.builder(
       padding: AppSpacing.allLG,
       itemCount: rows.length,
       itemBuilder: (context, index) {
         final row = rows[index];
+        // 仅 `Set-Cookie` 头含登录态，默认打码；其余响应头保持原样。
+        final isSetCookie = row.key.toLowerCase() == 'set-cookie';
+        final revealKey = _headerRevealKey(row.key, index);
+        final revealed = _revealedHeaders.contains(revealKey);
         return Padding(
           key: Key('response-header-${row.key}-$index'),
           padding: AppSpacing.onlyVerticalXS,
@@ -490,10 +553,25 @@ class _ResponseViewerState extends State<ResponseViewer> {
               Expanded(
                 flex: 3,
                 child: SelectableText(
-                  row.value,
+                  isSetCookie && !revealed ? _maskedCookieValue : row.value,
+                  key: Key('response-header-${row.key}-$index-value'),
                   style: AppTypography.code,
                 ),
               ),
+              if (isSetCookie)
+                IconButton(
+                  key: Key('response-header-reveal-${row.key}-$index'),
+                  tooltip: revealed ? '隐藏' : '显示',
+                  icon: Icon(revealed ? TablerIcons.eye_off : TablerIcons.eye),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: AppTypography.iconSM,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
+                  onPressed: () => _toggleHeaderReveal(row.key, index),
+                ),
             ],
           ),
         );
@@ -570,8 +648,14 @@ class _ResponseViewerState extends State<ResponseViewer> {
     final theme = Theme.of(context);
     final rows = _cookieRows;
     if (rows.isEmpty) {
+      _revealedCookies.clear();
       return _buildEmptyState(context, '无 Cookie');
     }
+    // Cookie 列表变化（重载 / 换响应）后恢复默认打码。
+    final presentKeys = <String>{
+      for (var i = 0; i < rows.length; i++) _cookieRevealKey(rows[i], i),
+    };
+    _revealedCookies.removeWhere((key) => !presentKeys.contains(key));
     return ListView(
       padding: AppSpacing.allLG,
       children: [
@@ -608,6 +692,9 @@ class _ResponseViewerState extends State<ResponseViewer> {
     int index,
   ) {
     final base = theme.textTheme.bodySmall;
+    final revealKey = _cookieRevealKey(row, index);
+    final revealed = _revealedCookies.contains(revealKey);
+    final displayValue = revealed ? row.cookie.value : _maskedCookieValue;
     return Padding(
       key: Key('response-cookie-row-${row.cookie.name}-$index'),
       padding: AppSpacing.onlyVerticalXS,
@@ -625,7 +712,7 @@ class _ResponseViewerState extends State<ResponseViewer> {
           Expanded(
             flex: 3,
             child: SelectableText(
-              row.cookie.value,
+              displayValue,
               key: Key('response-cookie-${row.cookie.name}-value'),
               style: AppTypography.code,
             ),
@@ -645,6 +732,18 @@ class _ResponseViewerState extends State<ResponseViewer> {
               key: Key('response-cookie-${row.cookie.name}-expires'),
               style: base,
             ),
+          ),
+          IconButton(
+            key: Key('response-cookie-reveal-${row.cookie.name}-$index'),
+            tooltip: revealed ? '隐藏' : '显示',
+            icon: Icon(
+              revealed ? TablerIcons.eye_off : TablerIcons.eye,
+            ),
+            visualDensity: VisualDensity.compact,
+            iconSize: AppTypography.iconSM,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            onPressed: () => _toggleCookieReveal(row, index),
           ),
         ],
       ),

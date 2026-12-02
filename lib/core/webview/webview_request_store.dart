@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:gstore/core/security/secret_redactor.dart';
+
 import 'webview_models.dart';
 
 /// Bounded, redacted request log for one headless WebView page.
@@ -12,17 +14,6 @@ class WebViewRequestStore {
   static const int maxRecords = 200;
   static const int maxBodyChars = 64 * 1024;
   static const int maxHeaderValueChars = 512;
-
-  static const Set<String> _sensitiveHeaders = {
-    'authorization',
-    'cookie',
-    'set-cookie',
-    'proxy-authorization',
-    'x-api-key',
-    'x-auth-token',
-    'api-key',
-    'token',
-  };
 
   final List<WebViewRequestRecord> _records = <WebViewRequestRecord>[];
   int _nextId = 1;
@@ -150,7 +141,8 @@ class WebViewRequestStore {
       final main = record.mainFrame ? ' main' : '';
       final source = record.source.name;
       buf.writeln(
-          '#${record.id} [$source] ${record.method} ${_clip(record.url, 300)} '
+          '#${record.id} [$source] ${record.method} '
+          '${_clip(SecretRedactor.redactUrl(record.url), 300)} '
           '$status$duration$main');
       if (record.error != null && record.error!.isNotEmpty) {
         buf.writeln('  错误: ${_clip(record.error!, 300)}');
@@ -187,7 +179,7 @@ class WebViewRequestStore {
         'time': record.durationMs ?? 0,
         'request': <String, dynamic>{
           'method': record.method,
-          'url': record.url,
+          'url': SecretRedactor.redactUrl(record.url),
           'httpVersion': 'HTTP/1.1',
           'headers': [
             for (final entry in record.requestHeaders.entries)
@@ -258,19 +250,11 @@ class WebViewRequestStore {
   }
 
   static Map<String, String> redactHeaders(Map<String, String> headers) {
-    final out = <String, String>{};
-    headers.forEach((name, value) {
-      final lower = name.toLowerCase();
-      if (_sensitiveHeaders.contains(lower)) {
-        out[name] = lower == 'authorization' &&
-                value.toLowerCase().startsWith('bearer ')
-            ? 'Bearer ***'
-            : '***';
-      } else {
-        out[name] = _clip(value, maxHeaderValueChars);
-      }
-    });
-    return out;
+    final safe = SecretRedactor.redactHeaders(headers);
+    return {
+      for (final entry in safe.entries)
+        entry.key: _clip(entry.value, maxHeaderValueChars),
+    };
   }
 
   static String _formatHeaders(Map<String, String> headers) {
@@ -297,7 +281,7 @@ class WebViewRequestStore {
         : (raw is Map || raw is List || raw is num || raw is bool
             ? jsonEncode(raw)
             : '[${raw.runtimeType}]');
-    return _clip(text, maxBodyChars);
+    return _clip(SecretRedactor.redactBody(text), maxBodyChars);
   }
 
   static String _clip(String text, int max) =>

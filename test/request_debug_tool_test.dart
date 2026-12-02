@@ -45,6 +45,7 @@ void main() {
 
     expect(result, contains('已保存接口'));
     expect(result, contains('项目 A'));
+    expect(result, contains('凭证头'));
     expect(store.collections, hasLength(1));
     final collection = store.collections.single;
     expect(collection.name, '项目 A');
@@ -52,13 +53,15 @@ void main() {
     expect(request.method, 'POST');
     expect(request.name, '查询用户');
     expect(request.url, 'https://api.example.com/users');
-    expect(request.headers.map((h) => h.name), contains('Authorization'));
+    final authorization = request.headers
+        .firstWhere((header) => header.name == 'Authorization');
+    // 凭证头只保存掩码，原值不落盘。
+    expect(authorization.value, '***');
     expect(request.query.map((q) => q.name), containsAll(['page', 'size']));
     expect(request.body, contains('termux'));
-    expect(
-      File('${tmp.path}/${RequestDebugStore.fileName}').existsSync(),
-      isTrue,
-    );
+    final file = File('${tmp.path}/${RequestDebugStore.fileName}');
+    expect(file.existsSync(), isTrue);
+    expect(file.readAsStringSync(), isNot(contains('Bearer secret')));
   });
 
   test('list/get 默认脱敏，get 可显式显示凭证', () async {
@@ -76,15 +79,101 @@ void main() {
     expect(list, contains('https://api.example.com/users'));
 
     final get = await tool.handle({'action': 'get', 'requestId': id});
-    expect(get, contains('Authorization: ***'));
+    expect(get, contains('Authorization: <redacted>'));
     expect(get, isNot(contains('Bearer secret')));
 
+    // Agent 没有 includeSecrets 开关，重复请求也不能拿回原值。
     final withSecrets = await tool.handle({
       'action': 'get',
       'requestId': id,
       'includeSecrets': true,
     });
-    expect(withSecrets, contains('Bearer secret'));
+    expect(withSecrets, isNot(contains('Bearer secret')));
+    expect(withSecrets, contains('<redacted>'));
+  });
+
+  test('凭证头保存为掩码：落盘与 get 都不出现原值', () async {
+    const token = 'super-secret-token-value';
+    const cookie = 'sid=cookie-secret-value';
+    final saved = await tool.handle({
+      'action': 'save',
+      'name': '带凭证的接口',
+      'url': 'https://api.example.com/private',
+      'headers': {
+        'Authorization': 'Bearer $token',
+        'Cookie': cookie,
+        'X-CSRF-Token': 'csrf-secret-value',
+        'X-Trace-Id': 'trace-1',
+      },
+    });
+    expect(saved, contains('已脱敏保存'));
+
+    final request = store.collections.single.requests.single;
+    expect(
+      request.headers
+          .firstWhere((header) => header.name == 'Authorization')
+          .value,
+      '***',
+    );
+    expect(
+      request.headers.firstWhere((header) => header.name == 'Cookie').value,
+      '***',
+    );
+    expect(
+      request.headers
+          .firstWhere((header) => header.name == 'X-CSRF-Token')
+          .value,
+      '***',
+    );
+    // 非凭证头保持原值。
+    expect(
+      request.headers
+          .firstWhere((header) => header.name == 'X-Trace-Id')
+          .value,
+      'trace-1',
+    );
+
+    final disk = File('${tmp.path}/${RequestDebugStore.fileName}')
+        .readAsStringSync();
+    expect(disk, isNot(contains(token)));
+    expect(disk, isNot(contains('cookie-secret-value')));
+    expect(disk, isNot(contains('csrf-secret-value')));
+
+    final get = await tool.handle({
+      'action': 'get',
+      'requestId': request.id,
+    });
+    expect(get, isNot(contains(token)));
+    expect(get, isNot(contains('cookie-secret-value')));
+    expect(get, contains('凭证头已脱敏'));
+  });
+
+  test('未传 headers 的更新不会抹掉已有凭证头', () async {
+    // 用户自己保存的请求（模拟请求调试页写入的明文凭证头）。
+    final collection = store.addCollection(name: '手工');
+    final request = store.addRequest(
+      collection.id,
+      DebugRequest(
+        id: 'req-manual',
+        name: '手工请求',
+        method: 'GET',
+        url: 'https://api.example.com/me',
+        headers: const [
+          DebugHeader(name: 'Authorization', value: 'Bearer user-token'),
+        ],
+      ),
+    )!;
+    await store.save();
+
+    await tool.handle({
+      'action': 'save',
+      'requestId': request.id,
+      'name': '改名',
+    });
+    expect(
+      store.requestById(request.id)!.headers.single.value,
+      'Bearer user-token',
+    );
   });
 
   test('未提供 name 时保存为空，列表回退 URL；可设置和清空名称', () async {

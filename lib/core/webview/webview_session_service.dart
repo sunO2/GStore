@@ -6,6 +6,8 @@ import 'dart:ui' show Size;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import 'package:gstore/core/security/secret_redactor.dart';
+
 import 'webview_models.dart';
 import 'webview_request_store.dart';
 import 'webview_scripts.dart';
@@ -465,7 +467,7 @@ class WebViewSessionService {
       return 'eval 失败：${result.error}';
     }
     final maxChars = _clampInt(params['maxChars'], 32000, 500, 64000);
-    final text = _formatValue(result.value);
+    final text = _redactEvalResult(result.value);
     _touch();
     return text.length > maxChars
         ? '${text.substring(0, maxChars)}…<截断>'
@@ -660,6 +662,94 @@ class WebViewSessionService {
     } catch (_) {
       return value.toString();
     }
+  }
+
+  /// Cookie 名允许的字符（`document.cookie` 的 `name` 段）。
+  static final RegExp _cookieNamePattern = RegExp(r'^[A-Za-z0-9_\-.#$%]+$');
+
+  /// `eval` 结果的凭证扫描。
+  ///
+  /// 不禁止任意 JS（工具本意），但**绝不把凭证原值回灌给 Agent**：
+  /// - Map / List：走 [SecretRedactor.redactJson] 深脱敏；
+  /// - JSON 字符串：解析后深脱敏再序列化（解析失败保持原文）；
+  /// - `document.cookie` 形态的 `a=1; b=2`：值替换为占位符、保留 Cookie 名；
+  /// - 其余文本：走 [SecretRedactor.redactText]（Authorization / token= 等）。
+  @visibleForTesting
+  static String debugRedactEvalResult(Object? value) =>
+      _redactEvalResult(value);
+
+  static String _redactEvalResult(Object? value) {
+    if (value is Map || value is Iterable) {
+      return _formatValue(_deepRedactEval(value));
+    }
+    final text = _formatValue(value);
+    final trimmed = text.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        return const JsonEncoder.withIndent('  ')
+            .convert(_deepRedactEval(decoded));
+      } catch (_) {
+        // 非 JSON，按文本处理。
+      }
+    }
+    return _redactEvalText(text);
+  }
+
+  /// 深遍历 eval 结果：敏感键整值替换，字符串值再按 Cookie 串 / 文本脱敏。
+  static Object? _deepRedactEval(Object? value) {
+    if (value is Map) {
+      return <String, Object?>{
+        for (final entry in value.entries)
+          entry.key.toString(): SecretRedactor.isSensitiveKey(
+            entry.key.toString(),
+          )
+              ? SecretRedactor.placeholder
+              : _deepRedactEval(entry.value),
+      };
+    }
+    if (value is Iterable) {
+      return [for (final item in value) _deepRedactEval(item)];
+    }
+    if (value is String) return _redactEvalText(value);
+    return value;
+  }
+
+  /// 单段文本：Cookie 串优先按名保留、值打码；其余走通用文本脱敏。
+  static String _redactEvalText(String text) {
+    final masked = _maskCookiePairs(text.trim());
+    return SecretRedactor.redactText(masked ?? text);
+  }
+
+  /// 把 `sid=abc; theme=dark` 形态的 Cookie 串打码为 `sid=<redacted>; ...`。
+  ///
+  /// 只在整段文本**看起来就是 Cookie 串**时生效，避免误伤普通文本：
+  /// 单行、全部为 `name=value`、name 为 token 字符；单个键值对要求值长度 ≥ 8。
+  /// 不匹配返回 `null`。
+  static String? _maskCookiePairs(String text) {
+    if (text.isEmpty || text.length > 8192 || text.contains('\n')) return null;
+    final parts = text.split(';');
+    if (parts.isEmpty || parts.length > 64) return null;
+    final names = <String>[];
+    var totalValueLength = 0;
+    for (final part in parts) {
+      final pair = part.trim();
+      if (pair.isEmpty) continue;
+      final index = pair.indexOf('=');
+      if (index <= 0) return null;
+      final name = pair.substring(0, index).trim();
+      final value = pair.substring(index + 1).trim();
+      if (!_cookieNamePattern.hasMatch(name)) return null;
+      if (RegExp(r'\s').hasMatch(value)) return null;
+      names.add(name);
+      totalValueLength += value.length;
+    }
+    if (names.isEmpty) return null;
+    // 单个 `name=value` 只有值足够长才当作凭证，降低 `status=ok` 之类误伤。
+    if (names.length == 1 && totalValueLength < 8) return null;
+    return names
+        .map((name) => '$name=${SecretRedactor.placeholder}')
+        .join('; ');
   }
 
   static Map<String, dynamic> _stringKeyedMap(Object? raw) {

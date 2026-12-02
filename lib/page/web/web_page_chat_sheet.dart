@@ -1,18 +1,16 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, debugPrint;
 
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
-import 'package:gstore/core/agent/agent_prompt.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/router/app_router.dart';
 import 'package:gstore/core/webview/web_page_chat_store.dart';
 import 'package:gstore/core/webview/webview_session_service.dart';
-import 'package:gstore/page/agent/chat_list_view.dart';
-import 'package:gstore/page/agent/widgets/agent_capsule_input.dart';
+import 'package:gstore/page/agent/agent_surface.dart';
 
 /// 在浏览器页面上弹出一个底部 sheet，进行「页面问答」。
 ///
@@ -83,17 +81,9 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   static const String _summaryPrompt = '请用中文总结这个页面的要点，分 3-6 条。';
   static const String _summaryDisplay = '总结这个页面';
 
-  /// 网页问答可用的工具：只保留 WebView / HTTP 调试 / 联网检索。
-  static const Set<String> _pageTools = {
-    AgentService.webSearchToolName,
-    AgentService.webFetchToolName,
-    AgentService.httpRequestToolName,
-    AgentService.webViewToolName,
-    AgentService.requestDebugToolName,
-    AgentService.loadProtocolToolName,
-  };
-
-  late final AgentService _service;
+  late final AgentSessionController _controller;
+  late final AgentWorkspaceService _workspaceService;
+  late final String? _workspaceId;
 
   final TextEditingController _input = TextEditingController();
   final FocusNode _focus = FocusNode();
@@ -112,20 +102,31 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   @override
   void initState() {
     super.initState();
-    _service = AgentService(
-      ephemeral: true,
-      systemPromptOverride: AgentPrompt.buildForPage(
-        PlatformArch.platformDescription,
+    _workspaceService = AgentWorkspaceService();
+    _workspaceId = widget.sessionId > 0
+        ? '${AgentWorkspaceService.browserTabWorkspacePrefix}${widget.sessionId}'
+        : null;
+    _controller = AgentRuntime.instance.create(
+      profile: AgentProfiles.browserPageQa,
+      owner: AgentOwner(
+        'browser.page_qa',
+        widget.sessionId > 0 ? 'tab:${widget.sessionId}' : 'inline',
+      ),
+      pageContext: AgentPageContext(
         title: widget.title.isEmpty ? '未命名页面' : widget.title,
         url: widget.url,
         pageText: widget.text,
-        toolNames: _pageTools,
       ),
-      toolAllowlist: _pageTools,
+      workspaceService: _workspaceService,
+      workspaceId: _workspaceId,
+      enableFileAccess: _workspaceId != null,
+      writeSubdir: AgentProfiles.browserPageQa.writeSubdir,
+      ephemeral: true,
+      interactiveSurface: true,
       webViewToolHandler: _runWebViewTool,
     );
-    _service.busy.addListener(_onBusyChanged);
-    _service.messages.addListener(_onMessagesChanged);
+    _controller.busy.addListener(_onBusyChanged);
+    _controller.messages.addListener(_onMessagesChanged);
     widget.pageMeta?.addListener(_onPageMetaChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_start());
@@ -169,13 +170,13 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   void dispose() {
     _saveTimer?.cancel();
     _expandTimer?.cancel();
-    _service.messages.removeListener(_onMessagesChanged);
-    _service.busy.removeListener(_onBusyChanged);
+    _controller.messages.removeListener(_onMessagesChanged);
+    _controller.busy.removeListener(_onBusyChanged);
     widget.pageMeta?.removeListener(_onPageMetaChanged);
-    if (_service.busy.value) _service.stopGenerating();
+    if (_controller.busy.value) _controller.stop();
     // 先把最后一帧落盘，再释放服务（服务会 dispose 消息通知器）。
     _persist();
-    _service.dispose();
+    _controller.dispose();
     _input.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -183,6 +184,21 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   }
 
   Future<void> _start() async {
+    if (_workspaceId != null) {
+      try {
+        await _workspaceService
+            .ensureOwnedWorkspace(
+              ownerType: AgentWorkspaceOwnerType.browserTab,
+              ownerId: '${widget.sessionId}',
+              name: widget.title.isEmpty ? null : widget.title,
+            )
+            .timeout(const Duration(seconds: 3));
+      } catch (error) {
+        debugPrint('WebPageChatSheet: 创建 tab 工作区失败 - $error');
+        // 工作区不可用时不要卡在文件工具上（测试环境/存储异常）。
+        _controller.setFileAccessEnabled(false);
+      }
+    }
     var restored = <AgentMessage>[];
     if (widget.sessionId > 0) {
       final saved = await WebPageChatStore.instance.load(widget.sessionId);
@@ -194,7 +210,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       }
     }
 
-    final ok = await _service.initialize();
+    final ok = await _controller.initialize();
     if (!mounted) return;
     setState(() {
       _ready = true;
@@ -202,7 +218,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       _initialized = ok;
     });
     if (restored.isNotEmpty) {
-      _service.restoreConversation(restored);
+      _controller.restoreConversation(restored);
       _scrollToBottom();
       // 上次提问在收起 sheet / 退出应用时被打断：恢复后自动补跑这一轮，
       // 不再追加用户气泡（恢复出来的消息里已经有）。
@@ -210,7 +226,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       if (ok && last.isUser && !last.isToolResult) {
         final prompt =
             last.text == _summaryDisplay ? _summaryPrompt : last.text;
-        await _service.chat(prompt, addUserMessage: false);
+        await _controller.send(prompt, addUserMessage: false);
         _scrollToBottom();
       }
       return;
@@ -225,13 +241,13 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       _initializing = true;
       _initialized = false;
     });
-    final ok = await _service.initialize();
+    final ok = await _controller.initialize();
     if (!mounted) return;
     setState(() {
       _initializing = false;
       _initialized = ok;
     });
-    if (ok && _service.messages.value.isEmpty) {
+    if (ok && _controller.messages.value.isEmpty) {
       await _askSummary();
     }
   }
@@ -239,32 +255,17 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   Future<void> _askSummary() async {
     if (_summaryRequested || !_initialized) return;
     _summaryRequested = true;
-    await _service.chat(
+    await _controller.send(
       _summaryPrompt,
       displayText: _summaryDisplay,
     );
     _scrollToBottom();
   }
 
-  void _send(String raw) {
-    final text = raw.trim();
-    if (text.isEmpty || !_initialized) return;
-    if (_service.busy.value) return;
-    _service.chat(text);
-    _scrollToBottom();
-  }
-
-  void _submit() {
-    final text = _input.text.trim();
-    if (text.isEmpty) return;
-    _input.clear();
-    _send(text);
-  }
-
   void _restart() {
-    if (_service.busy.value) return;
+    if (_controller.busy.value) return;
     unawaited(WebPageChatStore.instance.remove(widget.sessionId));
-    _service.clearConversation();
+    _controller.clearConversation();
     _summaryRequested = false;
     unawaited(_askSummary());
   }
@@ -272,7 +273,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   void _onBusyChanged() {
     if (!mounted) return;
     setState(() {});
-    if (!_service.busy.value) {
+    if (!_controller.busy.value) {
       _expandTimer?.cancel();
       if (_collapsed) setState(() => _collapsed = false);
       _persist();
@@ -297,8 +298,8 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   /// 落盘当前对话；生成中跳过最后一条流式消息，避免恢复出半截回复。
   void _persist() {
     if (widget.sessionId <= 0) return;
-    var messages = _service.messages.value;
-    if (_service.busy.value && messages.isNotEmpty) {
+    var messages = _controller.messages.value;
+    if (_controller.busy.value && messages.isNotEmpty) {
       final last = messages.last;
       if (!last.isUser && !last.isToolResult) {
         messages = messages.sublist(0, messages.length - 1);
@@ -399,7 +400,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
     final String liveTitle =
         meta != null && meta.title.isNotEmpty ? meta.title : widget.title;
     final host = Uri.tryParse(liveUrl)?.host ?? '';
-    final busy = _service.busy.value;
+    final busy = _controller.busy.value;
     final subtitle =
         [liveTitle, host].where((value) => value.trim().isNotEmpty).join(' · ');
     final panel = AppSheetScaffold(
@@ -435,37 +436,20 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       ),
       content: SizedBox(
         height: sheetHeight,
-        child: Column(
-          children: [
-            if (!_initialized) _buildStatusBanner(),
-            Expanded(
-              child: !_ready
-                  ? const Center(child: AppLoading())
-                  : AgentChatListView(
-                      messages: _service.messages,
-                      scrollController: _scroll,
-                      isGenerating: busy,
-                      hasMoreHistory: false,
-                      onSendExample: _send,
-                      bottomPadding: AppSpacing.sm,
-                      welcome: const _PageChatWelcome(),
-                    ),
-            ),
-            SafeArea(
-              top: false,
-              minimum: const EdgeInsets.only(bottom: AppSpacing.sm),
-              child: AgentCapsuleInput(
-                controller: _input,
-                focusNode: _focus,
-                isGenerating: busy,
-                enabled: _initialized && !_initializing,
-                hint: _initialized ? '继续问这个页面…' : '配置模型后即可提问',
-                onSend: _submit,
-                onStop: _service.stopGenerating,
+        child: !_ready
+            ? const Center(child: AppLoading())
+            : AgentSurface(
+                controller: _controller,
+                mode: AgentSurfaceMode.sheet,
+                welcome: const _PageChatWelcome(),
+                inputHint: '继续问这个页面…',
+                onOpenSettings: _openSettings,
+                initialized: _initialized && !_initializing,
+                scrollController: _scroll,
+                inputController: _input,
+                inputFocusNode: _focus,
+                bottomPadding: AppSpacing.sm,
               ),
-            ),
-          ],
-        ),
       ),
     );
     return AnimatedSize(
@@ -479,7 +463,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   /// 收起后的悬浮球：页面操作期间让 webview 完整可见，点一下重新展开。
   Widget _buildCollapsedBall() {
     final scheme = Theme.of(context).colorScheme;
-    final busy = _service.busy.value;
+    final busy = _controller.busy.value;
     return Padding(
       padding: const EdgeInsets.only(
         right: AppSpacing.lg,
@@ -516,59 +500,6 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildStatusBanner() {
-    final scheme = Theme.of(context).colorScheme;
-    final text = _initializing ? '正在初始化 AI 助手…' : '请先配置 LLM 模型（API Key）';
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        AppSpacing.xs,
-        AppSpacing.md,
-        AppSpacing.xs,
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: AppRadius.allMD,
-      ),
-      child: Row(
-        children: [
-          if (_initializing)
-            const SizedBox(
-              width: 16,
-              height: 16,
-              child: AppLoading(size: AppLoadingSize.small),
-            )
-          else
-            Icon(
-              TablerIcons.alert_triangle,
-              size: AppTypography.iconMD,
-              color: scheme.onPrimaryContainer,
-            ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              text,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: scheme.onPrimaryContainer),
-            ),
-          ),
-          if (!_initializing)
-            TextButton(
-              onPressed: _openSettings,
-              child: const Text('去设置'),
-            ),
-        ],
       ),
     );
   }

@@ -19,6 +19,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:gstore/core/security/secret_redactor.dart';
 
 import 'debug_models.dart';
 
@@ -183,6 +184,7 @@ class DebugSecretCodec {
         if (requestItem is! Map) continue;
         final request = requestItem.cast<String, dynamic>();
         await _sealAuthIn(request, 'col:$colId:req:${request['id']}');
+        await _sealHeadersIn(request, 'col:$colId:req:${request['id']}');
       }
     }
   }
@@ -243,6 +245,34 @@ class DebugSecretCodec {
     }
   }
 
+  /// 密封一个请求 `headers` 中的凭证头值（Cookie / Authorization / API Key 等）。
+  ///
+  /// 键格式：`<scope>:hdr:<小写头名>`。用户主动保存的请求仍可正常回放：
+  /// 加载时由 [_openHeadersIn] 把引用解析回明文。
+  Future<void> _sealHeadersIn(
+    Map<String, dynamic> request,
+    String scope,
+  ) async {
+    final headers = request['headers'];
+    if (headers is! List) return;
+    for (final item in headers) {
+      if (item is! Map) continue;
+      final name = item['name']?.toString() ?? '';
+      if (!SecretRedactor.isSensitiveHeader(name)) continue;
+      final value = item['value'];
+      if (value is! String ||
+          value.isEmpty ||
+          value == debugSecretMask ||
+          value == SecretRedactor.placeholder ||
+          DebugSecretReference.isReference(value)) {
+        continue;
+      }
+      final key = '$scope:hdr:${name.trim().toLowerCase()}';
+      await _store(key, value);
+      item['value'] = DebugSecretReference.encode(key);
+    }
+  }
+
   // ---------- 打开 ----------
 
   Future<bool> _openGlobals(Object? raw) async {
@@ -281,6 +311,12 @@ class DebugSecretCodec {
         if (requestItem is! Map) continue;
         final request = requestItem.cast<String, dynamic>();
         if (await _openAuthIn(request, 'col:$colId:req:${request['id']}')) {
+          migrated = true;
+        }
+        if (await _openHeadersIn(
+          request,
+          'col:$colId:req:${request['id']}',
+        )) {
           migrated = true;
         }
       }
@@ -349,6 +385,33 @@ class DebugSecretCodec {
     return migrated;
   }
 
+  /// 打开请求 `headers` 中的凭证头值：引用 → 明文；旧明文 → 迁移到安全存储。
+  Future<bool> _openHeadersIn(
+    Map<String, dynamic> request,
+    String scope,
+  ) async {
+    final headers = request['headers'];
+    if (headers is! List) return false;
+    var migrated = false;
+    for (final item in headers) {
+      if (item is! Map) continue;
+      final name = item['name']?.toString() ?? '';
+      if (!SecretRedactor.isSensitiveHeader(name)) continue;
+      final value = item['value'];
+      if (DebugSecretReference.isReference(value)) {
+        item['value'] = await _resolve(value as String) ?? '';
+      } else if (value is String &&
+          value.isNotEmpty &&
+          value != debugSecretMask &&
+          value != SecretRedactor.placeholder) {
+        // 旧明文：写入安全存储并标记迁移（保留明文供本次读取）。
+        await _store('$scope:hdr:${name.trim().toLowerCase()}', value);
+        migrated = true;
+      }
+    }
+    return migrated;
+  }
+
   Future<void> _store(String key, String value) async {
     try {
       await storage.write(key, value);
@@ -398,7 +461,29 @@ DebugAuth redactAuth(DebugAuth auth) {
 /// [debugSecretMask]。无 auth 时原样返回。
 DebugRequest redactRequest(DebugRequest request) {
   final auth = request.auth;
-  return auth == null ? request : request.copyWith(auth: redactAuth(auth));
+  return request.copyWith(
+    url: SecretRedactor.redactUrl(request.url),
+    headers: [
+      for (final header in request.headers)
+        header.copyWith(
+          value: SecretRedactor.redactHeaderValue(header.name, header.value),
+        ),
+    ],
+    query: [
+      for (final query in request.query)
+        query.copyWith(
+          value: SecretRedactor.isSensitiveKey(query.name)
+              ? SecretRedactor.placeholder
+              : query.value,
+        ),
+    ],
+    body: SecretRedactor.redactBody(request.body),
+    cookies: [
+      for (final cookie in request.cookies)
+        cookie.copyWith(value: SecretRedactor.placeholder),
+    ],
+    auth: auth == null ? null : redactAuth(auth),
+  );
 }
 
 /// 返回 [env] 的脱敏副本：`secretVars` 标记的变量值替换为 [debugSecretMask]，
@@ -448,6 +533,45 @@ Map<String, dynamic> redactedRequestJson(DebugRequest request) =>
     redactRequest(request).toJson();
 
 void _redactRequestJson(Map<dynamic, dynamic> request) {
+  final url = request['url'];
+  if (url is String && url.isNotEmpty) {
+    request['url'] = SecretRedactor.redactUrl(url);
+  }
+
+  final headers = request['headers'];
+  if (headers is List) {
+    for (final header in headers) {
+      if (header is! Map) continue;
+      final name = header['name']?.toString() ?? '';
+      final value = header['value']?.toString() ?? '';
+      header['value'] = SecretRedactor.redactHeaderValue(name, value);
+    }
+  }
+
+  final query = request['query'];
+  if (query is List) {
+    for (final param in query) {
+      if (param is! Map) continue;
+      final name = param['name']?.toString() ?? '';
+      if (SecretRedactor.isSensitiveKey(name)) {
+        param['value'] = SecretRedactor.placeholder;
+      }
+    }
+  }
+
+  final body = request['body'];
+  if (body is String && body.isNotEmpty) {
+    request['body'] = SecretRedactor.redactBody(body);
+  }
+
+  final cookies = request['cookies'];
+  if (cookies is List) {
+    for (final cookie in cookies) {
+      if (cookie is! Map) continue;
+      cookie['value'] = SecretRedactor.placeholder;
+    }
+  }
+
   final auth = request['auth'];
   if (auth is! Map) return;
   for (final field in _secretAuthFields) {

@@ -44,13 +44,54 @@ bool hasUnclosedCodeBlock(String text, {bool inFence = false}) {
 /// - 表格：表头高亮、边框、斑马纹
 /// - 行内代码：胶囊背景样式
 /// - 引用块：左侧竖线 + 淡背景
-class AgentMarkdownMessage extends StatelessWidget {
+class AgentMarkdownMessage extends StatefulWidget {
   final String text;
 
-  const AgentMarkdownMessage({super.key, required this.text});
+  /// 是否仍在流式生成。
+  ///
+  /// 流式期间关闭文本选择（SelectionArea 每帧重建成本高）并让代码块走
+  /// compact 渲染，避免每个 chunk 重排完整代码卡片；生成结束后自动切回
+  /// 可选择 + 完整代码卡片。
+  final bool streaming;
+
+  const AgentMarkdownMessage({
+    super.key,
+    required this.text,
+    this.streaming = false,
+  });
+
+  @override
+  State<AgentMarkdownMessage> createState() => _AgentMarkdownMessageState();
+}
+
+class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
+  String? _cachedText;
+  bool? _cachedStreaming;
+  Widget? _cachedBody;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 主题/字号变化时重建，避免缓存旧 styleSheet。
+    _cachedBody = null;
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_cachedBody != null &&
+        _cachedText == widget.text &&
+        _cachedStreaming == widget.streaming) {
+      return _cachedBody!;
+    }
+    _cachedText = widget.text;
+    _cachedStreaming = widget.streaming;
+    _cachedBody = _buildBody(context);
+    return _cachedBody!;
+  }
+
+  Widget _buildBody(BuildContext context) {
+    final text = widget.text;
+    final streaming = widget.streaming;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
@@ -195,10 +236,12 @@ class AgentMarkdownMessage extends StatelessWidget {
         // 在 reverse 列表中表现为"新 chunk 一到就跳动"。因此检测到未闭合
         // 围栏时用 compact 模式（简洁等宽文本，无卡片骨架）渲染，
         // 闭合后再切回完整代码卡片，高度增量降到 ~20px/行。
-        'pre': _CodeBlockBuilder(compact: hasUnclosedCodeBlock(text)),
+        'pre': _CodeBlockBuilder(
+          compact: streaming || hasUnclosedCodeBlock(text),
+        ),
         'table': _StyledTableBuilder(scheme),
       },
-      selectable: true,
+      selectable: !streaming,
     );
   }
 
