@@ -135,6 +135,8 @@ class AgentBridgeServer {
       rethrow;
     }
     server.autoCompress = false;
+    // 助手长思考时 SSE 可能长时间无数据，避免连接被当作空闲回收。
+    server.idleTimeout = const Duration(minutes: 10);
     _server = server;
     final port = server.port;
     final displayHost = bindAny ? '0.0.0.0' : '127.0.0.1';
