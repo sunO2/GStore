@@ -135,6 +135,29 @@ class AgentProfiles {
     workspacePolicy: AgentWorkspacePolicy.session,
   );
 
+  /// 外部端口调用（Agent Bridge）默认只读工具集。
+  ///
+  /// 端口暴露的是设备能力，默认不让外部请求触发下载/安装/写文件/改配置。
+  /// 设置页显式打开「允许写操作」后，Bridge 会改为下发全量工具。
+  static const AgentProfile externalApi = AgentProfile(
+    id: 'agent.external_api',
+    name: '外部接口',
+    promptMode: AgentPromptMode.assistant,
+    toolNames: {
+      'searchApp',
+      'getAppInfo',
+      'installedApps',
+      'fdroidRepo',
+      'webSearch',
+      'webFetch',
+      'fileList',
+      'fileRead',
+      'loadProtocol',
+      'use_skill',
+    },
+    skillIds: {},
+  );
+
   /// 浏览器页面问答：独立提示词、独立工具集、只加载脚本 Skill。
   static const AgentProfile browserPageQa = AgentProfile(
     id: 'browser.page_qa',

@@ -9,6 +9,7 @@ import 'package:gstore/core/core.dart';
 import 'package:gstore/core/rust/ModuleLoader.dart';
 import 'package:gstore/core/websearch/web_search_config.dart';
 import 'package:gstore/page/agent/agent_cookie_audit_page.dart';
+import 'package:gstore/page/agent/agent_bridge_page.dart';
 import 'package:gstore/page/agent/agent_tool_overview.dart';
 import 'package:gstore/page/agent/a2ui_lab_page.dart';
 import 'package:gstore/page/agent/agent_webview_debug_page.dart';
@@ -688,6 +689,42 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
               ),
               title: const Text('MCP 服务器'),
               subtitle: const Text('接入外部 MCP 工具（远程 Streamable HTTP）'),
+              trailing: const Icon(TablerIcons.chevron_right),
+            ),
+          ),
+        ),
+
+        // 开放接口（App 内 Agent Bridge）
+        Card(
+          elevation: 0,
+          margin: const EdgeInsets.only(bottom: AppSpacing.md),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            side: BorderSide(
+              color: Theme.of(context)
+                  .colorScheme
+                  .outlineVariant
+                  .withValues(alpha: 0.5),
+            ),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AgentBridgePage(),
+                ),
+              ),
+              leading: CircleAvatar(
+                backgroundColor:
+                    Theme.of(context).colorScheme.tertiaryContainer,
+                child: Icon(
+                  TablerIcons.plug_connected,
+                  color: Theme.of(context).colorScheme.onTertiaryContainer,
+                ),
+              ),
+              title: const Text('开放接口'),
+              subtitle: const Text('通过本机 HTTP 端口调用 AI 助手（默认关闭）'),
               trailing: const Icon(TablerIcons.chevron_right),
             ),
           ),

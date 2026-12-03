@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:a2ui_agent/a2ui_agent.dart' as a2ui_agent;
 import 'package:flutter/foundation.dart';
@@ -40,6 +41,7 @@ import 'package:gstore/core/agent/agent_trace.dart';
 import 'package:gstore/core/agent/agent_trace_store.dart';
 import 'package:gstore/core/security/secret_redactor.dart';
 import 'package:gstore/core/agent/agent_context_budget.dart';
+import 'package:gstore/core/agent/agent_event.dart';
 import 'package:gstore/core/agent/agent_history_selector.dart';
 import 'package:gstore/core/websearch/web_search_service.dart';
 import 'package:gstore/core/agent/js_channel_method_runner.dart';
@@ -410,6 +412,13 @@ class AgentService {
   /// 非空时，本会话所有需要用户确认的操作都转发给父会话，由父会话的 UI
   /// 统一展示；子 Agent 自身不再创建孤立、无人处理的确认卡片。
   final AgentConfirmationHandler? confirmationHandler;
+
+  /// 单回合确认代理（外部端口调用用）。
+  ///
+  /// 与 [confirmationHandler] 不同，它只在 [chat]/[runTool] 的这次调用期间
+  /// 生效，结束后恢复，避免影响 UI 同时进行的对话。非空时优先于
+  /// [confirmationHandler]，且不会再创建等待 UI 的确认节点。
+  AgentConfirmationHandler? _turnConfirmationHandler;
 
   /// 覆盖 webView 工具的执行目标（网页问答直接操作当前浏览器标签页）。
   ///
@@ -1358,8 +1367,20 @@ class AgentService {
   }
 
   /// 执行工具（模块化工具委托入口；测试可直接调用）
-  Future<String> runTool(String toolName, Map<String, dynamic> params) =>
-      _executeTool(toolName, params);
+  ///
+  /// [turnConfirmationHandler] 只对本次调用生效：外部端口/脚本执行工具时，
+  /// 用它替代 UI 确认节点，避免无人处理的确认把调用挂起。
+  Future<String> runTool(
+    String toolName,
+    Map<String, dynamic> params, {
+    AgentConfirmationHandler? turnConfirmationHandler,
+  }) {
+    final previous = _turnConfirmationHandler;
+    _turnConfirmationHandler = turnConfirmationHandler;
+    return _executeTool(toolName, params).whenComplete(() {
+      _turnConfirmationHandler = previous;
+    });
+  }
 
   /// 分发工具执行到对应实现（模块 execute 的委托目标）
   Future<String> _executeTool(String toolName, Map<String, dynamic> params) {
@@ -1883,6 +1904,26 @@ class AgentService {
 
   /// 对话消息（UI 监听；快照列表，元素对象引用稳定，字段变化后显式 notify）
   final ValueNotifier<List<AgentMessage>> messages = ValueNotifier(const []);
+
+  /// 回合事件广播（端口服务/外部订阅用）。
+  ///
+  /// 只发送「本服务实例」的事件；外部调用方应使用事件里的 `turnId` 过滤，
+  /// 避免与 UI 同时进行的对话串流。使用同步广播保证回合结束事件在
+  /// `chat()` 返回前送达订阅方。
+  final StreamController<AgentEvent> _eventController =
+      StreamController<AgentEvent>.broadcast(sync: true);
+  Stream<AgentEvent> get events => _eventController.stream;
+
+  /// 发送一个回合事件（已释放/已关闭时静默丢弃）。
+  void _emit(AgentEvent event) {
+    if (_eventController.isClosed) return;
+    try {
+      _eventController.add(event);
+    } catch (error) {
+      // 外部订阅方异常不应打断助手回合。
+      appLog.warning('AgentService: 派发回合事件失败 - $error');
+    }
+  }
 
   /// 当前会话 token 统计（UI 监听：更多按钮进度环/菜单）
   final ValueNotifier<AgentSessionTokenStats> sessionTokens =
@@ -3191,6 +3232,19 @@ class AgentService {
       return '确认问题不能为空';
     }
 
+    _emit(AgentConfirmationRequested(
+      turnId: _currentTurnId ?? '',
+      question: question,
+      options: options ?? const <String>[],
+      multiSelect: multiSelect,
+    ));
+
+    // 外部端口/脚本：用调用方注入的策略立即决策，不创建等待 UI 的确认节点。
+    final turnDelegate = _turnConfirmationHandler;
+    if (turnDelegate != null) {
+      return turnDelegate(question, options: options, multiSelect: multiSelect);
+    }
+
     // 子 Agent：把确认请求冒泡给父会话，由父会话 UI 统一处理。
     final delegate = confirmationHandler;
     if (delegate != null) {
@@ -3499,7 +3553,11 @@ class AgentService {
     // B5 安全护栏：敏感工具（卸载/清数据/恢复备份等）必须先经 confirmAction 确认。
     // 页面不可见（后台执行）时，敏感工具未经用户确认 → 拒绝执行，避免静默破坏。
     // （confirmAction 是独立的确认工具调用；此处拦截的是"跳过确认直接执行敏感操作"）
-    if (_isSensitiveTool(name, params) && !_isConfirmationSurfaceVisible) {
+    // 外部端口调用（注入了单回合确认代理）已由调用方策略承担确认责任，放行。
+    final externalApproved = _turnConfirmationHandler != null;
+    if (_isSensitiveTool(name, params) &&
+        !_isConfirmationSurfaceVisible &&
+        !externalApproved) {
       return '安全拦截：$name 需要用户确认，但 AI 助手页不在前台。'
           '已通过通知发起确认，请先确认后再让助手执行。';
     }
@@ -3750,12 +3808,54 @@ class AgentService {
 
   /// 应用可见文本增量：把内联 ` thinking…<｜end▁of▁thinking｜>` 拆到 reasoning，正文留在 text
   void _applyStreamText(AgentMessage msg, String delta) {
+    final beforeText = msg.text;
+    final beforeReasoning = msg.reasoning;
     _streamRaw += delta;
     final split = splitThink(_streamRaw);
     if (split.$1.isNotEmpty) {
       msg.reasoning = split.$1;
     }
     msg.text = split.$2;
+    _emitTextDiff(msg.id, beforeText, msg.text);
+    _emitReasoningDiff(msg.id, beforeReasoning, msg.reasoning);
+  }
+
+  /// 把文本变化转成增量事件；不是前缀追加时用 replace 覆盖。
+  void _emitTextDiff(String messageId, String before, String after) {
+    final turnId = _currentTurnId;
+    if (turnId == null || before == after) return;
+    if (after.startsWith(before)) {
+      final delta = after.substring(before.length);
+      if (delta.isEmpty) return;
+      _emit(AgentTextDelta(turnId: turnId, messageId: messageId, delta: delta));
+    } else {
+      _emit(AgentTextDelta(
+        turnId: turnId,
+        messageId: messageId,
+        delta: after,
+        replace: true,
+      ));
+    }
+  }
+
+  /// 把思考内容变化转成增量事件；不是前缀追加时用 replace 覆盖。
+  void _emitReasoningDiff(String messageId, String before, String after) {
+    final turnId = _currentTurnId;
+    if (turnId == null || before == after) return;
+    if (after.startsWith(before)) {
+      final delta = after.substring(before.length);
+      if (delta.isEmpty) return;
+      _emit(
+        AgentReasoningDelta(turnId: turnId, messageId: messageId, delta: delta),
+      );
+    } else {
+      _emit(AgentReasoningDelta(
+        turnId: turnId,
+        messageId: messageId,
+        delta: after,
+        replace: true,
+      ));
+    }
   }
 
   /// 取最终响应里的思考内容（两条来源，任一命中即可）
@@ -6165,6 +6265,8 @@ class AgentService {
   void _resetStreamForRetry() {
     final active = _activeStreamMsg;
     if (active != null) {
+      _emitTextDiff(active.id, active.text, '');
+      _emitReasoningDiff(active.id, active.reasoning, '');
       active.text = '';
       active.reasoning = '';
     }
@@ -6188,6 +6290,11 @@ class AgentService {
     _activeStreamMsg = msg;
     _streamRaw = '';
     _addMessage(msg);
+    _emit(AgentMessageStart(
+      turnId: _currentTurnId ?? '',
+      messageId: msg.id,
+      isUser: false,
+    ));
     return msg;
   }
 
@@ -6321,6 +6428,13 @@ class AgentService {
     final request = part.toolRequest;
     final input = _toolInputMap(request.input);
     final spec = AgentToolCatalog.byName(request.name);
+    final turnId = _currentTurnId ?? '';
+    final stopwatch = Stopwatch()..start();
+    _emit(AgentToolStart(
+      turnId: turnId,
+      name: request.name,
+      args: Map<String, dynamic>.of(input),
+    ));
     String output;
     try {
       output = await _executeToolDirect(
@@ -6334,6 +6448,15 @@ class AgentService {
       }
       output = '执行失败: $e';
     }
+    _emit(AgentToolEnd(
+      turnId: turnId,
+      name: request.name,
+      output: output,
+      ok: !output.startsWith('执行失败') &&
+          !output.startsWith('已取消') &&
+          !output.startsWith('安全拦截'),
+      durationMs: stopwatch.elapsedMilliseconds,
+    ));
     return ToolResponsePart(
       toolResponse: ToolResponse(
         ref: request.ref ?? '${request.name}-$index',
@@ -6422,6 +6545,9 @@ class AgentService {
     String userText, {
     String? displayText,
     bool addUserMessage = true,
+    String? turnId,
+    Set<String>? toolAllowlist,
+    AgentConfirmationHandler? turnConfirmationHandler,
   }) async {
     if (!_initialized) {
       final ok = await initialize();
@@ -6436,19 +6562,26 @@ class AgentService {
     _busy = true;
     busy.value = true;
 
-    // 开启新回合（该轮的用户/助手/工具消息共享 turnId）
-    _currentTurnId = 'turn-${DateTime.now().millisecondsSinceEpoch}';
+    // 开启新回合（该轮的用户/助手/工具消息共享 turnId）。
+    // 端口服务可传入自己的 turnId，用于从广播事件里过滤本轮。
+    final resolvedTurnId =
+        turnId ?? 'turn-${DateTime.now().millisecondsSinceEpoch}';
+    final previousTurnConfirmationHandler = _turnConfirmationHandler;
+    _turnConfirmationHandler = turnConfirmationHandler;
+    _currentTurnId = resolvedTurnId;
     _turnSessionId = _sessionStore?.current?.id;
+    _emit(AgentTurnStart(turnId: resolvedTurnId, sessionId: _turnSessionId));
 
     if (addUserMessage) _addUserMessage(displayText ?? userText);
 
     AgentTurnTrace? traceRef;
+    Object? turnError;
     try {
       _lastTurnQuery = userText;
       _turnMemoryText = ephemeral
           ? null
           : await _memoryStore?.renderForPromptAsync(query: userText);
-      final restricted = _toolAllowlist;
+      final restricted = toolAllowlist ?? _toolAllowlist;
       final selection = restricted == null
           ? AgentToolSelector.select(
               userText: userText,
@@ -6633,6 +6766,7 @@ class AgentService {
       });
       _activeStreamMsg = null;
     } catch (e) {
+      turnError = e;
       traceRef?.error = _friendlyError(e);
       appLog.error('AgentService: 生成失败 - $e');
       _logAi('✗ 生成失败', data: {'error': e.toString()});
@@ -6663,6 +6797,14 @@ class AgentService {
           _logAi('⏱ 回合结束', data: traceRef.toJson());
           _persistTurnTrace(traceRef);
         }
+        final wasCancelled = _cancelRequested;
+        _emit(AgentTurnEnd(
+          turnId: resolvedTurnId,
+          error: turnError == null ? null : _friendlyError(turnError),
+          cancelled: wasCancelled,
+          finishReason: traceRef?.finishReason,
+        ));
+        _turnConfirmationHandler = previousTurnConfirmationHandler;
         _activeStreamMsg = null;
         _resetA2uiTurnState();
         _busy = false;
@@ -6674,6 +6816,8 @@ class AgentService {
         if (needsReconfigure) unawaited(reconfigure());
         unawaited(_finalizeSessionTokens());
       } else {
+        _emit(AgentTurnEnd(turnId: resolvedTurnId, paused: true));
+        _turnConfirmationHandler = previousTurnConfirmationHandler;
         _activeStreamMsg = null;
         _cancelRequested = false;
       }
@@ -6701,6 +6845,11 @@ class AgentService {
     );
     _addMessage(msg);
     _persistMessage(msg);
+    _emit(AgentMessageStart(
+      turnId: _currentTurnId ?? '',
+      messageId: msg.id,
+      isUser: true,
+    ));
   }
 
   void _addAssistantMessage(String text,
@@ -6784,6 +6933,7 @@ class AgentService {
     _store?.removeListener(_onModelStoreChanged);
     _modelStoreListenerAttached = false;
     _messages = [];
+    unawaited(_eventController.close());
     messages.dispose();
     busy.dispose();
     sessionTokens.dispose();

@@ -49,5 +49,7 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>允许局域网内的设备访问 GStore 的 Agent 开放接口。</string>
 </dict>
 </plist>
