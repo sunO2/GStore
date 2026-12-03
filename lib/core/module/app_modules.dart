@@ -53,7 +53,6 @@ class CoreModules {
         InstallModule(),
         AggregateModule(),
         AgentToolsModule(),
-        AgentBridgeModule(),
         UpdateModule(),
         BadgeModule(),
         PerfMonitorModule(),
@@ -325,7 +324,9 @@ class AggregateModule extends AppModule {
 /// - 上线（onInit）：创建并自持 AgentService 实例（模块体系内注册，不依赖 GetX）
 /// - 上线（onRegister）：按类型绑定 AgentService 到注册表（消费方经
 ///   ModuleManager.get<AgentService>() 取用，模块下线后软降级）+ 注册内置工具
-/// - 下线（onUnregister）：解绑 AgentService + 注销内置工具 + dispose 实例
+///   + 绑定/启动 App 内 Agent Bridge（端口服务）
+/// - 下线（onUnregister）：解绑 AgentService + 注销内置工具 + 停端口服务
+///   + dispose 实例
 class AgentToolsModule extends AppModule {
   @override
   String get moduleName => 'agent_tools';
@@ -361,83 +362,53 @@ class AgentToolsModule extends AppModule {
   /// 模块自持的 AgentService 实例（替代 Get.put；模块上下线管理生命周期）
   AgentService? _agentService;
 
+  /// App 内 Agent Bridge（端口服务）；随 agent_tools 生命周期启停。
+  AgentBridgeServer? _bridgeServer;
+
   @override
   Future<void> onInit(ModuleContext context) async {
     // AgentService 归模块管理：agent_tools 禁用时永不注册（对话不可用）
     _agentService ??= AgentService();
+    try {
+      _bridgeServer = await AgentBridgeServer.create(
+        AgentServiceBridgeBackend(_agentService!),
+      );
+    } catch (error) {
+      appLog.error('AgentToolsModule: 创建端口服务失败 - $error');
+      _bridgeServer = null;
+    }
   }
 
   @override
   Future<void> onRegister(ModuleContext context) async {
     context.bindService?.call(AgentService, _agentService!);
     context.registerAgentTools?.call(tools);
+    final bridge = _bridgeServer;
+    if (bridge != null) {
+      context.bindService?.call(AgentBridgeServer, bridge);
+      if (bridge.settings.enabled) {
+        try {
+          await bridge.start();
+        } catch (error) {
+          appLog.error('AgentToolsModule: 启动端口服务失败 - $error');
+        }
+      }
+    }
   }
 
   @override
   Future<void> onUnregister(ModuleContext context) async {
+    final bridge = _bridgeServer;
+    if (bridge != null) {
+      context.unbindService?.call(AgentBridgeServer);
+      await bridge.stop();
+      _bridgeServer = null;
+    }
     context.unbindService?.call(AgentService);
     context.unregisterAgentTools?.call(tools.map((t) => t.toolName).toList());
     // 释放资源；重新上线时重建新实例（会话数据持久化在 AgentSessionStore，无丢失）
     _agentService?.dispose();
     _agentService = null;
-  }
-}
-
-/// Agent 端口桥接模块（App 内 Agent Bridge）。
-///
-/// 依赖 `agent_tools`：后者在 `onRegister` 绑定 [AgentService] 后，本模块
-/// 才能创建 HTTP 服务。服务默认关闭，设置页开启后随下次启动/即时启动监听
-/// 本机端口；模块下线时先停服务，避免端口指向已释放的 AgentService。
-class AgentBridgeModule extends AppModule {
-  @override
-  String get moduleName => 'agent_bridge';
-
-  @override
-  List<String> get dependencies => const ['agent_tools'];
-
-  @override
-  int get priority => 91;
-
-  AgentBridgeServer? _server;
-
-  @override
-  Future<void> onInit(ModuleContext context) async {
-    // agent_tools 被禁用时依赖模块未上线：静默跳过，不阻塞启动。
-    final agent = context.manager?.get<AgentService>();
-    if (agent == null) {
-      debugPrint('AgentBridgeModule: AgentService 未上线，端口服务跳过');
-      return;
-    }
-    try {
-      _server = await AgentBridgeServer.create(
-        AgentServiceBridgeBackend(agent),
-      );
-    } catch (error) {
-      appLog.error('AgentBridgeModule: 创建端口服务失败 - $error');
-      _server = null;
-    }
-  }
-
-  @override
-  Future<void> onRegister(ModuleContext context) async {
-    final server = _server;
-    if (server == null) return;
-    context.bindService?.call(AgentBridgeServer, server);
-    if (!server.settings.enabled) return;
-    try {
-      await server.start();
-    } catch (error) {
-      appLog.error('AgentBridgeModule: 启动端口服务失败 - $error');
-    }
-  }
-
-  @override
-  Future<void> onUnregister(ModuleContext context) async {
-    final server = _server;
-    if (server == null) return;
-    context.unbindService?.call(AgentBridgeServer);
-    await server.stop();
-    _server = null;
   }
 }
 

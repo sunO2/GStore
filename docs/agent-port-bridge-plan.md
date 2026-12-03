@@ -11,7 +11,7 @@
 - `AgentEvent` 回合事件流（`lib/core/agent/agent_event.dart`）
 - `AgentService` 事件埋点、单回合确认代理、单回合工具白名单
 - `AgentBridgeServer`：Bearer token、回环/局域网绑定、串行队列、SSE、OpenAI 兼容层
-- `AgentBridgeModule`：随 `agent_tools` 生命周期启停
+- 端口服务挂载到 `AgentToolsModule`：随 AI 工具模块上线创建/启动、下线先停止
 - 设置页「开放接口」（`lib/page/agent/agent_bridge_page.dart`）
 
 P1 端点：`/healthz`、`/v1/agent/info`、`/v1/agent/models`、`/v1/agent/chat`、
@@ -290,37 +290,41 @@ Future<T> _enqueue<T>(Future<T> Function() task) {
 
 ### 5.4 模块与生命周期
 
-新增 `AgentBridgeModule`（`lib/core/module/app_modules.dart`，`dependencies: ['agent_tools']`）：
+端口服务直接挂在 `AgentToolsModule` 上，**不新增 `agent_bridge` 模块**：否则
+`agent_tools` 会多出一个活跃依赖者，`ModuleManager` 的依赖者检查会拒绝关闭
+AI 工具模块。集成方式：
 
 ```dart
-class AgentBridgeModule extends AppModule {
-  @override
-  String get moduleName => 'agent_bridge';
+class AgentToolsModule extends AppModule {
+  AgentService? _agentService;
+  AgentBridgeServer? _bridgeServer;
 
   @override
-  List<String> get dependencies => const ['agent_tools'];
-
-  AgentBridgeServer? _server;
+  Future<void> onInit(ModuleContext context) async {
+    _agentService ??= AgentService();
+    _bridgeServer = await AgentBridgeServer.create(
+      AgentServiceBridgeBackend(_agentService!),
+    );
+  }
 
   @override
   Future<void> onRegister(ModuleContext context) async {
-    final agent = context.requireDependency<AgentService>();
-    _server = AgentBridgeServer(backend: AgentServiceBridgeBackend(agent));
-    if (await AgentBridgeSettings.load().enabled) {
-      await _server!.start();
-    }
+    context.bindService?.call(AgentService, _agentService!);
+    context.bindService?.call(AgentBridgeServer, _bridgeServer!);
+    if (_bridgeServer!.settings.enabled) await _bridgeServer!.start();
   }
 
   @override
   Future<void> onUnregister(ModuleContext context) async {
-    await _server?.stop();
-    _server = null;
+    await _bridgeServer?.stop();   // 必须先停，避免端口指向已 dispose 的服务
+    _bridgeServer = null;
+    _agentService?.dispose();
+    _agentService = null;
   }
 }
 ```
 
-加入 `CoreModules.all`。注意 `AgentToolsModule.onUnregister` 会 `dispose()` 服务，
-Bridge 必须先停（依赖顺序保证 `agent_bridge` 先下线）。
+这样关闭 AI 工具模块时端口服务也会一起停止，不会留下悬空后端。
 
 ### 5.5 设置存储
 
