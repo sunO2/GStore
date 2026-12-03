@@ -119,6 +119,8 @@ Future<({int status, String body})> _request(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late AgentBridgeServer server;
   late _FakeBackend backend;
   late String base;
