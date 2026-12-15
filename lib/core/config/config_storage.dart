@@ -1,4 +1,15 @@
-/// 配置存储抽象层
+/// 配置存储抽象层（历史兼容 / 测试专用）
+///
+/// **注意：新代码不要直接把本文件的存储实现当作生产配置写入路径。**
+/// 生产配置读写已统一到 Rust `ConfigStore`，Dart 侧通过 `ConfigService`
+/// （及旧兼容门面 `ConfigStore` 的 `RustConfigBackend`）访问。
+///
+/// 本文件保留的 SharedPreferences / FlutterSecureStorage / 内存存储实现仅用于：
+/// * 测试与无 Rust 环境下的 `ConfigStore.initialize({storages})` 内存 fake
+///   （见 `config_memory_backend.dart`）；
+/// * 旧数据迁移/兼容读取路径（迁移工具直接读 legacy keys，不以此作为新写入入口）。
+///
+/// 敏感值约束保持不变：敏感配置走安全存储或 Rust 加密存储，镜像/日志不输出明文。
 ///
 /// 提供统一的存储接口，屏蔽底层存储实现差异
 library;
@@ -67,6 +78,7 @@ class StorageChangeEvent {
 
 /// 配置存储接口
 ///
+/// 历史兼容/测试抽象：新代码请使用 `ConfigService`，不要直接依赖本接口。
 /// 提供统一的键值存储接口，支持不同类型的存储后端
 abstract class ConfigStorage {
   /// 存储类型
@@ -169,7 +181,9 @@ abstract class ConfigStorage {
   Future<Set<String>> keys();
 }
 
-/// SharedPreferences 存储实现
+/// SharedPreferences 存储实现（仅测试/历史兼容；非生产配置主路径）
+///
+/// 生产配置由 Rust 配置存储负责；本实现供测试 fake 与旧路径兼容保留。
 class SharedPrefsConfigStorage implements ConfigStorage {
   SharedPrefsConfigStorage() {
     // Constructor intentionally left empty
@@ -181,8 +195,7 @@ class SharedPrefsConfigStorage implements ConfigStorage {
   StorageType get type => StorageType.normal;
 
   /// 变化事件广播器（写入拦截）
-  final _changesController =
-      StreamController<StorageChangeEvent>.broadcast();
+  final _changesController = StreamController<StorageChangeEvent>.broadcast();
 
   @override
   Stream<StorageChangeEvent> get changes => _changesController.stream;
@@ -303,7 +316,10 @@ class SharedPrefsConfigStorage implements ConfigStorage {
   @override
   Future<Set<String>> keys() async {
     final allKeys = (await _getPrefs()).getKeys();
-    return allKeys.where((key) => key.startsWith(_prefix)).map((key) => key.substring(_prefix.length)).toSet();
+    return allKeys
+        .where((key) => key.startsWith(_prefix))
+        .map((key) => key.substring(_prefix.length))
+        .toSet();
   }
 
   @override
@@ -348,7 +364,7 @@ class SharedPrefsConfigStorage implements ConfigStorage {
   }
 }
 
-/// FlutterSecureStorage 存储实现
+/// FlutterSecureStorage 存储实现（仅测试/历史兼容；敏感配置生产走 Rust 加密存储）
 class SecureConfigStorage implements ConfigStorage {
   SecureConfigStorage() {
     // Constructor intentionally left empty
@@ -362,8 +378,7 @@ class SecureConfigStorage implements ConfigStorage {
   );
 
   /// 变化事件广播器（写入拦截）
-  final _changesController =
-      StreamController<StorageChangeEvent>.broadcast();
+  final _changesController = StreamController<StorageChangeEvent>.broadcast();
 
   @override
   Stream<StorageChangeEvent> get changes => _changesController.stream;
@@ -543,17 +558,16 @@ class SecureConfigStorage implements ConfigStorage {
   }
 }
 
-/// 内存存储实现
+/// 内存存储实现（测试/临时配置专用）
 ///
-/// 适用于测试与临时配置；支持事件广播。
+/// 适用于测试与临时配置；支持事件广播。生产配置请使用 `ConfigService`。
 class MemoryConfigStorage implements ConfigStorage {
   MemoryConfigStorage();
 
   final Map<String, Object?> _data = {};
 
   /// 变化事件广播器（写入拦截）
-  final _changesController =
-      StreamController<StorageChangeEvent>.broadcast();
+  final _changesController = StreamController<StorageChangeEvent>.broadcast();
 
   @override
   Stream<StorageChangeEvent> get changes => _changesController.stream;
@@ -658,9 +672,7 @@ class MemoryConfigStorage implements ConfigStorage {
 
   @override
   Stream<String?> watch(String key) {
-    return changes
-        .where((e) => e.key == key)
-        .map((e) => e.value?.toString());
+    return changes.where((e) => e.key == key).map((e) => e.value?.toString());
   }
 
   @override
@@ -688,7 +700,7 @@ class MemoryConfigStorage implements ConfigStorage {
   }
 }
 
-/// 组合存储（同时支持多种存储类型）
+/// 组合存储（仅测试/历史兼容；同时支持多种存储类型）
 class CompositeConfigStorage implements ConfigStorage {
   CompositeConfigStorage(this.storages);
 

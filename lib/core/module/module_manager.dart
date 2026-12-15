@@ -19,7 +19,29 @@ library;
 
 import 'dart:async';
 
+import '../logger/LogManager.dart';
 import 'module.dart';
+
+/// 单模块初始化失败记录（供启动降级诊断/日志查看器展示）
+class ModuleInitFailure {
+  final String moduleName;
+  final Object error;
+  final StackTrace stackTrace;
+  final DateTime timestamp;
+
+  ModuleInitFailure({
+    required this.moduleName,
+    required this.error,
+    required this.stackTrace,
+    DateTime? timestamp,
+  }) : timestamp = timestamp ?? DateTime.now();
+
+  String get errorMessage => error.toString();
+
+  @override
+  String toString() =>
+      'ModuleInitFailure{module: $moduleName, error: $errorMessage}';
+}
 
 /// 模块注册中心（单例）
 class ModuleManager {
@@ -39,6 +61,25 @@ class ModuleManager {
 
   /// per-module 上下线操作链（同名 setModuleEnabled 串行，防双连击竞态）
   final Map<String, Future<void>> _toggleChains = {};
+
+  /// 全局初始化操作串行链：initializeAll / initializeModule 串行执行，
+  /// 避免热插拔与启动初始化并发修改 `_initialized` / 依赖顺序。
+  ///
+  /// 仅在存在在途初始化时持有 pending future，完成后释放（置 null），
+  /// 不跨异步 Zone 保留已完成的 Future（widget 测试 FakeAsync 与真实 Zone
+  /// 交替时，等待另一 Zone 的已完成 Future 可能永远不恢复）。
+  Future<void>? _initChain;
+
+  /// 模块初始化失败记录（模块名 → 最近一次失败）
+  final Map<String, ModuleInitFailure> _initFailures = {};
+
+  /// 初始化失败记录（只读视图；单模块失败不会中断 initializeAll）
+  Map<String, ModuleInitFailure> get initFailures =>
+      Map.unmodifiable(_initFailures);
+
+  /// 最近一次失败记录（无失败返回 null）
+  ModuleInitFailure? get lastInitFailure =>
+      _initFailures.isEmpty ? null : _initFailures.values.last;
 
   /// 服务接口绑定（Type → 实现）
   final Map<Type, Object> _services = {};
@@ -119,25 +160,72 @@ class ModuleManager {
   /// 初始化全部已注册模块：自动补注册缺失依赖 + 拓扑排序分层并行
   ///
   /// 依赖满足的模块同层 Future.wait 并行；层间按依赖顺序。
-  /// 循环依赖抛 StateError。
-  Future<void> initializeAll() async {
-    // 自动补注册：把已注册模块声明的、但未注册的依赖模块从已知清单补上
-    _autoRegisterMissingDependencies();
+  /// 单模块 onInit/onRegister 失败会被捕获并记录到 [initFailures]，继续
+  /// 初始化同层其他模块与后续层（降级启动）；循环依赖/依赖图结构错误仍抛错。
+  Future<void> initializeAll() {
+    return _serializeInit(() async {
+      // 自动补注册：把已注册模块声明的、但未注册的依赖模块从已知清单补上
+      _autoRegisterMissingDependencies();
 
-    // 环检测
-    _detectCycles();
+      // 环检测
+      _detectCycles();
 
-    // 分层拓扑排序 + 层内并行
-    final layers = _topologicalLayers();
-    for (final layer in layers) {
-      await Future.wait(layer.map(_initModule));
-    }
+      // 分层拓扑排序 + 层内并行
+      final layers = _topologicalLayers();
+      for (final layer in layers) {
+        await Future.wait(layer.map((name) async {
+          try {
+            await _initModule(name);
+            _initFailures.remove(name);
+          } catch (error, stackTrace) {
+            _recordInitFailure(name, error, stackTrace);
+          }
+        }));
+      }
+    });
   }
 
   /// 初始化指定模块（热插拔上线）：自动递归补注册/初始化其依赖
-  Future<void> initializeModule(String moduleName) async {
-    _autoRegisterMissingDependencies();
-    await _initModule(moduleName);
+  ///
+  /// 并发调用按 [_initChain] 串行执行；失败记录到 [initFailures] 后向调用方抛出。
+  Future<void> initializeModule(String moduleName) {
+    return _serializeInit(() async {
+      _autoRegisterMissingDependencies();
+      try {
+        await _initModule(moduleName);
+        _initFailures.remove(moduleName);
+      } catch (error, stackTrace) {
+        _recordInitFailure(moduleName, error, stackTrace);
+        rethrow;
+      }
+    });
+  }
+
+  Future<T> _serializeInit<T>(Future<T> Function() action) async {
+    final previous = _initChain;
+    final completer = Completer<void>();
+    final current = completer.future;
+    _initChain = current;
+    try {
+      if (previous != null) await previous;
+      return await action();
+    } finally {
+      if (identical(_initChain, current)) _initChain = null;
+      if (!completer.isCompleted) completer.complete();
+    }
+  }
+
+  void _recordInitFailure(String moduleName, Object error, StackTrace st) {
+    _initFailures[moduleName] = ModuleInitFailure(
+      moduleName: moduleName,
+      error: error,
+      stackTrace: st,
+    );
+    appLog.error('ModuleManager: 模块 $moduleName 初始化失败（已隔离，继续其他模块）', data: {
+      'module': moduleName,
+      'error': error.toString(),
+      'stack': st.toString(),
+    });
   }
 
   /// 补注册缺失依赖模块（从已知清单）
@@ -177,14 +265,20 @@ class ModuleManager {
     // 递归初始化依赖（模块名依赖）
     for (final dep in module.dependencies) {
       if (!_initialized.contains(dep)) {
+        final depFailure = _initFailures[dep];
+        if (depFailure != null && !_disabledModules.contains(dep)) {
+          throw StateError(
+            '模块 ${module.moduleName} 依赖的模块 $dep 初始化失败: '
+            '${depFailure.errorMessage}',
+          );
+        }
         await _initModule(dep);
       }
     }
     // 服务类型依赖：若未绑定且清单中有对应模块，尝试解析
     for (final serviceType in module.serviceDependencies) {
       if (!_services.containsKey(serviceType)) {
-        throw StateError(
-            '模块 ${module.moduleName} 的服务依赖 $serviceType 未绑定');
+        throw StateError('模块 ${module.moduleName} 的服务依赖 $serviceType 未绑定');
       }
     }
 
@@ -193,6 +287,7 @@ class ModuleManager {
     await module.onInit(ctx);
     await module.onRegister(ctx);
     _initialized.add(name);
+    _initFailures.remove(name);
   }
 
   /// 拓扑分层：返回按依赖深度分层的模块名列表（同层内按 priority 排序）
@@ -205,7 +300,8 @@ class ModuleManager {
     while (remaining.isNotEmpty) {
       // 依赖全部已被处理（不在 remaining）的模块进入本层
       final ready = remaining.entries
-          .where((e) => e.value.dependencies.every((d) => !remaining.containsKey(d)))
+          .where((e) =>
+              e.value.dependencies.every((d) => !remaining.containsKey(d)))
           .toList()
         ..sort((a, b) => a.value.priority.compareTo(b.value.priority));
 
@@ -350,8 +446,7 @@ class ModuleManager {
       if (!_disabledModules.contains(name)) return true;
       final provider = _knownModulesProvider;
       final known = provider?.call() ?? const <AppModule>[];
-      final found =
-          known.where((m) => m.moduleName == name).toList();
+      final found = known.where((m) => m.moduleName == name).toList();
       if (found.isEmpty) return false;
       _disabledModules.remove(name);
       await activate(found.first);
@@ -362,7 +457,8 @@ class ModuleManager {
     if (_disabledModules.contains(name)) return true;
     // 依赖者检查：有活跃依赖者（已初始化且声明依赖本模块）时拒绝
     final hasActiveDependents = _modules.values.any(
-      (m) => m.dependencies.contains(name) && _initialized.contains(m.moduleName),
+      (m) =>
+          m.dependencies.contains(name) && _initialized.contains(m.moduleName),
     );
     if (hasActiveDependents) return false;
     if (_initialized.contains(name)) {
@@ -385,6 +481,15 @@ class ModuleManager {
 
   /// 清空全部模块与服务（测试/重置用）
   Future<void> clear() async {
+    final pending = _initChain;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {
+        // 在途初始化失败不阻断测试/重置清理。
+      }
+    }
+    _initChain = null;
     final names = _modules.keys.toList();
     for (final name in names) {
       await unregisterModule(name);
@@ -394,6 +499,7 @@ class ModuleManager {
     _initialized.clear();
     _disabledModules.clear();
     _toggleChains.clear();
+    _initFailures.clear();
   }
 
   /// 释放资源

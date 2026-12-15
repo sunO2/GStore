@@ -9,6 +9,8 @@
 /// 由 ModuleManager 拓扑排序按依赖顺序初始化（类似 Linux 包管理器）。
 library;
 
+// ignore: unnecessary_import
+import 'dart:async';
 
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:gstore/core/core.dart';
@@ -232,8 +234,7 @@ class ThemeModule extends AppModule {
 
   @override
   Future<void> onRegister(ModuleContext context) async {
-    context.bindService?.call(
-        IThemeService, ThemeController.instance);
+    context.bindService?.call(IThemeService, ThemeController.instance);
   }
 
   @override
@@ -333,16 +334,16 @@ class AgentToolsModule extends AppModule {
   @override
   int get priority => 90;
 
-  /// 内置工具模块列表（AgentService 实际消费的工具全集）
+  /// 内置工具模块列表（AgentService 实际消费的工具全集，**单一来源**）
   ///
-  /// 必须并入 [PerfTools]：`main.dart` 未向 [ModuleContext] 注入
-  /// `registerAgentTools`，故 `PerfMonitorModule.onInit` 里的
-  /// `context.registerAgentTools?.call(...)` 是 no-op；AgentService 初始化时
-  /// 只从 `getModule('agent_tools').tools` 拉取工具（见 agent_service.dart），
-  /// 若此处不含 perf 工具，三个性能工具运行时将永不注册。
+  /// 必须并入 [PerfTools]：`main.dart` 已通过 ModuleContext 注入
+  /// `registerAgentTools/unregisterAgentTools`，但 [PerfMonitorModule]
+  /// 可能先于本模块初始化，且其注销回调会按工具名过滤掉仍由本模块持有的工具；
+  /// 最终工具全集以本清单为准，AgentService 初始化时也从
+  /// `getModule('agent_tools').tools` 拉取（见 agent_service.dart）。
   ///
-  /// 名称按 toolName 由 AgentService 去重；与 `PerfMonitorModule` 的注册
-  /// （同为 no-op 或未来接线后）不会产生重复工具。
+  /// 名称按 toolName 由 AgentService 去重；与 [PerfMonitorModule] 的注册
+  /// 不会产生重复工具。
   ///
   /// 含 Wave 5 的性能扩展工具：只读 [PerfTools]（快照/第三方/帧）、只读
   /// [PerfTunablesTools]（`perfTunables`：可控面 + 能力图）、危险门控
@@ -409,7 +410,8 @@ class BadgeModule extends AppModule {
   String get moduleName => 'badge';
 
   @override
-  List<String> get dependencies => const ['channel', 'download', 'aggregate', 'update'];
+  List<String> get dependencies =>
+      const ['channel', 'download', 'aggregate', 'update'];
 
   @override
   int get priority => 100;
@@ -419,7 +421,8 @@ class BadgeModule extends AppModule {
     ModuleManager.instance.bind<BadgeService>(BadgeService.instance);
     // 启动后异步检测红点（应用更新走 UpdateManager 懒检测 / 数据库更新等），不阻塞 UI
     // catchError：检测异常不成为未处理异步异常（红点缺失可接受，不影响启动）
-    unawaited(BadgeService.instance.checkAll().catchError((Object e, StackTrace st) {
+    unawaited(
+        BadgeService.instance.checkAll().catchError((Object e, StackTrace st) {
       appLog.error('BadgeService: 启动检测异常 - $e');
     }));
   }
@@ -486,8 +489,9 @@ class PerfMonitorModule extends AppModule {
   @override
   Future<void> onInit(ModuleContext context) async {
     // 纯按需功能：启动不预热 / 不采样 / 不触达 FFI（构造工具仅持有闭包），
-    // 仅把只读 Agent 工具登记到运行时工具清单（`registerAgentTools` 在 main.dart
-    // 未注入时是 no-op；真正的注册路径是 `AgentToolsModule.tools`）。
+    // 仅把只读 Agent 工具登记到运行时工具清单；全量工具单一来源仍是
+    // AgentToolsModule.tools，main.dart 注入的注销回调会过滤由 agent_tools
+    // 仍持有的同名工具，避免 perf_monitor 下线误删。
     _perfTools = PerfTools().tools;
     context.registerAgentTools?.call(_perfTools);
   }

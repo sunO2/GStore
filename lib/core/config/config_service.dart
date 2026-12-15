@@ -301,6 +301,12 @@ class ConfigService {
   /// 每个模块的全局订阅（汇总为 [onChange]；镜像只从这里更新）
   final List<StreamSubscription<ConfigChangeEvent>> _globalSubs = [];
 
+  /// 共享的按 wire key 过滤订阅（wire key → 引用计数的单一 FFI 流）。
+  ///
+  /// `watch`/`watchMany` 对同一 key 复用同一底层订阅，最后一个监听者取消时
+  /// 释放；`_disposed`/`resetForTest` 时统一清理。
+  final Map<String, _SharedKeyWatch> _keyWatches = {};
+
   ConfigRustApi? _api;
   Future<void>? _readyFuture;
   bool _hydrated = false;
@@ -329,6 +335,7 @@ class ConfigService {
       unawaited(sub.cancel());
     }
     _globalSubs.clear();
+    _clearSharedKeyWatches();
     if (_changeController.isClosed) {
       _changeController = StreamController<ConfigChangeEvent>.broadcast();
     }
@@ -494,7 +501,8 @@ class ConfigService {
   }
 
   /// 该配置是否允许 Agent 访问
-  bool isAgentAccessible(String key) => _registry[key]?.agentAccessible ?? false;
+  bool isAgentAccessible(String key) =>
+      _registry[key]?.agentAccessible ?? false;
 
   /// Raw config export for backups (C3/C16).
   ///
@@ -565,31 +573,34 @@ class ConfigService {
       return snap;
     }
     // 未设置：保留旧语义（value = null），元数据来自注册表。
-    return ConfigSnapshot(
-      key: entry.key,
-      type: entry.type.name,
-      value: null,
-      defaultValue: entry.defaultValue,
-      description: entry.description,
-      descriptionEn: entry.descriptionEn,
-      sensitive: entry.sensitive,
-      agentAccessible: entry.agentAccessible,
-      enumValues: entry.enumValues,
-      category: entry.category,
-      unit: entry.unit,
-      min: entry.min,
-      max: entry.max,
-      example: entry.example,
-    );
+    return _snapshotFromEntry(entry);
   }
 
   /// 获取全部配置快照（按 key 排序）
+  ///
+  /// 批量路径：优先使用 `ConfigApi.snapshots()` 一次性取回已提交快照，再与
+  /// 已水合的注册表元数据合并；未设置项仍保留 `value == null` 的旧语义。
+  /// 相比逐 key 调用 [snapshot]（每个 key 还要额外拉元数据）显著减少串行
+  /// FFI 往返，输出顺序仍按 key 排序；底层批量调用失败时异常照常向上传播。
   Future<List<ConfigSnapshot>> snapshots() async {
-    await ensureReady();
+    final api = await _requireApi();
+    final entries = list();
+    if (entries.isEmpty) return <ConfigSnapshot>[];
+    final stored = await api.snapshots();
+    final byKey = <String, ConfigSnapshot>{
+      for (final snap in stored) snap.key: snap,
+    };
     final result = <ConfigSnapshot>[];
-    for (final entry in list()) {
-      final snap = await snapshot(entry.key);
-      if (snap != null) result.add(snap);
+    for (final entry in entries) {
+      final snap = byKey[entry.key];
+      if (snap == null) {
+        result.add(_snapshotFromEntry(entry));
+        continue;
+      }
+      if (!entry.sensitive && snap.value != null) {
+        _mirror[entry.key] = _coerceValue(entry, snap.value);
+      }
+      result.add(snap);
     }
     return result;
   }
@@ -736,10 +747,23 @@ class ConfigService {
   }
 
   /// 监听指定配置变化（wire key 精确匹配；过滤器下推到 Rust）。
-  Stream<ConfigChangeEvent> watch(String wireKey) async* {
-    final api = await _requireApi();
-    final parts = _splitWire(wireKey);
-    yield* api.watch(parts.module, parts.key).map(_normalizeEvent);
+  ///
+  /// 同一 wire key 的监听取自共享订阅（引用计数）：`watch`/`watchMany`
+  /// 共享同一条 FFI 流，最后一个监听者取消后释放底层订阅；重新调用 [watch]
+  /// 会重建订阅，保持既有的"取消后可重新监听"语义。
+  Stream<ConfigChangeEvent> watch(String wireKey) {
+    final existing = _keyWatches[wireKey];
+    if (existing != null && !existing.disposed) {
+      return existing.controller.stream;
+    }
+    late final _SharedKeyWatch shared;
+    final controller = StreamController<ConfigChangeEvent>.broadcast(
+      onListen: () => _startSharedKeyWatch(wireKey, shared),
+      onCancel: () => _stopSharedKeyWatch(wireKey, shared),
+    );
+    shared = _SharedKeyWatch(controller);
+    _keyWatches[wireKey] = shared;
+    return controller.stream;
   }
 
   /// 监听整个模块的变化（过滤器下推到 Rust；`key=null`）。
@@ -749,6 +773,9 @@ class ConfigService {
   }
 
   /// 监听多个配置变化（每个 wire key 各自下推精确过滤器）。
+  ///
+  /// key 先去重，再通过 [watch] 复用共享订阅：多个 `watchMany`/`watch`
+  /// 监听同一 key 只保留一条底层 FFI 流；事件语义与逐 key 监听一致。
   Stream<ConfigChangeEvent> watchMany(List<String> keys) {
     final unique = keys.toSet().toList();
     if (unique.isEmpty) return const Stream<ConfigChangeEvent>.empty();
@@ -772,6 +799,98 @@ class ConfigService {
     return controller.stream;
   }
 
+  void _startSharedKeyWatch(String wireKey, _SharedKeyWatch shared) {
+    if (shared.disposed || shared.starting || shared.subscription != null) {
+      return;
+    }
+    shared.starting = true;
+    unawaited(_attachSharedKeyWatch(wireKey, shared));
+  }
+
+  Future<void> _attachSharedKeyWatch(
+    String wireKey,
+    _SharedKeyWatch shared,
+  ) async {
+    try {
+      final api = await _requireApi();
+      if (shared.disposed || _disposed || shared.controller.isClosed) return;
+      final parts = _splitWire(wireKey);
+      final sub =
+          api.watch(parts.module, parts.key).map(_normalizeEvent).listen(
+        (event) {
+          if (!shared.controller.isClosed) shared.controller.add(event);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!shared.controller.isClosed) {
+            shared.controller.addError(error, stackTrace);
+          }
+        },
+        onDone: () {
+          _releaseSharedKeyWatch(wireKey, shared, closeController: true);
+        },
+      );
+      if (shared.disposed) {
+        unawaited(sub.cancel());
+        return;
+      }
+      shared.subscription = sub;
+    } catch (error, stackTrace) {
+      if (!shared.controller.isClosed) {
+        shared.controller.addError(error, stackTrace);
+      }
+      // 与旧 async* 行为一致：建立订阅失败时流以错误结束。
+      _releaseSharedKeyWatch(wireKey, shared, closeController: true);
+    } finally {
+      shared.starting = false;
+    }
+  }
+
+  void _stopSharedKeyWatch(String wireKey, _SharedKeyWatch shared) {
+    _releaseSharedKeyWatch(
+      wireKey,
+      shared,
+      closeController: true,
+      cancelSubscription: true,
+    );
+  }
+
+  void _releaseSharedKeyWatch(
+    String wireKey,
+    _SharedKeyWatch shared, {
+    required bool closeController,
+    bool cancelSubscription = false,
+  }) {
+    if (!shared.disposed) {
+      shared.disposed = true;
+      if (identical(_keyWatches[wireKey], shared)) {
+        _keyWatches.remove(wireKey);
+      }
+    }
+    final sub = shared.subscription;
+    shared.subscription = null;
+    if (cancelSubscription && sub != null) {
+      unawaited(sub.cancel());
+    }
+    if (closeController && !shared.controller.isClosed) {
+      unawaited(shared.controller.close());
+    }
+  }
+
+  void _clearSharedKeyWatches() {
+    final watchers = _keyWatches.values.toList(growable: false);
+    _keyWatches.clear();
+    for (final shared in watchers) {
+      shared.disposed = true;
+      shared.starting = false;
+      final sub = shared.subscription;
+      shared.subscription = null;
+      if (sub != null) unawaited(sub.cancel());
+      if (!shared.controller.isClosed) {
+        unawaited(shared.controller.close());
+      }
+    }
+  }
+
   /// 释放资源
   void dispose() {
     _disposed = true;
@@ -779,6 +898,7 @@ class ConfigService {
       unawaited(sub.cancel());
     }
     _globalSubs.clear();
+    _clearSharedKeyWatches();
     if (!_changeController.isClosed) {
       _changeController.close();
     }
@@ -813,6 +933,25 @@ class ConfigService {
     return (
       module: wireKey.substring(0, dot),
       key: wireKey.substring(dot + 1),
+    );
+  }
+
+  ConfigSnapshot _snapshotFromEntry(ConfigEntry entry) {
+    return ConfigSnapshot(
+      key: entry.key,
+      type: entry.type.name,
+      value: null,
+      defaultValue: entry.defaultValue,
+      description: entry.description,
+      descriptionEn: entry.descriptionEn,
+      sensitive: entry.sensitive,
+      agentAccessible: entry.agentAccessible,
+      enumValues: entry.enumValues,
+      category: entry.category,
+      unit: entry.unit,
+      min: entry.min,
+      max: entry.max,
+      example: entry.example,
     );
   }
 
@@ -890,4 +1029,14 @@ class ConfigService {
       ConfigValueType.json => 'JSON',
     };
   }
+}
+
+/// [ConfigService] 内部共享的单个 key 监听句柄。
+class _SharedKeyWatch {
+  _SharedKeyWatch(this.controller);
+
+  final StreamController<ConfigChangeEvent> controller;
+  StreamSubscription<ConfigChangeEvent>? subscription;
+  bool starting = false;
+  bool disposed = false;
 }

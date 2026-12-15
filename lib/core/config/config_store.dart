@@ -1,7 +1,11 @@
-/// 统一存储访问器（兼容适配器）
+/// 统一存储访问器（兼容适配器，**Deprecated / 交接中**）
 ///
-/// Todo 16：Rust 配置是唯一权威。本类保留原有公开签名，作为 **兼容适配器**
-/// 架在 `ConfigBackend` 接缝之上：
+/// **新代码请直接使用 `ConfigService`**（`lib/core/config/config_service.dart`）：
+/// 它是配置系统的统一门面，提供 `get/getT/set/reset/clear/watch/watchMany`
+/// 以及元数据/快照能力，敏感项默认脱敏。
+///
+/// 本类仅作为旧调用方的**兼容适配器**保留（不删除，避免大破坏），架在
+/// `ConfigBackend` 接缝之上：
 /// - 生产：`RustConfigBackend`（委托 `ConfigService`/`ConfigApi`，读取 raw）。
 /// - 测试：`MemoryConfigBackend`（`initialize({storages})` 注入的存储 fake）。
 ///
@@ -10,6 +14,9 @@
 ///
 /// 读取一律 raw：敏感项走 `ConfigService.getRaw`（可信应用内，C3），绝不返回
 /// `get` 的 `***` 脱敏默认值，也绝不在日志中输出值。
+///
+/// 注：这里刻意以文档注释标记 `Deprecated` 而不加 `@Deprecated` 注解，避免在
+/// 全仓尚未迁移的旧调用点/测试上制造大量 analyzer 噪音；迁移完成后统一移除。
 library;
 
 import 'dart:async';
@@ -22,10 +29,13 @@ import 'config_backend.dart';
 import 'config_key_index.dart';
 import 'config_memory_backend.dart';
 import 'config_registry.dart' show ConfigRegistry;
-import 'config_service.dart' show ConfigChangeEvent, ConfigService, ConfigValueType;
+import 'config_service.dart'
+    show ConfigChangeEvent, ConfigService, ConfigValueType;
 import 'config_storage.dart';
 
-/// 统一存储访问器（单例）
+/// 统一存储访问器（单例，兼容适配器；新代码请使用 `ConfigService`）
+///
+/// 详细交接说明见库级文档；此类保留仅为兼容旧调用方与现有测试。
 class ConfigStore {
   ConfigStore._internal();
 
@@ -45,6 +55,9 @@ class ConfigStore {
   /// [storages] 非空 → 内存 fake（保留 17 个 `initialize({storages})` 测试）；
   /// 生产 → Rust 后端。测试环境未显式传 storages 时也使用默认存储 fake，保证
   /// 旧测试仍可运行；**生产进程不会**走 SharedPreferences/SecureStorage 路由。
+  ///
+  /// 兼容说明：显式传入 `storages` / `SharedPrefsConfigStorage` 等旧存储路径
+  /// 仅用于测试或旧数据兼容，新生产配置读写统一经 `ConfigService` → Rust。
   Future<void> initialize({List<ConfigStorage>? storages}) async {
     if (storages == null) {
       if (_initialized) {

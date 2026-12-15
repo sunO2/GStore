@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 
 import 'package:gstore/core/browser/browser_open_requests.dart';
 import 'package:gstore/core/navigation/app_shell_navigator.dart';
-import 'package:gstore/core/routers.dart';
 
 /// 接收其他应用/系统分享过来的 http(s) 链接，用内置浏览器打开。
 ///

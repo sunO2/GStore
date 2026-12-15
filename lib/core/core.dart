@@ -59,10 +59,6 @@ export 'package:gstore/core/security/UrlValidator.dart';
 // 主题控制
 export 'package:gstore/core/theme/theme_controller.dart';
 
-// 依赖注入
-export 'package:gstore/core/di/ServiceContainer.dart';
-export 'package:gstore/core/di/ServiceRegistrar.dart';
-
 // 缓存管理
 export 'package:gstore/core/cache/CacheManager.dart';
 
@@ -96,6 +92,8 @@ export 'package:gstore/core/resource/Disposable.dart';
 
 // 第三方库
 export 'package:gstore/db/apps/AppInfo.dart';
+// 兼容保留：仍有其它 Workstream 范围外的文件依赖 barrel 转出的 dart:async /
+// dart:convert 符号；待这些文件补齐直接 import 后再移除（WS-E 报告已登记）。
 export 'dart:async';
 export 'dart:convert';
 
@@ -149,9 +147,8 @@ Future<void> _doLoadProxyFromConfig() async {
   // 会与「显式空白」混淆。
   final snap = await ConfigService.instance.snapshot(ConfigKeys.proxyUrl);
   _proxyCache = _resolveProxyValue(snap?.value);
-  _proxySubscription = ConfigService.instance
-      .watch(ConfigKeys.proxyUrl)
-      .listen((event) {
+  _proxySubscription =
+      ConfigService.instance.watch(ConfigKeys.proxyUrl).listen((event) {
     _proxyCache = _resolveProxyValue(event.newValue);
   });
 }
