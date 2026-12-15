@@ -19,6 +19,7 @@ import 'slash_commands.dart';
 import 'slash_command_palette.dart';
 import 'workspace_files_sheet.dart';
 import 'workspace_picker.dart';
+import 'widgets/scroll_to_bottom_button.dart';
 
 class AgentPage extends ConsumerStatefulWidget {
   /// 是否内嵌在首页 tab（底部有悬浮导航胶囊需避让）；
@@ -51,9 +52,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
   double _insetTarget = 0;
 
   /// 当前动画中的键盘高度（逻辑像素）
-  double get _keyboardInset => _insetTween.transform(
-        _keyboardCurve.transform(_insetController.value),
-      );
+  double get _keyboardInset =>
+      _insetTween.transform(_keyboardCurve.transform(_insetController.value));
 
   /// 悬浮输入框焦点（tab 内嵌时离开 AI tab 自动失焦收键盘）
   final FocusNode _inputFocusNode = FocusNode();
@@ -146,8 +146,10 @@ class _AgentPageState extends ConsumerState<AgentPage>
     final query = text.startsWith('/') ? text.substring(1) : '';
     final commands = filterSlashCommands(query);
     final media = MediaQuery.of(context);
-    final available =
-        (media.size.height - media.viewInsets.bottom).clamp(240.0, 2000.0);
+    final available = (media.size.height - media.viewInsets.bottom).clamp(
+      240.0,
+      2000.0,
+    );
     final maxHeight = (available * 0.35).clamp(140.0, 300.0).toDouble();
     return AgentSlashCommandPalette(
       commands: commands,
@@ -284,9 +286,9 @@ class _AgentPageState extends ConsumerState<AgentPage>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            height: 1.0,
-                          ),
+                        color: scheme.onSurfaceVariant,
+                        height: 1.0,
+                      ),
                     ),
                   ),
                 ],
@@ -308,7 +310,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
   }) {
     if (text.isEmpty) return false;
     final style = Theme.of(context).textTheme.bodyMedium;
-    final textWidth = contentWidth -
+    final textWidth =
+        contentWidth -
         (showBack ? _inputButtonSize + AppSpacing.xs : 0) -
         AppSpacing.xs -
         _inputButtonSize -
@@ -340,18 +343,16 @@ class _AgentPageState extends ConsumerState<AgentPage>
                 children: [
                   Text(
                     command.command,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                    style: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
                       command.title,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],
@@ -372,7 +373,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
     if (position.maxScrollExtent > 0 &&
         position.pixels >= position.maxScrollExtent - 100) {
       debugPrint(
-          'AgentView nearTop: pixels=${position.pixels.toStringAsFixed(0)} max=${position.maxScrollExtent.toStringAsFixed(0)}');
+        'AgentView nearTop: pixels=${position.pixels.toStringAsFixed(0)} max=${position.maxScrollExtent.toStringAsFixed(0)}',
+      );
       _triggerLoadMore();
     }
     // 挂起态：滚动回到底部附近 → 解除挂起（补充恢复路径）。
@@ -416,7 +418,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
     if (_notifier.agentUnavailable) return;
     final svc = _notifier.service!;
     debugPrint(
-        'AgentView triggerLoadMore: hasMore=${svc.hasMoreHistory} paginating=$_isPaginating loaded=${svc.loadedHistoryCount}');
+      'AgentView triggerLoadMore: hasMore=${svc.hasMoreHistory} paginating=$_isPaginating loaded=${svc.loadedHistoryCount}',
+    );
     if (!svc.hasMoreHistory) return;
     if (_isPaginating) return;
     _isPaginating = true;
@@ -447,13 +450,15 @@ class _AgentPageState extends ConsumerState<AgentPage>
     // 流式输出时 messageCount 每个 chunk 都变化，整体 watch 会导致整页（含
     // 消息列表外层 Stack/键盘动画）每 chunk 重建一次 → 视觉跳动。
     // messageCount 由自绘列表内部消费（空态欢迎页），页面本身不监听它。
-    final isInitialized =
-        ref.watch(agentProvider.select((s) => s.isInitialized));
+    final isInitialized = ref.watch(
+      agentProvider.select((s) => s.isInitialized),
+    );
     final isGenerating = ref.watch(agentProvider.select((s) => s.isGenerating));
     final errorMessage = ref.watch(agentProvider.select((s) => s.errorMessage));
     final logic = ref.read(agentProvider.notifier);
     // AI tab 激活时导航胶囊滑出，输入胶囊落到胶囊原位（同时显示返回按钮）
-    final aiActive = widget.isTabEmbedded &&
+    final aiActive =
+        widget.isTabEmbedded &&
         ref.watch(homeProvider.select((s) => s.index)) == 2;
     return Scaffold(
       // 手动键盘布局：禁用内嵌 Scaffold 自动压缩（否则 body 内 viewInsets 被
@@ -469,8 +474,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
               Text(
                 logic.currentModelName,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
           ],
         ),
@@ -556,42 +561,30 @@ class _AgentPageState extends ConsumerState<AgentPage>
                 ),
               ),
               // "回到底部"悬浮按钮：用户上翻阅读/偏离底部时出现（右侧、输入栏
-              // 上方），点击无条件回到最新消息（解除挂起 + 贴底 + 展示积攒内容）
-              if (_showScrollToBottom)
-                Positioned(
-                  right: AppSpacing.md,
-                  // 输入胶囊底边 + 胶囊高度 + 呼吸间距 + 与按钮的间距
-                  bottom: layout.button,
-                  child: _buildScrollToBottomButton(context),
+              // 上方），点击无条件回到最新消息（解除挂起 + 贴底 + 展示积攒内容）。
+              // 始终保留节点，由按钮自身做平滑显隐动画；状态提示用轻量
+              // ValueListenableBuilder 局部刷新，避免每 chunk 重建整页。
+              Positioned(
+                right: AppSpacing.md,
+                // 输入胶囊底边 + 胶囊高度 + 呼吸间距 + 与按钮的间距
+                bottom: layout.button,
+                child: ValueListenableBuilder<AgentScrollStatus>(
+                  valueListenable: logic.scrollStatusListenable,
+                  builder: (context, status, _) => ScrollToBottomButton(
+                    visible: _showScrollToBottom,
+                    status: status,
+                    onTap: () {
+                      _notifier.jumpToLatest();
+                      if (mounted) {
+                        setState(() => _showScrollToBottom = false);
+                      }
+                    },
+                  ),
                 ),
+              ),
             ],
           );
         },
-      ),
-    );
-  }
-
-  /// "回到底部"按钮：悬浮圆钮（带"回到最新"角标 + 键盘避让）
-  Widget _buildScrollToBottomButton(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surfaceContainerHighest,
-      shape: const CircleBorder(),
-      elevation: 3,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: () {
-          _notifier.jumpToLatest();
-          setState(() => _showScrollToBottom = false);
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Icon(
-            TablerIcons.arrow_down,
-            size: AppTypography.iconMD,
-            color: scheme.primary,
-          ),
-        ),
       ),
     );
   }
@@ -645,9 +638,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
           children: [
             Icon(TablerIcons.info_circle, color: scheme.error),
             const SizedBox(width: AppSpacing.md),
-            const Expanded(
-              child: Text('Agent 模块未启用，对话不可用'),
-            ),
+            const Expanded(child: Text('Agent 模块未启用，对话不可用')),
             TextButton(
               onPressed: () => context.push(AppRoute.moduleManage),
               child: const Text('去启用'),
@@ -669,13 +660,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
         children: [
           Icon(TablerIcons.alert_triangle, color: scheme.error),
           const SizedBox(width: AppSpacing.md),
-          const Expanded(
-            child: Text('请先配置 LLM 模型（API Key）'),
-          ),
-          TextButton(
-            onPressed: logic.openSettings,
-            child: const Text('去设置'),
-          ),
+          const Expanded(child: Text('请先配置 LLM 模型（API Key）')),
+          TextButton(onPressed: logic.openSettings, child: const Text('去设置')),
         ],
       ),
     );
@@ -704,8 +690,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
             Text(
               errMsg.isEmpty ? 'Agent 模块未启用' : errMsg,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -717,14 +703,13 @@ class _AgentPageState extends ConsumerState<AgentPage>
     final controller = logic.controller!;
     // 原生工具调用系统：注册 Agent 工具到 AiActionProvider
     return AiActionProvider(
-      config: AiActionConfig(
-        actions: svc.buildActions(),
-      ),
+      config: AiActionConfig(actions: svc.buildActions()),
       controller: svc.actionController,
       // 统一 AgentSurface：消息列表 + 确认卡片解析走同一契约。
       // AI 页自己维护滚动/手势状态，故关闭 Surface 的自动滚底。
       child: AgentSurface(
         controller: controller,
+        scrollController: logic.scrollController,
         showInput: false,
         autoScroll: false,
         hasMoreHistory: svc.hasMoreHistory,
@@ -822,6 +807,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
                                       bottom: wraps ? 0 : 8,
                                     ),
                                     child: TextField(
+                                      key: const Key('agent-input-field'),
                                       controller: logic.inputController,
                                       focusNode: _inputFocusNode,
                                       style: Theme.of(context)
@@ -848,8 +834,8 @@ class _AgentPageState extends ConsumerState<AgentPage>
                                         // 不加垂直内边距：文字上下留白由布局均分
                                         contentPadding:
                                             const EdgeInsets.symmetric(
-                                          horizontal: AppSpacing.lg,
-                                        ),
+                                              horizontal: AppSpacing.lg,
+                                            ),
                                       ),
                                     ),
                                   ),
@@ -936,45 +922,45 @@ class _AgentPageState extends ConsumerState<AgentPage>
     final sourceIndex = homeState.sourceIndex;
     final (icon, tooltip) = switch (sourceIndex) {
       0 => (
-          Icon(
-            TablerIcons.home,
-            size: AppTypography.iconMD,
-            color: scheme.onSecondaryContainer,
-          ),
-          '返回首页',
+        Icon(
+          TablerIcons.home,
+          size: AppTypography.iconMD,
+          color: scheme.onSecondaryContainer,
         ),
+        '返回首页',
+      ),
       1 => (
-          Icon(
-            TablerIcons.compass,
-            size: AppTypography.iconMD,
-            color: scheme.onSecondaryContainer,
-          ),
-          '返回发现',
+        Icon(
+          TablerIcons.compass,
+          size: AppTypography.iconMD,
+          color: scheme.onSecondaryContainer,
         ),
+        '返回发现',
+      ),
       2 => (
-          Icon(
-            TablerIcons.message_chatbot,
-            size: AppTypography.iconMD,
-            color: scheme.onSecondaryContainer,
-          ),
-          '返回 AI 助手',
+        Icon(
+          TablerIcons.message_chatbot,
+          size: AppTypography.iconMD,
+          color: scheme.onSecondaryContainer,
         ),
+        '返回 AI 助手',
+      ),
       3 => (
-          Icon(
-            TablerIcons.user,
-            size: AppTypography.iconMD,
-            color: scheme.onSecondaryContainer,
-          ),
-          '返回我的',
+        Icon(
+          TablerIcons.user,
+          size: AppTypography.iconMD,
+          color: scheme.onSecondaryContainer,
         ),
+        '返回我的',
+      ),
       _ => (
-          Icon(
-            TablerIcons.message_chatbot,
-            size: AppTypography.iconMD,
-            color: scheme.onSecondaryContainer,
-          ),
-          '返回',
+        Icon(
+          TablerIcons.message_chatbot,
+          size: AppTypography.iconMD,
+          color: scheme.onSecondaryContainer,
         ),
+        '返回',
+      ),
     };
     return IconButton.filledTonal(
       style: IconButton.styleFrom(
@@ -989,7 +975,9 @@ class _AgentPageState extends ConsumerState<AgentPage>
 
   /// 显示会话列表弹层（切换/删除；统一走 AppSheet 骨架）
   Future<void> _showSessionList(
-      BuildContext context, AgentNotifier logic) async {
+    BuildContext context,
+    AgentNotifier logic,
+  ) async {
     if (logic.agentUnavailable) return;
     // 确保 Agent 已初始化（会话存储已加载）
     await logic.ensureInitialized();
@@ -1024,16 +1012,15 @@ class _AgentPageState extends ConsumerState<AgentPage>
             // 页面问答/子 Agent 归属各自模块，不混进主助手会话列表。
             final sessions =
                 current.sessionStore?.sessionsFor(AgentOwner.assistant) ??
-                    const <AgentSession>[];
+                const <AgentSession>[];
             final scheme = Theme.of(context).colorScheme;
             if (sessions.isEmpty) {
               return Padding(
                 padding: AppSpacing.allXL,
                 child: Text(
                   '暂无会话，点击"新建"开始对话',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               );
             }
@@ -1060,16 +1047,15 @@ class _AgentPageState extends ConsumerState<AgentPage>
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: isCurrent
-                              ? AppTypography.weightSemiBold
-                              : FontWeight.w400,
-                        ),
+                      fontWeight: isCurrent
+                          ? AppTypography.weightSemiBold
+                          : FontWeight.w400,
+                    ),
                   ),
                   subtitle: Text(
                     _formatSessionTime(session.updatedAt),
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: itemScheme.outline,
-                        ),
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(color: itemScheme.outline),
                   ),
                   trailing: IconButton(
                     icon: const Icon(TablerIcons.trash, size: 18),

@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/page/agent/markdown_message.dart';
+import 'package:gstore/page/agent/widgets/expandable_section.dart';
 
 /// 思考过程折叠块（reasoning / 内联 think 内容）
 ///
@@ -81,19 +82,17 @@ class _AgentReasoningBlockState extends State<AgentReasoningBlock> {
                     child: Text(
                       widget.done ? '思考过程' : '思考中…',
                       style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            fontWeight: AppTypography.weightSemiBold,
-                          ),
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: AppTypography.weightSemiBold,
+                      ),
                     ),
                   ),
                   if (!widget.done) ...[
                     const AppLoading(size: AppLoadingSize.small),
                     const SizedBox(width: AppSpacing.xs),
                   ],
-                  Icon(
-                    _isExpanded
-                        ? TablerIcons.chevron_up
-                        : TablerIcons.chevron_down,
+                  ExpandableChevron(
+                    expanded: _isExpanded,
                     size: AppTypography.iconSM,
                     color: scheme.onSurfaceVariant,
                   ),
@@ -101,8 +100,9 @@ class _AgentReasoningBlockState extends State<AgentReasoningBlock> {
               ),
             ),
           ),
-          if (_isExpanded)
-            Padding(
+          ExpandableSection(
+            expanded: _isExpanded,
+            child: Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.md,
                 0,
@@ -111,12 +111,11 @@ class _AgentReasoningBlockState extends State<AgentReasoningBlock> {
               ),
               child: SelectableText(
                 text,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.5,
-                    ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
               ),
             ),
+          ),
         ],
       ),
     );

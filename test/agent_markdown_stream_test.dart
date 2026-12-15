@@ -14,10 +14,7 @@ void main() {
     test('纯文本/闭合代码块 → false', () {
       expect(hasUnclosedCodeBlock('普通文本'), isFalse);
       expect(hasUnclosedCodeBlock('```dart\nvoid main() {}\n```'), isFalse);
-      expect(
-        hasUnclosedCodeBlock('开头\n```bash\nls\n```\n结尾'),
-        isFalse,
-      );
+      expect(hasUnclosedCodeBlock('开头\n```bash\nls\n```\n结尾'), isFalse);
     });
 
     test('未闭合代码块（缺闭合围栏）→ true', () {
@@ -41,20 +38,24 @@ void main() {
   group('AgentMarkdownMessage 流式中间态渲染', () {
     Future<double> heightOf(WidgetTester tester, String text) async {
       double? h;
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: Builder(builder: (context) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              final box = context.findRenderObject() as RenderBox?;
-              if (box != null && box.hasSize) h = box.size.height;
-            });
-            return Container(
-              constraints: const BoxConstraints(maxWidth: 320),
-              child: AgentMarkdownMessage(text: text),
-            );
-          }),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final box = context.findRenderObject() as RenderBox?;
+                  if (box != null && box.hasSize) h = box.size.height;
+                });
+                return Container(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: AgentMarkdownMessage(text: text),
+                );
+              },
+            ),
+          ),
         ),
-      ));
+      );
       await tester.pump();
       await tester.pump();
       return h ?? 0;
@@ -67,21 +68,25 @@ void main() {
       expect(
         unclosedH,
         lessThan(plainH + 90),
-        reason: '未闭合代码块高度 $unclosedH vs 普通文本 $plainH，'
+        reason:
+            '未闭合代码块高度 $unclosedH vs 普通文本 $plainH，'
             '完整卡片骨架会让差值超过 100px（修复前实测 +101px）',
       );
     });
 
     testWidgets('闭合代码块：渲染完整代码卡片（带语言标签）', (tester) async {
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: Container(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: const AgentMarkdownMessage(
-                text: '```dart\nvoid main() {}\n```'),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Container(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: const AgentMarkdownMessage(
+                text: '```dart\nvoid main() {}\n```',
+              ),
+            ),
           ),
         ),
-      ));
+      );
       await tester.pump();
       // 完整卡片：语言标签 dart 可见（compact 模式没有语言标签）
       expect(find.text('dart'), findsOneWidget);
@@ -90,17 +95,124 @@ void main() {
     });
 
     testWidgets('未闭合代码块：不渲染语言标签卡片（compact 模式）', (tester) async {
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: Container(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: const AgentMarkdownMessage(text: '```dart\nvoid m'),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Container(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: const AgentMarkdownMessage(text: '```dart\nvoid m'),
+            ),
           ),
         ),
-      ));
+      );
       await tester.pump();
       // compact 等宽文本：无顶栏语言标签
       expect(find.text('dart'), findsNothing);
+    });
+
+    testWidgets('流式结束 compact → full：AnimatedSize 平滑高度过渡且无溢出', (tester) async {
+      Widget build(String text, {required bool streaming}) {
+        return MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 320,
+                child: AgentMarkdownMessage(
+                  key: const ValueKey('agent-md-animated'),
+                  text: text,
+                  streaming: streaming,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(
+        build('```dart\nvoid main() {}', streaming: true),
+      );
+      await tester.pump();
+      expect(find.text('dart'), findsNothing);
+      final compactHeight = tester
+          .getSize(find.byKey(const ValueKey('agent-md-animated')))
+          .height;
+
+      await tester.pumpWidget(
+        build('```dart\nvoid main() {}\n```', streaming: false),
+      );
+      await tester.pump();
+      final startHeight = tester
+          .getSize(find.byKey(const ValueKey('agent-md-animated')))
+          .height;
+      await tester.pump(const Duration(milliseconds: 85));
+      final midHeight = tester
+          .getSize(find.byKey(const ValueKey('agent-md-animated')))
+          .height;
+      await tester.pump(const Duration(milliseconds: 200));
+      final endHeight = tester
+          .getSize(find.byKey(const ValueKey('agent-md-animated')))
+          .height;
+
+      // 完整卡片比 compact 高，且高度经过连续过渡而非单帧跳变。
+      expect(endHeight, greaterThan(compactHeight));
+      expect(startHeight, lessThan(endHeight));
+      expect(midHeight, greaterThan(startHeight + 1));
+      expect(midHeight, lessThan(endHeight - 1));
+      expect(tester.takeException(), isNull);
+
+      // 过渡结束后完整代码卡片（语言标签 + 只读代码视图）正常存在。
+      expect(find.text('dart'), findsOneWidget);
+      expect(find.byType(CodeEditor), findsOneWidget);
+
+      // 动画时长/曲线/对齐满足规范。
+      final animatedSizes = tester
+          .widgetList<AnimatedSize>(find.byType(AnimatedSize))
+          .toList();
+      expect(
+        animatedSizes.any(
+          (size) =>
+              size.duration == const Duration(milliseconds: 170) &&
+              size.curve == Curves.easeOutCubic &&
+              size.alignment == Alignment.topCenter,
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets('流式 compact 文本持续追加：高度即时增长（不被动画拖慢）', (tester) async {
+      Widget build(String text) {
+        return MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 320,
+                child: AgentMarkdownMessage(
+                  key: const ValueKey('agent-md-compact-growth'),
+                  text: text,
+                  streaming: true,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(build('```bash\nline1'));
+      await tester.pump();
+      final oneLine = tester
+          .getSize(find.byKey(const ValueKey('agent-md-compact-growth')))
+          .height;
+
+      await tester.pumpWidget(build('```bash\nline1\nline2\nline3'));
+      // 仅 pump 一帧：零时长即时布局应已到达新高度。
+      await tester.pump();
+      final threeLines = tester
+          .getSize(find.byKey(const ValueKey('agent-md-compact-growth')))
+          .height;
+      expect(threeLines, greaterThan(oneLine + 10));
+      expect(tester.takeException(), isNull);
     });
   });
 }

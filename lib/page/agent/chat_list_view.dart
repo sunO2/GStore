@@ -30,6 +30,7 @@ import 'step_text.dart';
 import 'sub_agent_tasks_card.dart';
 import 'user_bubble.dart';
 import 'widgets/agent_control_card.dart';
+import 'widgets/quick_jump_bar.dart';
 
 /// 自绘 AI 对话消息列表。
 class AgentChatListView extends StatefulWidget {
@@ -123,6 +124,21 @@ class AgentChatListViewState extends State<AgentChatListView> {
   /// 挂起状态监听（可选）。
   VoidCallback? _pauseSub;
 
+  /// 整块列表区域的渲染锚点（用于快捷定位时计算当前视口位置）。
+  final GlobalKey _viewportKey = GlobalKey(debugLabel: 'agent-list-viewport');
+
+  /// 每个 item 的稳定锚点（GlobalKey 按 item key 复用，不参与内容签名）。
+  final Map<String, GlobalKey> _itemAnchors = {};
+
+  /// 是否显示「上一条提问」快捷入口（按当前视口上方是否还有用户提问计算）。
+  bool _showPrevQuestionJump = false;
+
+  /// 快捷定位显隐检查是否已排入下一帧。
+  bool _quickJumpCheckScheduled = false;
+
+  /// 快捷定位动画/翻页进行中，避免重复触发。
+  bool _quickJumpRunning = false;
+
   /// 流式 UI 合并窗口：首个 chunk 立即上屏，窗口内的后续 chunk 合并到一次
   /// setState/Markdown 解析（默认 ~12fps），避免每个 token 都重排整页。
   static const Duration _syncInterval = Duration(milliseconds: 80);
@@ -148,6 +164,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
     super.initState();
     _bindMessages(widget.messages);
     _bindPause(widget.uiPausedListenable);
+    widget.scrollController.addListener(_onScrollForQuickJump);
     // 首次必须同步出数据（即使初始传入 uiPaused=true，也要展示已有内容）。
     _syncNow(notify: false, allowWhilePaused: true);
   }
@@ -167,10 +184,14 @@ class AgentChatListViewState extends State<AgentChatListView> {
       _itemIndexByKey = const {};
       needSync = true;
     }
-    final oldPaused =
-        oldWidget.uiPausedListenable?.value ?? oldWidget.uiPaused;
+    final oldPaused = oldWidget.uiPausedListenable?.value ?? oldWidget.uiPaused;
     if (oldWidget.uiPausedListenable != widget.uiPausedListenable) {
       _bindPause(widget.uiPausedListenable);
+    }
+    if (oldWidget.scrollController != widget.scrollController) {
+      oldWidget.scrollController.removeListener(_onScrollForQuickJump);
+      widget.scrollController.addListener(_onScrollForQuickJump);
+      _scheduleQuickJumpCheck();
     }
     if (oldWidget.isGenerating != widget.isGenerating) {
       needSync = true;
@@ -222,6 +243,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
 
   @override
   void dispose() {
+    widget.scrollController.removeListener(_onScrollForQuickJump);
     _messagesSub?.call();
     _pauseSub?.call();
     _syncTimer?.cancel();
@@ -270,11 +292,127 @@ class AgentChatListViewState extends State<AgentChatListView> {
     if (mounted) _syncNow();
   }
 
+  // -------------------------------------------------------------------------
+  // 长会话快捷定位（上一条提问）
+  // -------------------------------------------------------------------------
+
+  void _onScrollForQuickJump() => _scheduleQuickJumpCheck();
+
+  void _scheduleQuickJumpCheck() {
+    if (_quickJumpCheckScheduled || !mounted) return;
+    _quickJumpCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _quickJumpCheckScheduled = false;
+      if (!mounted) return;
+      final shouldShow = _findPreviousUserTargetKey() != null;
+      if (shouldShow != _showPrevQuestionJump) {
+        setState(() => _showPrevQuestionJump = shouldShow);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  GlobalKey _anchorForItem(String itemKey) => _itemAnchors.putIfAbsent(
+    itemKey,
+    () => GlobalKey(debugLabel: 'agent-item-anchor-$itemKey'),
+  );
+
+  /// 当前视口上方的最近一条用户提问对应的 item key；没有时返回 null。
+  String? _findPreviousUserTargetKey() {
+    if (_items.isEmpty) return null;
+    final viewportBox = _viewportKey.currentContext?.findRenderObject();
+    if (viewportBox is! RenderBox || !viewportBox.hasSize) return null;
+    final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
+    final viewportBottom = viewportTop + viewportBox.size.height;
+    if (viewportBottom <= viewportTop) return null;
+
+    int? topMostVisibleIndex;
+    for (final entry in _itemAnchors.entries) {
+      final index = _itemIndexByKey[entry.key];
+      if (index == null) continue;
+      final box = entry.value.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize || !box.attached) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      final bottom = top + box.size.height;
+      // 与视口有交集即视为可见（含部分可见）。
+      if (bottom > viewportTop + 0.5 && top < viewportBottom - 0.5) {
+        if (topMostVisibleIndex == null || index > topMostVisibleIndex) {
+          topMostVisibleIndex = index;
+        }
+      }
+    }
+    if (topMostVisibleIndex == null) return null;
+    // reverse 列表 index 越大越靠视觉上方（越旧）：取视口上方最近一条用户提问。
+    for (var i = topMostVisibleIndex + 1; i < _items.length; i++) {
+      if (_isUserItem(_items[i])) return _items[i].key;
+    }
+    return null;
+  }
+
+  Future<void> _jumpToPreviousQuestion() async {
+    if (_quickJumpRunning) return;
+    final targetKey = _findPreviousUserTargetKey();
+    if (targetKey == null) return;
+    _quickJumpRunning = true;
+    try {
+      // 预建锚点：目标尚未布局时，构建后会直接复用该 GlobalKey。
+      final anchor = _anchorForItem(targetKey);
+      if (anchor.currentContext != null) {
+        await _revealAnchor(anchor);
+        return;
+      }
+      final controller = widget.scrollController;
+      if (!controller.hasClients || !mounted) return;
+      // 目标未布局：向视觉上方（reverse 列表 offset 增大方向）翻页，
+      // 直到目标进入构建范围后再平滑定位。
+      var attempts = 0;
+      const maxAttempts = 32;
+      while (mounted &&
+          anchor.currentContext == null &&
+          attempts < maxAttempts) {
+        attempts++;
+        final position = controller.position;
+        final current = position.pixels;
+        final maxExtent = position.maxScrollExtent;
+        if (current >= maxExtent - 1) break;
+        final page = position.viewportDimension * 0.8;
+        final next = (current + page).clamp(0.0, maxExtent);
+        if (next <= current + 0.5) break;
+        await controller.animateTo(
+          next,
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+        );
+        if (!mounted) return;
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+      }
+      if (!mounted) return;
+      if (anchor.currentContext != null) {
+        await _revealAnchor(anchor);
+      }
+    } finally {
+      _quickJumpRunning = false;
+      _scheduleQuickJumpCheck();
+    }
+  }
+
+  Future<void> _revealAnchor(GlobalKey anchor) async {
+    final anchorContext = anchor.currentContext;
+    if (anchorContext == null) return;
+    await Scrollable.ensureVisible(
+      anchorContext,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      alignment: 0.05,
+    );
+  }
+
   /// 当前实际展示的建议（生成中隐藏）。
   List<AgentSuggestion> get _visibleSuggestions =>
       (!widget.isGenerating && _items.isNotEmpty)
-          ? _suggestions
-          : const <AgentSuggestion>[];
+      ? _suggestions
+      : const <AgentSuggestion>[];
 
   void _refreshSuggestions() {
     _suggestions = (!widget.isGenerating && _items.isNotEmpty)
@@ -339,6 +477,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
     if (_dirtyKeys.isNotEmpty) {
       _dirtyKeys.removeWhere((k) => !newSigs.containsKey(k));
     }
+    if (_itemAnchors.isNotEmpty) {
+      _itemAnchors.removeWhere((k, _) => !newSigs.containsKey(k));
+    }
 
     _keys = newKeys;
     _itemIndexByKey = nextIndex;
@@ -352,6 +493,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
         (keysChanged || dirtyAdded || forceNotify)) {
       setState(() {});
     }
+    _scheduleQuickJumpCheck();
   }
 
   static bool _listEquals(List<String> a, List<String> b) {
@@ -372,7 +514,10 @@ class AgentChatListViewState extends State<AgentChatListView> {
     if (_dirtyKeys.remove(key) || !_widgetCache.containsKey(key)) {
       _widgetCache[key] = KeyedSubtree(
         key: ValueKey('$_itemKeyPrefix$key'),
-        child: _buildItemWidget(_items[index]),
+        child: KeyedSubtree(
+          key: _anchorForItem(key),
+          child: _buildItemWidget(_items[index]),
+        ),
       );
     }
     return _widgetCache[key]!;
@@ -391,8 +536,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
     return 1 + extra + itemIndex;
   }
 
-  bool _isUserItem(_ChatItem item) =>
-      item.turnMsgs == null && item.msg!.isUser;
+  bool _isUserItem(_ChatItem item) => item.turnMsgs == null && item.msg!.isUser;
 
   /// 构建 item widget（按类型：用户气泡 / 时间轴 / 工具聚合）
   Widget _buildItemWidget(_ChatItem item) {
@@ -402,7 +546,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
     // isGenerating=true，其最后一个文本会被误判为流式（关闭选择/代码卡片
     // 退化成 compact），且每轮生成都要重建全部历史消息。
     final activeGenerating =
-        widget.isGenerating && _items.isNotEmpty && identical(_items.first, item);
+        widget.isGenerating &&
+        _items.isNotEmpty &&
+        identical(_items.first, item);
     if (item.turnMsgs == null && first.isUser) {
       return AgentUserBubble(
         text: first.text,
@@ -468,7 +614,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
     // 历史消息的 widget identity 不受影响）
     final suggestions = _visibleSuggestions;
     final extra = suggestions.isEmpty ? 0 : 1;
-    return ListView.builder(
+    final listView = ListView.builder(
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       controller: widget.scrollController,
       reverse: true,
@@ -489,10 +635,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
       itemBuilder: (context, index) {
         if (index == 0) {
           // reverse 列表 index 0 = 视觉底部：生成指示 / 空态
-          return _keyedSlot(
-            _bottomListKey,
-            _buildBottomIndicator(showWelcome),
-          );
+          return _keyedSlot(_bottomListKey, _buildBottomIndicator(showWelcome));
         }
         if (extra == 1 && index == 1) {
           // 最新回复下方（reverse 列表 index 1 = 视觉倒数第二）
@@ -512,14 +655,31 @@ class AgentChatListViewState extends State<AgentChatListView> {
         return _renderItem(itemIndex);
       },
     );
+    return Stack(
+      key: _viewportKey,
+      fit: StackFit.expand,
+      children: [
+        listView,
+        if (_showPrevQuestionJump)
+          Positioned(
+            top: 8,
+            right: 8,
+            child: QuickJumpBar(
+              onJumpToPreviousQuestion: _jumpToPreviousQuestion,
+            ),
+          ),
+      ],
+    );
   }
 
   /// 最新条目若是助手回合，提取其回复正文里的建议。
   List<AgentSuggestion> _tailSuggestions(_ChatItem item) {
     final msgs = item.turnMsgs;
     if (msgs == null || msgs.isEmpty) return const [];
-    final text =
-        msgs.where((m) => !m.isToolResult).map((m) => m.text).join('\n');
+    final text = msgs
+        .where((m) => !m.isToolResult)
+        .map((m) => m.text)
+        .join('\n');
     return AgentSuggestions.extract(text);
   }
 
@@ -630,10 +790,9 @@ List<_ChatItem> _groupTimeline(List<AgentMessage> messages) {
   void flushTurn() {
     if (currentTurn.isNotEmpty) {
       currentTurn.sort((a, b) => a.seq.compareTo(b.seq));
-      result.add(_ChatItem(
-        turnMsgs: List.of(currentTurn),
-        userText: lastUserText,
-      ));
+      result.add(
+        _ChatItem(turnMsgs: List.of(currentTurn), userText: lastUserText),
+      );
       currentTurn = [];
     }
     currentTurnId = '';
@@ -665,11 +824,7 @@ class _WelcomeView extends StatelessWidget {
 
   const _WelcomeView({this.onSendExample});
 
-  static const _questions = [
-    '帮我找一个截图工具',
-    '帮我下载 Termux',
-    '检查我的应用是否有更新',
-  ];
+  static const _questions = ['帮我找一个截图工具', '帮我下载 Termux', '检查我的应用是否有更新'];
 
   @override
   Widget build(BuildContext context) {
@@ -681,17 +836,17 @@ class _WelcomeView extends StatelessWidget {
         children: [
           Icon(TablerIcons.robot, size: 56, color: scheme.onSurfaceVariant),
           const SizedBox(height: 12),
-          Text('GStore AI 助手',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w600)),
+          Text(
+            'GStore AI 助手',
+            style: Theme.of(context).textTheme.titleLarge
+                ?.copyWith(fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 24),
-          Text('可以试试这样问我：',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant)),
+          Text(
+            '可以试试这样问我：',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
           const SizedBox(height: 12),
           for (final q in _questions)
             Padding(
@@ -710,11 +865,12 @@ class _WelcomeView extends StatelessWidget {
 /// A2UI action → 回传给 Agent 的用户消息。
 String _a2uiActionMessage(A2uiRendererAction action) {
   final label = action.userMessage?.trim();
-  final contextJson =
-      action.context.isEmpty ? '' : ' context=${jsonEncode(action.context)}';
+  final contextJson = action.context.isEmpty
+      ? ''
+      : ' context=${jsonEncode(action.context)}';
   return (label == null || label.isEmpty)
       ? '我已点击 A2UI 界面中的“${action.name}”按钮'
-          '（action=${action.name}$contextJson）。请根据这个操作继续。'
+            '（action=${action.name}$contextJson）。请根据这个操作继续。'
       : '$label（action=${action.name}$contextJson）。请根据这个操作继续。';
 }
 
@@ -742,8 +898,17 @@ Widget? _a2uiToolCard(
   );
 }
 
+/// 时间轴渲染条目：单条消息 或 连续普通工具调用组。
+class _TimelineEntry {
+  final AgentMessage? msg;
+  final List<AgentMessage>? toolGroup;
+
+  const _TimelineEntry.message(this.msg) : toolGroup = null;
+  const _TimelineEntry.group(this.toolGroup) : msg = null;
+}
+
 /// 回合时间轴（竖向时间线）：同回合 agent 文本与工具调用按序串联
-class _TurnTimeline extends StatelessWidget {
+class _TurnTimeline extends StatefulWidget {
   final List<AgentMessage> turnMsgs;
 
   /// 该回合对应的用户文本（用于控件兜底入口识别）。
@@ -767,6 +932,86 @@ class _TurnTimeline extends StatelessWidget {
   });
 
   @override
+  State<_TurnTimeline> createState() => _TurnTimelineState();
+}
+
+class _TurnTimelineState extends State<_TurnTimeline> {
+  /// 连续普通工具调用折叠阈值：≥3 个合并为单个摘要步骤；1-2 个保持原样。
+  ///
+  /// 选 3 而非 2：保留既有「两个工具胶囊并排（如网页调试/HTTP 接口）」的
+  /// 可辨识展示与已有测试语义，同时长会话连续多工具仍能显著压缩高度。
+  static const int _collapseThreshold = 3;
+
+  /// 已展开的工具组（key = 组内首条工具消息 id）。
+  ///
+  /// 展开态属于纯 UI 内部状态，不进入 [_signatureOf]，避免展开/收起导致
+  /// item 缓存重建或历史消息重新解析。
+  final Set<String> _expandedGroups = {};
+
+  List<AgentMessage> get turnMsgs => widget.turnMsgs;
+  String? get userText => widget.userText;
+  ValueChanged<String>? get onSendText => widget.onSendText;
+  bool get isGenerating => widget.isGenerating;
+  void Function(String msgId, String choice)? get onResolveConfirmation =>
+      widget.onResolveConfirmation;
+
+  /// 该回合时间轴的可渲染步骤：连续普通工具调用合并成组。
+  List<_TimelineEntry> _buildEntries() {
+    final entries = <_TimelineEntry>[];
+    List<AgentMessage>? openGroup;
+    for (final msg in turnMsgs) {
+      if (_isCollapsibleTool(msg)) {
+        if (openGroup == null) {
+          openGroup = <AgentMessage>[];
+          entries.add(_TimelineEntry.group(openGroup));
+        }
+        openGroup.add(msg);
+        continue;
+      }
+      // 任何非普通工具消息（文本、特殊工具、含内联 A2UI 的消息）都按时间
+      // 顺序独立展示，并切断当前工具组，避免把工具前/后的内容重排。
+      openGroup = null;
+      entries.add(_TimelineEntry.message(msg));
+    }
+    // 未达到折叠阈值的短工具组还原为独立步骤（每个工具保留完整胶囊）。
+    final flattened = <_TimelineEntry>[];
+    for (final entry in entries) {
+      final group = entry.toolGroup;
+      if (group != null && group.length < _collapseThreshold) {
+        for (final msg in group) {
+          flattened.add(_TimelineEntry.message(msg));
+        }
+      } else {
+        flattened.add(entry);
+      }
+    }
+    return flattened;
+  }
+
+  bool _isCollapsibleTool(AgentMessage msg) {
+    if (!msg.isToolResult) return false;
+    // 确认卡片（含待确认/选项）保留独立审批交互。
+    if (msg.toolType == AgentToolType.confirm) return false;
+    if (msg.confirmOptions != null) return false;
+    // A2UI 工具卡片永不折叠。
+    if (msg.toolType == AgentToolType.a2ui) return false;
+    if (msg.toolName == AgentService.renderA2uiToolName) return false;
+    // 子 Agent 任务卡永不折叠。
+    if (msg.toolType == AgentToolType.subagent) return false;
+    // 配置控件卡片永不折叠。
+    if (controlForInlineCard(msg) != null) return false;
+    return true;
+  }
+
+  void _toggleGroup(String groupKey) {
+    setState(() {
+      if (!_expandedGroups.remove(groupKey)) {
+        _expandedGroups.add(groupKey);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final existingKeys = <String>{};
     for (final m in turnMsgs) {
@@ -781,11 +1026,14 @@ class _TurnTimeline extends StatelessWidget {
         if (referenced != null) existingKeys.add(referenced.configKey);
       }
     }
-    final assistantText =
-        turnMsgs.where((m) => !m.isToolResult).map((m) => m.text).join('\n');
+    final assistantText = turnMsgs
+        .where((m) => !m.isToolResult)
+        .map((m) => m.text)
+        .join('\n');
     final manualSpecs = AgentInlineCards.controlsInText(
       '${userText ?? ''}\n$assistantText',
     ).where((s) => !existingKeys.contains(s.configKey)).toList();
+    final entries = _buildEntries();
 
     return Align(
       alignment: Alignment.centerLeft,
@@ -798,9 +1046,13 @@ class _TurnTimeline extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (var i = 0; i < turnMsgs.length; i++)
-                _buildStep(
-                    context, turnMsgs[i], i == turnMsgs.length - 1, i + 1),
+              for (var i = 0; i < entries.length; i++)
+                _buildEntry(
+                  context,
+                  entries[i],
+                  isLast: i == entries.length - 1,
+                  stepNumber: i + 1,
+                ),
               if (manualSpecs.isNotEmpty)
                 Padding(
                   // 28 = 20px 轨道 + 8px 间距，与步骤内容左对齐
@@ -827,27 +1079,201 @@ class _TurnTimeline extends StatelessWidget {
     );
   }
 
+  Widget _buildEntry(
+    BuildContext context,
+    _TimelineEntry entry, {
+    required bool isLast,
+    required int stepNumber,
+  }) {
+    final group = entry.toolGroup;
+    if (group != null && group.length >= _collapseThreshold) {
+      return _buildToolGroupStep(
+        context,
+        group,
+        isLast: isLast,
+        stepNumber: stepNumber,
+      );
+    }
+    final msg = entry.msg ?? group!.first;
+    return _buildStep(context, msg, isLast, stepNumber);
+  }
+
   Widget _buildStep(
-      BuildContext context, AgentMessage msg, bool isLast, int stepNumber) {
+    BuildContext context,
+    AgentMessage msg,
+    bool isLast,
+    int stepNumber,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final isTool = msg.isToolResult;
     final toolColors = isTool
         ? _timelineToolColors(scheme, msg.toolType)
         : (color: scheme.primary, onColor: scheme.onPrimary);
-    final nodeColor = toolColors.color;
-    final content = Padding(
-      padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
-      child: isTool
-          ? (msg.toolType == AgentToolType.confirm
+    final content = isTool
+        ? (msg.toolType == AgentToolType.confirm
               ? _buildConfirmNode(context, msg)
               : _buildToolOrControl(context, msg))
-          : _buildText(
-              context,
-              msg,
-              streaming: isGenerating && isLast,
+        : _buildText(context, msg, streaming: isGenerating && isLast);
+    return _buildStepShell(
+      context,
+      nodeColor: toolColors.color,
+      onNodeColor: toolColors.onColor,
+      content: content,
+      isLast: isLast,
+      stepNumber: stepNumber,
+    );
+  }
+
+  Widget _buildToolGroupStep(
+    BuildContext context,
+    List<AgentMessage> tools, {
+    required bool isLast,
+    required int stepNumber,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final groupKey = tools.first.id;
+    final expanded = _expandedGroups.contains(groupKey);
+    final hasRunning = tools.any(
+      (t) => t.toolStatus == AgentToolStatus.running,
+    );
+    final errorCount = tools
+        .where((t) => t.toolStatus == AgentToolStatus.error)
+        .length;
+    final toolColors = _timelineToolColors(scheme, tools.last.toolType);
+    final hasError = errorCount > 0 && !hasRunning;
+    final summaryColor = hasError ? scheme.error : toolColors.color;
+
+    final summary = GestureDetector(
+      key: ValueKey('agent-tool-group-summary-$groupKey'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _toggleGroup(groupKey),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: summaryColor.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: summaryColor.withValues(alpha: 0.3)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasRunning)
+              SizedBox(
+                width: 12,
+                height: 12,
+                child: AppLoading(
+                  size: AppLoadingSize.small,
+                  color: summaryColor,
+                ),
+              )
+            else
+              Icon(
+                errorCount > 0
+                    ? TablerIcons.alert_circle
+                    : TablerIcons.circle_check,
+                size: 14,
+                color: summaryColor,
+              ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                _toolGroupSummaryLabel(
+                  tools,
+                  hasRunning: hasRunning,
+                  errorCount: errorCount,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: summaryColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
+            const SizedBox(width: 4),
+            AnimatedRotation(
+              turns: expanded ? 0.5 : 0,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              child: Icon(
+                TablerIcons.chevron_down,
+                size: 14,
+                color: summaryColor,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
 
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        summary,
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          clipBehavior: Clip.hardEdge,
+          child: expanded
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var i = 0; i < tools.length; i++)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            bottom: i == tools.length - 1 ? 0 : 6,
+                          ),
+                          child: _buildToolChip(context, tools[i]),
+                        ),
+                    ],
+                  ),
+                )
+              : const SizedBox(width: double.infinity, height: 0),
+        ),
+      ],
+    );
+
+    return _buildStepShell(
+      context,
+      nodeColor: toolColors.color,
+      onNodeColor: toolColors.onColor,
+      content: content,
+      isLast: isLast,
+      stepNumber: stepNumber,
+    );
+  }
+
+  String _toolGroupSummaryLabel(
+    List<AgentMessage> tools, {
+    required bool hasRunning,
+    required int errorCount,
+  }) {
+    final base = '执行了 ${tools.length} 个工具';
+    if (hasRunning) {
+      final running = tools.lastWhere(
+        (t) => t.toolStatus == AgentToolStatus.running,
+        orElse: () => tools.last,
+      );
+      return '$base · 执行中 · ${_timelineToolLabel(running.toolType)}';
+    }
+    if (errorCount > 0) {
+      return '$base · $errorCount 个失败';
+    }
+    return '$base · 已完成 · ${_timelineToolLabel(tools.last.toolType)}';
+  }
+
+  Widget _buildStepShell(
+    BuildContext context, {
+    required Color nodeColor,
+    required Color onNodeColor,
+    required Widget content,
+    required bool isLast,
+    required int stepNumber,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
     final node = Container(
       width: 18,
       height: 18,
@@ -859,7 +1285,7 @@ class _TurnTimeline extends StatelessWidget {
           style: TextStyle(
             fontSize: 9,
             fontWeight: FontWeight.bold,
-            color: toolColors.onColor,
+            color: onNodeColor,
           ),
         ),
       ),
@@ -890,7 +1316,12 @@ class _TurnTimeline extends StatelessWidget {
               child: Align(alignment: Alignment.topCenter, child: node),
             ),
             const SizedBox(width: 8),
-            Expanded(child: content),
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
+                child: content,
+              ),
+            ),
           ],
         ),
       ],
@@ -904,7 +1335,7 @@ class _TurnTimeline extends StatelessWidget {
   }) {
     final showReasoning =
         ModuleManager.instance.get<AgentService>()?.model?.showReasoning ??
-            true;
+        true;
     final textBlock = AgentStepTextBlock(
       // 建议行已经渲染成下面的可点击按钮，正文里不再重复
       text: AgentSuggestions.stripStructuredLine(msg.text),
@@ -959,8 +1390,8 @@ class _TurnTimeline extends StatelessWidget {
                 pending
                     ? TablerIcons.help_circle
                     : (confirmed
-                        ? TablerIcons.circle_check_filled
-                        : TablerIcons.circle_x),
+                          ? TablerIcons.circle_check_filled
+                          : TablerIcons.circle_x),
                 size: 16,
                 color: pending
                     ? scheme.primary
@@ -973,9 +1404,9 @@ class _TurnTimeline extends StatelessWidget {
                       ? question
                       : (msg.toolDetail ?? '已${confirmed ? "确认" : "取消"}'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurface,
-                        fontWeight: pending ? FontWeight.w600 : FontWeight.w400,
-                      ),
+                    color: scheme.onSurface,
+                    fontWeight: pending ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
               ),
             ],
@@ -1018,7 +1449,10 @@ class _TurnTimeline extends StatelessWidget {
   }
 
   Widget _buildOptionItem(
-      BuildContext context, AgentMessage msg, String option) {
+    BuildContext context,
+    AgentMessage msg,
+    String option,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -1031,9 +1465,8 @@ class _TurnTimeline extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Text(
               option,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurface,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurface),
             ),
           ),
           style: OutlinedButton.styleFrom(
@@ -1114,10 +1547,8 @@ class _TurnTimeline extends StatelessWidget {
             const SizedBox(width: 4),
             Text(
               _timelineToolLabel(tool.toolType),
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w600,
-                  ),
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: color, fontWeight: FontWeight.w600),
             ),
             if (isRunning) ...[
               const SizedBox(width: 4),
@@ -1143,17 +1574,16 @@ class _TurnTimeline extends StatelessWidget {
 /// 提取为顶层函数，供时间轴与独立工具消息（含配置控件卡片）共用，
 /// 保证内联卡片仍可查看原始工具调用参数与结果。
 void _showToolDetailSheet(BuildContext context, AgentMessage tool) {
-  final detailText =
-      _buildToolDetailText(tool, _timelineToolLabel(tool.toolType));
+  final detailText = _buildToolDetailText(
+    tool,
+    _timelineToolLabel(tool.toolType),
+  );
 
   AppSheet.show<void>(
     context: context,
     title: _timelineToolLabel(tool.toolType),
     icon: Icon(_timelineToolIcon(tool.toolType)),
-    iconColor: _timelineToolColor(
-      Theme.of(context).colorScheme,
-      tool.toolType,
-    ),
+    iconColor: _timelineToolColor(Theme.of(context).colorScheme, tool.toolType),
     contentPadding: AppSpacing.onlyHorizontalXL,
     content: SelectableText(
       detailText,
@@ -1226,18 +1656,16 @@ class _ToolBubble extends StatelessWidget {
                       children: [
                         Text(
                           _toolLabelOf(msg.toolType),
-                          style:
-                              Theme.of(context).textTheme.labelMedium?.copyWith(
-                                    color: color,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                color: color,
+                                fontWeight: FontWeight.w600,
+                              ),
                         ),
                         const SizedBox(width: 8),
                         Text(
                           isRunning ? '执行中...' : '完成',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
+                          style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
                                 color: msg.toolStatus == AgentToolStatus.error
                                     ? scheme.error
@@ -1270,8 +1698,9 @@ class _ToolBubble extends StatelessWidget {
         child: LinearProgressIndicator(
           value: progress,
           minHeight: 6,
-          backgroundColor:
-              Theme.of(context).colorScheme.surfaceContainerHighest,
+          backgroundColor: Theme.of(context)
+              .colorScheme
+              .surfaceContainerHighest,
           color: Theme.of(context).colorScheme.primary,
         ),
       ),

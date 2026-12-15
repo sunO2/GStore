@@ -6,6 +6,7 @@ import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/browser/browser_open_requests.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/webview_url_normalizer.dart';
+import 'package:gstore/page/agent/markdown_blocks.dart';
 import 'package:markdown/markdown.dart' as md;
 
 /// 检测 markdown 文本中是否存在**未闭合的围栏代码块**。
@@ -21,8 +22,7 @@ import 'package:markdown/markdown.dart' as md;
 /// - 文本读完仍处于代码块内 → 未闭合。
 ///
 /// [inFence] 用于嵌套解析（本文件不嵌套调用，供测试）。
-final RegExp _fenceLinePattern =
-    RegExp(r'^(?<marker>`{3,}|~{3,})');
+final RegExp _fenceLinePattern = RegExp(r'^(?<marker>`{3,}|~{3,})');
 
 bool hasUnclosedCodeBlock(String text, {bool inFence = false}) {
   // 快速路径：没有围栏标记的纯文本直接返回，避免逐行扫描 + 正则匹配。
@@ -39,6 +39,27 @@ bool hasUnclosedCodeBlock(String text, {bool inFence = false}) {
     inBlock = !inBlock;
   }
   return inBlock;
+}
+
+/// 代码块 compact ↔ full 切换动画时长。
+const Duration _kCodeTransitionDuration = Duration(milliseconds: 170);
+
+/// 代码块 compact ↔ full 切换动画曲线。
+const Curve _kCodeTransitionCurve = Curves.easeOutCubic;
+
+/// 测试接缝：流式期间稳定块 `MarkdownBody` 实际构建次数（缓存命中不增加）。
+@visibleForTesting
+int debugAgentMarkdownStableBlockBuildCount = 0;
+
+/// 测试接缝：流式期间末尾可变块 `MarkdownBody` 实际构建次数。
+@visibleForTesting
+int debugAgentMarkdownTailBlockBuildCount = 0;
+
+/// 重置 [AgentMarkdownMessage] 的调试构建计数。
+@visibleForTesting
+void resetAgentMarkdownDebugCounters() {
+  debugAgentMarkdownStableBlockBuildCount = 0;
+  debugAgentMarkdownTailBlockBuildCount = 0;
 }
 
 /// 对话消息 Markdown 渲染组件（增强版）
@@ -70,20 +91,69 @@ class AgentMarkdownMessage extends StatefulWidget {
   State<AgentMarkdownMessage> createState() => _AgentMarkdownMessageState();
 }
 
+class _CachedMarkdownBlock {
+  const _CachedMarkdownBlock(this.text, this.widget);
+
+  final String text;
+  final Widget widget;
+}
+
 class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
   String? _cachedText;
   bool? _cachedStreaming;
   Widget? _cachedBody;
+  MarkdownStyleSheet? _cachedStyleSheet;
+  List<_CachedMarkdownBlock> _stableBlockCache = <_CachedMarkdownBlock>[];
+  Key _sizeAnimationKey = const ValueKey('agent-markdown-size-0');
+  int _sizeAnimationSerial = 0;
+  final GlobalKey _bodyKey = GlobalKey();
+
+  void _resetSizeAnimationKey() {
+    _sizeAnimationSerial++;
+    _sizeAnimationKey = ValueKey('agent-markdown-size-$_sizeAnimationSerial');
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // 主题/字号变化时重建，避免缓存旧 styleSheet。
+    // 主题/字号/尺寸等依赖变化时清理样式与稳定块缓存。
+    _cachedStyleSheet = null;
+    _stableBlockCache = <_CachedMarkdownBlock>[];
     _cachedBody = null;
+    // 尺寸依赖变化后立即适配新布局，不播放过渡动画。
+    _resetSizeAnimationKey();
+  }
+
+  @override
+  void didUpdateWidget(covariant AgentMarkdownMessage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.streaming && !widget.streaming) {
+      // 流式结束 compact → full 切换：保留同一个 AnimatedSize 状态，
+      // 让高度从上一帧流式高度平滑过渡到完整卡片高度。
+      return;
+    }
+    if (oldWidget.text != widget.text ||
+        oldWidget.streaming != widget.streaming) {
+      // 流式逐 chunk 增长 / 普通文本更新保持即时高度，不播放高度动画。
+      _resetSizeAnimationKey();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final body = _resolveBody(context);
+    return ClipRect(
+      child: AnimatedSize(
+        key: _sizeAnimationKey,
+        duration: _kCodeTransitionDuration,
+        curve: _kCodeTransitionCurve,
+        alignment: Alignment.topCenter,
+        child: KeyedSubtree(key: _bodyKey, child: body),
+      ),
+    );
+  }
+
+  Widget _resolveBody(BuildContext context) {
     if (_cachedBody != null &&
         _cachedText == widget.text &&
         _cachedStreaming == widget.streaming) {
@@ -91,23 +161,119 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
     }
     _cachedText = widget.text;
     _cachedStreaming = widget.streaming;
-    _cachedBody = _buildBody(context);
+    final theme = Theme.of(context);
+    final styleSheet = _cachedStyleSheet ??= _buildStyleSheet(
+      theme.colorScheme,
+    );
+    if (widget.streaming) {
+      _cachedBody = _buildStreamingBody(context, styleSheet);
+    } else {
+      // 非流式走完整 MarkdownBody，释放流式期间的稳定块缓存。
+      _stableBlockCache = <_CachedMarkdownBlock>[];
+      _cachedBody = _buildMarkdownBody(
+        context,
+        text: widget.text,
+        styleSheet: styleSheet,
+        streaming: false,
+      );
+    }
     return _cachedBody!;
   }
 
-  Widget _buildBody(BuildContext context) {
-    final text = widget.text;
-    final streaming = widget.streaming;
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+  /// 流式期间按稳定块缓存渲染结果，只重建末尾可变块。
+  Widget _buildStreamingBody(
+    BuildContext context,
+    MarkdownStyleSheet styleSheet,
+  ) {
+    final split = splitMarkdownStreamBlocks(widget.text);
+    final children = <Widget>[];
+    final nextCache = <_CachedMarkdownBlock>[];
 
-    final styleSheet = MarkdownStyleSheet(
+    for (var i = 0; i < split.stableBlocks.length; i++) {
+      final blockText = split.stableBlocks[i];
+      if (i < _stableBlockCache.length &&
+          _stableBlockCache[i].text == blockText) {
+        final cached = _stableBlockCache[i];
+        nextCache.add(cached);
+        children.add(cached.widget);
+      } else {
+        final widget = _buildMarkdownBody(
+          context,
+          text: blockText,
+          styleSheet: styleSheet,
+          streaming: true,
+          key: ValueKey('agent-markdown-stable-$i-${blockText.hashCode}'),
+        );
+        debugAgentMarkdownStableBlockBuildCount++;
+        nextCache.add(_CachedMarkdownBlock(blockText, widget));
+        children.add(widget);
+      }
+    }
+    _stableBlockCache = nextCache;
+
+    final tail = split.tail;
+    if (tail.trim().isNotEmpty) {
+      debugAgentMarkdownTailBlockBuildCount++;
+      children.add(
+        _buildMarkdownBody(
+          context,
+          text: tail,
+          styleSheet: styleSheet,
+          streaming: true,
+          key: const ValueKey('agent-markdown-tail'),
+        ),
+      );
+    }
+
+    if (children.isEmpty) return const SizedBox.shrink();
+    if (children.length == 1) return children.single;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    );
+  }
+
+  Widget _buildMarkdownBody(
+    BuildContext context, {
+    required String text,
+    required MarkdownStyleSheet styleSheet,
+    required bool streaming,
+    Key? key,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return MarkdownBody(
+      key: key,
+      data: text,
+      styleSheet: styleSheet,
+      onTapLink: (text, href, title) {
+        if (href != null && href.isNotEmpty) {
+          _openLink(context, href);
+        }
+      },
+      imageBuilder: (uri, title, alt) {
+        return _buildImage(context, uri);
+      },
+      builders: {
+        // 流式输出期间 markdown 是"未完成"的：围栏代码块可能还没闭合。
+        // 未闭合时库仍会生成 pre 元素 → 完整代码卡片（顶栏+语言标签+粗
+        // padding）一次性插入，消息高度瞬间暴涨（单行 26px → 127px+），
+        // 在 reverse 列表中表现为"新 chunk 一到就跳动"。因此检测到未闭合
+        // 围栏时用 compact 模式（简洁等宽文本，无卡片骨架）渲染，
+        // 闭合后再切回完整代码卡片，高度增量降到 ~20px/行。
+        'pre': _CodeBlockBuilder(
+          compact: streaming || hasUnclosedCodeBlock(text),
+        ),
+        'table': _StyledTableBuilder(scheme),
+      },
+      selectable: !streaming,
+    );
+  }
+
+  MarkdownStyleSheet _buildStyleSheet(ColorScheme scheme) {
+    return MarkdownStyleSheet(
       // 段落
-      p: TextStyle(
-        fontSize: 14,
-        height: 1.6,
-        color: scheme.onSurface,
-      ),
+      p: TextStyle(fontSize: 14, height: 1.6, color: scheme.onSurface),
       pPadding: const EdgeInsets.symmetric(vertical: 2),
 
       // 标题
@@ -141,12 +307,9 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
       h4Padding: const EdgeInsets.only(top: 8, bottom: 4),
 
       // 强调
-      strong: TextStyle(
-        fontWeight: FontWeight.w700,
-        color: scheme.primary,
-      ),
-      em: TextStyle(fontStyle: FontStyle.italic),
-      del: TextStyle(decoration: TextDecoration.lineThrough),
+      strong: TextStyle(fontWeight: FontWeight.w700, color: scheme.primary),
+      em: const TextStyle(fontStyle: FontStyle.italic),
+      del: const TextStyle(decoration: TextDecoration.lineThrough),
 
       // 行内代码
       code: TextStyle(
@@ -171,9 +334,7 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
       blockquoteDecoration: BoxDecoration(
         color: scheme.primaryContainer.withAlpha(40),
         borderRadius: BorderRadius.circular(6),
-        border: Border(
-          left: BorderSide(color: scheme.primary, width: 3),
-        ),
+        border: Border(left: BorderSide(color: scheme.primary, width: 3)),
       ),
 
       // 列表
@@ -204,11 +365,7 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
         fontWeight: FontWeight.w700,
         color: scheme.onPrimaryContainer,
       ),
-      tableBody: TextStyle(
-        fontSize: 13,
-        color: scheme.onSurface,
-        height: 1.4,
-      ),
+      tableBody: TextStyle(fontSize: 13, color: scheme.onSurface, height: 1.4),
       tableHeadAlign: TextAlign.center,
       tableCellsPadding: const EdgeInsets.symmetric(
         horizontal: 10,
@@ -218,36 +375,8 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
 
       // 分隔线
       horizontalRuleDecoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: scheme.outlineVariant, width: 1),
-        ),
+        border: Border(top: BorderSide(color: scheme.outlineVariant, width: 1)),
       ),
-    );
-
-    return MarkdownBody(
-      data: text,
-      styleSheet: styleSheet,
-      onTapLink: (text, href, title) {
-        if (href != null && href.isNotEmpty) {
-          _openLink(context, href);
-        }
-      },
-      imageBuilder: (uri, title, alt) {
-        return _buildImage(context, uri);
-      },
-      builders: {
-        // 流式输出期间 markdown 是"未完成"的：围栏代码块可能还没闭合。
-        // 未闭合时库仍会生成 pre 元素 → 完整代码卡片（顶栏+语言标签+粗
-        // padding）一次性插入，消息高度瞬间暴涨（单行 26px → 127px+），
-        // 在 reverse 列表中表现为"新 chunk 一到就跳动"。因此检测到未闭合
-        // 围栏时用 compact 模式（简洁等宽文本，无卡片骨架）渲染，
-        // 闭合后再切回完整代码卡片，高度增量降到 ~20px/行。
-        'pre': _CodeBlockBuilder(
-          compact: streaming || hasUnclosedCodeBlock(text),
-        ),
-        'table': _StyledTableBuilder(scheme),
-      },
-      selectable: !streaming,
     );
   }
 
@@ -289,7 +418,8 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
     final url = uri.toString();
     final proxied = applyProxyIfNeeded(url, getProxy());
     debugPrint(
-        'AgentMarkdown 图片: url=$url proxied=$proxied proxy=${getProxy().isEmpty ? '(空)' : getProxy()}');
+      'AgentMarkdown 图片: url=$url proxied=$proxied proxy=${getProxy().isEmpty ? '(空)' : getProxy()}',
+    );
     return proxied;
   }
 
@@ -336,10 +466,9 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
     final normalized = normalizeWebViewUrl(url);
     if (normalized == null) return;
     final host = Uri.tryParse(normalized)?.host ?? '';
-    BrowserOpenRequests.push(BrowserOpenRequest(
-      url: normalized,
-      title: host.isEmpty ? '链接' : host,
-    ));
+    BrowserOpenRequests.push(
+      BrowserOpenRequest(url: normalized, title: host.isEmpty ? '链接' : host),
+    );
     // 浏览器是常驻分支：切分支 + 由已挂载的 WebPage 新建标签页。
     AppShellNavigator.showBrowser();
   }
@@ -379,13 +508,54 @@ class _CodeBlockBuilder extends MarkdownElementBuilder {
     final code = text.replaceFirst(RegExp(r'\n+$'), '');
 
     // 流式中间态：未闭合代码块 → 简洁等宽文本（无卡片骨架，防高度暴涨）
-    if (compact) {
-      return _CompactCodeBlock(text: code, language: language);
+    final Widget child = compact
+        ? _CompactCodeBlock(text: code, language: language)
+        : AppMarkdownCodeBlock(code: code, language: language, maxHeight: 320);
+    return _AnimatedCodeBlock(compact: compact, child: child);
+  }
+}
+
+/// 代码块 compact ↔ full 切换动画容器。
+///
+/// 仅在 compact 状态切换时启用高度动画；同一状态下（如流式 compact 文本
+/// 持续追加行）保持零时长即时布局，避免流式高度增长被动画拖慢。
+class _AnimatedCodeBlock extends StatefulWidget {
+  const _AnimatedCodeBlock({required this.compact, required this.child});
+
+  final bool compact;
+  final Widget child;
+
+  @override
+  State<_AnimatedCodeBlock> createState() => _AnimatedCodeBlockState();
+}
+
+class _AnimatedCodeBlockState extends State<_AnimatedCodeBlock> {
+  Key _sizeKey = const ValueKey('agent-code-size-0');
+  int _sizeSerial = 0;
+
+  @override
+  void didUpdateWidget(covariant _AnimatedCodeBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.compact == widget.compact) {
+      // 同一状态下（如流式 compact 文本追加行）重置 AnimatedSize 状态，
+      // 让新高度即时生效，不播放动画。
+      _sizeSerial++;
+      _sizeKey = ValueKey('agent-code-size-$_sizeSerial');
     }
-    return AppMarkdownCodeBlock(
-      code: code,
-      language: language,
-      maxHeight: 320,
+    // compact ↔ full 切换时保留 key，让同一个 AnimatedSize 状态从旧高度
+    // 平滑过渡到新高度。
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      child: AnimatedSize(
+        key: _sizeKey,
+        duration: _kCodeTransitionDuration,
+        curve: _kCodeTransitionCurve,
+        alignment: Alignment.topCenter,
+        child: widget.child,
+      ),
     );
   }
 }
@@ -488,8 +658,8 @@ class _StyledTableBuilder extends MarkdownElementBuilder {
                 color: r == 0
                     ? scheme.primaryContainer.withAlpha(80)
                     : (r.isEven
-                        ? Colors.transparent
-                        : scheme.surfaceContainerHighest.withAlpha(50)),
+                          ? Colors.transparent
+                          : scheme.surfaceContainerHighest.withAlpha(50)),
               ),
               children: [
                 for (var c = 0; c < colCount; c++)
@@ -522,10 +692,9 @@ class _StyledTableBuilder extends MarkdownElementBuilder {
         if (node is md.Text) {
           spans.add(TextSpan(text: node.text));
         } else if (node is md.Element) {
-          spans.add(TextSpan(
-            text: node.textContent,
-            style: _cellInlineStyle(node.tag),
-          ));
+          spans.add(
+            TextSpan(text: node.textContent, style: _cellInlineStyle(node.tag)),
+          );
         }
       }
       return Text.rich(
@@ -558,16 +727,9 @@ class _StyledTableBuilder extends MarkdownElementBuilder {
       case 'i':
         return const TextStyle(fontStyle: FontStyle.italic);
       case 'code':
-        return TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 12,
-          color: primary,
-        );
+        return TextStyle(fontFamily: 'monospace', fontSize: 12, color: primary);
       case 'a':
-        return TextStyle(
-          color: primary,
-          decoration: TextDecoration.underline,
-        );
+        return TextStyle(color: primary, decoration: TextDecoration.underline);
       default:
         return null;
     }

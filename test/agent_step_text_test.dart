@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/page/agent/step_text.dart';
+import 'package:gstore/page/agent/widgets/expandable_section.dart';
 
 /// 自定义 step 时间轴的「文本节点」渲染测试
 ///
@@ -103,6 +104,204 @@ void main() {
       await pumpBlock(tester, text: '  ', reasoning: '  ');
       expect(find.byType(Text), findsNothing);
       expect(find.text('思考过程'), findsNothing);
+    });
+  });
+
+  group('AgentReasoningBlock 展开收起动画', () {
+    testWidgets('使用 ExpandableSection + ClipRect + 旋转箭头', (tester) async {
+      await pumpBlock(
+        tester,
+        text: '正文内容',
+        reasoning: '推理细节',
+        reasoningDone: true,
+      );
+
+      expect(find.byType(ExpandableSection), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ExpandableSection),
+          matching: find.byType(AnimatedSize),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ExpandableSection),
+          matching: find.byType(ClipRect),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(ExpandableChevron), findsOneWidget);
+      final rotation = tester.widget<AnimatedRotation>(
+        find.descendant(
+          of: find.byType(ExpandableChevron),
+          matching: find.byType(AnimatedRotation),
+        ),
+      );
+      expect(rotation.turns, 0);
+    });
+
+    testWidgets('展开/收起高度平滑过渡而非单帧跳变', (tester) async {
+      await pumpBlock(
+        tester,
+        text: '正文内容',
+        reasoning: '推理细节：先看签名',
+        reasoningDone: true,
+      );
+      final section = find.byType(ExpandableSection);
+      final collapsedHeight = tester.getSize(section).height;
+      expect(collapsedHeight, 0);
+      expect(find.textContaining('推理细节：先看签名'), findsNothing);
+
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final expandingHeight = tester.getSize(section).height;
+      expect(expandingHeight, greaterThan(collapsedHeight));
+
+      await tester.pumpAndSettle();
+      final expandedHeight = tester.getSize(section).height;
+      expect(expandedHeight, greaterThan(expandingHeight));
+      expect(
+        find.descendant(
+          of: find.byType(ExpandableSection),
+          matching: find.byType(SelectableText),
+        ),
+        findsOneWidget,
+      );
+
+      final rotation = tester.widget<AnimatedRotation>(
+        find.descendant(
+          of: find.byType(ExpandableChevron),
+          matching: find.byType(AnimatedRotation),
+        ),
+      );
+      expect(rotation.turns, 0.5);
+
+      await tester.tap(find.text('思考过程'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final collapsingHeight = tester.getSize(section).height;
+      expect(collapsingHeight, lessThan(expandedHeight));
+
+      await tester.pumpAndSettle();
+      expect(tester.getSize(section).height, 0);
+      expect(find.textContaining('推理细节：先看签名'), findsNothing);
+    });
+
+    testWidgets('流式期间手动展开后，思考结束不会被自动折叠覆盖', (tester) async {
+      await pumpBlock(
+        tester,
+        text: '正文内容',
+        reasoning: '推理细节：先看签名',
+        reasoningDone: false,
+      );
+      expect(find.text('思考中…'), findsOneWidget);
+      expect(find.text('思考过程'), findsNothing);
+
+      await tester.tap(find.text('思考中…'));
+      // 流式 loading 是无限动画，不能 pumpAndSettle，用固定时长推进高度动画。
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.textContaining('推理细节：先看签名'), findsOneWidget);
+
+      await pumpBlock(
+        tester,
+        text: '正文内容',
+        reasoning: '推理细节：先看签名',
+        reasoningDone: true,
+      );
+      await tester.pump();
+      expect(find.text('思考过程'), findsOneWidget);
+      expect(find.textContaining('推理细节：先看签名'), findsOneWidget);
+    });
+  });
+
+  group('ExpandableSection / ExpandableChevron', () {
+    testWidgets('AnimatedSize + ClipRect 平滑展开并裁剪溢出', (tester) async {
+      var expanded = false;
+      late StateSetter update;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                update = setState;
+                return ExpandableSection(
+                  expanded: expanded,
+                  child: const SizedBox(
+                    height: 120,
+                    width: 100,
+                    child: Text('折叠内容'),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      final section = find.byType(ExpandableSection);
+      expect(
+        find.descendant(of: section, matching: find.byType(AnimatedSize)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: section, matching: find.byType(ClipRect)),
+        findsOneWidget,
+      );
+      expect(find.text('折叠内容'), findsNothing);
+      expect(tester.getSize(section).height, 0);
+
+      update(() => expanded = true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final mid = tester.getSize(section).height;
+      expect(mid, greaterThan(0));
+      expect(mid, lessThan(120));
+
+      await tester.pumpAndSettle();
+      expect(tester.getSize(section).height, 120);
+      expect(find.text('折叠内容'), findsOneWidget);
+
+      update(() => expanded = false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final collapsing = tester.getSize(section).height;
+      expect(collapsing, greaterThan(0));
+      expect(collapsing, lessThan(120));
+
+      await tester.pumpAndSettle();
+      expect(tester.getSize(section).height, 0);
+      expect(find.text('折叠内容'), findsNothing);
+    });
+
+    testWidgets('ExpandableChevron 箭头随展开态旋转', (tester) async {
+      var expanded = false;
+      late StateSetter update;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                update = setState;
+                return ExpandableChevron(expanded: expanded);
+              },
+            ),
+          ),
+        ),
+      );
+
+      AnimatedRotation rotation() =>
+          tester.widget<AnimatedRotation>(find.byType(AnimatedRotation));
+      expect(rotation().turns, 0);
+
+      update(() => expanded = true);
+      await tester.pump();
+      expect(rotation().turns, 0.5);
+
+      await tester.pumpAndSettle();
+      expect(rotation().duration, ExpandableSection.defaultDuration);
+      expect(rotation().curve, ExpandableSection.defaultCurve);
     });
   });
 }

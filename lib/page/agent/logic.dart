@@ -63,11 +63,115 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   /// 回调 setState 重建整个 AI 助手页（含输入栏、Stack、键盘动画）。
   final ValueNotifier<bool> uiPausedListenable = ValueNotifier<bool>(false);
 
+  /// 回底按钮/状态提示阶段（轻量可监听，只在阶段变化时通知，不随 chunk 通知）。
+  final ValueNotifier<AgentScrollStatus> scrollStatusListenable =
+      ValueNotifier<AgentScrollStatus>(AgentScrollStatus.idle);
+
+  /// 当前生成态镜像（与 state.isGenerating 同步，供轻量状态计算读取）
+  bool _generating = false;
+
+  /// 挂起期间是否有新输出积攒（有新消息/文本增长）
+  bool _newContentWhilePaused = false;
+
+  /// 进入挂起时的消息轻量签名（用于判断挂起期间是否真有新输出）
+  String? _pausedBaselineSignature;
+
+  /// 长按检测定时器：按住超过阈值且未滑动 → 标记为长按
+  Timer? _longPressDetectTimer;
+
+  /// 长按松手后的短暂保护定时器（保持 uiPaused，避免立刻重排打断选择菜单）
+  Timer? _longPressHoldTimer;
+
+  /// 本次手势是否已触发长按
+  bool _longPressDetected = false;
+
+  /// 回底平滑滚动动画是否进行中
+  bool _jumpAnimationActive = false;
+
+  /// 回底动画令牌（用于取消/忽略过期完成回调）
+  int _jumpAnimationToken = 0;
+
   /// 设置挂起态（同步通知消息列表；state 不入 AgentState）
   void _setUiPaused(bool paused) {
+    if (!paused) {
+      _cancelLongPressHoldTimer();
+    }
     if (_uiPaused == paused) return;
+    if (paused) {
+      _cancelLongPressHoldTimer();
+      _newContentWhilePaused = false;
+      _pausedBaselineSignature = _currentMessagesSignature();
+    } else {
+      _newContentWhilePaused = false;
+      _pausedBaselineSignature = null;
+    }
     _uiPaused = paused;
     uiPausedListenable.value = paused;
+    _refreshScrollStatus();
+  }
+
+  String _currentMessagesSignature() {
+    final ctl = controller;
+    if (ctl == null) return '';
+    final msgs = ctl.messages.value;
+    if (msgs.isEmpty) return '0';
+    final last = msgs.last;
+    return '${msgs.length}:${last.id}:${last.text.length}:'
+        '${last.reasoning.length}:${last.toolResult?.length ?? -1}:'
+        '${last.a2uiRevision}';
+  }
+
+  AgentScrollStatus _computeScrollStatus() {
+    if (!_uiPaused) return AgentScrollStatus.idle;
+    if (_generating) return AgentScrollStatus.generating;
+    if (_newContentWhilePaused) return AgentScrollStatus.newContent;
+    return AgentScrollStatus.idle;
+  }
+
+  /// 仅当状态阶段真正变化时才通知监听者（避免每 chunk 触发页面重建）
+  void _refreshScrollStatus() {
+    final next = _computeScrollStatus();
+    if (scrollStatusListenable.value != next) {
+      scrollStatusListenable.value = next;
+    }
+  }
+
+  void _cancelLongPressDetectTimer() {
+    _longPressDetectTimer?.cancel();
+    _longPressDetectTimer = null;
+  }
+
+  void _cancelLongPressHoldTimer() {
+    _longPressHoldTimer?.cancel();
+    _longPressHoldTimer = null;
+  }
+
+  /// 取消长按松手保护；[resume] 为 true 且定时器确实处于挂起保护中时恢复 UI。
+  void _cancelLongPressHold({bool resume = true}) {
+    final wasPending = _longPressHoldTimer != null;
+    _cancelLongPressHoldTimer();
+    if (resume && wasPending && !_pointerActive && _uiPaused) {
+      _setUiPaused(false);
+    }
+  }
+
+  void _scheduleLongPressHold() {
+    _cancelLongPressHoldTimer();
+    _longPressHoldTimer = Timer(kLongPressHoldDuration, () {
+      _longPressHoldTimer = null;
+      if (_disposed) return;
+      _setUiPaused(false);
+    });
+  }
+
+  /// 停止进行中的回底动画并停在当前位置（不抢用户手势）
+  void _stopProgrammaticScrollAnimation() {
+    if (!_jumpAnimationActive) return;
+    _jumpAnimationToken++;
+    _jumpAnimationActive = false;
+    if (_hasClients) {
+      scrollController.jumpTo(scrollController.position.pixels);
+    }
   }
 
   /// 是否正在加载更早历史（去重）
@@ -119,6 +223,10 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     ref.onDispose(() {
       _disposed = true;
       _scrollDebounce?.cancel();
+      _cancelLongPressDetectTimer();
+      _cancelLongPressHoldTimer();
+      _jumpAnimationToken++;
+      _jumpAnimationActive = false;
       for (final l in _serviceListeners) {
         l();
       }
@@ -129,6 +237,7 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
       inputFocusNode.dispose();
       scrollController.dispose();
       uiPausedListenable.dispose();
+      scrollStatusListenable.dispose();
     });
 
     // 首帧初始化（onReady 语义）：订阅 + 初始化
@@ -143,10 +252,7 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     final ctl = controller;
     if (ctl == null) {
       // 模块未启用：降级提示，不抛异常
-      state = state.copyWith(
-        isInitialized: false,
-        errorMessage: 'Agent 模块未启用',
-      );
+      state = state.copyWith(isInitialized: false, errorMessage: 'Agent 模块未启用');
       _initialLoaded = true;
       return;
     }
@@ -158,8 +264,9 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
       _onBusyChanged();
 
       // 消息变化 → 流式时滚底（分页加载历史时跳过）
-      _serviceListeners
-          .add(() => ctl.messages.removeListener(_onMessagesChanged));
+      _serviceListeners.add(
+        () => ctl.messages.removeListener(_onMessagesChanged),
+      );
       ctl.messages.addListener(_onMessagesChanged);
     }
 
@@ -177,7 +284,9 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   void _onBusyChanged() {
     final ctl = controller;
     if (ctl == null) return;
-    state = state.copyWith(isGenerating: ctl.busy.value);
+    _generating = ctl.busy.value;
+    state = state.copyWith(isGenerating: _generating);
+    _refreshScrollStatus();
   }
 
   void _onMessagesChanged() {
@@ -191,6 +300,14 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     }
     // 分页加载历史是 AgentService 的专有状态（不在会话契约内），仍取 service
     if (service?.isPaginatingHistory ?? false) return;
+    // 挂起期间有新消息/文本增长 → 标记有积攒内容（仅阶段变化时通知）
+    if (_uiPaused) {
+      final sig = _currentMessagesSignature();
+      if (sig != _pausedBaselineSignature && !_newContentWhilePaused) {
+        _newContentWhilePaused = true;
+        _refreshScrollStatus();
+      }
+    }
     // 非强制：用户已上翻阅读历史时不抢滚动，改为钉住当前阅读位置
     _scrollToBottom(force: false);
   }
@@ -331,10 +448,7 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
         error == state.errorMessage) {
       return;
     }
-    state = state.copyWith(
-      isInitialized: initialized,
-      errorMessage: error,
-    );
+    state = state.copyWith(isInitialized: initialized, errorMessage: error);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollToBottom();
     });
@@ -355,14 +469,18 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     // 此时 `_userScrolledAway` 还需等 onPointerUp 才判定（滑动中恒为 false），
     // 若此刻流式 chunk 到达按旧逻辑 schedule jumpTo(0)，会把正滑到一半的
     // 人硬拽回底部；贴底反拖、上翻挣扎都是这样产生的。
-    if (!force && _pointerActive) return;
+    if (!force && (_pointerActive || _uiPaused || _jumpAnimationActive)) {
+      return;
+    }
 
     if (force) {
+      _stopProgrammaticScrollAnimation();
       _userScrolledAway = false;
     } else if (!shouldFollowOutput(
       userScrolledAway: _userScrolledAway,
-      pixels:
-          scrollController.hasClients ? scrollController.position.pixels : 0,
+      pixels: scrollController.hasClients
+          ? scrollController.position.pixels
+          : 0,
     )) {
       return;
     } else {
@@ -388,7 +506,7 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
       // **不用 addPostFrameCallback**：静止状态（无动画/无 setState）下
       // 没有新帧被调度，postFrame 回调永远挂起 → jumpTo 永不执行。
       // Timer 本身已提供延迟，直接跳即可（jump 对布局无强依赖）。
-      if (_pointerActive || _uiPaused) return;
+      if (_pointerActive || _uiPaused || _jumpAnimationActive) return;
       if (_initialLoaded &&
           scrollController.hasClients &&
           scrollController.position.pixels > kScrollDragSlop) {
@@ -406,7 +524,12 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   /// 挂起期间消息列表收到 chunk 只更新数据不重建（内容冻结），
   /// 用户滑动阅读历史时不会被最新消息的持续增长打扰。
   void onPointerDown() {
+    // 新一次触摸：取消上一次长按松手后的短暂保护（当前按下本来就会重新挂起）
+    _cancelLongPressHold(resume: false);
+    _cancelLongPressDetectTimer();
+    _longPressDetected = false;
     _pointerActive = true;
+    _stopProgrammaticScrollAnimation();
     _dragAccum = 0;
     _pixelsAtDown = _hasClients ? scrollController.position.pixels : null;
     // 取消 pending 滚底 debounce（上一次松手触发的 force 滚底 80ms 后本会
@@ -414,11 +537,26 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     _scrollDebounce?.cancel();
     _scrollDebounce = null;
     _setUiPaused(true);
+    // 长按检测：按住超过阈值且未滑动 → 视为长按（文本选择/菜单）
+    _longPressDetectTimer = Timer(kLongPressProtectionDelay, () {
+      _longPressDetectTimer = null;
+      if (_disposed || !_pointerActive) return;
+      if (_dragAccum > kScrollDragSlop) return;
+      _longPressDetected = true;
+    });
   }
 
   /// 手指移动：累计滑动距离（多段小位移也会累加）
   void onPointerMove(Offset delta) {
+    // 长按松手保护期间的滑动操作可取消保护并恢复
+    if (!_pointerActive) _cancelLongPressHold();
     _dragAccum += delta.distance;
+    if (_dragAccum > kScrollDragSlop) {
+      // 一旦滑动就不再算长按；同时取消已排队的松手保护
+      _cancelLongPressDetectTimer();
+      _longPressDetected = false;
+      _cancelLongPressHold();
+    }
   }
 
   /// 手指抬起/取消：按"手势方向 + 是否真的滚动了"决定跟随状态，
@@ -444,6 +582,9 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   ///   滚动回底部才恢复。
   void onPointerUp() {
     final moved = _dragAccum > kScrollDragSlop;
+    final wasLongPress = _longPressDetected;
+    _cancelLongPressDetectTimer();
+    _longPressDetected = false;
     final atDown = _pixelsAtDown;
     final delta = (_hasClients && atDown != null)
         ? scrollController.position.pixels - atDown
@@ -467,8 +608,14 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
 
     // 三态判定：按松手最终位置决定挂起是否解除。
     if (!moved || !scrolled) {
-      // 点按/长按/尽头空拖：未真正阅读 → 立即恢复
-      _setUiPaused(false);
+      if (wasLongPress && !moved) {
+        // 长按（选择文本/弹出选择菜单）：松手后短暂保持挂起，避免立刻
+        // 恢复流式重排打断选择菜单；定时结束/下一次操作时恢复。
+        _scheduleLongPressHold();
+      } else {
+        // 点按/尽头空拖：未真正阅读 → 立即恢复
+        _setUiPaused(false);
+      }
     } else if (nearBottom) {
       // 松手在底部附近：解除挂起恢复正常更新
       _setUiPaused(false);
@@ -492,6 +639,9 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   /// 与 onPointerUp 的"点按恢复"路径一致——系统中断时不做跳转判定，
   /// 只是让 UI 恢复更新（用户位置不动，积攒内容自然渲染）。
   void onPointerCancel() {
+    _cancelLongPressDetectTimer();
+    _cancelLongPressHold(resume: false);
+    _longPressDetected = false;
     _dragAccum = 0;
     _pixelsAtDown = null;
     _pointerActive = false;
@@ -536,7 +686,34 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     _scrollDebounce?.cancel();
     _scrollDebounce = null;
     if (_hasClients) {
-      scrollController.jumpTo(0);
+      final pixels = scrollController.position.pixels;
+      if (pixels <= kScrollToLatestAnimateThreshold) {
+        // 很近（或静止贴底）：保持即时语义
+        _stopProgrammaticScrollAnimation();
+        scrollController.jumpTo(0);
+        return;
+      }
+      // 距离较远：短时平滑回底；动画令牌防止与用户手势/新动画互搏
+      _scrollDebounce?.cancel();
+      final token = ++_jumpAnimationToken;
+      _jumpAnimationActive = true;
+      unawaited(_animateToLatest(token));
+    }
+  }
+
+  Future<void> _animateToLatest(int token) async {
+    try {
+      await scrollController.animateTo(
+        0,
+        duration: kScrollToLatestDuration,
+        curve: kScrollToLatestCurve,
+      );
+    } catch (e) {
+      debugPrint('AgentNotifier: 回底动画中断 - $e');
+    } finally {
+      if (_jumpAnimationToken == token) {
+        _jumpAnimationActive = false;
+      }
     }
   }
 
@@ -561,10 +738,9 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
           if (scrollController.hasClients) {
             // reverse 列表：offset 0 = 底部（最新），maxScrollExtent = 顶部（最早）。
             // 更早消息插入数组开头 = 视觉顶部，offset 不变即可保持当前视觉位置。
-            scrollController.jumpTo(oldPixels.clamp(
-              0.0,
-              scrollController.position.maxScrollExtent,
-            ));
+            scrollController.jumpTo(
+              oldPixels.clamp(0.0, scrollController.position.maxScrollExtent),
+            );
           }
           _loadingHistory = false;
         });
@@ -586,11 +762,36 @@ final agentProvider = NotifierProvider.autoDispose<AgentNotifier, AgentState>(
 // 滚动策略（纯函数，便于单测）
 // ---------------------------------------------------------------------------
 
+/// 回底按钮/状态提示阶段。
+enum AgentScrollStatus {
+  /// 普通回底（无挂起新内容/生成提示）
+  idle,
+
+  /// 挂起期间 AI 仍在流式生成
+  generating,
+
+  /// 挂起期间已有新输出积攒（生成结束/等待查看）
+  newContent,
+}
+
 /// 手势滑动判定阈值（px）。
 ///
 /// 手指累计滑动**超过**它、且列表**真的滚动了**超过它，才算"用户主动滑动"；
 /// 点按 / 长按（列表没跟着动）不算，不会把自动跟随关掉。
 const double kScrollDragSlop = 5;
+
+/// 长按保护：按住超过该时长且未滑动视为长按（文本选择/菜单）
+const Duration kLongPressProtectionDelay = Duration(milliseconds: 350);
+
+/// 长按松手后短暂保持流式 UI 挂起的时长（避免立刻重排打断选择菜单）
+const Duration kLongPressHoldDuration = Duration(milliseconds: 1200);
+
+/// 回底动画触发阈值（px）：距离较远才平滑滚动，很近保持即时 jumpTo(0)
+const double kScrollToLatestAnimateThreshold = 200;
+
+/// 回底平滑动画时长/曲线
+const Duration kScrollToLatestDuration = Duration(milliseconds: 200);
+const Curve kScrollToLatestCurve = Curves.easeOutCubic;
 
 /// 下翻时"已经回到最底部"的判定容差（px）。
 ///
@@ -609,8 +810,7 @@ const double kReattachTolerance = 48;
 bool shouldFollowOutput({
   required bool userScrolledAway,
   required double pixels,
-}) =>
-    !userScrolledAway || pixels <= kScrollDragSlop;
+}) => !userScrolledAway || pixels <= kScrollDragSlop;
 
 // 交互策略（与页面 view 的天然行为一致，简单可靠）：
 // - 跟随态（用户没上翻）→ 消息变化即滚底，流式输出保持可见；

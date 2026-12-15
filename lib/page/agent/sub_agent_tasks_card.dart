@@ -23,6 +23,7 @@ import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
 
 import 'sub_agent_session_page.dart';
+import 'widgets/expandable_section.dart';
 
 /// 子 Agent 任务卡片：标题 + 每个子任务一行（状态 / agent / 名称 / 任务 / 结果）。
 ///
@@ -42,7 +43,7 @@ class SubAgentTasksCard extends StatelessWidget {
   ///
   /// [live] 表示任务仍在运行，会话页会边跑边刷新。
   final void Function(BuildContext context, String sessionId, bool live)?
-      onOpenSession;
+  onOpenSession;
 
   /// 卡片 key（供列表缓存/测试定位）。
   static Key cardKey(String messageId) =>
@@ -69,7 +70,8 @@ class SubAgentTasksCard extends StatelessWidget {
       isRunning: isRunning,
       rawResult: message.toolResult,
     );
-    final hasFailure = message.toolStatus == AgentToolStatus.error ||
+    final hasFailure =
+        message.toolStatus == AgentToolStatus.error ||
         rows.any((row) => row.status == _TaskStatus.failed);
 
     return GestureDetector(
@@ -101,8 +103,9 @@ class SubAgentTasksCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: AppSpacing.sm),
                 child: Text(
                   _fallbackSummary(message.toolResult) ?? '没有可显示的子任务',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: scheme.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -134,8 +137,11 @@ class SubAgentTasksCard extends StatelessWidget {
 
     return Row(
       children: [
-        Icon(TablerIcons.users,
-            size: AppTypography.iconMD, color: scheme.primary),
+        Icon(
+          TablerIcons.users,
+          size: AppTypography.iconMD,
+          color: scheme.primary,
+        ),
         const SizedBox(width: AppSpacing.sm),
         Text(
           '子 Agent',
@@ -183,17 +189,10 @@ class SubAgentTasksCard extends StatelessWidget {
   }
 
   /// 默认打开子会话页。
-  static void _openSession(
-    BuildContext context,
-    String sessionId,
-    bool live,
-  ) {
+  static void _openSession(BuildContext context, String sessionId, bool live) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => SubAgentSessionPage(
-          sessionId: sessionId,
-          live: live,
-        ),
+        builder: (_) => SubAgentSessionPage(sessionId: sessionId, live: live),
       ),
     );
   }
@@ -207,8 +206,9 @@ class SubAgentTasksCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     final raw = (message.toolResult ?? '').trim();
     final detail = (message.toolDetail ?? '').trim();
-    final text =
-        raw.isNotEmpty ? raw : (detail.isNotEmpty ? detail : '暂无子 Agent 结果');
+    final text = raw.isNotEmpty
+        ? raw
+        : (detail.isNotEmpty ? detail : '暂无子 Agent 结果');
 
     await AppSheet.show<void>(
       context: context,
@@ -217,10 +217,7 @@ class SubAgentTasksCard extends StatelessWidget {
       icon: const Icon(TablerIcons.users),
       iconColor: scheme.primary,
       contentPadding: AppSpacing.onlyHorizontalXL,
-      content: SelectableText(
-        text,
-        style: theme.textTheme.bodySmall,
-      ),
+      content: SelectableText(text, style: theme.textTheme.bodySmall),
       actions: [
         TextButton.icon(
           onPressed: () {
@@ -245,11 +242,7 @@ class SubAgentTasksCard extends StatelessWidget {
 
 /// 单个子任务（来自 `toolArgs['tasks']`）。
 class _SubAgentTaskItem {
-  const _SubAgentTaskItem({
-    required this.agent,
-    this.name,
-    required this.task,
-  });
+  const _SubAgentTaskItem({required this.agent, this.name, required this.task});
 
   final String agent;
   final String? name;
@@ -326,11 +319,13 @@ List<_SubAgentTaskItem> _parseTasks(Map<String, dynamic>? args) {
     final name = entry['name']?.toString().trim() ?? '';
     final task = entry['task']?.toString().trim() ?? '';
     if (agent.isEmpty && name.isEmpty && task.isEmpty) continue;
-    tasks.add(_SubAgentTaskItem(
-      agent: agent.isEmpty ? '子 Agent' : agent,
-      name: name.isEmpty ? null : name,
-      task: task,
-    ));
+    tasks.add(
+      _SubAgentTaskItem(
+        agent: agent.isEmpty ? '子 Agent' : agent,
+        name: name.isEmpty ? null : name,
+        task: task,
+      ),
+    );
   }
   return tasks;
 }
@@ -412,13 +407,16 @@ List<_SubAgentRow> _buildRows({
     } else {
       status = _TaskStatus.waiting;
     }
-    rows.add(_SubAgentRow(
-      label: task.label,
-      task: task.task,
-      status: status,
-      summary: match?.body ?? (status == _TaskStatus.waiting ? fallback : null),
-      sessionId: sessions[i],
-    ));
+    rows.add(
+      _SubAgentRow(
+        label: task.label,
+        task: task.task,
+        status: status,
+        summary:
+            match?.body ?? (status == _TaskStatus.waiting ? fallback : null),
+        sessionId: sessions[i],
+      ),
+    );
   }
   return rows;
 }
@@ -477,7 +475,7 @@ class _TaskRows extends StatefulWidget {
 
   final List<_SubAgentRow> rows;
   final void Function(BuildContext context, String sessionId, bool live)?
-      onOpenSession;
+  onOpenSession;
 
   static const int collapsedCount = 3;
 
@@ -493,23 +491,37 @@ class _TaskRowsState extends State<_TaskRows> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final rows = widget.rows;
-    final collapsed = !_expanded && rows.length > _TaskRows.collapsedCount;
-    final visible = collapsed ? rows.take(_TaskRows.collapsedCount) : rows;
+    final hasOverflow = rows.length > _TaskRows.collapsedCount;
+    final baseRows = rows
+        .take(hasOverflow ? _TaskRows.collapsedCount : rows.length)
+        .toList(growable: false);
+    final extraRows = hasOverflow
+        ? rows.skip(_TaskRows.collapsedCount).toList(growable: false)
+        : const <_SubAgentRow>[];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (var i = 0; i < visible.length; i++) ...[
-          if (i > 0)
-            Divider(
-              height: 1,
-              thickness: 1,
-              color: scheme.outlineVariant.withValues(alpha: 0.5),
-            ),
-          _buildRow(context, visible.elementAt(i)),
+        for (var i = 0; i < baseRows.length; i++) ...[
+          if (i > 0) _buildDivider(scheme),
+          _buildRow(context, baseRows[i]),
         ],
-        if (rows.length > _TaskRows.collapsedCount)
+        if (hasOverflow)
+          ExpandableSection(
+            expanded: _expanded,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final row in extraRows) ...[
+                  _buildDivider(scheme),
+                  _buildRow(context, row),
+                ],
+              ],
+            ),
+          ),
+        if (hasOverflow)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
@@ -523,20 +535,28 @@ class _TaskRowsState extends State<_TaskRows> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 foregroundColor: scheme.primary,
               ),
-              icon: Icon(
-                _expanded ? TablerIcons.chevron_up : TablerIcons.chevron_down,
+              icon: ExpandableChevron(
+                expanded: _expanded,
                 size: AppTypography.iconXS,
+                color: scheme.primary,
               ),
               label: Text(
                 _expanded ? '收起' : '展开全部（${rows.length} 个）',
-                style:
-                    theme.textTheme.labelSmall?.copyWith(color: scheme.primary),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.primary,
+                ),
               ),
             ),
           ),
       ],
     );
   }
+
+  Widget _buildDivider(ColorScheme scheme) => Divider(
+    height: 1,
+    thickness: 1,
+    color: scheme.outlineVariant.withValues(alpha: 0.5),
+  );
 
   Widget _buildRow(BuildContext context, _SubAgentRow row) {
     final theme = Theme.of(context);
@@ -604,8 +624,9 @@ class _TaskRowsState extends State<_TaskRows> {
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       row.task,
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: scheme.onSurface),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurface,
+                      ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
