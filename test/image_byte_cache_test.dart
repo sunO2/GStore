@@ -5,7 +5,8 @@ import 'package:gstore/core/image/image_byte_cache.dart';
 
 void main() {
   group('ImageByteCache', () {
-    Uint8List bytesOf(int seed) => Uint8List.fromList([seed, seed + 1, seed + 2]);
+    Uint8List bytesOf(int seed) =>
+        Uint8List.fromList([seed, seed + 1, seed + 2]);
 
     test('put then get returns the same bytes', () {
       final cache = ImageByteCache();
@@ -104,6 +105,100 @@ void main() {
       cache.put('A', bytesOf(1));
       expect(cache.length, 0);
       expect(cache.get('A'), isNull);
+    });
+
+    test('default maxBytes is 32MB', () {
+      expect(ImageByteCache().maxBytes, 32 * 1024 * 1024);
+      expect(ImageByteCache().totalBytes, 0);
+    });
+
+    test('single entry larger than maxBytes is not cached', () {
+      final cache = ImageByteCache(maximumEntries: 10, maxBytes: 4);
+      cache.put('big', Uint8List(5));
+      expect(cache.get('big'), isNull);
+      expect(cache.length, 0);
+      expect(cache.totalBytes, 0);
+
+      // 同 key 更新为超大条目时旧值也应被移除。
+      cache.put('A', Uint8List(2));
+      expect(cache.totalBytes, 2);
+      cache.put('A', Uint8List(5));
+      expect(cache.get('A'), isNull);
+      expect(cache.length, 0);
+      expect(cache.totalBytes, 0);
+    });
+
+    test('multiple entries are evicted by total byte limit (LRU)', () {
+      final cache = ImageByteCache(maximumEntries: 100, maxBytes: 10);
+      cache.put('A', Uint8List(4));
+      cache.put('B', Uint8List(4));
+      expect(cache.totalBytes, 8);
+
+      cache.put('C', Uint8List(4));
+      expect(cache.get('A'), isNull, reason: 'A is oldest and over byte limit');
+      expect(cache.get('B'), isNotNull);
+      expect(cache.get('C'), isNotNull);
+      expect(cache.length, 2);
+      expect(cache.totalBytes, 8);
+    });
+
+    test('hit refreshes LRU order under byte limit', () {
+      final cache = ImageByteCache(maximumEntries: 100, maxBytes: 9);
+      cache.put('A', Uint8List(3));
+      cache.put('B', Uint8List(3));
+      cache.put('C', Uint8List(3));
+      expect(cache.totalBytes, 9);
+
+      // 命中 A 后 A 变为 MRU，字节数不变。
+      expect(cache.get('A'), isNotNull);
+      expect(cache.totalBytes, 9);
+
+      cache.put('D', Uint8List(3));
+      expect(cache.get('B'), isNull, reason: 'B is now least recently used');
+      expect(cache.get('A'), isNotNull);
+      expect(cache.get('C'), isNotNull);
+      expect(cache.get('D'), isNotNull);
+      expect(cache.totalBytes, 9);
+    });
+
+    test('updating existing key adjusts total bytes and keeps both limits', () {
+      final cache = ImageByteCache(maximumEntries: 10, maxBytes: 8);
+      cache.put('A', Uint8List(6));
+      cache.put('B', Uint8List(2));
+      expect(cache.totalBytes, 8);
+
+      // A 缩小后腾出空间，C 可以与 A/B 共存。
+      cache.put('A', Uint8List(2));
+      cache.put('C', Uint8List(4));
+      expect(cache.get('A'), isNotNull);
+      expect(cache.get('B'), isNotNull);
+      expect(cache.get('C'), isNotNull);
+      expect(cache.totalBytes, 8);
+    });
+
+    test('remove and clear keep totalBytes accurate', () {
+      final cache = ImageByteCache(maximumEntries: 10, maxBytes: 100);
+      cache.put('A', Uint8List(4));
+      cache.put('B', Uint8List(5));
+      expect(cache.totalBytes, 9);
+
+      expect(cache.remove('A'), isTrue);
+      expect(cache.totalBytes, 5);
+
+      cache.clear();
+      expect(cache.length, 0);
+      expect(cache.totalBytes, 0);
+    });
+
+    test('maxBytes=0 or negative disables cache', () {
+      for (final maxBytes in [0, -1]) {
+        final cache = ImageByteCache(maxBytes: maxBytes);
+        cache.put('A', Uint8List(1));
+        expect(cache.length, 0);
+        expect(cache.totalBytes, 0);
+        expect(cache.get('A'), isNull);
+        expect(cache.keys, isEmpty);
+      }
     });
   });
 }

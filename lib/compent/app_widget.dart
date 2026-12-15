@@ -1,5 +1,4 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:gstore/compent/app_label_chips.dart';
 import 'package:gstore/core/core.dart';
@@ -23,6 +22,11 @@ class AppItemWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 图标显示槽位固定为 84dp；按物理像素解码，避免列表图标按原图
+    // （常见 512/1024px）解码上传纹理。
+    const iconSize = AppSpacing.xxl * 3.5;
+    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
+    final decodePx = (iconSize * dpr).round();
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -44,25 +48,29 @@ class AppItemWidget extends StatelessWidget {
                             // border: Border.all(width: 0),
                             borderRadius: AppRadius.allLG),
                         child: SizedBox(
-                          width: AppSpacing.xxl * 3.5,
-                          height: AppSpacing.xxl * 3.5,
+                          width: iconSize,
+                          height: iconSize,
                           child: CachedNetworkImage(
                             fit: BoxFit.fill,
                             placeholder: (context, url) {
-                              return const CupertinoActivityIndicator(
-                                radius: AppSpacing.xs,
+                              return const AppLoading(
+                                size: AppLoadingSize.small,
                               );
                             },
                             imageUrl: appIcon!,
-                            width: AppSpacing.xxl * 3.5,
-                            height: AppSpacing.xxl * 3.5,
+                            width: iconSize,
+                            height: iconSize,
+                            memCacheWidth: decodePx,
+                            memCacheHeight: decodePx,
+                            maxWidthDiskCache: decodePx,
+                            maxHeightDiskCache: decodePx,
                           ),
                         ),
                       ),
                     ))
                 : const SizedBox(
-                    width: AppSpacing.xxl * 3.5,
-                    height: AppSpacing.xxl * 3.5,
+                    width: iconSize,
+                    height: iconSize,
                   ),
           ),
           Hero(
