@@ -103,6 +103,10 @@ class BackupOptions {
   /// 是否包含浏览器用户脚本库（默认包含）。
   final bool includeUserScripts;
 
+  /// 是否包含敏感凭据（默认 false）。仅当用户显式开启时才导出 WebDAV
+  /// 密码、Agent `apiKey`、脚本渠道敏感环境变量等明文凭据。
+  final bool includeSecrets;
+
   const BackupOptions({
     this.includeIconUrls = true,
     this.includeDescription = true,
@@ -112,6 +116,7 @@ class BackupOptions {
     this.enabledOnly = false,
     this.includeAppConfig = false,
     this.includeUserScripts = true,
+    this.includeSecrets = false,
   });
 
   factory BackupOptions.fromJson(Map<String, dynamic> json) =>
@@ -128,6 +133,7 @@ class BackupOptions {
     bool? enabledOnly,
     bool? includeAppConfig,
     bool? includeUserScripts,
+    bool? includeSecrets,
   }) {
     return BackupOptions(
       includeIconUrls: includeIconUrls ?? this.includeIconUrls,
@@ -138,6 +144,7 @@ class BackupOptions {
       enabledOnly: enabledOnly ?? this.enabledOnly,
       includeAppConfig: includeAppConfig ?? this.includeAppConfig,
       includeUserScripts: includeUserScripts ?? this.includeUserScripts,
+      includeSecrets: includeSecrets ?? this.includeSecrets,
     );
   }
 }

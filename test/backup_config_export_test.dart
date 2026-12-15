@@ -196,7 +196,8 @@ void main() {
     print('[task26] path=$path negative_scan=${negative.toList()}');
   }
 
-  void expectConfigMirrors(Map<String, dynamic> appConfig) {
+  void expectConfigMirrors(Map<String, dynamic> appConfig,
+      {bool expectSecrets = false}) {
     expect(appConfig['config_format'], 2, reason: 'config_format is additive');
     expect(appConfig['version'], 1, reason: 'ConfigBackupData.version stays 1');
     final configs = appConfig['configs'] as Map<String, dynamic>;
@@ -209,14 +210,32 @@ void main() {
     expect(configs[ConfigKeys.proxyUrl], _proxy);
     expect(configs[LegacyConfigKeys.proxyUrl], _proxy);
     expect(configs[LegacyConfigKeys.webdavConfig], isA<Map>());
-    expect((configs[LegacyConfigKeys.webdavConfig] as Map)['password'], _secret);
+
+    final legacyWebdav = configs[LegacyConfigKeys.webdavConfig] as Map;
+    if (expectSecrets) {
+      expect(configs[ConfigKeys.webdavPassword], _secret);
+      expect(configs[LegacyConfigKeys.webdavPassword], _secret);
+      expect(legacyWebdav['password'], _secret);
+    } else {
+      expect(configs.containsKey(ConfigKeys.webdavPassword), isFalse,
+          reason: 'WS-C S3: default export must omit WebDAV password');
+      expect(configs.containsKey(LegacyConfigKeys.webdavPassword), isFalse,
+          reason: 'WS-C S3: legacy password alias must be omitted');
+      expect(legacyWebdav.containsKey('password'), isFalse,
+          reason: 'WS-C S3: legacy webdav_config mirror must not contain password');
+    }
 
     // Top-level mirrors for the old importer.
     expect(appConfig['proxy_url'], _proxy);
     final webdav = appConfig['webdav_config'] as Map;
     expect(webdav['url'], _webdavUrl);
     expect(webdav['username'], _webdavUser);
-    expect(webdav['password'], _secret);
+    if (expectSecrets) {
+      expect(webdav['password'], _secret);
+    } else {
+      expect(webdav.containsKey('password'), isFalse,
+          reason: 'WS-C S3: top-level webdav_config mirror must not contain password');
+    }
   }
 
   test('exportData: config_format=2 + grouped/legacy mirrors + top-level keys',
@@ -227,8 +246,21 @@ void main() {
     expect(data.metadata.version, BackupVersion.v2_1);
     expect(data.appConfig, isNotNull);
     expectConfigMirrors(data.appConfig!);
+    expect(jsonEncode(data.toJson()).contains(_secret), isFalse,
+        reason: 'default export must not leak secrets');
     printInventory('exportData(true)', data.appConfig, const ['<memory>'],
         <String>{});
+  });
+
+  test('exportData: includeSecrets=true explicitly restores sensitive fields',
+      () async {
+    await seedConfig();
+    final data = await service.exportData(
+      includeAppConfig: true,
+      includeSecrets: true,
+    );
+
+    expectConfigMirrors(data.appConfig!, expectSecrets: true);
   });
 
   test('exportData: includeAppConfig=false omits appConfig + config extras',
@@ -323,7 +355,10 @@ void main() {
   test('old-importer replica: restores configs via app_config.json and top-level '
       'proxy/WebDAV via apps.json.appConfig (version > 1 gate)', () async {
     await seedConfig();
-    final bytes = await service.exportCompressedBackup(includeAppConfig: true);
+    final bytes = await service.exportCompressedBackup(
+      includeAppConfig: true,
+      includeSecrets: true,
+    );
     final archive = decodeArchive(bytes);
     final apps = jsonEntry(archive, 'apps.json')!;
     final configBundle = jsonEntry(archive, 'app_config.json')!;
@@ -364,7 +399,8 @@ void main() {
 
     expect(recorder.exportCalls, 1);
     expect(recorder.includeAppConfigLast, isTrue,
-        reason: 'agent export must keep config/models/API keys in the backup');
+        reason: 'agent export keeps app config; BackupService defaults '
+            'includeSecrets=false so credentials are not silently exported');
     expect(result, isA<String>());
   });
 

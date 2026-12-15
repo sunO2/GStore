@@ -44,6 +44,7 @@ void main() {
       expect(o.compressed, false);
       expect(o.enabledOnly, false);
       expect(o.includeAppConfig, false);
+      expect(o.includeSecrets, false);
     });
 
     test('toJson / fromJson 往返', () {
@@ -55,6 +56,7 @@ void main() {
         compressed: true,
         enabledOnly: true,
         includeAppConfig: true,
+        includeSecrets: true,
       );
       final restored = BackupOptions.fromJson(o.toJson());
       expect(restored.includeIconUrls, false);
@@ -64,6 +66,22 @@ void main() {
       expect(restored.compressed, true);
       expect(restored.enabledOnly, true);
       expect(restored.includeAppConfig, true);
+      expect(restored.includeSecrets, true);
+    });
+
+    test('旧 JSON 缺少 includeSecrets 时默认 false', () {
+      final restored = BackupOptions.fromJson(<String, dynamic>{
+        'includeIconUrls': false,
+        'includeDescription': false,
+        'includeCategory': false,
+        'includeExtra': false,
+        'compressed': true,
+        'enabledOnly': true,
+        'includeAppConfig': true,
+        'includeUserScripts': false,
+      });
+      expect(restored.includeSecrets, isFalse);
+      expect(restored.includeUserScripts, isFalse);
     });
 
     test('copyWith 只改部分字段', () {
@@ -73,6 +91,11 @@ void main() {
       expect(updated.enabledOnly, true);
       expect(updated.includeIconUrls, true);
       expect(updated.includeAppConfig, false);
+      expect(updated.includeSecrets, false);
+
+      final withSecrets = updated.copyWith(includeSecrets: true);
+      expect(withSecrets.includeSecrets, true);
+      expect(withSecrets.compressed, true);
     });
   });
 
@@ -405,6 +428,7 @@ void main() {
       expect(restored.apps.length, 1);
       expect(restored.channelApps, isEmpty);
       expect(restored.tags, isNull);
+      expect(restored.metadata.options.includeSecrets, isFalse);
     });
 
     test('v2.1 toJson / fromJson 往返（含 tags + proxy_url）', () {

@@ -185,6 +185,7 @@ void main() {
     await _seedNewAppConfig();
     final exported = await service.exportCompressedBackup(
       includeAppConfig: true,
+      includeSecrets: true,
     );
     final decoded = _decodeArchive(exported);
     final apps = _jsonEntry(decoded.archive, 'apps.json')!;
@@ -264,6 +265,7 @@ void main() {
     await _seedNewAppConfig();
     final exported = await service.exportCompressedBackup(
       includeAppConfig: true,
+      includeSecrets: true,
     );
     final decoded = _decodeArchive(exported);
     final apps = _jsonEntry(decoded.archive, 'apps.json')!;
@@ -296,6 +298,7 @@ void main() {
     await _seedNewAppConfig();
     final exported = await service.exportCompressedBackup(
       includeAppConfig: true,
+      includeSecrets: true,
     );
     final decoded = _decodeArchive(exported);
     final configBundle = _jsonEntry(decoded.archive, 'app_config.json')!;
@@ -688,6 +691,7 @@ const Map<String, _WireType> _registryTypes = <String, _WireType>{
   ConfigKeys.themeConfig: _WireType.jsonObject,
   ConfigKeys.themeMode: _WireType.integer,
   ConfigKeys.downloadMultiSegmentEnabled: _WireType.boolean,
+  ConfigKeys.downloadAutoProxyEnabled: _WireType.boolean,
   ConfigKeys.downloadWifiOnly: _WireType.boolean,
   ConfigKeys.downloadMaxConcurrent: _WireType.integer,
   ConfigKeys.downloadDefaultConnections: _WireType.integer,

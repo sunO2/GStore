@@ -44,6 +44,7 @@ BackupOptions _$BackupOptionsFromJson(Map<String, dynamic> json) =>
       enabledOnly: json['enabledOnly'] as bool? ?? false,
       includeAppConfig: json['includeAppConfig'] as bool? ?? false,
       includeUserScripts: json['includeUserScripts'] as bool? ?? true,
+      includeSecrets: json['includeSecrets'] as bool? ?? false,
     );
 
 Map<String, dynamic> _$BackupOptionsToJson(BackupOptions instance) =>
@@ -56,6 +57,7 @@ Map<String, dynamic> _$BackupOptionsToJson(BackupOptions instance) =>
       'enabledOnly': instance.enabledOnly,
       'includeAppConfig': instance.includeAppConfig,
       'includeUserScripts': instance.includeUserScripts,
+      'includeSecrets': instance.includeSecrets,
     };
 
 BackupAppItem _$BackupAppItemFromJson(Map<String, dynamic> json) =>

@@ -53,6 +53,10 @@ class BackupState {
   /// 是否包含应用配置（导出时）
   final bool includeAppConfig;
 
+  /// 是否包含敏感凭据（导出时，默认关闭；开启后明文导出 WebDAV 密码、
+  /// Agent API Key、脚本渠道敏感环境变量等）
+  final bool includeSecrets;
+
   /// 是否包含浏览器用户脚本（导出时，默认包含）
   final bool includeUserScripts;
 
@@ -86,6 +90,7 @@ class BackupState {
     this.isUploadingWebDav = false,
     this.webDavStatus = WebDavConnectionStatus.notConfigured,
     this.includeAppConfig = true,
+    this.includeSecrets = false,
     this.includeUserScripts = true,
     this.restoreAppConfig = true,
     this.includeIconUrls = true,
@@ -106,6 +111,7 @@ class BackupState {
     bool? isUploadingWebDav,
     WebDavConnectionStatus? webDavStatus,
     bool? includeAppConfig,
+    bool? includeSecrets,
     bool? includeUserScripts,
     bool? restoreAppConfig,
     bool? includeIconUrls,
@@ -125,6 +131,7 @@ class BackupState {
       isUploadingWebDav: isUploadingWebDav ?? this.isUploadingWebDav,
       webDavStatus: webDavStatus ?? this.webDavStatus,
       includeAppConfig: includeAppConfig ?? this.includeAppConfig,
+      includeSecrets: includeSecrets ?? this.includeSecrets,
       includeUserScripts: includeUserScripts ?? this.includeUserScripts,
       restoreAppConfig: restoreAppConfig ?? this.restoreAppConfig,
       includeIconUrls: includeIconUrls ?? this.includeIconUrls,

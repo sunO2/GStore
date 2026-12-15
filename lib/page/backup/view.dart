@@ -303,6 +303,57 @@ class _BackupPageState extends State<BackupPage> {
               onChanged: (value) => logic.toggleIncludeAppConfig(value),
             ),
 
+            // 导出时是否包含敏感凭据（默认关闭；显式开启需二次确认风险）
+            SwitchListTile(
+              title: const Text('包含敏感凭据'),
+              subtitle: const Text(
+                '默认关闭。开启后备份将以明文包含 WebDAV 密码、Agent API Key '
+                '及脚本渠道敏感环境变量，请妥善保管备份文件。',
+              ),
+              secondary: Icon(
+                TablerIcons.alert_triangle,
+                color: state.includeSecrets
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              value: state.includeSecrets,
+              onChanged: (value) => logic.toggleIncludeSecrets(value),
+            ),
+            if (state.includeSecrets)
+              Padding(
+                padding: AppSpacing.onlyBottomMD,
+                child: Container(
+                  padding: AppSpacing.allMD,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    borderRadius: AppRadius.allSM,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        TablerIcons.alert_triangle,
+                        size: AppTypography.iconMD,
+                        color: Theme.of(context).colorScheme.onErrorContainer,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          '安全警告：备份文件将明文包含敏感凭据。任何获得该文件的人'
+                          '都可能读取你的 WebDAV 密码、Agent API Key 与脚本环境变量，'
+                          '请仅在可信设备上保存和传输。',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onErrorContainer,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
             // 导出时是否包含浏览器用户脚本（默认包含）
             SwitchListTile(
               title: const Text('导出时包含用户脚本'),

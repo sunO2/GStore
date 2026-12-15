@@ -294,7 +294,7 @@ void main() {
     expect(decodeAppsJson(bytes), isNotEmpty);
   });
 
-  test("导出：Rust 脚本通道的 env 进 extras['js_envs']", () async {
+  test("导出：默认省略 js_envs 敏感项，显式开启 includeSecrets 才导出", () async {
     // 注册 Rust 脚本通道 pack + env（ScriptApi.getEnv 读取）
     await seedRustPack('js_pingan', {
       'PINGAN_USER': 'u',
@@ -306,9 +306,19 @@ void main() {
     final extras = appsJson['extras'] as Map<String, dynamic>?;
     expect(extras, isNotNull);
     final jsEnvs = extras!['js_envs'] as Map<String, dynamic>?;
-    expect(jsEnvs, isNotNull,
-        reason: 'env 应以 extras.js_envs 携带');
-    expect(jsEnvs!['js_pingan'], {'PINGAN_USER': 'u', 'PINGAN_PASS': 'p'});
+    expect(jsEnvs, isNotNull, reason: 'env 应以 extras.js_envs 携带');
+    expect(jsEnvs!['js_pingan'], {'PINGAN_USER': 'u'},
+        reason: '默认导出必须省略 PINGAN_PASS 等敏感环境变量');
+    expect(jsonEncode(appsJson).contains('PINGAN_PASS'), isFalse);
+
+    final withSecrets = await service.exportCompressedBackup(
+      includeAppConfig: true,
+      includeSecrets: true,
+    );
+    final secretEnvs = (decodeAppsJson(withSecrets)['extras']
+        as Map<String, dynamic>)['js_envs'] as Map<String, dynamic>;
+    expect(secretEnvs['js_pingan'],
+        {'PINGAN_USER': 'u', 'PINGAN_PASS': 'p'});
   });
 
   test('导入：channels/ 条目写回渠道包目录 + env 恢复（Rust lane）', () async {
@@ -420,6 +430,16 @@ void main() {
     final wd = appConfig['webdav_config'] as Map;
     expect(wd['url'], 'https://example.com/dav');
     expect(wd['username'], 'user');
-    expect(wd['password'], 'pass');
+    expect(wd.containsKey('password'), isFalse,
+        reason: 'WS-C S3: 默认导出 webdav_config 不得含密码');
+
+    final secretBytes = await service.exportCompressedBackup(
+      includeAppConfig: true,
+      includeSecrets: true,
+    );
+    final secretAppConfig =
+        decodeAppsJson(secretBytes)['appConfig'] as Map? ?? const {};
+    final secretWd = secretAppConfig['webdav_config'] as Map;
+    expect(secretWd['password'], 'pass');
   });
 }

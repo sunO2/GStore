@@ -213,6 +213,7 @@ class BackupLogic extends ChangeNotifier {
     final backupData = await backup.exportData(
       options: _buildBackupOptions(),
       includeAppConfig: _state.includeAppConfig,
+      includeSecrets: _state.includeSecrets,
     );
 
     // C16: keep appConfig embedded so the old importer can read top-level
@@ -339,6 +340,11 @@ class BackupLogic extends ChangeNotifier {
     _update(_state.copyWith(includeAppConfig: value));
   }
 
+  /// 切换是否包含敏感凭据（默认关闭；仅用户显式开启才会导出明文凭据）
+  void toggleIncludeSecrets(bool value) {
+    _update(_state.copyWith(includeSecrets: value));
+  }
+
   /// 切换是否包含浏览器用户脚本
   void toggleIncludeUserScripts(bool value) {
     _update(_state.copyWith(includeUserScripts: value));
@@ -379,6 +385,7 @@ class BackupLogic extends ChangeNotifier {
       enabledOnly: _state.enabledOnly,
       includeAppConfig: _state.includeAppConfig,
       includeUserScripts: _state.includeUserScripts,
+      includeSecrets: _state.includeSecrets,
     );
   }
 
@@ -541,9 +548,15 @@ class BackupLogic extends ChangeNotifier {
               throw BackupException('未配置 WebDAV 信息');
             }
             onLog('配置加载成功');
+            if (_state.includeSecrets) {
+              onLog('提示：本次备份将包含敏感凭据（明文）');
+            } else {
+              onLog('提示：本次备份不包含敏感凭据（安全默认）');
+            }
             await webdav.uploadToWebDav(
               config: config,
               compressed: compressed,
+              options: _buildBackupOptions(),
               includeAppConfig: _state.includeAppConfig,
               onLog: onLog,
             );

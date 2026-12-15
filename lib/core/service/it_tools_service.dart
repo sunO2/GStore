@@ -79,6 +79,19 @@ class ItToolsService {
   /// SHA-256 十六进制小写格式校验
   static final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
 
+  // ---------------------------------------------------------------------------
+  // WS-C P2.3: zip extraction limits (anti zip-slip + anti zip-bomb)
+  // ---------------------------------------------------------------------------
+
+  /// 解压条目数上限
+  static const int maxExtractEntries = 4096;
+
+  /// 单个文件解压后大小上限
+  static const int maxExtractEntryBytes = 64 * 1024 * 1024;
+
+  /// 累计解压后大小上限
+  static const int maxExtractTotalBytes = 256 * 1024 * 1024;
+
   /// 在途远端更新（并发去重：同一时刻只跑一次）
   static Future<ItToolsUpdateResult>? _inFlight;
 
@@ -158,10 +171,27 @@ class ItToolsService {
   /// 把 zip 字节解压到 [targetDir]。
   ///
   /// 公开以便单测直接调用（`compute` 需要顶层函数，见 [_extractZipTo]）。
+  /// 增加条目数、单文件大小、累计解压大小上限（WS-C P2.3），超限抛出
+  /// [ItToolsExtractionException]；zip-slip 可疑条目保持跳过。
   @visibleForTesting
-  static Future<void> extractTo(Uint8List bytes, String targetDir) async {
+  static Future<void> extractTo(
+    Uint8List bytes,
+    String targetDir, {
+    int maxEntries = maxExtractEntries,
+    int maxEntryBytes = maxExtractEntryBytes,
+    int maxTotalBytes = maxExtractTotalBytes,
+  }) async {
     final archive = ZipDecoder().decodeBytes(bytes);
 
+    if (archive.files.length > maxEntries) {
+      throw ItToolsExtractionException(
+        'zip 条目数超过上限（${archive.files.length} > $maxEntries）',
+      );
+    }
+
+    // 先做路径校验与声明大小预检，任何超限都在写盘前失败。
+    final planned = <({String normalized, ArchiveFile entry})>[];
+    var declaredTotal = 0;
     for (final entry in archive.files) {
       if (!entry.isFile) continue;
 
@@ -172,9 +202,42 @@ class ItToolsService {
         continue;
       }
 
-      final target = File(p.join(targetDir, normalized));
+      if (entry.size > maxEntryBytes) {
+        throw ItToolsExtractionException(
+          'zip 单文件大小超过上限（${entry.name}: ${entry.size} > $maxEntryBytes）',
+        );
+      }
+      declaredTotal += entry.size;
+      if (declaredTotal > maxTotalBytes) {
+        throw ItToolsExtractionException(
+          'zip 累计解压大小超过上限（> $maxTotalBytes）',
+        );
+      }
+      planned.add((normalized: normalized, entry: entry));
+    }
+
+    var writtenTotal = 0;
+    for (final item in planned) {
+      final content = item.entry.content;
+      final fileBytes =
+          content is Uint8List ? content : content as List<int>;
+      // 防御伪造的 zip header：以实际解压字节再次校验。
+      if (fileBytes.length > maxEntryBytes) {
+        throw ItToolsExtractionException(
+          'zip 单文件解压大小超过上限（${item.entry.name}: '
+          '${fileBytes.length} > $maxEntryBytes）',
+        );
+      }
+      writtenTotal += fileBytes.length;
+      if (writtenTotal > maxTotalBytes) {
+        throw ItToolsExtractionException(
+          'zip 累计解压大小超过上限（> $maxTotalBytes）',
+        );
+      }
+
+      final target = File(p.join(targetDir, item.normalized));
       await target.parent.create(recursive: true);
-      await target.writeAsBytes(entry.content as List<int>);
+      await target.writeAsBytes(fileBytes);
     }
   }
 
@@ -340,7 +403,16 @@ class ItToolsService {
         await staging.delete(recursive: true);
       }
       await staging.create(recursive: true);
-      await compute(_extractZipTo, _ExtractRequest(bytes, staging.path));
+      await compute(
+        _extractZipTo,
+        _ExtractRequest(
+          bytes,
+          staging.path,
+          maxEntries: debugMaxExtractEntries,
+          maxEntryBytes: debugMaxExtractEntryBytes,
+          maxTotalBytes: debugMaxExtractTotalBytes,
+        ),
+      );
       if (!await _isUsable(staging)) {
         return const ItToolsUpdateResult.failure('missing-entry');
       }
@@ -445,7 +517,16 @@ class ItToolsService {
 
     var promoted = false;
     try {
-      await compute(_extractZipTo, _ExtractRequest(bytes, staging.path));
+      await compute(
+        _extractZipTo,
+        _ExtractRequest(
+          bytes,
+          staging.path,
+          maxEntries: debugMaxExtractEntries,
+          maxEntryBytes: debugMaxExtractEntryBytes,
+          maxTotalBytes: debugMaxExtractTotalBytes,
+        ),
+      );
       if (!await _isUsable(staging)) {
         throw StateError('随包离线包缺少 $entryFile');
       }
@@ -613,6 +694,14 @@ class ItToolsService {
   @visibleForTesting
   static bool debugDisableAutoUpdate = false;
 
+  /// 测试注入：解压边界（默认使用生产上限，便于单测用极小上限验证）。
+  @visibleForTesting
+  static int debugMaxExtractEntries = maxExtractEntries;
+  @visibleForTesting
+  static int debugMaxExtractEntryBytes = maxExtractEntryBytes;
+  @visibleForTesting
+  static int debugMaxExtractTotalBytes = maxExtractTotalBytes;
+
   /// 测试注入：在 [clearManagedDirs] 完成目录解析后、同步临界区最终校验前调用。
   ///
   /// 用于确定性复现「延迟清理的 await 窗口内新页面进入」这一竞态：注入的回调
@@ -629,6 +718,9 @@ class ItToolsService {
     debugAssetLoader = null;
     debugDisableAutoUpdate = false;
     debugBeforeClearDelete = null;
+    debugMaxExtractEntries = maxExtractEntries;
+    debugMaxExtractEntryBytes = maxExtractEntryBytes;
+    debugMaxExtractTotalBytes = maxExtractTotalBytes;
     _inFlight = null;
     _activeUsers = 0;
     _cleanupPending = false;
@@ -736,14 +828,38 @@ class ItToolsUpdateResult {
       : this._(updated: false, reason: reason);
 }
 
+/// 离线解压超限/非法输入异常（WS-C P2.3）。
+class ItToolsExtractionException implements Exception {
+  final String message;
+
+  ItToolsExtractionException(this.message);
+
+  @override
+  String toString() => 'ItToolsExtractionException: $message';
+}
+
 /// isolate 解压任务入参（需可跨 isolate 传递）
 class _ExtractRequest {
-  const _ExtractRequest(this.bytes, this.targetDir);
+  const _ExtractRequest(
+    this.bytes,
+    this.targetDir, {
+    this.maxEntries = ItToolsService.maxExtractEntries,
+    this.maxEntryBytes = ItToolsService.maxExtractEntryBytes,
+    this.maxTotalBytes = ItToolsService.maxExtractTotalBytes,
+  });
 
   final Uint8List bytes;
   final String targetDir;
+  final int maxEntries;
+  final int maxEntryBytes;
+  final int maxTotalBytes;
 }
 
 /// compute 要求顶层函数
-Future<void> _extractZipTo(_ExtractRequest req) =>
-    ItToolsService.extractTo(req.bytes, req.targetDir);
+Future<void> _extractZipTo(_ExtractRequest req) => ItToolsService.extractTo(
+      req.bytes,
+      req.targetDir,
+      maxEntries: req.maxEntries,
+      maxEntryBytes: req.maxEntryBytes,
+      maxTotalBytes: req.maxTotalBytes,
+    );

@@ -50,7 +50,7 @@ class WebDavService implements IWebDavService {
   ///
   /// [config] WebDAV 配置
   /// [compressed] 是否压缩（保留参数，当前始终打包为 tar.gz）
-  /// [options] 导出选项
+  /// [options] 导出选项（含 `includeSecrets`，默认 false；显式开启才导出敏感凭据）
   /// [channels] 指定导出的渠道
   /// [includeAppConfig] 是否包含应用配置
   @override

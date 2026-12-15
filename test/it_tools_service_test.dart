@@ -182,6 +182,49 @@ void main() {
 
       expect(await File(p.join(dir.path, 'index.html')).readAsString(), 'new');
     });
+
+    test('拒绝超过条目数上限（maxEntries）', () async {
+      final bytes = buildZip({
+        'a.txt': 'a',
+        'b.txt': 'b',
+        'c.txt': 'c',
+      });
+
+      await expectLater(
+        ItToolsService.extractTo(bytes, dir.path, maxEntries: 2),
+        throwsA(isA<ItToolsExtractionException>()),
+      );
+      expect(await File(p.join(dir.path, 'a.txt')).exists(), isFalse);
+    });
+
+    test('拒绝单文件超过大小上限（maxEntryBytes）', () async {
+      final bytes = buildZip({'index.html': '0123456789'});
+
+      await expectLater(
+        ItToolsService.extractTo(bytes, dir.path, maxEntryBytes: 4),
+        throwsA(isA<ItToolsExtractionException>()),
+      );
+      expect(await File(p.join(dir.path, 'index.html')).exists(), isFalse);
+    });
+
+    test('拒绝累计解压大小超过上限（maxTotalBytes）', () async {
+      final bytes = buildZip({
+        'a.txt': '12345',
+        'b.txt': '67890',
+      });
+
+      await expectLater(
+        ItToolsService.extractTo(
+          bytes,
+          dir.path,
+          maxEntryBytes: 100,
+          maxTotalBytes: 8,
+        ),
+        throwsA(isA<ItToolsExtractionException>()),
+      );
+      expect(await File(p.join(dir.path, 'a.txt')).exists(), isFalse);
+      expect(await File(p.join(dir.path, 'b.txt')).exists(), isFalse);
+    });
   });
 
   group('ItToolsService 清理（「缓存管理」入口）', () {
@@ -941,6 +984,31 @@ void main() {
       );
       expect(await prevDir().exists(), isFalse);
       expect(await stagingDir().exists(), isFalse);
+    });
+
+    // 20. 解压边界：超限失败 → 清理 staging，不破坏当前目录/标记。
+    test('解压超限（累计大小）：失败返回 error 且清理 staging', () async {
+      final zip = buildZip({'index.html': '<html>over-limit</html>'});
+      final hash = sha256Hex(zip);
+      await seedCurrent('old-local', 'a' * 64);
+      ItToolsService.debugMaxExtractTotalBytes = 4;
+
+      final fetcher = _FakeFetcher(zip);
+      ItToolsService.debugFetcher = fetcher;
+      ItToolsService.debugManifestClientFactory = buildRecordedClient;
+      serveRemote(hash: hash, size: zip.length, zip: zip);
+
+      final result = await ItToolsService.updateFromRemote(forceRefresh: true);
+
+      expect(result.updated, isFalse);
+      expect(result.reason, 'error');
+      expect(
+        await File(p.join(currentDir().path, 'index.html')).readAsString(),
+        'old-local',
+      );
+      expect((await ItToolsService.readCurrentMarker())!.contentHash, 'a' * 64);
+      expect(await stagingDir().exists(), isFalse,
+          reason: '解压超限后暂存目录必须被清理');
     });
   });
 
