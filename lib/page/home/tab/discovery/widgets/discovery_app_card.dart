@@ -101,8 +101,8 @@ class DiscoveryAppCard extends StatelessWidget {
                             label: '${app.name} 图标',
                             child: AppIcon(
                               url: app.icon,
-                              width: AppTypography.iconXXXL,
-                              height: AppTypography.iconXXXL,
+                              width: AppTypography.iconXXL,
+                              height: AppTypography.iconXXL,
                               borderRadius: AppRadius.sm,
                             ),
                           ),
