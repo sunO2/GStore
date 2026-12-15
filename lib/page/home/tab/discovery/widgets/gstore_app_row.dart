@@ -29,6 +29,7 @@ class GStoreAppRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final displayName = app.name.isEmpty ? app.appId : app.name;
     return Card(
       elevation: 0,
       margin: AppSpacing.onlyVerticalXS,
@@ -43,45 +44,51 @@ class GStoreAppRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: AppRadius.allMD,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    AppIcon(
-                      url: app.icon,
-                      width: 44,
-                      height: 44,
-                      borderRadius: AppRadius.sm,
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            app.name.isEmpty ? app.appId : app.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall,
-                          ),
-                          if (app.des.isNotEmpty) ...[
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              app.des,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+              child: Tooltip(
+                message: '查看 $displayName 详情',
+                child: Semantics(
+                  button: true,
+                  child: InkWell(
+                    onTap: onTap,
+                    borderRadius: AppRadius.allMD,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        AppIcon(
+                          url: app.icon,
+                          width: 44,
+                          height: 44,
+                          borderRadius: AppRadius.sm,
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall,
                               ),
-                            ),
-                          ],
-                        ],
-                      ),
+                              if (app.des.isNotEmpty) ...[
+                                const SizedBox(height: AppSpacing.xs),
+                                Text(
+                                  app.des,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -116,26 +123,51 @@ class _ActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (isBusy) {
-      return const Padding(
-        padding: AppSpacing.allSM,
-        child: AppLoading(size: AppLoadingSize.small),
-      );
-    }
+    const busyIndicator = SizedBox(
+      width: AppTypography.iconSM,
+      height: AppTypography.iconSM,
+      child: AppLoading(size: AppLoadingSize.small),
+    );
     if (isAdded) {
-      return OutlinedButton.icon(
-        onPressed: onRemove,
-        icon: Icon(
-          TablerIcons.circle_check_filled,
-          size: AppTypography.iconSM,
-          color: theme.colorScheme.primary,
+      final icon = isBusy
+          ? busyIndicator
+          : Icon(
+              TablerIcons.circle_check_filled,
+              size: AppTypography.iconSM,
+              color: theme.colorScheme.primary,
+            );
+      return Tooltip(
+        message: isBusy ? '正在移出...' : '移出 GStore',
+        child: Semantics(
+          button: true,
+          enabled: !isBusy,
+          child: OutlinedButton.icon(
+            onPressed: isBusy ? null : onRemove,
+            icon: icon,
+            label: const Text('已加入'),
+          ),
         ),
-        label: const Text('已加入'),
       );
     }
-    return FilledButton(
-      onPressed: onAdd,
-      child: const Text('加入'),
+    return Tooltip(
+      message: isBusy ? '正在加入...' : '加入 GStore',
+      child: Semantics(
+        button: true,
+        enabled: !isBusy,
+        child: FilledButton(
+          onPressed: isBusy ? null : onAdd,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isBusy) ...[
+                busyIndicator,
+                const SizedBox(width: AppSpacing.xs),
+              ],
+              const Text('加入'),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

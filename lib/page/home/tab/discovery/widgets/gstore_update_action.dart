@@ -22,13 +22,19 @@ class GStoreUpdateAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (updating) {
-      return const Padding(
-        padding: AppSpacing.onlyHorizontalMD,
-        child: Center(
-          child: SizedBox(
-            width: AppTypography.iconMD,
-            height: AppTypography.iconMD,
-            child: AppLoading(size: AppLoadingSize.small),
+      return Tooltip(
+        message: '正在检查更新',
+        child: Semantics(
+          label: '正在检查更新',
+          child: const Padding(
+            padding: AppSpacing.onlyHorizontalMD,
+            child: Center(
+              child: SizedBox(
+                width: AppTypography.iconMD,
+                height: AppTypography.iconMD,
+                child: AppLoading(size: AppLoadingSize.small),
+              ),
+            ),
           ),
         ),
       );

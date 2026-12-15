@@ -89,16 +89,18 @@ String discoveryChannelName(String code, {ChannelManager? manager}) {
 /// 合并去重并排序；移除内部 local_db 渠道。
 List<String> buildSortedDiscoveryChannelCodes({
   required Iterable<String> loadedCodes,
+  ChannelManager? manager,
 }) {
   final codes = <String>{};
+  final channelManager = manager ?? ChannelManager.instance;
   // 已加载数据的渠道
   codes.addAll(loadedCodes);
   // 动态脚本渠道（type=custom）并入：即使数据未加载也占位显示
-  for (final channel in ChannelManager.instance.dynamicChannels) {
+  for (final channel in channelManager.dynamicChannels) {
     codes.add(channelCode(channel));
   }
   // 其余已注册启用渠道（枚举渠道未加载也占位）
-  for (final channel in ChannelManager.instance.enabledChannels) {
+  for (final channel in channelManager.enabledChannels) {
     codes.add(channelCode(channel));
   }
   // Rust 脚本通道（CoreFlags.jsChannel=true 时 Rust ScriptApi 拥有渠道包，

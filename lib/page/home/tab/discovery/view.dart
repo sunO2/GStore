@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
-import 'package:gstore/compent/app_label_chips.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/design/app_borders.dart';
 import 'package:gstore/core/script/rust_script_lane.dart';
@@ -9,6 +8,9 @@ import 'package:gstore/core/script/rust_script_lane.dart';
 import 'gstore_browse_page.dart';
 import 'logic.dart';
 import 'state.dart';
+import 'widgets/discovery_app_card.dart';
+import 'widgets/discovery_channel_nav.dart';
+import 'widgets/discovery_search_field.dart';
 
 class DiscoveryPage extends ConsumerStatefulWidget {
   const DiscoveryPage({super.key});
@@ -20,7 +22,10 @@ class DiscoveryPage extends ConsumerStatefulWidget {
 /// 保持页面状态（tab 切换不销毁：滚动位置/筛选状态保留）
 class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
     with AutomaticKeepAliveClientMixin {
-  late DiscoveryNotifier logic;
+  static const double _narrowLayoutBreakpoint = 600;
+  static const double _bottomDockClearance = 80;
+
+  late final DiscoveryNotifier logic;
 
   final ScrollController _gridScrollController = ScrollController();
 
@@ -30,14 +35,8 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
   @override
   void initState() {
     super.initState();
-    // 触发 Notifier 建立（首帧初始化 loadData）
-    ref.read(discoveryProvider);
-    // 初始化 Grid 列数
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        ref.read(discoveryProvider.notifier).updateCrossAxisCount(context);
-      }
-    });
+    // 触发 Notifier 建立（首帧初始化 loadData），并缓存稳定引用。
+    logic = ref.read(discoveryProvider.notifier);
   }
 
   @override
@@ -49,31 +48,97 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
   @override
   Widget build(BuildContext context) {
     super.build(context); // AutomaticKeepAliveClientMixin 要求
-    logic = ref.read(discoveryProvider.notifier);
     final state = ref.watch(discoveryProvider);
-    return Scaffold(
+
+    // 顶层一次性获取渠道与显示列表，向下传递，避免侧栏/itemBuilder 逐项调用 notifier getter。
+    final channelCodes = logic.sortedChannelCodes;
+    final displayApps = logic.getDisplayApps();
+    final totalAppCount = logic.getTotalAppCount();
+
+    final channelEntries = <DiscoveryChannelEntry>[
+      DiscoveryChannelEntry(
+        code: null,
+        icon: TablerIcons.apps_filled,
+        label: '全部',
+        tooltip: '全部渠道',
+        count: totalAppCount,
+        selected: state.selectedChannel == null,
+      ),
+      for (final code in channelCodes)
+        DiscoveryChannelEntry(
+          code: code,
+          icon: logic.getChannelIcon(code),
+          label: _getChannelShortName(code),
+          tooltip: logic.getChannelName(code),
+          count: state.channelApps[code]?.length ?? 0,
+          selected: state.selectedChannel == code,
+        ),
+    ];
+
+    var selectedChannelName = '';
+    if (state.selectedChannel != null) {
+      selectedChannelName = state.selectedChannel!;
+      for (final entry in channelEntries) {
+        if (entry.code == state.selectedChannel) {
+          selectedChannelName = entry.tooltip;
+          break;
+        }
+      }
+    }
+
+    final scene = Scaffold(
       appBar: _buildAppBar(context, state),
       body: LayoutBuilder(
         builder: (context, constraints) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 左侧导航栏
-              _buildSidebar(context, state),
+          final isNarrow = constraints.maxWidth < _narrowLayoutBreakpoint;
+          final content = _buildContentArea(
+            context,
+            state,
+            displayApps: displayApps,
+            selectedChannelName: selectedChannelName,
+          );
 
-              // 右侧内容区
-              Expanded(
-                child: _buildContentArea(context, state),
+          if (isNarrow) {
+            return Column(
+              children: [
+                DiscoveryChannelChips(
+                  entries: channelEntries,
+                  onSelected: logic.selectChannel,
+                ),
+                Expanded(child: content),
+              ],
+            );
+          }
+
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DiscoverySidebar(
+                entries: channelEntries,
+                onSelected: logic.selectChannel,
               ),
+              Expanded(child: content),
             ],
           );
         },
       ),
     );
+
+    return PopScope(
+      canPop: !state.isMultiSelectMode,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && state.isMultiSelectMode) {
+          logic.toggleMultiSelectMode();
+        }
+      },
+      child: scene,
+    );
   }
 
   /// AppBar
   PreferredSizeWidget _buildAppBar(BuildContext context, DiscoveryState state) {
+    final scheme = Theme.of(context).colorScheme;
+
     return AppBar(
       elevation: 0,
       scrolledUnderElevation: 0,
@@ -83,10 +148,7 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
           height: 1,
           decoration: BoxDecoration(
             border: Border(
-              bottom: AppBorders.sideOf(
-                context,
-                color: Theme.of(context).colorScheme.outlineVariant,
-              ),
+              bottom: AppBorders.sideOf(context, color: scheme.outlineVariant),
             ),
           ),
         ),
@@ -94,24 +156,27 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
       title: const Text('发现'),
       actions: [
         // GStore 目录浏览入口（本地 catalog，可加入 GStore 渠道）
-        TextButton.icon(
-          onPressed: () => _openGStoreBrowse(context),
-          icon: StreamBuilder<Map<String, int>>(
-            stream: BadgeService.instance.badgesStream,
-            initialData: BadgeService.instance.badges,
-            builder: (context, snapshot) {
-              final count = snapshot.data?[BadgeKey.dbUpdate.code] ?? 0;
-              return AppBadge(
-                count: count,
-                showCount: false,
-                child: const Icon(
-                  TablerIcons.database,
-                  size: AppTypography.iconMD,
-                ),
-              );
-            },
+        Tooltip(
+          message: '浏览 GStore 目录',
+          child: TextButton.icon(
+            onPressed: () => _openGStoreBrowse(context),
+            icon: StreamBuilder<Map<String, int>>(
+              stream: BadgeService.instance.badgesStream,
+              initialData: BadgeService.instance.badges,
+              builder: (context, snapshot) {
+                final count = snapshot.data?[BadgeKey.dbUpdate.code] ?? 0;
+                return AppBadge(
+                  count: count,
+                  showCount: false,
+                  child: const Icon(
+                    TablerIcons.database,
+                    size: AppTypography.iconMD,
+                  ),
+                );
+              },
+            ),
+            label: const Text('GStore'),
           ),
-          label: const Text('GStore'),
         ),
 
         // 添加应用按钮
@@ -121,13 +186,21 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
           onPressed: () => logic.showAddAppSheet(context),
         ),
 
-        // 多选模式按钮
+        // 多选模式入口 / 退出
         if (state.isMultiSelectMode)
-          TextButton(
-            onPressed: () => logic.toggleMultiSelectMode(),
-            child: const Text('取消'),
+          Tooltip(
+            message: '退出多选',
+            child: TextButton(
+              onPressed: () => logic.toggleMultiSelectMode(),
+              child: const Text('取消'),
+            ),
           )
-        else
+        else ...[
+          IconButton(
+            tooltip: '多选',
+            icon: const Icon(TablerIcons.list_check),
+            onPressed: () => logic.toggleMultiSelectMode(),
+          ),
           PopupMenuButton<DisplayMode>(
             icon: Icon(_getDisplayModeIcon(state.displayMode)),
             tooltip: '显示模式',
@@ -147,8 +220,10 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
                 value: DisplayMode.added,
                 child: Row(
                   children: [
-                    Icon(TablerIcons.circle_check_filled,
-                        size: AppTypography.iconMD),
+                    Icon(
+                      TablerIcons.circle_check_filled,
+                      size: AppTypography.iconMD,
+                    ),
                     SizedBox(width: AppSpacing.sm),
                     Text('已添加'),
                   ],
@@ -166,6 +241,7 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
               ),
             ],
           ),
+        ],
       ],
     );
   }
@@ -179,244 +255,269 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
     );
   }
 
-  /// 左侧导航栏
-  Widget _buildSidebar(BuildContext context, DiscoveryState state) {
-    final theme = Theme.of(context);
-
-    return Container(
-      width: 80,
-      decoration: BoxDecoration(
-        border: Border(
-          right: AppBorders.sideOf(
-            context,
-            color: theme.colorScheme.outlineVariant,
-          ),
-          bottom: AppBorders.sideOf(
-            context,
-            color: theme.colorScheme.outlineVariant,
-          ),
-        ),
-      ),
-      child: Column(
-        children: [
-          // 全部 Tab
-          _buildSidebarItem(
-            context: context,
-            icon: TablerIcons.apps_filled,
-            label: '全部',
-            count: logic.getTotalAppCount(),
-            isSelected: state.selectedChannel == null,
-            onTap: () => logic.selectChannel(null),
-          ),
-
-          const Divider(height: 1),
-
-          // 渠道列表 - 使用 code 字符串进行比较
-          Expanded(
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              itemCount: logic.sortedChannelCodes.length,
-              itemBuilder: (context, index) {
-                final code = logic.sortedChannelCodes[index];
-                // 使用 code 字符串比较，确保正确识别
-                final isSelected = state.selectedChannel == code;
-                final count = state.channelApps[code]?.length ?? 0;
-
-                return Column(
-                  children: [
-                    if (index > 0) const Divider(height: 1),
-                    _buildSidebarItem(
-                      context: context,
-                      icon: logic.getChannelIcon(code),
-                      label: _getChannelShortName(code),
-                      count: count,
-                      isSelected: isSelected,
-                      onTap: () => logic.selectChannel(code),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 左侧导航项
-  Widget _buildSidebarItem({
-    required BuildContext context,
-    required IconData icon,
-    required String label,
-    required int count,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        height: 72,
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: isSelected
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5)
-              : Colors.transparent,
-          border: isSelected
-              ? Border(
-                  left: AppBorders.sideOf(
-                    context,
-                    color: theme.colorScheme.primary,
-                  ),
-                )
-              : null,
-        ),
-        child: Padding(
-          padding: AppSpacing.horizontalXS_verticalSM,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: AppTypography.iconLG,
-                color: isSelected
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                label,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                  fontSize: 10,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '$count',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-                  fontSize: 9,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   /// 右侧内容区
-  Widget _buildContentArea(BuildContext context, DiscoveryState state) {
+  Widget _buildContentArea(
+    BuildContext context,
+    DiscoveryState state, {
+    required List<(AppSummary, String)> displayApps,
+    required String selectedChannelName,
+  }) {
+    final hintText = state.selectedChannel == null
+        ? '搜索应用...'
+        : '在「$selectedChannelName」中搜索应用...';
+
     return Column(
       children: [
-        // 搜索栏
-        _buildSearchBar(context, state),
-
-        // 多选模式工具栏
+        DiscoverySearchField(
+          keyword: state.searchKeyword,
+          hintText: hintText,
+          onKeywordChanged: logic.setSearchKeyword,
+        ),
+        Expanded(child: _buildBodyArea(context, state, displayApps)),
         if (state.isMultiSelectMode) _buildMultiSelectToolbar(context, state),
+      ],
+    );
+  }
 
-        // Grid 列表
+  /// Grid / 加载 / 错误 / 空态
+  Widget _buildBodyArea(
+    BuildContext context,
+    DiscoveryState state,
+    List<(AppSummary, String)> displayApps,
+  ) {
+    final hasExistingApps = state.channelApps.values.any(
+      (apps) => apps.isNotEmpty,
+    );
+    final isInitialLoading = state.isLoading && !hasExistingApps;
+    final isRefreshing = state.isLoading && hasExistingApps;
+
+    if (isInitialLoading) {
+      return _buildSkeletonGrid(context);
+    }
+
+    if (state.errorMessage.isNotEmpty && !state.isLoading) {
+      return _buildErrorState(context, state);
+    }
+
+    return Column(
+      children: [
+        if (isRefreshing)
+          SizedBox(
+            height: 2,
+            child: LinearProgressIndicator(
+              minHeight: 2,
+              color: Theme.of(context).colorScheme.primary,
+              backgroundColor: Theme.of(
+                context,
+              ).colorScheme.surfaceContainerHighest,
+            ),
+          ),
         Expanded(
-          child: _buildAppGrid(context, state),
+          child: displayApps.isEmpty
+              ? _buildEmptyState(context, state)
+              : _buildAppGrid(context, state, displayApps),
         ),
       ],
     );
   }
 
-  /// 搜索栏
-  Widget _buildSearchBar(BuildContext context, DiscoveryState state) {
-    final theme = Theme.of(context);
+  SliverGridDelegate _buildGridDelegate(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final scaleExtra = (textScale - 1.0).clamp(0.0, 1.5).toDouble() * 44.0;
 
-    return Container(
-      padding: AppSpacing.allLG,
-      child: TextField(
-        controller: logic.searchController,
-        decoration: InputDecoration(
-          hintText: '搜索应用...',
-          prefixIcon: const Icon(TablerIcons.search),
-          suffixIcon: state.searchKeyword.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(TablerIcons.x),
-                  onPressed: () {
-                    logic.setSearchKeyword('');
-                    logic.searchController.clear();
-                  },
-                )
-              : null,
-          border: OutlineInputBorder(
-            // 胶囊形搜索框（与 AI 输入栏/悬浮导航胶囊风格统一）
-            borderRadius: BorderRadius.circular(AppRadius.circle),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.circle),
-            borderSide: BorderSide.none,
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.circle),
-            borderSide: BorderSide.none,
-          ),
-          filled: true,
-          // 半透明填充（透出磨砂质感，随主题变化）
-          fillColor: theme.colorScheme.surface.withValues(alpha: 0.65),
-          contentPadding: AppSpacing.allMD,
+    return SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: 180,
+      mainAxisExtent: 152.0 + scaleExtra,
+      crossAxisSpacing: AppSpacing.sm,
+      mainAxisSpacing: AppSpacing.sm,
+    );
+  }
+
+  EdgeInsets _gridPadding(BuildContext context) {
+    return EdgeInsets.fromLTRB(
+      AppSpacing.lg,
+      AppSpacing.lg,
+      AppSpacing.lg,
+      // 底部避让悬浮导航胶囊（extendBody 后内容延伸至胶囊后方）
+      _bottomDockClearance + MediaQuery.paddingOf(context).bottom,
+    );
+  }
+
+  Widget _buildSkeletonGrid(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Semantics(
+      label: '正在加载应用',
+      container: true,
+      child: ExcludeSemantics(
+        child: GridView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: _gridPadding(context),
+          gridDelegate: _buildGridDelegate(context),
+          itemCount: 8,
+          itemBuilder: (context, index) {
+            return Container(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                borderRadius: AppRadius.allMD,
+              ),
+            );
+          },
         ),
-        onChanged: (value) {
-          logic.setSearchKeyword(value);
-        },
-        textInputAction: TextInputAction.search,
       ),
     );
   }
 
-  /// 多选模式工具栏
+  Widget _buildErrorState(BuildContext context, DiscoveryState state) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: AppSpacing.allLG,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              TablerIcons.alert_circle,
+              size: AppTypography.iconHuge,
+              color: scheme.error,
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              state.errorMessage,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton.icon(
+              onPressed: logic.loadData,
+              icon: const Icon(TablerIcons.refresh, size: AppTypography.iconMD),
+              label: const Text('重试'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context, DiscoveryState state) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final hasKeyword = state.searchKeyword.isNotEmpty;
+
+    final IconData icon;
+    final String actionLabel;
+    final IconData actionIcon;
+    final VoidCallback onAction;
+
+    if (hasKeyword) {
+      icon = TablerIcons.search_off;
+      actionLabel = '清除搜索';
+      actionIcon = TablerIcons.x;
+      onAction = () => logic.setSearchKeyword('');
+    } else if (state.displayMode != DisplayMode.all) {
+      icon = _getDisplayModeIcon(state.displayMode);
+      actionLabel = '查看全部';
+      actionIcon = TablerIcons.apps_filled;
+      onAction = () => logic.setDisplayMode(DisplayMode.all);
+    } else {
+      icon = TablerIcons.circle_plus;
+      actionLabel = '添加应用';
+      actionIcon = TablerIcons.plus;
+      onAction = () => logic.showAddAppSheet(context);
+    }
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: AppSpacing.allLG,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: AppTypography.iconHuge,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              _getEmptyMessage(state),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton.tonalIcon(
+              onPressed: onAction,
+              icon: Icon(actionIcon, size: AppTypography.iconMD),
+              label: Text(actionLabel),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 多选模式底部操作栏
   Widget _buildMultiSelectToolbar(BuildContext context, DiscoveryState state) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final selectedCount = state.selectedApps.length;
+    final hasSelection = selectedCount > 0;
 
     return Container(
-      padding: AppSpacing.horizontalLG_verticalSM,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        border: Border(
+          top: AppBorders.sideOf(context, color: scheme.outlineVariant),
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        _bottomDockClearance +
+            MediaQuery.paddingOf(context).bottom +
+            AppSpacing.sm,
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.start,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
         children: [
-          Text(
-            '已选 ${state.selectedApps.length} 个',
-            style: theme.textTheme.titleSmall,
+          Text('已选 $selectedCount 个', style: theme.textTheme.titleSmall),
+          TextButton.icon(
+            onPressed: logic.selectAllInView,
+            icon: const Icon(TablerIcons.checks, size: AppTypography.iconSM),
+            label: const Text('全选'),
           ),
-          const SizedBox(width: AppSpacing.sm),
-          // 按钮区 Wrap 自动换行，避免窄屏溢出/需要滑动
-          Expanded(
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.xs,
-              children: [
-                TextButton.icon(
-                  onPressed: logic.selectAllInView,
-                  icon: const Icon(TablerIcons.checks,
-                      size: AppTypography.iconSM),
-                  label: const Text('全选'),
-                ),
-                TextButton.icon(
-                  onPressed: logic.deselectAll,
-                  icon: const Icon(TablerIcons.x, size: AppTypography.iconSM),
-                  label: const Text('清空'),
-                ),
-                FilledButton.icon(
-                  onPressed: logic.batchAddSelected,
-                  icon: const Icon(TablerIcons.circle_plus_filled,
-                      size: AppTypography.iconSM),
-                  label: const Text('添加'),
-                ),
-              ],
+          TextButton.icon(
+            onPressed: hasSelection ? logic.deselectAll : null,
+            icon: const Icon(TablerIcons.x, size: AppTypography.iconSM),
+            label: const Text('清空'),
+          ),
+          FilledButton.icon(
+            onPressed: hasSelection ? logic.batchAddSelected : null,
+            icon: const Icon(
+              TablerIcons.circle_plus_filled,
+              size: AppTypography.iconSM,
             ),
+            label: const Text('添加'),
+          ),
+          OutlinedButton.icon(
+            onPressed: hasSelection ? logic.batchRemoveSelected : null,
+            icon: const Icon(
+              TablerIcons.circle_minus,
+              size: AppTypography.iconSM,
+            ),
+            label: const Text('移除'),
+          ),
+          TextButton.icon(
+            onPressed: logic.toggleMultiSelectMode,
+            icon: const Icon(TablerIcons.x, size: AppTypography.iconSM),
+            label: const Text('退出'),
           ),
         ],
       ),
@@ -424,258 +525,50 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
   }
 
   /// 应用 Grid
-  Widget _buildAppGrid(BuildContext context, DiscoveryState state) {
-    debugPrint(
-        'DiscoveryView: _buildAppGrid rebuilding - selectedChannel=${state.selectedChannel}');
-    if (state.isLoading) {
-      return const Center(child: AppLoading(size: AppLoadingSize.medium));
-    }
-
-    if (state.errorMessage.isNotEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(TablerIcons.alert_circle,
-                size: AppTypography.iconHuge, color: Colors.red),
-            const SizedBox(height: AppSpacing.lg),
-            Text(state.errorMessage),
-            const SizedBox(height: AppSpacing.lg),
-            ElevatedButton(
-              onPressed: logic.loadData,
-              child: const Text('重试'),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final appsWithChannel = logic.getDisplayApps();
-
-    if (appsWithChannel.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              _getDisplayModeIcon(state.displayMode),
-              size: AppTypography.iconHuge,
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            Text(
-              _getEmptyMessage(state),
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ],
-        ),
-      );
-    }
-
+  Widget _buildAppGrid(
+    BuildContext context,
+    DiscoveryState state,
+    List<(AppSummary, String)> displayApps,
+  ) {
     return GridView.builder(
       controller: _gridScrollController,
-      // 底部避让悬浮导航胶囊（extendBody 后内容延伸至胶囊后方）
-      padding: EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.lg,
-        AppSpacing.lg,
-        80 + MediaQuery.paddingOf(context).bottom,
-      ),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: state.crossAxisCount,
-        childAspectRatio: 0.85,
-        crossAxisSpacing: AppSpacing.sm,
-        mainAxisSpacing: AppSpacing.sm,
-      ),
-      itemCount: appsWithChannel.length,
+      padding: _gridPadding(context),
+      gridDelegate: _buildGridDelegate(context),
+      itemCount: displayApps.length,
       itemBuilder: (context, index) {
-        final (app, code) = appsWithChannel[index];
-        return _buildAppCard(context, state, app, code);
+        final (app, code) = displayApps[index];
+        final appKey = '$code:${app.appId}';
+        final isSelected = state.selectedApps.contains(appKey);
+        final isMultiSelect = state.isMultiSelectMode;
+        final isAdded = logic.isAppAdded(code, app.appId);
+        final isPending = logic.isAppPending(code, app.appId);
+
+        return DiscoveryAppCard(
+          app: app,
+          isAdded: isAdded,
+          isSelected: isSelected,
+          isMultiSelect: isMultiSelect,
+          isPending: isPending,
+          onTap: () {
+            if (isMultiSelect) {
+              logic.toggleAppSelection(code, app.appId);
+            } else {
+              logic.toggleApp(context, code, app);
+            }
+          },
+          onLongPress: () {
+            // 多选模式下长按切换选择，否则弹出操作菜单
+            if (isMultiSelect) {
+              logic.toggleAppSelection(code, app.appId);
+            } else {
+              logic.showAppActions(context, code, app);
+            }
+          },
+          onToggleSelection: () {
+            logic.toggleAppSelection(code, app.appId);
+          },
+        );
       },
-    );
-  }
-
-  /// 应用卡片
-  Widget _buildAppCard(
-      BuildContext context, DiscoveryState state, AppSummary app, String code) {
-    final theme = Theme.of(context);
-
-    final isAdded = logic.isAppAdded(code, app.appId);
-    final appKey = '$code:${app.appId}';
-    final isSelected = state.selectedApps.contains(appKey);
-    final isMultiSelect = state.isMultiSelectMode;
-
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        borderRadius: AppRadius.allMD,
-        border: Border.all(
-          color: isSelected
-              ? theme.colorScheme.primary
-              : isAdded
-                  ? theme.colorScheme.primary.withValues(alpha: 0.5)
-                  : theme.colorScheme.outlineVariant,
-          width: isSelected
-              ? AppBorders.sideOf(context).width * 2
-              : AppBorders.sideOf(context).width,
-        ),
-      ),
-      child: Stack(
-        // 外层 Container 已按圆角裁剪（且圆角矩形是本矩形边界的子集），
-        // 这里再裁一次只是多一层离屏缓冲，不改变可见结果。
-        clipBehavior: Clip.none,
-        children: [
-          // 卡片主体
-          Card(
-            elevation: 0,
-            margin: EdgeInsets.zero,
-            color: isAdded
-                ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
-                : theme.colorScheme.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: AppRadius.allMD,
-              side: BorderSide.none,
-            ),
-            child: InkWell(
-              onTap: () {
-                if (isMultiSelect) {
-                  logic.toggleAppSelection(code, app.appId);
-                } else {
-                  logic.toggleApp(context, code, app);
-                }
-              },
-              onLongPress: () {
-                // 多选模式下长按切换选择，否则弹出操作菜单
-                if (isMultiSelect) {
-                  logic.toggleAppSelection(code, app.appId);
-                } else {
-                  logic.showAppActions(context, code, app);
-                }
-              },
-              borderRadius: AppRadius.allMD,
-              child: SizedBox(
-                height: 130,
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // 应用图标
-                      AppIcon(
-                        url: app.icon,
-                        width: 42,
-                        height: 42,
-                        borderRadius: AppRadius.sm,
-                      ),
-
-                      const SizedBox(height: AppSpacing.xs),
-
-                      // 应用名称
-                      SizedBox(
-                        width: double.infinity,
-                        child: Text(
-                          app.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontWeight: AppTypography.weightMedium,
-                            color: isAdded
-                                ? theme.colorScheme.onPrimaryContainer
-                                : theme.colorScheme.onSurface,
-                          ),
-                        ),
-                      ),
-
-                      // 动态标签（来自渠道 typed DTO；有界，空即不渲染）
-                      if (app.labels.isNotEmpty) ...[
-                        const SizedBox(height: AppSpacing.xs),
-                        AppLabelChips(labels: app.labels),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // 多选 Checkbox - 叠加在左上角
-          if (isMultiSelect)
-            Positioned(
-              left: 4,
-              top: 4,
-              child: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surface,
-                  borderRadius: AppRadius.allSM,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.15),
-                      blurRadius: 3,
-                      offset: const Offset(0, 1),
-                    ),
-                  ],
-                ),
-                child: Transform.scale(
-                  scale: 0.85,
-                  child: Checkbox(
-                    value: isSelected,
-                    onChanged: (_) {
-                      logic.toggleAppSelection(code, app.appId);
-                    },
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ),
-            ),
-
-          // 斜角标签 - 在容器内，45度旋转，超出部分被裁剪
-          if (!isMultiSelect && isAdded)
-            Positioned(
-              right: -18,
-              top: 4,
-              child: Transform.rotate(
-                angle: 0.785, // 45度
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        theme.colorScheme.primary,
-                        theme.colorScheme.primary.withValues(alpha: 0.85),
-                      ],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.25),
-                        blurRadius: 3,
-                        offset: const Offset(1, 1),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    '入库',
-                    style: TextStyle(
-                      color: theme.colorScheme.onPrimary,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      height: 1.0,
-                      letterSpacing: 1,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 
@@ -738,3 +631,4 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
     }
   }
 }
+

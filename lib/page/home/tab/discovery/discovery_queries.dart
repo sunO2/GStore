@@ -10,9 +10,14 @@ import 'state.dart';
 /// 应用是否匹配搜索关键词（名称为空时返回 true，调用方通常已判空）。
 bool discoveryAppMatchesKeyword(AppSummary app, String keyword) {
   if (keyword.isEmpty) return true;
-  final lower = keyword.toLowerCase();
-  return app.name.toLowerCase().contains(lower) ||
-      app.des.toLowerCase().contains(lower);
+  return _discoveryAppMatchesLowerKeyword(app, keyword.toLowerCase());
+}
+
+/// 内部匹配辅助：调用方已把关键词转成小写，避免逐应用重复 lower。
+bool _discoveryAppMatchesLowerKeyword(AppSummary app, String lowerKeyword) {
+  if (lowerKeyword.isEmpty) return true;
+  return app.name.toLowerCase().contains(lowerKeyword) ||
+      app.des.toLowerCase().contains(lowerKeyword);
 }
 
 /// 应用在指定显示模式下的可见性。
@@ -45,6 +50,8 @@ List<(AppSummary, String)> buildDiscoveryDisplayApps({
   required bool Function(String code, String appId) isAdded,
 }) {
   final result = <(AppSummary, String)>[];
+  final lowerKeyword =
+      searchKeyword.isEmpty ? '' : searchKeyword.toLowerCase();
 
   for (final code in codes) {
     final apps = channelApps[code] ?? const <AppSummary>[];
@@ -52,7 +59,7 @@ List<(AppSummary, String)> buildDiscoveryDisplayApps({
       if (!discoveryAppVisibleInMode(displayMode, isAdded(code, app.appId))) {
         continue;
       }
-      if (!discoveryAppMatchesKeyword(app, searchKeyword)) {
+      if (!_discoveryAppMatchesLowerKeyword(app, lowerKeyword)) {
         continue;
       }
       result.add((app, code));
@@ -73,6 +80,8 @@ Map<String, List<AppSummary>> buildDiscoveryFilteredApps({
   required bool Function(String code, String appId) isAdded,
 }) {
   final result = <String, List<AppSummary>>{};
+  final lowerKeyword =
+      searchKeyword.isEmpty ? '' : searchKeyword.toLowerCase();
 
   channelApps.forEach((code, apps) {
     // 渠道筛选
@@ -82,7 +91,7 @@ Map<String, List<AppSummary>> buildDiscoveryFilteredApps({
 
     // 搜索和显示模式筛选
     final filteredApps = apps.where((app) {
-      if (!discoveryAppMatchesKeyword(app, searchKeyword)) {
+      if (!_discoveryAppMatchesLowerKeyword(app, lowerKeyword)) {
         return false;
       }
       return discoveryAppVisibleInMode(displayMode, isAdded(code, app.appId));

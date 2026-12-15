@@ -55,8 +55,35 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   // 选中的搜索渠道
   ChannelType? _selectedSearchChannel;
 
+  // 渠道 code 列表缓存与版本（供 getDisplayApps 记忆化共用）
+  List<String>? _sortedChannelCodesCache;
+  int _channelCodesVersion = 0;
+
+  // 显示应用列表记忆化缓存
+  List<(AppSummary, String)>? _displayAppsCache;
+  Map<String, List<AppSummary>>? _displayAppsCacheChannelApps;
+  Map<String, Set<String>>? _displayAppsCacheAddedAppsIndex;
+  String? _displayAppsCacheSelectedChannel;
+  DisplayMode? _displayAppsCacheDisplayMode;
+  String? _displayAppsCacheSearchKeyword;
+  int _displayAppsCacheCodesVersion = -1;
+
+  // loadData 请求代次保护（旧请求不得覆盖新结果）
+  int _loadGeneration = 0;
+  Future<void>? _latestLoadFuture;
+
+  // 批量添加防重入
+  bool _batchAddInFlight = false;
+
+  // 预置分类缓存（避免每次添加标签都请求 CatalogFacade）
+  List<String>? _cachedPresetTags;
+
+  // 搜索弹层记忆的选中渠道缓存（避免每次点“+”都等待配置读取）
+  List<String>? _cachedSelectedChannels;
+
   @override
   DiscoveryState build() {
+    _invalidateChannelCodesCache();
     ref.onDispose(_dispose);
     // 首帧初始化（onReady 语义）：订阅变化源 + 加载数据
     Future.microtask(() {
@@ -98,6 +125,13 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     await loadData();
   }
 
+  /// 渠道 code 缓存失效（数据/渠道注册/刷新变化后调用）。
+  void _invalidateChannelCodesCache() {
+    _sortedChannelCodesCache = null;
+    _channelCodesVersion++;
+    _displayAppsCache = null;
+  }
+
   /// 记录本轮事件串里出现过的变更类型（`channel.changed` → 需刷新渠道包缓存）。
   void _noteLiveEvent(AppEvent event) {
     if (event.type == AppEventTypes.channelChanged) {
@@ -121,8 +155,9 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         appLog.error('DiscoveryNotifier: 刷新 Rust 脚本通道失败 - $e');
       }
       if (_disposed) return;
+      _invalidateChannelCodesCache();
     }
-    await loadData();
+    await loadData(showLoading: false);
   }
 
   /// 获取渠道列表（用于UI显示）
@@ -135,30 +170,53 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// 发现页可见）+ 其余已注册启用渠道，合并去重后按 code 排序。
   /// ChannelManager 构造私有 → 单例即 ModuleManager 绑定实例，直接取用
   List<String> get sortedChannelCodes {
+    final cached = _sortedChannelCodesCache;
+    if (cached != null) return cached;
     final result = buildSortedDiscoveryChannelCodes(
       loadedCodes: state.channelApps.keys,
+      manager: _channelManager,
     );
-    debugPrint('DiscoveryNotifier: sortedChannelCodes = $result');
-    debugPrint(
-        'DiscoveryNotifier: dynamicChannels = ${ChannelManager.instance.dynamicChannels.map((c) => channelCode(c)).toList()}');
-    debugPrint(
-        'DiscoveryNotifier: channelApps keys = ${state.channelApps.keys.toList()}');
+    _sortedChannelCodesCache = result;
     return result;
   }
 
   /// 获取当前显示的应用列表（扁平化，用于 Grid）
   /// 返回 (AppSummary, 渠道 code) 对，确保每个应用都有正确的渠道信息
   List<(AppSummary, String)> getDisplayApps() {
-    final codes = state.selectedChannel == null
+    final current = state;
+    final cached = _displayAppsCache;
+    if (cached != null &&
+        identical(_displayAppsCacheChannelApps, current.channelApps) &&
+        identical(_displayAppsCacheAddedAppsIndex, current.addedAppsIndex) &&
+        _displayAppsCacheSelectedChannel == current.selectedChannel &&
+        _displayAppsCacheDisplayMode == current.displayMode &&
+        _displayAppsCacheSearchKeyword == current.searchKeyword &&
+        _displayAppsCacheCodesVersion == _channelCodesVersion) {
+      return cached;
+    }
+    final codes = current.selectedChannel == null
         ? sortedChannelCodes
-        : [state.selectedChannel!];
-    return buildDiscoveryDisplayApps(
+        : [current.selectedChannel!];
+    final result = buildDiscoveryDisplayApps(
       codes: codes,
-      channelApps: state.channelApps,
-      displayMode: state.displayMode,
-      searchKeyword: state.searchKeyword,
+      channelApps: current.channelApps,
+      displayMode: current.displayMode,
+      searchKeyword: current.searchKeyword,
       isAdded: isAppAdded,
     );
+    _displayAppsCache = result;
+    _displayAppsCacheChannelApps = current.channelApps;
+    _displayAppsCacheAddedAppsIndex = current.addedAppsIndex;
+    _displayAppsCacheSelectedChannel = current.selectedChannel;
+    _displayAppsCacheDisplayMode = current.displayMode;
+    _displayAppsCacheSearchKeyword = current.searchKeyword;
+    _displayAppsCacheCodesVersion = _channelCodesVersion;
+    return result;
+  }
+
+  /// 判断应用是否正在执行添加/移除操作（防重入）。
+  bool isAppPending(String code, String appId) {
+    return state.pendingApps.contains('$code:$appId');
   }
 
   /// 获取应用的渠道 code
@@ -231,33 +289,48 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 批量添加选中的应用
   Future<void> batchAddSelected() async {
-    if (state.selectedApps.isEmpty) return;
+    if (_disposed) return;
+    if (_batchAddInFlight) return;
+    final selected = List<String>.from(state.selectedApps);
+    if (selected.isEmpty) return;
 
-    int successCount = 0;
-    int failCount = 0;
-
-    for (var key in state.selectedApps) {
-      final parts = key.split(':');
-      if (parts.length != 2) continue;
-
-      final channelCode = parts[0];
-      final appId = parts[1];
-
-      // 查找对应的应用（渠道 code 即 channelApps 键）
-      AppSummary? appInfo;
-      for (var entry in state.channelApps.entries) {
-        if (entry.key == channelCode) {
-          for (final app in entry.value) {
-            if (app.appId == appId) {
-              appInfo = app;
-              break;
-            }
-          }
-          break;
+    _batchAddInFlight = true;
+    final pendingKeys = <String>{};
+    try {
+      // 预构建 code:appId -> AppSummary 索引，避免逐个 key 嵌套扫描。
+      final appLookup = <String, AppSummary>{};
+      state.channelApps.forEach((code, apps) {
+        for (final app in apps) {
+          appLookup['$code:${app.appId}'] = app;
         }
+      });
+
+      final alreadyPending = state.pendingApps;
+      final keysToProcess = <String>[];
+      for (final key in selected) {
+        if (alreadyPending.contains(key)) continue;
+        pendingKeys.add(key);
+        keysToProcess.add(key);
+      }
+      if (pendingKeys.isNotEmpty && !_disposed) {
+        state = state.copyWith(
+          pendingApps: {...state.pendingApps, ...pendingKeys},
+        );
       }
 
-      if (appInfo != null) {
+      int successCount = 0;
+      int failCount = 0;
+
+      for (final key in keysToProcess) {
+        if (_disposed) break;
+        final parts = key.split(':');
+        if (parts.length != 2) continue;
+
+        final channelCode = parts[0];
+        final appId = parts[1];
+        final appInfo = appLookup[key];
+        if (appInfo == null) continue;
+
         final channelInstance = _channelManager?.getChannelByCode(channelCode);
         // Rust lane code 无 Dart 渠道实例；聚合层用原始 appId 落库，仍可入库。
         final isLane = channelInstance == null && _isRustLaneCode(channelCode);
@@ -280,32 +353,54 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
           }
         }
       }
-    }
 
-    // 清空选择并退出多选
-    state = state.copyWith(
-      selectedApps: const {},
-      isMultiSelectMode: false,
-    );
+      // 通知其余 UI（首页）刷新：flag on 刷新 core 投影，flag off 走旧广播流
+      if (!_disposed) {
+        try {
+          await AddedAppsFacade.instance.notifyAppsChanged();
+        } catch (e) {
+          appLog.error('DiscoveryNotifier: 批量添加通知失败 - $e');
+        }
+      }
 
-    // 通知其余 UI（首页）刷新：flag on 刷新 core 投影，flag off 走旧广播流
-    await AddedAppsFacade.instance.notifyAppsChanged();
+      // 刷新数据
+      if (!_disposed) {
+        await _updateAddedAppsIndex();
+      }
 
-    // 刷新数据
-    await _updateAddedAppsIndex();
+      if (_disposed) return;
+      // 清空选择并退出多选
+      state = state.copyWith(
+        selectedApps: const {},
+        isMultiSelectMode: false,
+      );
 
-    // 显示结果
-    if (failCount == 0) {
-      AppDialogs.showSuccess('成功: $successCount, 失败: $failCount',
-          title: '批量添加完成');
-    } else {
-      AppDialogs.showWarning('成功: $successCount, 失败: $failCount',
-          title: '批量添加完成');
+      // 显示结果
+      if (failCount == 0) {
+        AppDialogs.showSuccess('成功: $successCount, 失败: $failCount',
+            title: '批量添加完成');
+      } else {
+        AppDialogs.showWarning('成功: $successCount, 失败: $failCount',
+            title: '批量添加完成');
+      }
+    } catch (e) {
+      appLog.error('DiscoveryNotifier: 批量添加失败 - $e');
+      if (!_disposed) {
+        AppDialogs.showError('$e', title: '批量添加完成');
+      }
+    } finally {
+      _batchAddInFlight = false;
+      if (!_disposed && pendingKeys.isNotEmpty) {
+        final pending = Set<String>.of(state.pendingApps)
+          ..removeAll(pendingKeys);
+        state = state.copyWith(pendingApps: pending);
+      }
     }
   }
 
   /// 加载更多指定渠道的应用
   Future<void> loadMoreChannel(String code) async {
+    if (_disposed) return;
     if (state.channelLoadingMore[code] == true) return;
 
     state = state.copyWith(
@@ -319,7 +414,9 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         code,
         forceRefresh: true,
       );
+      if (_disposed) return;
       if (result != null && result.success && result.data != null) {
+        _invalidateChannelCodesCache();
         state = state.copyWith(
           channelApps: {...state.channelApps, code: result.data!},
           channelPages: {...state.channelPages, code: currentPage + 1},
@@ -328,27 +425,53 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     } catch (e) {
       appLog.error('DiscoveryNotifier: 加载更多 $code 失败 - $e');
     } finally {
-      state = state.copyWith(
-        channelLoadingMore: {...state.channelLoadingMore, code: false},
-      );
+      if (!_disposed) {
+        state = state.copyWith(
+          channelLoadingMore: {...state.channelLoadingMore, code: false},
+        );
+      }
     }
   }
 
   /// 加载数据
-  Future<void> loadData() async {
-    state = state.copyWith(isLoading: true, errorMessage: '');
+  Future<void> loadData({bool showLoading = true}) async {
+    if (_disposed) return;
+    final generation = ++_loadGeneration;
+    final run = _runLoadData(generation, showLoading);
+    _latestLoadFuture = run;
+    await run;
+    // 若本次请求已被更新的 loadData 取代，等待最新一代完成，避免调用方在
+    // 新结果落地前就继续执行；旧请求本身仍不会覆盖新结果。
+    while (!_disposed && _loadGeneration != generation) {
+      final targetGeneration = _loadGeneration;
+      final latest = _latestLoadFuture;
+      if (latest == null) break;
+      await latest;
+      if (_disposed || _loadGeneration == targetGeneration) break;
+    }
+  }
+
+  Future<void> _runLoadData(int generation, bool showLoading) async {
+    _invalidateChannelCodesCache();
+    if (showLoading) {
+      state = state.copyWith(isLoading: true, errorMessage: '');
+    } else if (state.errorMessage.isNotEmpty) {
+      // 静默刷新成功前先清掉旧错误，避免刷新后仍停留在错误态。
+      state = state.copyWith(errorMessage: '');
+    }
 
     try {
       // 并发加载所有渠道的应用和已添加索引
       await Future.wait([
-        _loadAllChannelApps(),
-        _updateAddedAppsIndex(),
+        _loadAllChannelApps(generation),
+        _updateAddedAppsIndex(loadGeneration: generation),
       ]);
     } catch (e) {
+      if (_disposed || generation != _loadGeneration) return;
       state = state.copyWith(errorMessage: '加载数据失败: $e');
       appLog.error('DiscoveryNotifier: 加载失败 - $e');
     } finally {
-      if (!_disposed) {
+      if (!_disposed && generation == _loadGeneration) {
         state = state.copyWith(isLoading: false);
       }
     }
@@ -359,16 +482,23 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// 遍历 dynamicChannels（脚本渠道全量，key 索引）+ enabledChannels 去重；
   /// 每个渠道独立槽位（键 = channelCode：枚举 type.code / 脚本 channelKey），
   /// 多个脚本渠道互不合并、后注册不覆盖先注册（重启后重新注册数据不丢失）。
-  Future<void> _loadAllChannelApps() async {
+  Future<void> _loadAllChannelApps(int generation) async {
     final manager = _channelManager;
     if (manager == null) return;
     final updated = await loadDiscoveryChannelApps(
       manager: manager,
       current: state.channelApps,
+      onChannelLoaded: (code, apps) {
+        if (_disposed || generation != _loadGeneration) return;
+        _invalidateChannelCodesCache();
+        state = state.copyWith(
+          channelApps: {...state.channelApps, code: apps},
+        );
+      },
     );
-    if (!_disposed) {
-      state = state.copyWith(channelApps: updated);
-    }
+    if (_disposed || generation != _loadGeneration) return;
+    _invalidateChannelCodesCache();
+    state = state.copyWith(channelApps: updated);
   }
 
   /// 更新已添加应用索引
@@ -377,7 +507,11 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// flag off 回落旧 backend）。此前这里直读旧 [IAggregateService]，flag on 时
   /// 写入落 core、读却读旧 Dart 库 → 角标永远不亮（用户报告「选择后没有已入库
   /// 角标」，且再次点击报「已从首页移除」，所有渠道均如此）。
-  Future<void> _updateAddedAppsIndex() async {
+  Future<void> _updateAddedAppsIndex({int? loadGeneration}) async {
+    if (loadGeneration != null &&
+        (_disposed || loadGeneration != _loadGeneration)) {
+      return;
+    }
     final List<AddedAppInfo> apps;
     try {
       apps = await AddedAppsFacade.instance.list();
@@ -387,6 +521,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       return;
     }
     if (_disposed) return;
+    if (loadGeneration != null && loadGeneration != _loadGeneration) return;
     // 与旧 getAddedAppsIndex() 同形：channelId -> Set<appId>，供角标/筛选消费。
     final index = <String, Set<String>>{};
     for (final app in apps) {
@@ -397,10 +532,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 切换渠道筛选
   void selectChannel(String? code) {
-    debugPrint('DiscoveryNotifier: selectChannel called with code: $code');
     state = state.copyWith(selectedChannel: code, clearSelectedChannel: code == null);
-    debugPrint(
-        'DiscoveryNotifier: selectChannel done - ${state.selectedChannel ?? "null"}');
   }
 
   /// 切换显示模式
@@ -487,6 +619,11 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// 用原始 appId 落库，因此 lane code 直接走聚合即可。
   Future<void> toggleApp(BuildContext context, String code, AppSummary appInfo) async {
     if (!_canWriteCode(code)) return;
+    final key = '$code:${appInfo.appId}';
+    if (_disposed || state.pendingApps.contains(key)) return;
+    state = state.copyWith(
+      pendingApps: {...state.pendingApps, key},
+    );
 
     try {
       // 走 AddedAppsFacade：Rust `LibraryService.toggle` 写渠道元数据
@@ -497,17 +634,19 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         appInfo.appId,
         appInfo: appInfo,
       );
+      if (_disposed) return;
 
       // 重新加载该渠道的应用列表
       await _refreshChannelApps(code);
+      if (_disposed) return;
 
       // 通知其余 UI（首页）刷新：flag on 刷新 core 投影，flag off 走旧广播流
       await AddedAppsFacade.instance.notifyAppsChanged();
+      if (_disposed) return;
 
       // 刷新已添加应用索引（更新入库状态图标）
       await _updateAddedAppsIndex();
-
-      if (_disposed) return;
+      if (_disposed || !context.mounted) return;
       if (added) {
         AppDialogs.showSuccess('已添加到首页：${appInfo.name}');
       } else {
@@ -515,12 +654,18 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       }
 
       // 添加成功后才弹标签选择框（fire-and-forget，不阻塞切换流程）
-      if (added && context.mounted) {
+      if (added) {
         unawaited(showTagPickerForApp(context, code, appInfo));
       }
     } catch (e) {
-      if (_disposed) return;
-      AppDialogs.showError('操作失败：$e');
+      if (!_disposed) {
+        AppDialogs.showError('操作失败：$e');
+      }
+    } finally {
+      if (!_disposed) {
+        final pending = Set<String>.of(state.pendingApps)..remove(key);
+        state = state.copyWith(pendingApps: pending);
+      }
     }
   }
 
@@ -556,28 +701,38 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         : (manager != null
             ? await manager.canonicalAppIdByCode(code, appInfo)
             : appInfo.appId);
+    if (_disposed) return;
 
     // 读取当前标签（用规范化 appId）；读路径与写路径同源：走 AddedAppsFacade
     // （flag on 读 Rust core / flag off 回落旧 backend），不再直读旧聚合服务。
     final currentTags =
         await AddedAppsFacade.instance.tags(code, canonicalId);
+    if (_disposed) return;
 
     // 加载预置分类：走 CatalogFacade（flag on 读 Rust core / flag off 回落旧
-    // backend），不再直读旧 apps.db。
-    var presetTags = <String>[];
-    try {
-      final categories = await CatalogFacade.instance.categories();
-      presetTags = categories
-          .map((c) => c.description.trim())
-          .where((d) => d.isNotEmpty)
-          .toList();
-    } catch (e) {
-      appLog.error('DiscoveryNotifier: 加载预置分类失败，使用内置列表 - $e');
+    // backend），不再直读旧 apps.db。成功/回退结果缓存，避免每次添加都请求。
+    List<String> presetTags;
+    final cachedPresetTags = _cachedPresetTags;
+    if (cachedPresetTags != null) {
+      presetTags = cachedPresetTags;
+    } else {
+      var loaded = <String>[];
+      try {
+        final categories = await CatalogFacade.instance.categories();
+        loaded = categories
+            .map((c) => c.description.trim())
+            .where((d) => d.isNotEmpty)
+            .toList();
+      } catch (e) {
+        appLog.error('DiscoveryNotifier: 加载预置分类失败，使用内置列表 - $e');
+      }
+      if (loaded.isEmpty) {
+        loaded = List<String>.of(_fallbackPresetTags);
+      }
+      presetTags = List<String>.unmodifiable(loaded);
+      _cachedPresetTags = presetTags;
     }
-    if (presetTags.isEmpty) {
-      presetTags = _fallbackPresetTags;
-    }
-    if (!context.mounted) return;
+    if (_disposed || !context.mounted) return;
 
     // 弹出标签选择对话框
     final result = await showTagPickerDialog(
@@ -709,6 +864,8 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     if (rustLane.enabled && rustLane.packFor(code) != null) {
       try {
         final apps = await rustLane.storedApps(code);
+        if (_disposed) return;
+        _invalidateChannelCodesCache();
         state = state.copyWith(
           channelApps: {...state.channelApps, code: apps},
         );
@@ -717,11 +874,14 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       }
       return;
     }
-    if (_channelManager == null) return;
+    final manager = _channelManager;
+    if (manager == null) return;
     try {
       final result =
-          await _channelManager!.getAllAppsByCode(code, forceRefresh: true);
+          await manager.getAllAppsByCode(code, forceRefresh: true);
+      if (_disposed) return;
       if (result.success && result.data != null) {
+        _invalidateChannelCodesCache();
         state = state.copyWith(
           channelApps: {...state.channelApps, code: result.data!},
         );
@@ -737,6 +897,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     String code,
     String appId, {
     bool showSnack = true,
+    bool notifyLibrary = true,
   }) async {
     if (!_canWriteCode(code)) return false;
     final rustLane = RustScriptChannelLane.instance;
@@ -763,12 +924,28 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
       // 若已添加到首页，同步移除——读/写同源经 facade（flag on core / flag off
       // 旧 backend）；不再直读旧聚合服务，避免 flag on 时「删了但索引仍在」。
-      if (await AddedAppsFacade.instance.isAdded(code, appId)) {
+      var wasAdded = false;
+      wasAdded = await AddedAppsFacade.instance.isAdded(code, appId);
+      if (wasAdded) {
         await AddedAppsFacade.instance.remove(code, appId);
       }
 
       // 刷新渠道列表
       await _refreshChannelApps(code);
+
+      // 原先已入库：通知其余 UI 并刷新已添加索引（更新首页/角标）。
+      // 批量移除时由调用方在循环结束后统一通知/刷新，避免 N 次重复请求。
+      if (wasAdded && notifyLibrary && !_disposed) {
+        try {
+          await AddedAppsFacade.instance.notifyAppsChanged();
+        } catch (e) {
+          appLog.error('DiscoveryNotifier: 移除后通知失败 - $e');
+        }
+        if (!_disposed) {
+          await _updateAddedAppsIndex();
+        }
+      }
+
       if (showSnack && !_disposed) {
         AppDialogs.showSuccess('已从${getChannelName(code)}移除', title: '已移除');
       }
@@ -960,13 +1137,10 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       return;
     }
 
-    // 加载记忆的选中渠道（默认 F-Droid）
-    _loadSelectedChannelCodes().then((saved) {
-      if (!context.mounted) return;
-      showModalBottomSheet<void>(
+    void openSheet(List<String> saved) {
+      if (_disposed || !context.mounted) return;
+      AppSheet.showCustom<void>(
         context: context,
-        isScrollControlled: true,
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         builder: (sheetContext) => DiscoveryAddAppSearchSheet(
           channels: searchableChannels,
           initialSelectedCodes: saved,
@@ -975,7 +1149,15 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
           onSelectionChanged: _saveSelectedChannelCodes,
         ),
       );
-    });
+    }
+
+    // 有缓存时立即弹出，不再等待异步配置读取；首次则读取后弹出。
+    final cached = _cachedSelectedChannels;
+    if (cached != null) {
+      openSheet(cached);
+    } else {
+      _loadSelectedChannelCodes().then(openSheet);
+    }
   }
 
   /// 搜索选择器可选渠道（Dart 渠道 + Rust 脚本通道包），按 code 去重并排序。
@@ -990,19 +1172,23 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 读取记忆的选中渠道（默认 F-Droid）
   Future<List<String>> _loadSelectedChannelCodes() async {
+    List<String> result;
     try {
       final saved =
           await ConfigService.instance.getT<List<String>>(ConfigKeys.selectedChannels);
-      if (saved != null && saved.isNotEmpty) return saved;
-      return const ['fdroid'];
+      result =
+          (saved != null && saved.isNotEmpty) ? saved : const ['fdroid'];
     } catch (e) {
       appLog.error('DiscoveryNotifier: 读取选中渠道失败 - $e');
-      return const ['fdroid'];
+      result = const ['fdroid'];
     }
+    _cachedSelectedChannels = List<String>.unmodifiable(result);
+    return _cachedSelectedChannels!;
   }
 
   /// 保存选中渠道
   Future<void> _saveSelectedChannelCodes(List<String> codes) async {
+    _cachedSelectedChannels = List<String>.unmodifiable(codes);
     try {
       await ConfigService.instance.set(
         ConfigKeys.selectedChannels,
@@ -1080,6 +1266,8 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     if (_channelManager == null) return;
     try {
       final apps = await searchChannelApps(code, keyword);
+      if (_disposed) return;
+      _invalidateChannelCodesCache();
       state = state.copyWith(
         channelApps: {...state.channelApps, code: apps},
       );
@@ -1172,45 +1360,68 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 批量移除（从渠道删除选中的应用）
   Future<void> _batchRemoveSelected() async {
+    if (_disposed) return;
     if (state.selectedApps.isEmpty) return;
 
-    final confirmed = await AppDialogs.showDialog(
+    final confirmed = await AppDialogs.showConfirmSheet(
       title: '移除应用',
-      content: '确定从渠道移除选中的 ${state.selectedApps.length} 个应用吗？',
+      message: '确定从渠道移除选中的 ${state.selectedApps.length} 个应用吗？',
       confirmText: '移除',
       cancelText: '取消',
       isDangerous: true,
     );
-    if (confirmed != true) return;
+    if (_disposed || confirmed != true) return;
 
     int successCount = 0;
     int failCount = 0;
     final keys = List<String>.from(state.selectedApps);
 
     for (final key in keys) {
+      if (_disposed) break;
       final parts = key.split(':');
       if (parts.length != 2) continue;
       final channelCode = parts[0];
       final appId = parts[1];
       if (!_canWriteCode(channelCode)) continue;
 
-      final ok = await removeFromChannel(channelCode, appId, showSnack: false);
-      if (ok) {
-        successCount++;
-      } else {
+      try {
+        final ok = await removeFromChannel(
+          channelCode,
+          appId,
+          showSnack: false,
+          notifyLibrary: false,
+        );
+        if (ok) {
+          successCount++;
+        } else {
+          failCount++;
+        }
+      } catch (e) {
         failCount++;
+        appLog.error('DiscoveryNotifier: 批量移除 $channelCode:$appId 失败 - $e');
       }
     }
 
+    if (_disposed) return;
+    // 批量完成后再统一通知/刷新索引，避免每个条目重复请求。
+    if (successCount > 0) {
+      try {
+        await AddedAppsFacade.instance.notifyAppsChanged();
+      } catch (e) {
+        appLog.error('DiscoveryNotifier: 批量移除通知失败 - $e');
+      }
+      if (!_disposed) {
+        await _updateAddedAppsIndex();
+      }
+    }
+    if (_disposed) return;
     // 清空选择并退出多选
     state = state.copyWith(
       selectedApps: const {},
       isMultiSelectMode: false,
     );
 
-    if (!_disposed) {
-      AppDialogs.showInfo('成功: $successCount, 失败: $failCount', title: '移除完成');
-    }
+    AppDialogs.showInfo('成功: $successCount, 失败: $failCount', title: '移除完成');
   }
 }
 

@@ -51,6 +51,9 @@ class DiscoveryState {
   /// 已选中的应用（key: "channelCode:appId"）
   final Set<String> selectedApps;
 
+  /// 正在执行添加/移除等操作的应用（key: "channelCode:appId"），用于防重入
+  final Set<String> pendingApps;
+
   /// Grid 交叉轴数量（响应式）
   final int crossAxisCount;
 
@@ -67,6 +70,7 @@ class DiscoveryState {
     this.channelTotalCounts = const {},
     this.isMultiSelectMode = false,
     this.selectedApps = const {},
+    this.pendingApps = const {},
     this.crossAxisCount = 3,
   });
 
@@ -84,6 +88,7 @@ class DiscoveryState {
     Map<String, int>? channelTotalCounts,
     bool? isMultiSelectMode,
     Set<String>? selectedApps,
+    Set<String>? pendingApps,
     int? crossAxisCount,
   }) {
     return DiscoveryState(
@@ -101,6 +106,7 @@ class DiscoveryState {
       channelTotalCounts: channelTotalCounts ?? this.channelTotalCounts,
       isMultiSelectMode: isMultiSelectMode ?? this.isMultiSelectMode,
       selectedApps: selectedApps ?? this.selectedApps,
+      pendingApps: pendingApps ?? this.pendingApps,
       crossAxisCount: crossAxisCount ?? this.crossAxisCount,
     );
   }
