@@ -196,3 +196,107 @@ BrowserNavStep applyHistoryNavigation({
   }
   return (history: history, index: safeIndex);
 }
+
+/// 标签页前进/后退状态控制器。
+///
+/// 封装页面内历史列表、当前指针、本次加载合并标记与原生 `history.length`
+/// 变化量，底层规则仍复用本文件的纯函数 [applyHistoryNavigation] /
+/// [alignRestoredHistory]，便于单测且不改变既有行为。
+class BrowserTabHistoryController {
+  List<BrowserSessionHistoryEntry> _history =
+      const <BrowserSessionHistoryEntry>[];
+  int _index = 0;
+
+  /// 当前这条记录是不是「本次加载中」新建的；用于把重定向链合并成一条。
+  bool _entryInLoad = false;
+
+  /// 上一次读到的 `history.length`；用来区分 SPA 的 push 和 replace。
+  int? _nativeHistoryLength;
+
+  List<BrowserSessionHistoryEntry> get history => _history;
+  int get index => _index;
+  bool get isEmpty => _history.isEmpty;
+  int get length => _history.length;
+
+  /// 恢复会话里的前进/后退记录，并保证「当前地址」在记录里。
+  void restore({
+    required List<BrowserSessionHistoryEntry> restored,
+    required int index,
+    required String? currentUrl,
+    required String title,
+  }) {
+    final aligned = alignRestoredHistory(
+      restored: restored,
+      index: index,
+      currentUrl: currentUrl,
+      title: title,
+    );
+    _history = aligned.history;
+    _index = aligned.index;
+    _entryInLoad = false;
+    _nativeHistoryLength = null;
+  }
+
+  /// 记录一次 `history.length` 读取结果，返回相对上一次的增长量。
+  ///
+  /// `length` 为 null 时保持上一次值不变；旧逻辑仅在非 null 时更新。
+  int? updateNativeHistoryLength(int? length) {
+    if (length == null) return null;
+    final last = _nativeHistoryLength;
+    _nativeHistoryLength = length;
+    if (last != null && length >= last) return length - last;
+    return null;
+  }
+
+  /// 应用一次导航落定。返回记录是否发生需要通知外部的变化。
+  bool recordNavigation({
+    required String url,
+    required String title,
+    required bool loading,
+    int? lengthDelta,
+  }) {
+    if (url.isEmpty) return false;
+    final step = applyHistoryNavigation(
+      history: _history,
+      index: _index,
+      url: url,
+      title: title,
+      loading: loading,
+      entryInLoad: _entryInLoad,
+      lengthDelta: lengthDelta,
+      maxEntries: BrowserSessionTab.maxHistory,
+    );
+    final changed = step.index != _index ||
+        step.history.length != _history.length ||
+        step.history[_index].title != _history[_index].title;
+    _history = step.history;
+    _index = step.index;
+    _entryInLoad = step.entryInLoad;
+    return changed;
+  }
+
+  /// 只更新当前记录的标题；有变化返回 true。
+  bool updateCurrentTitle(String rawTitle) {
+    if (_index < 0 || _index >= _history.length) return false;
+    final title = rawTitle.trim();
+    if (title.isEmpty || _history[_index].title == title) return false;
+    final next = List<BrowserSessionHistoryEntry>.of(_history);
+    next[_index] = BrowserSessionHistoryEntry(
+      url: next[_index].url,
+      title: title,
+    );
+    _history = next;
+    return true;
+  }
+
+  /// 本地记录跳转后移动指针（调用方负责边界检查）。
+  void jumpTo(int target) {
+    if (target < 0 || target >= _history.length) return;
+    _index = target;
+  }
+
+  /// 页面加载结束：结束「本次加载中」标记。
+  void clearEntryInLoad() {
+    _entryInLoad = false;
+  }
+}

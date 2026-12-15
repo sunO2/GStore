@@ -366,3 +366,41 @@ List<WebSuggestion> _topSites(List<WebPageEntry> history, {int max = 8}) {
       ),
   ];
 }
+
+/// 地址栏联想：本地（搜索记录/书签/历史/常用站点）+ 搜索引擎联想。
+///
+/// 本地结果已满 8 条时不再发起远程请求；远程结果按 URL/文本去重。
+Future<List<WebSuggestion>> loadWebAddressSuggestions({
+  required String query,
+  required Set<WebSearchSource> sources,
+  required WebSearchEngine engine,
+  List<String> searchHistory = const [],
+  List<WebPageEntry> history = const [],
+  List<WebPageEntry> bookmarks = const [],
+  Future<List<String>> Function(
+    String query, {
+    required WebSearchEngine engine,
+  })? remoteFetcher,
+}) async {
+  final local = searchLocalSuggestions(
+    query: query,
+    sources: sources,
+    searchHistory: searchHistory,
+    history: history,
+    bookmarks: bookmarks,
+  );
+  if (local.length >= 8) return local;
+  final remote = remoteFetcher != null
+      ? await remoteFetcher(query, engine: engine)
+      : await fetchSearchSuggestions(query, engine: engine);
+  final out = <WebSuggestion>[...local];
+  final seen = {
+    for (final item in out) (item.url ?? item.text).toLowerCase(),
+  };
+  for (final text in remote) {
+    if (out.length >= 8) break;
+    if (!seen.add(text.toLowerCase())) continue;
+    out.add(WebSuggestion(text: text, kind: WebSuggestionKind.search));
+  }
+  return out;
+}

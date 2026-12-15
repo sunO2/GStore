@@ -67,4 +67,17 @@ void main() {
     );
     expect(name, startsWith('download_'));
   });
+
+  group('sanitizeWebLocalFileName', () {
+    test('替换非法字符与空白并保留可读名称', () {
+      expect(sanitizeWebLocalFileName('a/b:c*?"<>| d.txt'), 'a_b_c_d.txt');
+      expect(sanitizeWebLocalFileName('  报告 2026  '), '_报告_2026_');
+    });
+
+    test('空值回退 fallback，超长截断到 60', () {
+      expect(sanitizeWebLocalFileName(''), 'page');
+      expect(sanitizeWebLocalFileName('', fallback: 'download'), 'download');
+      expect(sanitizeWebLocalFileName('x' * 100).length, 60);
+    });
+  });
 }

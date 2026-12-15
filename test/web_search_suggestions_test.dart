@@ -158,4 +158,65 @@ void main() {
       expect(WebViewSettings.fromJson(json).searchSources, isEmpty);
     });
   });
+
+  group('loadWebAddressSuggestions', () {
+    test('本地结果已满 8 条时不请求远程联想', () async {
+      var called = false;
+      final local = await loadWebAddressSuggestions(
+        query: 'termux',
+        sources: kAllWebSearchSources,
+        engine: WebSearchEngine.bing,
+        searchHistory: const ['termux 0', 'termux 1', 'termux 2'],
+        history: [
+          for (var i = 0; i < 4; i++)
+            _entry('https://termux$i.dev/', 'termux history $i'),
+        ],
+        bookmarks: [
+          for (var i = 0; i < 4; i++)
+            _entry('https://bookmark-termux$i.dev/', 'termux bookmark $i'),
+        ],
+        remoteFetcher: (query, {required engine}) async {
+          called = true;
+          return ['remote'];
+        },
+      );
+      expect(called, isFalse);
+      expect(local, hasLength(8));
+      expect(local.any((item) => item.kind == WebSuggestionKind.search), isFalse);
+    });
+
+    test('远程结果去重并限制总数 8 条', () async {
+      final result = await loadWebAddressSuggestions(
+        query: 'termux',
+        sources: const {},
+        engine: WebSearchEngine.bing,
+        remoteFetcher: (query, {required engine}) async => [
+          'termux',
+          'termux apk',
+          'termux',
+          'a',
+          'b',
+          'c',
+          'd',
+          'e',
+          'f',
+          'g',
+        ],
+      );
+      expect(result.map((item) => item.text).toList(), [
+        'termux',
+        'termux apk',
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+        'f',
+      ]);
+      expect(
+        result.every((item) => item.kind == WebSuggestionKind.search),
+        isTrue,
+      );
+    });
+  });
 }

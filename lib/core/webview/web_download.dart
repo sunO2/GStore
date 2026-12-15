@@ -65,6 +65,15 @@ String resolveWebDownloadFileName({
   return name;
 }
 
+/// 本地落盘文件名净化（blob 下载 / 保存网页等复用）。
+///
+/// 替换文件系统非法字符与空白为 `_`，空值返回 [fallback]，最长 60 字符。
+String sanitizeWebLocalFileName(String raw, {String fallback = 'page'}) {
+  final cleaned = raw.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_').trim();
+  if (cleaned.isEmpty) return fallback;
+  return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
+}
+
 String? _fromContentDisposition(String? header) {
   if (header == null || header.isEmpty) return null;
   final match = RegExp(

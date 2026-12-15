@@ -409,4 +409,114 @@ void main() {
       expect(step.history, hasLength(2));
     });
   });
+
+  group('BrowserTabHistoryController', () {
+    test('restore 对齐当前地址，recordNavigation 维护指针与标题', () {
+      final controller = BrowserTabHistoryController();
+      controller.restore(
+        restored: [_e('https://a.com', 'A')],
+        index: 0,
+        currentUrl: 'https://b.com',
+        title: 'B',
+      );
+      expect(controller.history.map((e) => e.url), [
+        'https://a.com',
+        'https://b.com',
+      ]);
+      expect(controller.index, 1);
+
+      final changed = controller.recordNavigation(
+        url: 'https://b.com/2',
+        title: 'B2',
+        loading: false,
+      );
+      expect(changed, isTrue);
+      expect(controller.history.last.url, 'https://b.com/2');
+      expect(controller.index, 2);
+
+      expect(controller.updateCurrentTitle('B2 new'), isTrue);
+      expect(controller.updateCurrentTitle('B2 new'), isFalse);
+      expect(controller.updateCurrentTitle('   '), isFalse);
+      expect(controller.history.last.title, 'B2 new');
+    });
+
+    test('重定向链在同一轮加载内合并，clearEntryInLoad 后重新追加', () {
+      final controller = BrowserTabHistoryController();
+      controller.restore(
+        restored: [_e('https://a.com')],
+        index: 0,
+        currentUrl: 'https://a.com',
+        title: 'A',
+      );
+
+      controller.recordNavigation(
+        url: 'https://t.dev/start',
+        title: 'T',
+        loading: true,
+      );
+      controller.recordNavigation(
+        url: 'https://t.dev/end',
+        title: 'T',
+        loading: true,
+      );
+      expect(controller.history.map((e) => e.url), [
+        'https://a.com',
+        'https://t.dev/end',
+      ]);
+
+      controller.clearEntryInLoad();
+      controller.recordNavigation(
+        url: 'https://t.dev/next',
+        title: 'N',
+        loading: false,
+      );
+      expect(controller.history.map((e) => e.url), [
+        'https://a.com',
+        'https://t.dev/end',
+        'https://t.dev/next',
+      ]);
+      expect(controller.index, 2);
+    });
+
+    test('原生 history.length 变化量区分 push / replace', () {
+      final controller = BrowserTabHistoryController();
+      controller.restore(
+        restored: [_e('https://a.com')],
+        index: 0,
+        currentUrl: 'https://a.com',
+        title: 'A',
+      );
+      expect(controller.updateNativeHistoryLength(3), isNull);
+      expect(controller.updateNativeHistoryLength(4), 1);
+      expect(controller.updateNativeHistoryLength(2), isNull);
+      expect(controller.updateNativeHistoryLength(null), isNull);
+      expect(controller.updateNativeHistoryLength(5), 3);
+
+      final step = controller.recordNavigation(
+        url: 'https://a.com/replaced',
+        title: 'A',
+        loading: false,
+        lengthDelta: 0,
+      );
+      expect(step, isTrue);
+      expect(controller.history, hasLength(1));
+      expect(controller.history.single.url, 'https://a.com/replaced');
+    });
+
+    test('jumpTo 忽略越界目标', () {
+      final controller = BrowserTabHistoryController();
+      controller.restore(
+        restored: [_e('https://a.com'), _e('https://b.com')],
+        index: 0,
+        currentUrl: 'https://a.com',
+        title: 'A',
+      );
+      controller.jumpTo(1);
+      expect(controller.index, 1);
+      controller.jumpTo(5);
+      expect(controller.index, 1);
+      controller.jumpTo(-1);
+      expect(controller.index, 1);
+    });
+  });
 }
