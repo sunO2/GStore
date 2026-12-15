@@ -1,17 +1,19 @@
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/aggregate/added_apps_facade.dart';
 import 'package:gstore/core/catalog/catalog_facade.dart';
 import 'package:gstore/core/core.dart';
-import 'package:gstore/core/core_flags.dart';
 import 'package:gstore/core/event/app_event.dart';
 import 'package:gstore/core/event/live_refresh.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/script/rust_script_lane.dart';
 
+import 'add_app_search_sheet.dart';
+import 'discovery_channels.dart';
+import 'discovery_data_source.dart';
+import 'discovery_queries.dart';
 import 'search_channel.dart';
 import 'state.dart';
 import 'widgets/tag_picker_dialog.dart';
@@ -133,28 +135,9 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// 发现页可见）+ 其余已注册启用渠道，合并去重后按 code 排序。
   /// ChannelManager 构造私有 → 单例即 ModuleManager 绑定实例，直接取用
   List<String> get sortedChannelCodes {
-    final codes = <String>{};
-    // 已加载数据的渠道
-    codes.addAll(state.channelApps.keys);
-    // 动态脚本渠道（type=custom）并入：即使数据未加载也占位显示
-    for (final channel in ChannelManager.instance.dynamicChannels) {
-      codes.add(channelCode(channel));
-    }
-    // 其余已注册启用渠道（枚举渠道未加载也占位）
-    for (final channel in ChannelManager.instance.enabledChannels) {
-      codes.add(channelCode(channel));
-    }
-    // Rust 脚本通道（CoreFlags.jsChannel=true 时 Rust ScriptApi 拥有渠道包，
-    // Dart dynamicChannels 为空）→ 把已安装的 js_* 渠道包并入；Set 天然去重。
-    codes.addAll(RustScriptChannelLane.instance.codes);
-    // gstore 由 Rust core 注册、Dart 无 IChannel 实例：flag on 时显式并入，
-    // 使「GStore」在侧栏可见（数据源 = 本地 catalog）。
-    if (CoreFlags.channels) {
-      codes.add(ChannelType.gstore.code);
-    }
-    // local_db 只是内部目录读取器（Rust 仍注册其 driver），不是发现页渠道。
-    codes.remove(ChannelType.localDb.code);
-    final result = codes.toList()..sort();
+    final result = buildSortedDiscoveryChannelCodes(
+      loadedCodes: state.channelApps.keys,
+    );
     debugPrint('DiscoveryNotifier: sortedChannelCodes = $result');
     debugPrint(
         'DiscoveryNotifier: dynamicChannels = ${ChannelManager.instance.dynamicChannels.map((c) => channelCode(c)).toList()}');
@@ -166,41 +149,16 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// 获取当前显示的应用列表（扁平化，用于 Grid）
   /// 返回 (AppSummary, 渠道 code) 对，确保每个应用都有正确的渠道信息
   List<(AppSummary, String)> getDisplayApps() {
-    List<(AppSummary, String)> result = [];
-
-    final codes =
-        state.selectedChannel == null ? sortedChannelCodes : [state.selectedChannel!];
-
-    for (var code in codes) {
-      final apps = state.channelApps[code] ?? [];
-      for (var app in apps) {
-        // 显示模式筛选
-        final isAdded = isAppAdded(code, app.appId);
-        switch (state.displayMode) {
-          case DisplayMode.added:
-            if (!isAdded) continue;
-            break;
-          case DisplayMode.notAdded:
-            if (isAdded) continue;
-            break;
-          case DisplayMode.all:
-            break;
-        }
-
-        // 搜索筛选
-        if (state.searchKeyword.isNotEmpty) {
-          final keyword = state.searchKeyword.toLowerCase();
-          if (!app.name.toLowerCase().contains(keyword) &&
-              !app.des.toLowerCase().contains(keyword)) {
-            continue;
-          }
-        }
-
-        result.add((app, code));
-      }
-    }
-
-    return result;
+    final codes = state.selectedChannel == null
+        ? sortedChannelCodes
+        : [state.selectedChannel!];
+    return buildDiscoveryDisplayApps(
+      codes: codes,
+      channelApps: state.channelApps,
+      displayMode: state.displayMode,
+      searchKeyword: state.searchKeyword,
+      isAdded: isAppAdded,
+    );
   }
 
   /// 获取应用的渠道 code
@@ -232,10 +190,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 计算响应式 Grid 列数
   int calculateCrossAxisCount(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    if (width < 600) return 3; // 手机竖屏
-    if (width < 900) return 5; // 手机横屏
-    return 7; // 平板
+    return calculateDiscoveryCrossAxisCount(MediaQuery.sizeOf(context).width);
   }
 
   /// 更新 Grid 列数
@@ -407,59 +362,10 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   Future<void> _loadAllChannelApps() async {
     final manager = _channelManager;
     if (manager == null) return;
-    // Rust 脚本通道（flag on 时 dynamicChannels 为空）：刷新已安装渠道包缓存。
-    final rustLane = RustScriptChannelLane.instance;
-    if (rustLane.enabled) {
-      await rustLane.refresh();
-    }
-    debugPrint(
-        'DiscoveryNotifier: _loadAllChannelApps 开始 - dynamicChannels=${manager.dynamicChannels.length}, enabledChannels=${manager.enabledChannels.length}, rustPacks=${rustLane.codes.length}');
-
-    final codes = <String>[];
-    for (final channel in manager.dynamicChannels) {
-      final code = channelCode(channel);
-      if (!codes.contains(code)) codes.add(code);
-    }
-    for (final channel in manager.enabledChannels) {
-      final code = channelCode(channel);
-      if (!codes.contains(code)) codes.add(code);
-    }
-    for (final code in rustLane.codes) {
-      if (!codes.contains(code)) codes.add(code);
-    }
-    // gstore 由 Rust core 注册（Dart 无实例）：flag on 时显式加载已加入行，
-    // 与侧栏条目保持一致；local_db 是内部目录读取器，发现页永不加载它。
-    if (CoreFlags.channels && !codes.contains(ChannelType.gstore.code)) {
-      codes.add(ChannelType.gstore.code);
-    }
-    codes.remove(ChannelType.localDb.code);
-
-    var updated = state.channelApps;
-    for (final code in codes) {
-      try {
-        // Rust 脚本渠道：读 Rust `channel_apps` 已保存行（等价 JsChannel.getAllApps
-        // 只读本地库语义），不再经 ChannelManager（其 facade 走 channel 域）。
-        if (rustLane.enabled && rustLane.packFor(code) != null) {
-          final apps = await rustLane.storedApps(code);
-          updated = {...updated, code: apps};
-          debugPrint(
-              'DiscoveryNotifier: 加载 Rust 脚本渠道 $code - count=${apps.length}');
-          continue;
-        }
-        final result = await manager.getAllAppsByCode(code);
-        debugPrint(
-            'DiscoveryNotifier: 加载渠道 $code - success=${result.success}, count=${result.data?.length ?? 0}');
-
-        if (result.success && result.data != null) {
-          updated = {...updated, code: result.data!};
-        }
-      } catch (e) {
-        appLog.error('DiscoveryNotifier: 加载 $code 失败 - $e');
-        debugPrint('DiscoveryNotifier: 加载渠道 $code - 异常: $e');
-        // 即使失败也添加空列表
-        updated = {...updated, code: []};
-      }
-    }
+    final updated = await loadDiscoveryChannelApps(
+      manager: manager,
+      current: state.channelApps,
+    );
     if (!_disposed) {
       state = state.copyWith(channelApps: updated);
     }
@@ -527,7 +433,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: availableChannels.map((channel) {
                 return ListTile(
-                  leading: Icon(_getChannelIcon(channel.info.type)),
+                  leading: Icon(discoveryChannelTypeIcon(channel.info.type)),
                   title: Text(channel.info.name),
                   subtitle: Text(channel.info.description),
                   onTap: () {
@@ -563,26 +469,6 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     } else {
       // 渠道不提供搜索组件，显示提示
       AppDialogs.showInfo('${channel.info.name} 不支持搜索功能', title: '提示');
-    }
-  }
-
-  /// 获取渠道图标
-  IconData _getChannelIcon(ChannelType type) {
-    switch (type) {
-      case ChannelType.localDb:
-        return TablerIcons.database;
-      case ChannelType.gstore:
-        return TablerIcons.database;
-      case ChannelType.github:
-        return TablerIcons.code;
-      case ChannelType.http:
-        return TablerIcons.cloud_filled;
-      case ChannelType.vivo:
-        return TablerIcons.device_mobile;
-      case ChannelType.fdroid:
-        return TablerIcons.brand_android;
-      case ChannelType.custom:
-        return TablerIcons.apps_filled;
     }
   }
 
@@ -1038,66 +924,18 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 获取筛选后的应用列表
   Map<String, List<AppSummary>> getFilteredApps() {
-    final result = <String, List<AppSummary>>{};
-
-    state.channelApps.forEach((code, apps) {
-      // 渠道筛选
-      if (state.selectedChannel != null && state.selectedChannel != code) {
-        return;
-      }
-
-      // 搜索和显示模式筛选
-      var filteredApps = apps.where((app) {
-        // 搜索筛选
-        if (state.searchKeyword.isNotEmpty) {
-          final keyword = state.searchKeyword.toLowerCase();
-          if (!app.name.toLowerCase().contains(keyword) &&
-              !app.des.toLowerCase().contains(keyword)) {
-            return false;
-          }
-        }
-
-        // 显示模式筛选
-        final isAdded = isAppAdded(code, app.appId);
-        switch (state.displayMode) {
-          case DisplayMode.added:
-            return isAdded;
-          case DisplayMode.notAdded:
-            return !isAdded;
-          case DisplayMode.all:
-            return true;
-        }
-      }).toList();
-
-      if (filteredApps.isNotEmpty) {
-        result[code] = filteredApps;
-      }
-    });
-
-    return result;
+    return buildDiscoveryFilteredApps(
+      channelApps: state.channelApps,
+      selectedChannel: state.selectedChannel,
+      displayMode: state.displayMode,
+      searchKeyword: state.searchKeyword,
+      isAdded: isAppAdded,
+    );
   }
 
   /// 获取渠道图标
   IconData getChannelIcon(String code) {
-    switch (ChannelType.fromCode(code)) {
-      case ChannelType.localDb:
-        return TablerIcons.database;
-      case ChannelType.gstore:
-        return TablerIcons.database;
-      case ChannelType.github:
-        return TablerIcons.code;
-      case ChannelType.http:
-        return TablerIcons.cloud_filled;
-      case ChannelType.vivo:
-        return TablerIcons.device_mobile;
-      case ChannelType.fdroid:
-        return TablerIcons.puzzle_filled;
-      case ChannelType.custom:
-        return TablerIcons.apps_filled;
-      case null:
-        // 脚本渠道
-        return TablerIcons.apps_filled;
-    }
+    return discoveryChannelIconForCode(code);
   }
 
   /// 获取应用总数
@@ -1129,7 +967,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         context: context,
         isScrollControlled: true,
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        builder: (sheetContext) => _AddAppSearchSheet(
+        builder: (sheetContext) => DiscoveryAddAppSearchSheet(
           channels: searchableChannels,
           initialSelectedCodes: saved,
           onSearch: searchChannelApps,
@@ -1147,51 +985,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// （[sortedChannelCodes]）用同一个真相源 [RustScriptChannelLane]。
   /// 展示名取通道包名，缺失回退 code。Dart 渠道与通道包按 code 去重。
   List<SearchChannelOption> searchChannelOptions() {
-    final manager = _channelManager;
-    if (manager == null) return const [];
-    final options = <String, SearchChannelOption>{};
-    for (final channel in manager.dynamicChannels) {
-      if (!channel.info.enabled) continue;
-      final code = channelCode(channel);
-      options.putIfAbsent(
-        code,
-        () => SearchChannelOption(code: code, name: channel.info.name),
-      );
-    }
-    for (final channel in manager.enabledChannels) {
-      final code = channelCode(channel);
-      if (code == ChannelType.localDb.code) continue;
-      options.putIfAbsent(
-        code,
-        () => SearchChannelOption(code: code, name: channel.info.name),
-      );
-    }
-    // gstore：core 注册的可写渠道，Dart 无实例；flag on 时提供搜索项。
-    if (CoreFlags.channels) {
-      options.putIfAbsent(
-        ChannelType.gstore.code,
-        () => SearchChannelOption(
-          code: ChannelType.gstore.code,
-          name: ChannelType.gstore.description,
-        ),
-      );
-    }
-    options.remove(ChannelType.localDb.code);
-    final rustLane = RustScriptChannelLane.instance;
-    if (rustLane.enabled) {
-      for (final pack in rustLane.packs) {
-        options.putIfAbsent(
-          pack.key,
-          () => SearchChannelOption(
-            code: pack.key,
-            name: pack.name.isNotEmpty ? pack.name : pack.key,
-          ),
-        );
-      }
-    }
-    final result = options.values.toList()
-      ..sort((a, b) => a.code.compareTo(b.code));
-    return result;
+    return buildDiscoverySearchChannelOptions(_channelManager);
   }
 
   /// 读取记忆的选中渠道（默认 F-Droid）
@@ -1222,30 +1016,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 获取渠道名称
   String getChannelName(String code) {
-    switch (ChannelType.fromCode(code)) {
-      case ChannelType.localDb:
-        return '本地数据库';
-      case ChannelType.gstore:
-        return 'GStore';
-      case ChannelType.github:
-        return 'GitHub';
-      case ChannelType.http:
-        return 'HTTP API';
-      case ChannelType.vivo:
-        return 'vivo';
-      case ChannelType.fdroid:
-        return 'F-Droid';
-      case ChannelType.custom:
-        return '自定义';
-      case null:
-        // 脚本渠道：Rust 通道包名优先（flag on 时 Dart 渠道已注销），
-        // 其次取 Dart 渠道名，缺失回退 code
-        final rustPack = RustScriptChannelLane.instance.packFor(code);
-        if (rustPack != null && rustPack.name.isNotEmpty) {
-          return rustPack.name;
-        }
-        return _channelManager?.getChannelByCode(code)?.info.name ?? code;
-    }
+    return discoveryChannelName(code, manager: _channelManager);
   }
 
   /// 切换显示模式（简化版本）
@@ -1447,496 +1218,3 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 final discoveryProvider = NotifierProvider.autoDispose<DiscoveryNotifier, DiscoveryState>(
   DiscoveryNotifier.new,
 );
-
-/// 添加应用搜索 Bottom Sheet
-/// 直接搜索，下方渠道多选（默认 F-Droid，记忆选中）
-class _AddAppSearchSheet extends StatefulWidget {
-  /// 可选搜索渠道（Dart 渠道 + Rust 脚本通道包的轻量描述）
-  final List<SearchChannelOption> channels;
-
-  /// 初始选中的渠道 codes
-  final List<String> initialSelectedCodes;
-
-  /// 单渠道搜索回调（发现页控制器按 code 路由到 lane / ChannelManager）
-  final Future<List<AppSummary>> Function(String code, String keyword) onSearch;
-
-  /// 保存到渠道回调（返回类型化结果）
-  final Future<SearchSaveOutcome> Function(String code, AppSummary appInfo)
-      onSaveToChannel;
-
-  /// 选中渠道变化回调（持久化）
-  final Future<void> Function(List<String> codes) onSelectionChanged;
-
-  const _AddAppSearchSheet({
-    required this.channels,
-    required this.initialSelectedCodes,
-    required this.onSearch,
-    required this.onSaveToChannel,
-    required this.onSelectionChanged,
-  });
-
-  @override
-  State<_AddAppSearchSheet> createState() => _AddAppSearchSheetState();
-}
-
-class _AddAppSearchSheetState extends State<_AddAppSearchSheet> {
-  late final Set<String> _selectedCodes;
-  final TextEditingController _searchController = TextEditingController();
-  final FocusNode _focusNode = FocusNode();
-
-  /// 搜索结果：应用 + 来源渠道 code
-  final List<(AppSummary, String)> _results = [];
-
-  bool _searching = false;
-  bool _searched = false;
-  Timer? _debounce;
-
-  /// 已保存到渠道的应用 key（code:appId）
-  final Set<String> _savedKeys = {};
-
-  /// 正在保存的 key
-  String? _savingKey;
-
-  /// 渠道 code → 展示名（来自选择器选项；lane 通道包名为准）
-  late final Map<String, String> _channelNames = {
-    for (final option in widget.channels) option.code: option.name,
-  };
-
-  @override
-  void initState() {
-    super.initState();
-    // 初始选中 = 记忆的选中（过滤无效渠道），空则默认 fdroid
-    final validCodes = widget.channels.map((c) => c.code).toSet();
-    final initial = widget.initialSelectedCodes.where(validCodes.contains).toSet();
-    _selectedCodes = initial.isNotEmpty ? initial : {'fdroid'};
-    _focusNode.requestFocus();
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _searchController.dispose();
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  /// 切换渠道选中
-  void _toggleChannel(String code) {
-    setState(() {
-      if (!_selectedCodes.remove(code)) {
-        _selectedCodes.add(code);
-      }
-    });
-    // 持久化选中
-    widget.onSelectionChanged(_selectedCodes.toList());
-    // 有搜索词则重新搜索
-    if (_searchController.text.trim().isNotEmpty) {
-      _doSearch(_searchController.text.trim());
-    }
-  }
-
-  /// 防抖搜索
-  void _onKeywordChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), () {
-      final keyword = value.trim();
-      if (keyword.isEmpty) {
-        setState(() {
-          _results.clear();
-          _searched = false;
-        });
-        return;
-      }
-      _doSearch(keyword);
-    });
-  }
-
-  /// 搜索所有选中渠道，聚合结果
-  Future<void> _doSearch(String keyword) async {
-    final channels = widget.channels
-        .where((c) => _selectedCodes.contains(c.code))
-        .toList();
-    if (channels.isEmpty) {
-      setState(() {
-        _results.clear();
-        _searched = true;
-      });
-      return;
-    }
-
-    setState(() {
-      _searching = true;
-      _searched = true;
-    });
-
-    final newResults = <(AppSummary, String)>[];
-    for (final channel in channels) {
-      final code = channel.code;
-      try {
-        final apps = await widget.onSearch(code, keyword);
-        for (final app in apps) {
-          newResults.add((app, code));
-        }
-      } catch (e) {
-        appLog.error('_AddAppSearchSheet: 搜索 $code 失败 - $e');
-      }
-    }
-
-    // 按搜索词相似度排序（名称/包名完全匹配 > 前缀 > 包含 > 描述包含）
-    final kw = keyword.toLowerCase();
-    newResults.sort((a, b) => _scoreResult(b.$1, kw) - _scoreResult(a.$1, kw));
-
-    if (!mounted) return;
-    setState(() {
-      _results
-        ..clear()
-        ..addAll(newResults);
-      _searching = false;
-    });
-  }
-
-  /// 计算应用与搜索词的匹配分数
-  int _scoreResult(AppSummary app, String kw) {
-    final name = app.name.toLowerCase();
-    final pkg = app.appId.toLowerCase();
-    final des = app.des.toLowerCase();
-    int score = 0;
-    if (name == kw) {
-      score += 100;
-    } else if (name.startsWith(kw)) {
-      score += 80;
-    } else if (name.contains(kw)) {
-      score += 60;
-    }
-    if (pkg == kw) {
-      score += 50;
-    } else if (pkg.contains(kw)) {
-      score += 40;
-    }
-    if (des.contains(kw)) {
-      score += 20;
-    }
-    return score;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // 拖动指示器
-            Container(
-              margin: const EdgeInsets.symmetric(vertical: 12),
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey[300],
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            // 标题
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Row(
-                children: [
-                  const Icon(TablerIcons.search, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    '搜索应用',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    icon: const Icon(TablerIcons.x),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-
-            // 渠道多选
-            SizedBox(
-              width: double.infinity,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  children: widget.channels.map((channel) {
-                    final code = channel.code;
-                    final selected = _selectedCodes.contains(code);
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        avatar: Icon(
-                          _channelIcon(code),
-                          size: 16,
-                          color: selected ? scheme.onSecondaryContainer : null,
-                        ),
-                        label: Text(channel.name),
-                        selected: selected,
-                        onSelected: (_) => _toggleChannel(code),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ),
-            const Divider(height: 1),
-
-            // 搜索输入框
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: TextField(
-                controller: _searchController,
-                focusNode: _focusNode,
-                onChanged: _onKeywordChanged,
-                onSubmitted: (value) {
-                  final keyword = value.trim();
-                  if (keyword.isNotEmpty) _doSearch(keyword);
-                },
-                decoration: InputDecoration(
-                  hintText: '输入应用名称或包名搜索',
-                  prefixIcon: const Icon(TablerIcons.search),
-                  filled: true,
-                  fillColor: scheme.surfaceContainerHighest,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                ),
-              ),
-            ),
-
-            // 搜索结果
-            Flexible(
-              child: _buildResultArea(context),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 结果区域
-  Widget _buildResultArea(BuildContext context) {
-    if (_searching) {
-      return const Padding(
-        padding: EdgeInsets.all(24),
-        child: AppLoading(size: AppLoadingSize.medium),
-      );
-    }
-
-    if (!_searched) {
-      return const Padding(
-        padding: EdgeInsets.all(32),
-        child: Center(
-          child: Text('输入关键词，搜索所选渠道的应用'),
-        ),
-      );
-    }
-
-    if (_results.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(32),
-        child: Center(child: Text('未找到相关应用')),
-      );
-    }
-
-    return ListView.builder(
-      shrinkWrap: true,
-      itemCount: _results.length,
-      itemBuilder: (context, index) {
-        final (app, code) = _results[index];
-        final scheme = Theme.of(context).colorScheme;
-        return ListTile(
-            leading: app.icon.isNotEmpty
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: CachedNetworkImage(
-                      imageUrl: app.icon,
-                      width: 40,
-                      height: 40,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, __, ___) =>
-                          _defaultAppIcon(context),
-                    ),
-                  )
-                : _defaultAppIcon(context),
-            // 标题行：应用名 + 渠道标签（渠道名始终可见，不被截断）
-            title: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    app.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    _channelName(code),
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: scheme.onSecondaryContainer,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            subtitle: app.des.isNotEmpty
-                ? Text(
-                    app.des,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  )
-                : null,
-            trailing: _buildSaveButton(code, app),
-          );
-        },
-    );
-  }
-
-  /// 保存按钮：保存到渠道数据库（不直接入库首页）
-  Widget _buildSaveButton(String code, AppSummary app) {
-    final key = '$code:${app.appId}';
-    final saved = _savedKeys.contains(key);
-    final saving = _savingKey == key;
-
-    if (saved) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 8),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(TablerIcons.circle_check_filled, size: 16, color: Colors.green),
-            SizedBox(width: 4),
-            Text('已添加', style: TextStyle(fontSize: 13)),
-          ],
-        ),
-      );
-    }
-
-    return FilledButton.tonal(
-      style: FilledButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-      ),
-      onPressed: saving ? null : () => _saveToChannel(code, app),
-      child: saving
-          ? const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Text('添加'),
-    );
-  }
-
-  /// 保存到渠道（保存搜索结果，供后续入库）
-  Future<void> _saveToChannel(String code, AppSummary app) async {
-    final key = '$code:${app.appId}';
-    setState(() => _savingKey = key);
-    final outcome = await widget.onSaveToChannel(code, app);
-    if (!mounted) return;
-    setState(() {
-      _savingKey = null;
-      switch (outcome) {
-        case SearchSaved():
-          _savedKeys.add(key);
-          AppDialogs.showSuccess(
-            '${app.name} 已保存，可到渠道列表中选择入库',
-            title: '已添加到${_channelName(code)}',
-          );
-        case SearchSaveFailed(:final message):
-          AppDialogs.showError(
-            '${app.name} 保存到${_channelName(code)}失败：$message',
-            title: '添加失败',
-          );
-      }
-    });
-  }
-
-  /// 默认应用图标
-  Widget _defaultAppIcon(BuildContext context) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: const Icon(TablerIcons.brand_android, color: Colors.grey),
-    );
-  }
-
-  /// 渠道名称
-  String _channelName(String code) {
-    switch (ChannelType.fromCode(code)) {
-      case ChannelType.localDb:
-        return '本地数据库';
-      case ChannelType.gstore:
-        return 'GStore';
-      case ChannelType.github:
-        return 'GitHub';
-      case ChannelType.http:
-        return 'HTTP API';
-      case ChannelType.vivo:
-        return 'vivo';
-      case ChannelType.fdroid:
-        return 'F-Droid';
-      case ChannelType.custom:
-        return '自定义';
-      case null:
-        // 脚本渠道 / Rust 通道包：优先选择器提供的展示名（lane 包名），
-        // 其次 Dart 渠道名，缺失回退 code
-        final optionName = _channelNames[code];
-        if (optionName != null && optionName.isNotEmpty) return optionName;
-        return ChannelManager.instance.getChannelByKey(code)?.info.name ?? code;
-    }
-  }
-
-  /// 渠道图标
-  IconData _channelIcon(String code) {
-    switch (ChannelType.fromCode(code)) {
-      case ChannelType.localDb:
-        return TablerIcons.database;
-      case ChannelType.gstore:
-        return TablerIcons.database;
-      case ChannelType.github:
-        return TablerIcons.code;
-      case ChannelType.http:
-        return TablerIcons.cloud_filled;
-      case ChannelType.vivo:
-        return TablerIcons.device_mobile;
-      case ChannelType.fdroid:
-        return TablerIcons.brand_android;
-      case ChannelType.custom:
-        return TablerIcons.apps_filled;
-      case null:
-        // 脚本渠道
-        return TablerIcons.apps_filled;
-    }
-  }
-}

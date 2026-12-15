@@ -465,8 +465,8 @@ void main() {
       expect(source.contains('textColor'), isFalse);
     });
 
-    test('app_components.dart AppButton 区段不再固定 AppColors', () {
-      final source = read('lib/core/design/app_components.dart');
+    test('app_button.dart AppButton 区段不再固定 AppColors', () {
+      final source = read('lib/core/design/app_button.dart');
       final start = source.indexOf('class AppButton');
       final end = source.indexOf('enum AppButtonStyle');
       expect(start, greaterThanOrEqualTo(0));
