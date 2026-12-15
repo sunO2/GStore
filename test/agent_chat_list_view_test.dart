@@ -286,6 +286,127 @@ void main() {
     });
   });
 
+  group('流式 UI 挂起可监听（uiPausedListenable）与列表 key 复用', () {
+    testWidgets('listen 挂起时内容冻结，恢复后一次性上屏', (tester) async {
+      final controller = ScrollController();
+      final pause = ValueNotifier<bool>(false);
+      final messages = ValueNotifier<List<AgentMessage>>([
+        _userMsg(id: 'u1', text: '问题'),
+        _agentMsg(id: 'a1', text: '初始回复', turnId: 't1'),
+      ]);
+      addTearDown(controller.dispose);
+      addTearDown(pause.dispose);
+      addTearDown(messages.dispose);
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: AgentChatListView(
+            messages: messages,
+            scrollController: controller,
+            isGenerating: false,
+            hasMoreHistory: false,
+            uiPausedListenable: pause,
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      final a1 = messages.value[1];
+      a1.text = '初始回复 第一段';
+      messages.value = List.of(messages.value);
+      await tester.pump();
+      expect(find.text('初始回复 第一段'), findsOneWidget);
+
+      // 挂起：后续 chunk 不上屏
+      pause.value = true;
+      await tester.pump();
+      a1.text = '初始回复 第一段 第二段';
+      messages.value = List.of(messages.value);
+      await tester.pump();
+      expect(find.text('初始回复 第一段 第二段'), findsNothing);
+
+      // 恢复：积攒内容一次性渲染
+      pause.value = false;
+      await tester.pump();
+      expect(find.text('初始回复 第一段 第二段'), findsOneWidget);
+    });
+
+    testWidgets('列表使用 key + findChildIndexCallback（插入/删除不按位置错配）',
+        (tester) async {
+      final controller = ScrollController();
+      final messages = ValueNotifier<List<AgentMessage>>([
+        _userMsg(id: 'u1', text: '问题'),
+        _agentMsg(id: 'a1', text: '回复', turnId: 't1'),
+      ]);
+      addTearDown(controller.dispose);
+      addTearDown(messages.dispose);
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: AgentChatListView(
+            messages: messages,
+            scrollController: controller,
+            isGenerating: false,
+            hasMoreHistory: false,
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      final list = tester.widget<ListView>(find.byType(ListView));
+      final delegate = list.childrenDelegate as SliverChildBuilderDelegate;
+      expect(delegate.findChildIndexCallback, isNotNull);
+    });
+
+    testWidgets('生成结束只重建最新活跃回合，旧历史 item 缓存保持同一实例',
+        (tester) async {
+      final controller = ScrollController();
+      final messages = ValueNotifier<List<AgentMessage>>([
+        _userMsg(id: 'u1', text: '第一轮'),
+        _agentMsg(id: 'a1', text: '第一轮回复', turnId: 't1'),
+        _userMsg(id: 'u2', text: '第二轮'),
+        _agentMsg(id: 'a2', text: '第二轮回复', turnId: 't2'),
+      ]);
+      addTearDown(controller.dispose);
+      addTearDown(messages.dispose);
+
+      Widget app({required bool generating}) => MaterialApp(
+            home: Scaffold(
+              body: AgentChatListView(
+                messages: messages,
+                scrollController: controller,
+                isGenerating: generating,
+                hasMoreHistory: false,
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(app(generating: true));
+      await tester.pump();
+
+      final state =
+          tester.state<AgentChatListViewState>(find.byType(AgentChatListView));
+      final before = state.debugWidgetCacheSnapshot();
+      final oldTurnKey = before.keys.firstWhere((k) => k.contains('a1'));
+      final activeKey = before.keys.firstWhere((k) => k.contains('a2'));
+
+      await tester.pumpWidget(app(generating: false));
+      await tester.pump();
+
+      final after = state.debugWidgetCacheSnapshot();
+      expect(
+        identical(after[oldTurnKey], before[oldTurnKey]),
+        isTrue,
+        reason: '旧回合不应因新回合生成态变化而重建',
+      );
+      expect(
+        identical(after[activeKey], before[activeKey]),
+        isFalse,
+        reason: '最新活跃回合的 streaming 态变化必须重建生效',
+      );
+    });
+  });
+
   testWidgets('生成中高频 chunk 合并更新，最终文本不丢', (tester) async {
     final controller = ScrollController();
     final messages = ValueNotifier<List<AgentMessage>>([

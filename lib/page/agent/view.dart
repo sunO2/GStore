@@ -375,13 +375,10 @@ class _AgentPageState extends ConsumerState<AgentPage>
           'AgentView nearTop: pixels=${position.pixels.toStringAsFixed(0)} max=${position.maxScrollExtent.toStringAsFixed(0)}');
       _triggerLoadMore();
     }
-    // 挂起态：滚动回到底部附近 → 解除挂起并贴底（补充恢复路径）
+    // 挂起态：滚动回到底部附近 → 解除挂起（补充恢复路径）。
+    // 消息列表监听 uiPausedListenable 自行恢复渲染，页面无需 setState。
     final logic = ref.read(agentProvider.notifier);
-    final wasPaused = logic.uiPaused;
     logic.resumeUiPauseIfNearBottom();
-    if (wasPaused && !logic.uiPaused && mounted) {
-      setState(() {}); // 恢复态：重建 AgentChatListView 渲染积攒内容
-    }
     // "回到底部"按钮显隐（**滞后阈值**，防抖动/防"出现即消失"）：
     // - 未显示时：偏移超过 [kReattachTolerance] 才显示（确实上翻离开底部）；
     // - 已显示时：偏移回落到 [kScrollDragSlop] 附近（几乎贴底）才隐藏；
@@ -512,28 +509,19 @@ class _AgentPageState extends ConsumerState<AgentPage>
                       // AI 聊天界面（自绘消息列表，空消息时显示欢迎页）
                       // 外层 Listener 只做手势采集、不消费事件：判断用户是"主动上翻
                       // 阅读"还是"只是点了一下"，供流式输出决定要不要自动滚底。
-                      // 手势起落同步 setState：把 logic.uiPaused（挂起标志）变化
-                      // 传给 AgentChatListView（冻结/恢复消息列表更新）。
+                      // 手势起落只更新 notifier 的 uiPausedListenable：
+                      // AgentChatListView 自己订阅并冻结/恢复渲染，
+                      // 不 setState 整页（避免输入栏/Stack/键盘动画跟着重建）。
                       Expanded(
                         child: Listener(
-                          onPointerDown: (_) {
-                            logic.onPointerDown();
-                            setState(() {});
-                          },
+                          onPointerDown: (_) => logic.onPointerDown(),
                           onPointerMove: (event) =>
                               logic.onPointerMove(event.delta),
-                          onPointerUp: (_) {
-                            logic.onPointerUp();
-                            setState(() {});
-                          },
-                          onPointerCancel: (_) {
-                            logic.onPointerUp();
-                            setState(() {});
-                          },
+                          onPointerUp: (_) => logic.onPointerUp(),
+                          onPointerCancel: (_) => logic.onPointerUp(),
                           child: _buildChatArea(
                             context,
                             errorMessage,
-                            logic.uiPaused,
                             logic,
                             bottomPadding: layout.list,
                           ),
@@ -697,7 +685,6 @@ class _AgentPageState extends ConsumerState<AgentPage>
   Widget _buildChatArea(
     BuildContext context,
     String errorMessage,
-    bool uiPaused,
     AgentNotifier logic, {
     required double bottomPadding,
   }) {
@@ -741,7 +728,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
         showInput: false,
         autoScroll: false,
         hasMoreHistory: svc.hasMoreHistory,
-        uiPaused: uiPaused,
+        uiPausedListenable: logic.uiPausedListenable,
         onLoadMore: _triggerLoadMore,
         onSendExample: (text) {
           if (logic.agentUnavailable) {

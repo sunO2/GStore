@@ -21,7 +21,12 @@ import 'package:markdown/markdown.dart' as md;
 /// - 文本读完仍处于代码块内 → 未闭合。
 ///
 /// [inFence] 用于嵌套解析（本文件不嵌套调用，供测试）。
+final RegExp _fenceLinePattern =
+    RegExp(r'^(?<marker>`{3,}|~{3,})');
+
 bool hasUnclosedCodeBlock(String text, {bool inFence = false}) {
+  // 快速路径：没有围栏标记的纯文本直接返回，避免逐行扫描 + 正则匹配。
+  if (!text.contains('```') && !text.contains('~~~')) return inFence;
   var inBlock = inFence;
   final lines = text.split('\n');
   for (final line in lines) {
@@ -29,7 +34,7 @@ bool hasUnclosedCodeBlock(String text, {bool inFence = false}) {
     final indent = line.length - trimmed.length;
     if (indent > 3) continue;
     // 围栏：行首 0-3 空格 + 连续 3+ 个 ` 或 ~
-    final match = RegExp(r'^(?<marker>`{3,}|~{3,})').firstMatch(trimmed);
+    final match = _fenceLinePattern.firstMatch(trimmed);
     if (match == null) continue;
     inBlock = !inBlock;
   }

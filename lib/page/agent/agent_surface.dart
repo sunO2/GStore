@@ -14,6 +14,8 @@ library;
 
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
+import 'package:flutter/foundation.dart' show ValueListenable;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
@@ -67,6 +69,7 @@ class AgentSurface extends StatefulWidget {
     this.hasMoreHistory = false,
     this.onLoadMore,
     this.uiPaused = false,
+    this.uiPausedListenable,
     this.autoScroll = true,
     this.onSendExample,
   });
@@ -121,6 +124,10 @@ class AgentSurface extends StatefulWidget {
 
   /// 用户交互期间挂起流式 UI（读历史零打扰）；由宿主手势状态机驱动。
   final bool uiPaused;
+
+  /// 可监听的挂起状态（优先于 [uiPaused]）。AI 助手页传
+  /// `AgentNotifier.uiPausedListenable`，手势状态变化不触发整页重建。
+  final ValueListenable<bool>? uiPausedListenable;
 
   /// 是否由 Surface 自动滚底。
   ///
@@ -321,6 +328,7 @@ class _AgentSurfaceState extends State<AgentSurface> {
                 isGenerating: busy,
                 hasMoreHistory: widget.hasMoreHistory,
                 uiPaused: widget.uiPaused,
+                uiPausedListenable: widget.uiPausedListenable,
                 onLoadMore: widget.onLoadMore,
                 onSendExample: widget.onSendExample ?? _send,
                 bottomPadding: _resolvedBottomPadding,

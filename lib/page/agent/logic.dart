@@ -59,11 +59,15 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   /// 流式 UI 是否处于挂起态（消息列表据此跳过 setState 冻结 UI）
   bool get uiPaused => _uiPaused;
 
-  /// 设置挂起态（供 view 层同步触发重建；state 不入 AgentState，
-  /// 由 view 的 Listener 手势回调里 setState 重建 AgentChatListView）
+  /// 挂起态可监听版本：消息列表直接监听它来冻结/恢复，不再让页面手势
+  /// 回调 setState 重建整个 AI 助手页（含输入栏、Stack、键盘动画）。
+  final ValueNotifier<bool> uiPausedListenable = ValueNotifier<bool>(false);
+
+  /// 设置挂起态（同步通知消息列表；state 不入 AgentState）
   void _setUiPaused(bool paused) {
     if (_uiPaused == paused) return;
     _uiPaused = paused;
+    uiPausedListenable.value = paused;
   }
 
   /// 是否正在加载更早历史（去重）
@@ -124,6 +128,7 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
       inputController.dispose();
       inputFocusNode.dispose();
       scrollController.dispose();
+      uiPausedListenable.dispose();
     });
 
     // 首帧初始化（onReady 语义）：订阅 + 初始化
@@ -178,8 +183,12 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   void _onMessagesChanged() {
     final ctl = controller;
     if (ctl == null) return;
-    // 同步消息条数（页面据此重建空态/欢迎页）
-    state = state.copyWith(messageCount: ctl.messages.value.length);
+    // 流式 chunk 只改最后一条消息内容，消息条数不变：只在条数真正变化时
+    // 更新 state，避免每个 token 都触发 Riverpod 状态通知/监听者唤醒。
+    final count = ctl.messages.value.length;
+    if (state.messageCount != count) {
+      state = state.copyWith(messageCount: count);
+    }
     // 分页加载历史是 AgentService 的专有状态（不在会话契约内），仍取 service
     if (service?.isPaginatingHistory ?? false) return;
     // 非强制：用户已上翻阅读历史时不抢滚动，改为钉住当前阅读位置

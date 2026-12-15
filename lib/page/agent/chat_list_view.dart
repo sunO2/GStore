@@ -43,9 +43,13 @@ class AgentChatListView extends StatefulWidget {
   final bool isGenerating;
 
   /// **流式 UI 挂起标志**（来自 AgentNotifier.uiPaused）。
-  /// 用户交互期间（手指按下/滑动阅读）为 true → _syncNow 只更新数据、
-  /// 跳过 setState（UI 冻结，读历史零打扰）；解除时一次性重建。
+  /// 用户交互期间（手指按下/滑动阅读）为 true → 跳过同步/重建（UI 冻结，
+  /// 读历史零打扰）；解除时一次性重建。简单宿主可只传 bool；
+  /// AI 助手页传 [uiPausedListenable]，避免手势状态变化触发整页重建。
   final bool uiPaused;
+
+  /// 可监听的流式 UI 挂起状态（优先于 [uiPaused]）。
+  final ValueListenable<bool>? uiPausedListenable;
 
   /// 是否还有更早历史（顶部加载更多）
   final bool hasMoreHistory;
@@ -76,6 +80,7 @@ class AgentChatListView extends StatefulWidget {
     required this.isGenerating,
     required this.hasMoreHistory,
     this.uiPaused = false,
+    this.uiPausedListenable,
     this.onLoadMore,
     this.onSendExample,
     this.bottomPadding = 0,
@@ -105,8 +110,18 @@ class AgentChatListViewState extends State<AgentChatListView> {
   /// 待重建的 item key（_syncNow 标记，_renderItem build 阶段消费）
   final Set<String> _dirtyKeys = {};
 
+  /// 当前展示的尾部建议（缓存，避免 build 与 findChildIndexCallback 重复计算）。
+  List<AgentSuggestion> _suggestions = const [];
+
+  /// item key → 当前 reverse 列表中的下标（给 findChildIndexCallback 用，
+  /// 保证插入新消息/建议时已有 item 的 Element 不被按位置错配重建）。
+  Map<String, int> _itemIndexByKey = const {};
+
   /// 订阅句柄
   VoidCallback? _messagesSub;
+
+  /// 挂起状态监听（可选）。
+  VoidCallback? _pauseSub;
 
   /// 流式 UI 合并窗口：首个 chunk 立即上屏，窗口内的后续 chunk 合并到一次
   /// setState/Markdown 解析（默认 ~12fps），避免每个 token 都重排整页。
@@ -116,6 +131,13 @@ class AgentChatListViewState extends State<AgentChatListView> {
   bool _syncPending = false;
   DateTime _lastSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  static const String _bottomListKey = 'agent-list-bottom';
+  static const String _suggestionsListKey = 'agent-list-suggestions';
+  static const String _topListKey = 'agent-list-top';
+  static const String _itemKeyPrefix = 'agent-item:';
+
+  bool get _paused => widget.uiPausedListenable?.value ?? widget.uiPaused;
+
   /// 测试辅助：读取 item 缓存快照（key → widget 实例）。
   /// 用于验证"未变化的 item 保持同一 identity（零重建）"。
   @visibleForTesting
@@ -124,32 +146,84 @@ class AgentChatListViewState extends State<AgentChatListView> {
   @override
   void initState() {
     super.initState();
-    _messagesSub = () => widget.messages.removeListener(_onMessages);
-    widget.messages.addListener(_onMessages);
-    _syncNow();
+    _bindMessages(widget.messages);
+    _bindPause(widget.uiPausedListenable);
+    // 首次必须同步出数据（即使初始传入 uiPaused=true，也要展示已有内容）。
+    _syncNow(notify: false, allowWhilePaused: true);
   }
 
   @override
   void didUpdateWidget(covariant AgentChatListView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 消息数据源引用变化（会话切换等）→ 重新订阅
+    bool needSync = false;
+    // 消息数据源引用变化（会话切换等）→ 重新订阅并清空 item 缓存，
+    // 防止不同会话复用同一批 widget / 旧签名。
     if (oldWidget.messages != widget.messages) {
-      _messagesSub?.call();
-      _messagesSub = () => widget.messages.removeListener(_onMessages);
-      widget.messages.addListener(_onMessages);
-      _flushSync();
+      _bindMessages(widget.messages);
+      _widgetCache.clear();
+      _signatures.clear();
+      _dirtyKeys.clear();
+      _keys = const [];
+      _itemIndexByKey = const {};
+      needSync = true;
+    }
+    final oldPaused =
+        oldWidget.uiPausedListenable?.value ?? oldWidget.uiPaused;
+    if (oldWidget.uiPausedListenable != widget.uiPausedListenable) {
+      _bindPause(widget.uiPausedListenable);
+    }
+    if (oldWidget.isGenerating != widget.isGenerating) {
+      needSync = true;
+    }
+    // 生成结束 / 挂起解除：立即把挂起期积攒的最后内容一次性同步上屏。
+    if (oldPaused && !_paused) {
+      needSync = true;
+    }
+    if (needSync && !_paused) {
+      _syncTimer?.cancel();
+      _syncTimer = null;
+      _syncPending = false;
+      // didUpdateWidget 之后马上会 build：直接更新数据、不额外 setState。
+      _syncNow(notify: false);
+    }
+  }
+
+  void _bindMessages(ValueListenable<List<AgentMessage>> messages) {
+    _messagesSub?.call();
+    _messagesSub = () => messages.removeListener(_onMessages);
+    messages.addListener(_onMessages);
+  }
+
+  void _bindPause(ValueListenable<bool>? listenable) {
+    _pauseSub?.call();
+    _pauseSub = null;
+    if (listenable == null) return;
+    void listener() => _onPauseChanged();
+    _pauseSub = () => listenable.removeListener(listener);
+    listenable.addListener(listener);
+  }
+
+  void _onPauseChanged() {
+    if (!mounted) return;
+    if (_paused) {
+      // 挂起：取消 pending 的流式同步窗口，避免稍后 Timer 仍触发 setState。
+      _syncTimer?.cancel();
+      _syncTimer = null;
+      _syncPending = false;
       return;
     }
-    // 生成结束 / 挂起解除：立即把最后一个合并窗口 flush 上屏。
-    if ((oldWidget.isGenerating && !widget.isGenerating) ||
-        (oldWidget.uiPaused && !widget.uiPaused)) {
-      _flushSync();
-    }
+    // 恢复：把挂起期间积攒的内容一次性渲染（即使数据无变化也强制重建，
+    // 保证冻结期间的布局/状态与恢复时一致）。
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _syncPending = false;
+    _syncNow(forceNotify: true);
   }
 
   @override
   void dispose() {
     _messagesSub?.call();
+    _pauseSub?.call();
     _syncTimer?.cancel();
     super.dispose();
   }
@@ -158,10 +232,10 @@ class AgentChatListViewState extends State<AgentChatListView> {
   ///
   /// 流式输出时 Markdown 解析 + 列表布局是主要成本；合并后每秒最多约 12 次
   /// UI 更新，文本增长速度不变的观感下，CPU/掉帧显著下降。
+  /// 用户手势挂起期间完全不做同步/分组（读历史零主线程开销、零内容跳动）。
   void _onMessages() {
-    if (widget.uiPaused) {
-      // 挂起期只更新数据，不 setState（用户读历史时冻结 UI）。
-      _syncNow();
+    if (_paused) {
+      // 挂起期只让数据变化，不做分组/签名/缓存更新与 UI 重建。
       return;
     }
     // 非流式（用户/工具消息、会话切换）立即刷新；只合并生成中的高频 chunk。
@@ -182,7 +256,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
     _syncTimer = Timer(_syncInterval - elapsed, () {
       _syncTimer = null;
       _syncPending = false;
-      if (mounted) _syncNow();
+      if (!mounted) return;
+      if (_paused) return;
+      _syncNow();
     });
   }
 
@@ -190,67 +266,143 @@ class AgentChatListViewState extends State<AgentChatListView> {
     _syncTimer?.cancel();
     _syncTimer = null;
     _syncPending = false;
+    if (_paused) return;
     if (mounted) _syncNow();
+  }
+
+  /// 当前实际展示的建议（生成中隐藏）。
+  List<AgentSuggestion> get _visibleSuggestions =>
+      (!widget.isGenerating && _items.isNotEmpty)
+          ? _suggestions
+          : const <AgentSuggestion>[];
+
+  void _refreshSuggestions() {
+    _suggestions = (!widget.isGenerating && _items.isNotEmpty)
+        ? _tailSuggestions(_items.first)
+        : const <AgentSuggestion>[];
   }
 
   /// 消息变化：重新分组 + 签名 diff，标记需要重建的 item。
   /// **不在回调里构建 widget**（此时 context 不可用 / MediaQuery 报错），
   /// 只记录 key 与签名；_renderItem 在 build 阶段按需重建。
   ///
-  /// **挂起态（uiPaused）：数据照常更新（分组/签名/缓存全同步），
-  /// 但跳过 setState** → UI 冻结（读历史时最新消息增长不上屏）。
-  /// 恢复态由 didUpdateWidget 检测 uiPaused true→false 后强制 flush。
-  void _syncNow() {
+  /// **挂起态（_paused）：跳过全部同步工作**，等恢复时一次性处理，
+  /// 既冻结 UI 读历史零打扰，也避免流式高频 chunk 在滑动时占用主线程。
+  void _syncNow({
+    bool notify = true,
+    bool allowWhilePaused = false,
+    bool forceNotify = false,
+  }) {
+    if (_paused && !allowWhilePaused) {
+      return;
+    }
     _lastSyncAt = DateTime.now();
     final msgs = widget.messages.value;
     final grouped = _groupTimeline(msgs);
     // reverse 列表：index 0 = 视觉底部 = 最新消息。
     // 分组结果是时间正序（旧→新），需反转让最新消息位于列表 index 0。
-    _items = grouped.reversed.toList();
+    final items = grouped.reversed.toList();
+    _items = items;
+    _refreshSuggestions();
 
     final newKeys = <String>[];
     final newSigs = <String, String>{};
-    for (final item in _items) {
+    final nextIndex = <String, int>{};
+    var dirtyAdded = false;
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
       final key = item.key;
-      final sig = _signatureOf(item);
+      // 生成态只影响当前最新回合（reverse index 0）：旧回合保持非流式渲染，
+      // 不因新一轮开始生成而整套重建（否则历史代码块/可选择性都会闪烁）。
+      final sig = _signatureOf(
+        item,
+        activeGenerating: widget.isGenerating && i == 0 && !_isUserItem(item),
+      );
       newKeys.add(key);
       newSigs[key] = sig;
+      nextIndex[key] = i;
       if (_signatures[key] != sig) {
         // 签名变化 → 标记待重建（_renderItem 构建时重建该 item）
         _dirtyKeys.add(key);
+        dirtyAdded = true;
       }
     }
 
-    // 清理已删除的 key
-    if (_widgetCache.length != newKeys.length ||
-        _keys.length != newKeys.length) {
+    final keysChanged = !_listEquals(_keys, newKeys);
+    // 清理已删除的 key（不依赖条目数是否变化：同长度替换也要清理）。
+    if (_widgetCache.isNotEmpty) {
       _widgetCache.removeWhere((k, _) => !newSigs.containsKey(k));
+    }
+    if (_signatures.isNotEmpty) {
       _signatures.removeWhere((k, _) => !newSigs.containsKey(k));
+    }
+    if (_dirtyKeys.isNotEmpty) {
       _dirtyKeys.removeWhere((k) => !newSigs.containsKey(k));
     }
 
     _keys = newKeys;
+    _itemIndexByKey = nextIndex;
     _signatures
       ..clear()
       ..addAll(newSigs);
-    // 挂起态冻结 UI；恢复态才重建（didUpdateWidget 兜底，见下）
-    if (!widget.uiPaused && mounted) setState(() {});
+    // 仅在有可见变化时 setState；挂起态不重建。
+    if (notify &&
+        !_paused &&
+        mounted &&
+        (keysChanged || dirtyAdded || forceNotify)) {
+      setState(() {});
+    }
   }
 
-  /// 渲染一个 item（签名变化的 build 阶段重建，其余复用缓存实例）
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// 渲染一个 item（签名变化的 build 阶段重建，其余复用缓存实例）。
+  ///
+  /// 外层用稳定的 ValueKey 包装，并配合 findChildIndexCallback：新增消息/
+  /// 建议时 Flutter 按 key 复用已有 Element，而不是按位置错配导致历史 item
+  /// 重建、Markdown 重解析与滚动位置抖动。
   Widget _renderItem(int index) {
     final key = _keys[index];
-    if (_dirtyKeys.contains(key)) {
-      _dirtyKeys.remove(key);
-      _widgetCache[key] = _buildItemWidget(_items[index]);
+    if (_dirtyKeys.remove(key) || !_widgetCache.containsKey(key)) {
+      _widgetCache[key] = KeyedSubtree(
+        key: ValueKey('$_itemKeyPrefix$key'),
+        child: _buildItemWidget(_items[index]),
+      );
     }
     return _widgetCache[key]!;
   }
+
+  int? _findChildIndex(Key key) {
+    if (key is! ValueKey<String>) return null;
+    final value = key.value;
+    if (value == _bottomListKey) return 0;
+    final extra = _visibleSuggestions.isEmpty ? 0 : 1;
+    if (value == _suggestionsListKey) return extra == 1 ? 1 : null;
+    if (value == _topListKey) return 1 + extra + _items.length;
+    if (!value.startsWith(_itemKeyPrefix)) return null;
+    final itemIndex = _itemIndexByKey[value.substring(_itemKeyPrefix.length)];
+    if (itemIndex == null) return null;
+    return 1 + extra + itemIndex;
+  }
+
+  bool _isUserItem(_ChatItem item) =>
+      item.turnMsgs == null && item.msg!.isUser;
 
   /// 构建 item widget（按类型：用户气泡 / 时间轴 / 工具聚合）
   Widget _buildItemWidget(_ChatItem item) {
     final msgs = item.turnMsgs ?? [item.msg!];
     final first = msgs.first;
+    // 仅最新条目（reverse index 0）感知生成态：旧回合若也传
+    // isGenerating=true，其最后一个文本会被误判为流式（关闭选择/代码卡片
+    // 退化成 compact），且每轮生成都要重建全部历史消息。
+    final activeGenerating =
+        widget.isGenerating && _items.isNotEmpty && identical(_items.first, item);
     if (item.turnMsgs == null && first.isUser) {
       return AgentUserBubble(
         text: first.text,
@@ -261,7 +413,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
     if (item.turnMsgs == null && first.isToolResult) {
       final a2ui = _a2uiToolCard(
         first,
-        enabled: !widget.isGenerating,
+        enabled: !activeGenerating,
         onSendText: widget.onSendExample,
       );
       if (a2ui != null) return a2ui;
@@ -276,7 +428,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
       turnMsgs: msgs,
       userText: item.userText,
       onSendText: widget.onSendExample,
-      isGenerating: widget.isGenerating,
+      isGenerating: activeGenerating,
       onResolveConfirmation: widget.onResolveConfirmation,
     );
   }
@@ -304,19 +456,26 @@ class AgentChatListViewState extends State<AgentChatListView> {
     );
   }
 
+  /// 给列表固定槽位加稳定 ValueKey，配合 findChildIndexCallback 让插入/
+  /// 删除消息时 Flutter 按 key 复用已有 Element，而不是按位置错配重建。
+  Widget _keyedSlot(String key, Widget child) =>
+      KeyedSubtree(key: ValueKey<String>(key), child: child);
+
   @override
   Widget build(BuildContext context) {
     final showWelcome = _items.isEmpty;
     // 最新回合的可点击建议（独立条目渲染：不参与 item 缓存，
     // 历史消息的 widget identity 不受影响）
-    final suggestions = (!widget.isGenerating && _items.isNotEmpty)
-        ? _tailSuggestions(_items.first)
-        : const <AgentSuggestion>[];
+    final suggestions = _visibleSuggestions;
     final extra = suggestions.isEmpty ? 0 : 1;
     return ListView.builder(
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       controller: widget.scrollController,
       reverse: true,
+      // 按 key 定位已有 item 的当前下标：新增消息/建议导致下标变化时，
+      // 已有 Element 可被复用，历史 item 不重建、Markdown 不重解析、
+      // 滚动位置不跳动。
+      findChildIndexCallback: _findChildIndex,
       // 底部避让悬浮输入栏（reverse 列表：bottom padding 在视觉底部，
       // 即 offset 0 一端 = 最新消息下方留白）
       padding: EdgeInsets.only(
@@ -330,19 +489,25 @@ class AgentChatListViewState extends State<AgentChatListView> {
       itemBuilder: (context, index) {
         if (index == 0) {
           // reverse 列表 index 0 = 视觉底部：生成指示 / 空态
-          return _buildBottomIndicator(showWelcome);
+          return _keyedSlot(
+            _bottomListKey,
+            _buildBottomIndicator(showWelcome),
+          );
         }
         if (extra == 1 && index == 1) {
           // 最新回复下方（reverse 列表 index 1 = 视觉倒数第二）
-          return _SuggestionChips(
-            suggestions: suggestions,
-            onSend: widget.onSendExample,
+          return _keyedSlot(
+            _suggestionsListKey,
+            _SuggestionChips(
+              suggestions: suggestions,
+              onSend: widget.onSendExample,
+            ),
           );
         }
         final itemIndex = index - 1 - extra;
         if (itemIndex == _items.length) {
           // reverse 列表末尾 = 视觉顶部：加载更早历史
-          return _buildTopLoader();
+          return _keyedSlot(_topListKey, _buildTopLoader());
         }
         return _renderItem(itemIndex);
       },
@@ -399,7 +564,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
   // -------------------------------------------------------------------------
 
   /// 内容签名：参与重建的字段（text/reasoning/状态/进度/确认选项等）
-  String _signatureOf(_ChatItem item) {
+  String _signatureOf(_ChatItem item, {bool activeGenerating = false}) {
     final msgs = item.turnMsgs ?? [item.msg!];
     final buf = StringBuffer();
     for (final m in msgs) {
@@ -414,6 +579,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
         ..write('|tt=${m.toolType?.name ?? ''}')
         ..write('|td=${m.toolDetail?.length ?? 0}')
         ..write('|a2ui=${m.a2uiRevision}:${m.a2uiMessages?.length ?? 0}');
+      // 最新条目是否处于生成态：影响 streaming 渲染分支 / A2UI enabled。
+      if (activeGenerating) buf.write('|g=1');
       final dl = m.downloadStatus;
       if (dl != null) {
         buf
@@ -698,63 +865,35 @@ class _TurnTimeline extends StatelessWidget {
       ),
     );
 
-    // A2UI surface 内含 TextField/List 等不支持 intrinsic 尺寸的组件，
-    // 放进 IntrinsicHeight 会导致高度算小、后续步骤压到卡片上。
-    // 这里用 Stack + Positioned 画时间轴竖线，高度由内容自然撑开。
-    final hasInlineA2ui = !isTool && (msg.a2uiMessages?.isNotEmpty ?? false);
-    if (hasInlineA2ui ||
-        (isTool && msg.toolName == AgentService.renderA2uiToolName)) {
-      return Stack(
-        children: [
-          if (!isLast)
-            Positioned(
-              left: 9,
-              top: 22,
-              bottom: 0,
-              child: Container(
-                width: 2,
-                color: scheme.outlineVariant.withValues(alpha: 0.5),
-              ),
-            ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 20,
-                child: Align(alignment: Alignment.topCenter, child: node),
-              ),
-              const SizedBox(width: 8),
-              Expanded(child: content),
-            ],
-          ),
-        ],
-      );
-    }
-
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 20,
-            child: Column(
-              children: [
-                node,
-                if (!isLast)
-                  Expanded(
-                    child: Container(
-                      width: 2,
-                      margin: const EdgeInsets.symmetric(vertical: 2),
-                      color: scheme.outlineVariant.withValues(alpha: 0.5),
-                    ),
-                  ),
-              ],
+    // 统一用 Stack + Positioned 画时间轴竖线，高度由内容自然撑开：
+    // 1) A2UI surface 内含 TextField/List 等不支持 intrinsic 尺寸的组件，
+    //    放进 IntrinsicHeight 会导致高度算小、后续步骤压到卡片上；
+    // 2) 普通步骤也省掉 IntrinsicHeight 的额外布局 pass（流式高频更新时
+    //    每个 step 一次 intrinsic 计算是主要列表布局开销之一）。
+    return Stack(
+      children: [
+        if (!isLast)
+          Positioned(
+            left: 9,
+            top: 22,
+            bottom: 0,
+            child: Container(
+              width: 2,
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(child: content),
-        ],
-      ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 20,
+              child: Align(alignment: Alignment.topCenter, child: node),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: content),
+          ],
+        ),
+      ],
     );
   }
 
