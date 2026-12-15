@@ -134,11 +134,22 @@ class ModuleManager {
   }
 
   /// 注销模块（下线；未注册时忽略）
+  ///
+  /// 下线钩子异常会被隔离并记录日志，不阻断模块移除、事件广播或后续模块
+  /// 的上下线（避免热插拔/降级时因单个模块清理失败卡死开关链）。
   Future<void> unregisterModule(String moduleName) async {
     final module = _modules.remove(moduleName);
     if (module == null) return;
     _initialized.remove(moduleName);
-    await module.onUnregister(_context ?? ModuleContext(config: null));
+    try {
+      await module.onUnregister(_context ?? ModuleContext(config: null));
+    } catch (error, stackTrace) {
+      appLog.error('ModuleManager: 模块 $moduleName 下线钩子失败（已隔离，继续清理）', data: {
+        'module': moduleName,
+        'error': error.toString(),
+        'stack': stackTrace.toString(),
+      });
+    }
     _emit(moduleName, ModuleLifecycle.unregistered);
   }
 

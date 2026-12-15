@@ -150,4 +150,41 @@ void main() {
     expect(manager.isInitialized('serial_a'), isTrue);
     expect(manager.isInitialized('serial_b'), isTrue);
   });
+
+  test('unregisterModule 下线钩子抛异常被隔离，仍移除模块并继续其他模块', () async {
+    final manager = ModuleManager.instance;
+    await manager.registerModule(_UnregisterFailingModule());
+    await manager.registerModule(_NamedModule('healthy'));
+    await manager.initializeAll();
+
+    await expectLater(manager.unregisterModule('bad_unregister'), completes);
+    expect(manager.hasModule('bad_unregister'), isFalse);
+    expect(manager.isInitialized('bad_unregister'), isFalse);
+
+    // 后一个模块仍可正常下线，不被前一个异常卡死。
+    await expectLater(manager.unregisterModule('healthy'), completes);
+    expect(manager.hasModule('healthy'), isFalse);
+  });
+
+  test('setModuleEnabled(false) 下线钩子失败仍完成禁用（不会卡死开关链）', () async {
+    final manager = ModuleManager.instance;
+    manager.registerKnownModules(() => [_UnregisterFailingModule()]);
+    await manager.registerModule(_UnregisterFailingModule());
+    await manager.initializeAll();
+
+    expect(await manager.setModuleEnabled('bad_unregister', false), isTrue);
+    expect(manager.hasModule('bad_unregister'), isFalse);
+    expect(manager.isModuleEnabled('bad_unregister'), isFalse);
+  });
+}
+
+/// onUnregister 恒抛错的模块（验证下线失败的隔离语义）。
+class _UnregisterFailingModule extends AppModule {
+  @override
+  String get moduleName => 'bad_unregister';
+
+  @override
+  Future<void> onUnregister(ModuleContext context) async {
+    throw StateError('unregister boom');
+  }
 }

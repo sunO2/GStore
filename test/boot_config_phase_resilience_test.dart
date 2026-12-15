@@ -180,4 +180,33 @@ void main() {
     ]);
     expect(report.allSucceeded, isTrue);
   });
+
+  test('BootConfigPhaseReport.toJson 可观测且不输出 stackTrace', () async {
+    final report = await app.runBootConfigPhase(
+      seams: app.BootConfigPhaseSeams(
+        startCore: () async {},
+        migrateConfig: (onProgress) async => const ConfigMigrationReport(
+          coreReady: true,
+        ),
+        initializeConfig: () async => throw StateError('sensitive-failure'),
+        runDeferredMigrations: () async {},
+        startBatteryHistory: () async {},
+        navigatorReady: () async => false,
+      ),
+    );
+
+    final json = report.toJson();
+    expect(json['degraded'], isTrue);
+    expect(json['allSucceeded'], isFalse);
+    expect(json['failedSteps'], <String>['config-init']);
+    final steps = json['steps'] as List<dynamic>;
+    expect(steps, hasLength(app.BootConfigPhaseStep.values.length));
+    for (final rawStep in steps) {
+      final step = rawStep as Map<String, dynamic>;
+      expect(step.containsKey('stackTrace'), isFalse,
+          reason: '报告摘要不得包含堆栈（避免日志泄漏/膨胀）');
+      expect(step['step'], isA<String>());
+      expect(step['elapsedMs'], isA<int>());
+    }
+  });
 }

@@ -268,13 +268,23 @@ Future<bool> confirmLargeModuleInstall(String module) async {
   return ok ?? false;
 }
 
+/// 读取当前在线 [AgentToolsModule] 持有的工具名集合（未注册时为空）。
+///
+/// 作为 [ModuleContext.unregisterAgentTools] 的防御性过滤依据：其他模块下线
+/// 时不得误删单一清单持有方仍然提供的工具。
+Set<String> _agentToolsOwnedNames(ModuleManager manager) {
+  final toolsModule = manager.getModule(AgentToolsModule.moduleNameValue);
+  if (toolsModule is! AgentToolsModule) return const <String>{};
+  return toolsModule.tools.map((tool) => tool.toolName).toSet();
+}
+
 /// 构建注入给 [ModuleManager] 的模块上下文。
 ///
 /// Agent 工具注册/注销回调以 [AgentToolsModule.tools] 为单一清单来源：
-/// - 注册：转发到当前已绑定的 [AgentService]（未绑定则忽略，由
-///   AgentToolsModule.onRegister 统一注册）；
-/// - 注销：过滤掉仍由在线 [AgentToolsModule] 持有的工具名，避免
-///   PerfMonitorModule 等模块下线时误删 AgentToolsModule 仍提供的工具。
+/// - 注册：仅接收 [AgentToolModule] 实例，转发到当前已绑定的 [AgentService]
+///   （未绑定则忽略，由 AgentToolsModule.onRegister 在绑定后统一注册）；
+/// - 注销：过滤掉仍由在线 [AgentToolsModule] 持有的工具名，避免任意其他
+///   模块热插拔下线时误删 AgentToolsModule 单一清单仍提供的工具。
 @visibleForTesting
 ModuleContext buildModuleContext(ModuleManager manager) {
   return ModuleContext(
@@ -295,12 +305,10 @@ ModuleContext buildModuleContext(ModuleManager manager) {
       agent.registerAgentTools(tools);
     },
     unregisterAgentTools: (toolNames) {
+      if (toolNames.isEmpty) return;
       final agent = manager.get<AgentService>();
       if (agent == null) return;
-      final toolsModule = manager.getModule('agent_tools');
-      final ownedByAgentTools = toolsModule is AgentToolsModule
-          ? toolsModule.tools.map((t) => t.toolName).toSet()
-          : const <String>{};
+      final ownedByAgentTools = _agentToolsOwnedNames(manager);
       final names = toolNames
           .where((name) => !ownedByAgentTools.contains(name))
           .toList(growable: false);
@@ -580,6 +588,18 @@ class BootConfigPhaseReport {
     }
     return null;
   }
+
+  /// 可观测摘要（供日志/诊断使用；不包含 stackTrace，避免日志泄漏与膨胀）。
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'allSucceeded': allSucceeded,
+        'degraded': degraded,
+        'failedSteps': failedSteps.map((s) => s.step.node).toList(),
+        'steps': steps.map((s) => s.toJson()).toList(growable: false),
+      };
+
+  @override
+  String toString() =>
+      'BootConfigPhaseReport(allSucceeded=$allSucceeded, steps=$steps)';
 }
 
 class _BootStepOutcome {
@@ -886,17 +906,7 @@ Future<void> _bootAfterFirstFrame(Stopwatch bootSw) async {
     // `--dart-define=GSTORE_CORE_SMOKE=true` 且 kDebugMode 时执行，正常启动
     // 完全惰性（enabled 为编译期 false）。失败时记录日志后重新抛出，避免
     // "看起来成功" 的静默降级。
-    if (CoreSmoke.enabled) {
-      try {
-        await CoreSmoke.run();
-      } on Object catch (error, stackTrace) {
-        appLog.error('CoreSmoke: 启动失败', data: {
-          'error': error.toString(),
-          'stack': stackTrace.toString(),
-        });
-        rethrow;
-      }
-    }
+    await _runCoreSmokeIfEnabled();
 
     // 初始化前台任务通信端口（后台 isolate 保活）
     FlutterForegroundTask.initCommunicationPort();
@@ -915,15 +925,9 @@ Future<void> _bootAfterFirstFrame(Stopwatch bootSw) async {
     // catalog，清单在后台推送（完成后再刷新更新状态），列表可提前 ~300ms 加载。
     // 配置阶段自身逐步骤隔离且不抛出；这里再兜底一层，确保无论配置阶段发生
     // 什么异常都仍尽力执行 registerService（降级启动）。
-    BootConfigPhaseReport? phaseReport;
     try {
-      phaseReport = await runBootConfigPhase(mark: bootMark);
-      if (phaseReport.degraded) {
-        appLog.warning('配置启动阶段存在失败步骤（降级继续，尝试 registerService）', data: {
-          'failedSteps':
-              phaseReport.failedSteps.map((s) => s.step.node).toList(),
-        });
-      }
+      final phaseReport = await runBootConfigPhase(mark: bootMark);
+      _logBootConfigPhaseReport(phaseReport);
     } catch (error, stackTrace) {
       appLog.error('配置启动阶段异常（降级继续，仍尝试 registerService）', data: {
         'error': error.toString(),
@@ -955,14 +959,7 @@ Future<void> _bootAfterFirstFrame(Stopwatch bootSw) async {
       'version': appVersion,
     });
 
-    // 重定向 debugPrint 到 appLog（这样所有 debugPrint 都会进入日志查看器）
-    // 默认映射为 debug 级别；重要流程/错误请使用 appLog.info / appLog.error
-    // 过滤 flutter_gen_ai_chat_ui 库的内部调试噪音（消息流/滚动/状态机）
-    debugPrint = (String? message, {int? wrapWidth}) {
-      if (message == null) return;
-      if (_isChatUiNoise(message)) return;
-      appLog.debug(message);
-    };
+    _redirectDebugPrintToAppLog();
   } catch (error, stackTrace) {
     appLog.error('首帧后启动装配失败（功能降级，UI 继续可用）', data: {
       'error': error.toString(),
@@ -974,30 +971,72 @@ Future<void> _bootAfterFirstFrame(Stopwatch bootSw) async {
     bootMark('startup-ready');
 
     // 冷启动不加载下载模块；只有上次可能还有未完成任务时才在后台把它拉起来（恢复下载）。
-    unawaited(() async {
-      try {
-        if (await DownloadPendingHint.hasPending()) {
-          DownloadTaskWatcher.instance.start(RustDownloadService.instance);
-        }
-      } catch (error) {
-        appLog.error('下载未完成提示检查失败（非致命）', data: {'error': error.toString()});
-      }
-    }());
+    unawaited(_resumePendingDownloadsIfNeeded());
 
     // 清单推送必须在首屏可用之后：PackageManager 枚举（~320ms）会与模块初始化
     // 争用平台线程（实测把 registerService 131ms 拖到 472ms）。延时让它落在
     // 首屏渲染之后，完成后刷新更新状态。
-    Future<void>.delayed(const Duration(milliseconds: 1200), () async {
-      try {
-        await CoreBootstrap.startInventory();
-        await UpdateFacade.instance.ensureChecked();
-      } catch (error) {
-        appLog.error('启动后清单推送/更新检测失败（非致命）', data: {
-          'error': error.toString(),
-        });
-      }
-    });
+    unawaited(_schedulePostStartupInventoryAndUpdateCheck());
     bootMark('inventory-kickoff');
+  }
+}
+
+/// 调试构建的核心冒烟（编译期开关关闭时零开销）；失败记录日志后重新抛出。
+Future<void> _runCoreSmokeIfEnabled() async {
+  if (!CoreSmoke.enabled) return;
+  try {
+    await CoreSmoke.run();
+  } on Object catch (error, stackTrace) {
+    appLog.error('CoreSmoke: 启动失败', data: {
+      'error': error.toString(),
+      'stack': stackTrace.toString(),
+    });
+    rethrow;
+  }
+}
+
+/// 记录配置启动阶段报告：失败降级时必须可观测（含失败步骤与逐步骤摘要）。
+void _logBootConfigPhaseReport(BootConfigPhaseReport report) {
+  if (!report.degraded) {
+    appLog.debug('配置启动阶段全部成功', data: report.toJson());
+    return;
+  }
+  appLog.warning('配置启动阶段存在失败步骤（降级继续，尝试 registerService）', data: {
+    'failedSteps': report.failedSteps.map((s) => s.step.node).toList(),
+    'report': report.toJson(),
+  });
+}
+
+/// debugPrint 重定向到 appLog（过滤 flutter_gen_ai_chat_ui 库的内部调试噪音）。
+void _redirectDebugPrintToAppLog() {
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message == null) return;
+    if (_isChatUiNoise(message)) return;
+    appLog.debug(message);
+  };
+}
+
+/// 冷启动不主动加载下载模块；仅当上次可能仍有未完成任务时后台恢复 watcher。
+Future<void> _resumePendingDownloadsIfNeeded() async {
+  try {
+    if (await DownloadPendingHint.hasPending()) {
+      DownloadTaskWatcher.instance.start(RustDownloadService.instance);
+    }
+  } catch (error) {
+    appLog.error('下载未完成提示检查失败（非致命）', data: {'error': error.toString()});
+  }
+}
+
+/// 首屏可用后延时推送应用清单并触发更新检测（避免与模块初始化争用平台线程）。
+Future<void> _schedulePostStartupInventoryAndUpdateCheck() async {
+  await Future<void>.delayed(const Duration(milliseconds: 1200));
+  try {
+    await CoreBootstrap.startInventory();
+    await UpdateFacade.instance.ensureChecked();
+  } catch (error) {
+    appLog.error('启动后清单推送/更新检测失败（非致命）', data: {
+      'error': error.toString(),
+    });
   }
 }
 

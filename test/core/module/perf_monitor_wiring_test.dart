@@ -5,7 +5,8 @@
 //    （假 runner 调用数 0）；
 //  * 开关 ON（启动时已开 / 运行期打开）→ 启动监视器 + 自动应用引擎；
 //  * 开关运行期关闭（陈旧态）→ 停止并**还原**会话登记项；
-//  * onUnregister → 停止运行时 + 与 onRegister 对称注销 agent 工具；
+//  * onUnregister → 停止运行时；不重复注册/注销 agent 工具（单一来源在
+//    AgentToolsModule.tools）。
 //  * AgentToolsModule.tools 含新工具名（perfTunables / perfControl）。
 //
 // 全部密闭：ConfigStore 用内存存储；运行时经 coordinatorFactoryOverride 注入
@@ -102,9 +103,13 @@ void main() {
     );
   }
 
-  ModuleContext context({void Function(List<String>)? unregisterAgentTools}) =>
+  ModuleContext context({
+    void Function(List<String>)? unregisterAgentTools,
+    void Function(List<dynamic>)? registerAgentTools,
+  }) =>
       ModuleContext(
         config: ConfigService.instance,
+        registerAgentTools: registerAgentTools,
         unregisterAgentTools: unregisterAgentTools,
       );
 
@@ -205,36 +210,44 @@ void main() {
     );
   });
 
-  test('onUnregister：停止运行时 + 与 onRegister 对称注销 agent 工具', () async {
+  test('onUnregister：停止运行时，不重复注册/注销 agent 工具（单一来源）', () async {
     await ConfigStore.instance.write(ConfigKeys.perfProfilesEnabled, true);
     PerfMonitorModule.coordinatorFactoryOverride = buildCoordinator;
 
+    List<dynamic>? registered;
     List<String>? unregistered;
-    final ctx = context(unregisterAgentTools: (names) => unregistered = names);
+    final ctx = context(
+      registerAgentTools: (tools) => registered = tools,
+      unregisterAgentTools: (names) => unregistered = names,
+    );
 
     await module.onInit(ctx);
     await module.onRegister(ctx);
     expect(module.perfProfiles, isNotNull);
+    expect(registered, isNull,
+        reason: 'perf 工具已并入 AgentToolsModule.tools，不得双份注册');
 
     await module.onUnregister(ctx);
 
     expect(module.perfProfiles, isNull, reason: '下线必须停止运行时');
     expect(watchers.single.disposed, isTrue);
-    expect(unregistered, isNotNull, reason: '下线必须注销 agent 工具');
+    expect(unregistered, isNull,
+        reason: '下线不得注销 AgentToolsModule 单一清单仍持有的工具名');
+  });
+
+  test('AgentToolsModule.tools 含新工具名 perfTunables / perfControl 与只读 perf 工具',
+      () {
+    final names =
+        AgentToolsModule().tools.map((t) => t.toolName).toSet();
     expect(
-      unregistered!.toSet(),
+      names,
       containsAll(<String>[
         'perfDeviceSnapshot',
         'perfThirdPartyMetrics',
         'perfFrameStats',
+        'perfTunables',
+        'perfControl',
       ]),
-      reason: '注销集合必须与 PerfMonitorModule 注册的只读工具对称',
     );
-  });
-
-  test('AgentToolsModule.tools 含新工具名 perfTunables / perfControl', () {
-    final names =
-        AgentToolsModule().tools.map((t) => t.toolName).toSet();
-    expect(names, containsAll(<String>['perfTunables', 'perfControl']));
   });
 }

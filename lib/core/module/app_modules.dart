@@ -325,8 +325,11 @@ class AggregateModule extends AppModule {
 ///   ModuleManager.get<AgentService>() 取用，模块下线后软降级）+ 注册内置工具
 /// - 下线（onUnregister）：解绑 AgentService + 注销内置工具 + dispose 实例
 class AgentToolsModule extends AppModule {
+  /// 模块标识（[ModuleContext] 注销回调按此识别工具归属模块）
+  static const String moduleNameValue = 'agent_tools';
+
   @override
-  String get moduleName => 'agent_tools';
+  String get moduleName => moduleNameValue;
 
   @override
   List<String> get dependencies => const ['config', 'channel'];
@@ -334,20 +337,21 @@ class AgentToolsModule extends AppModule {
   @override
   int get priority => 90;
 
-  /// 内置工具模块列表（AgentService 实际消费的工具全集，**单一来源**）
+  /// 内置工具模块列表 —— **全应用 Agent 工具的唯一来源（单一清单）**
   ///
-  /// 必须并入 [PerfTools]：`main.dart` 已通过 ModuleContext 注入
-  /// `registerAgentTools/unregisterAgentTools`，但 [PerfMonitorModule]
-  /// 可能先于本模块初始化，且其注销回调会按工具名过滤掉仍由本模块持有的工具；
-  /// 最终工具全集以本清单为准，AgentService 初始化时也从
-  /// `getModule('agent_tools').tools` 拉取（见 agent_service.dart）。
+  /// 组成：内置工具 [BuiltinAgentTools.all] + 性能只读 [PerfTools] +
+  /// 性能可调面 [PerfTunablesTools] + 危险门控 [PerfControlTools]。
   ///
-  /// 名称按 toolName 由 AgentService 去重；与 [PerfMonitorModule] 的注册
-  /// 不会产生重复工具。
+  /// 收敛约定（A3）：
+  /// - [AgentService] 只从本清单注册工具（[onRegister] 或初始化时从
+  ///   `getModule('agent_tools').tools` 拉取）；
+  /// - [PerfMonitorModule] 只负责 `perf` 原生模块绑定与性能运行时/采样开关
+  ///   生命周期，**不再**重复构建/注册 perf 工具，也不在其他模块下线时注销
+  ///   本清单持有的工具名（避免双份维护与误删）；
+  /// - `main.dart` 的 [ModuleContext.unregisterAgentTools] 仍会过滤在线
+  ///   `agent_tools` 持有的工具名，作为其他模块热插拔下线的防御性保护；
+  /// - 工具名由 [AgentService.registerAgentTools] 按 `toolName` 去重。
   ///
-  /// 含 Wave 5 的性能扩展工具：只读 [PerfTools]（快照/第三方/帧）、只读
-  /// [PerfTunablesTools]（`perfTunables`：可控面 + 能力图）、危险门控
-  /// [PerfControlTools]（`perfControl`：需 confirm=true + 能力门禁）。
   /// 注销走 [onUnregister] 的 `tools.map((t) => t.toolName)`，与上线对称。
   List<AgentToolModule> get tools => <AgentToolModule>[
         ...BuiltinAgentTools.all,
@@ -373,8 +377,10 @@ class AgentToolsModule extends AppModule {
 
   @override
   Future<void> onUnregister(ModuleContext context) async {
-    context.unbindService?.call(AgentService);
+    // 先注销工具（此时 AgentService 仍可经注册表取到），再解绑并释放实例；
+    // 顺序颠倒会让 ModuleContext.unregisterAgentTools 因取不到服务而跳过。
     context.unregisterAgentTools?.call(tools.map((t) => t.toolName).toList());
+    context.unbindService?.call(AgentService);
     // 释放资源；重新上线时重建新实例（会话数据持久化在 AgentSessionStore，无丢失）
     _agentService?.dispose();
     _agentService = null;
@@ -433,10 +439,14 @@ class BadgeModule extends AppModule {
 /// 让应用模块体系「知道」`perf`：注册后 [ModuleManager] 会管理其上下线，
 /// 并把 [PerfModule] 门面绑定进服务注册表（消费方 `get<PerfModule>()`）。
 ///
-/// **懒加载 / 启动零副作用**：[onInit] 只登记只读 Agent 工具，绝不预热、绝不调用
-/// `perf.start`——采样只能由用户在性能页显式开启（见 [PerfModule.startSampling]）。
+/// **懒加载 / 启动零副作用**：本模块绝不预热、绝不调用 `perf.start`——
+/// 采样只能由用户在性能页显式开启（见 [PerfModule.startSampling]）。
 /// 门面在 [onRegister] 的绑定也只是构造网关（无 FFI / 无网络 / 无安装）；
 /// Rust 模块的下载与挂载仍由首次真实调用经 `ModuleBootstrap` 按需触发。
+///
+/// **Agent 工具单一来源（A3）**：性能相关 Agent 工具已并入
+/// [AgentToolsModule.tools] 统一注册/注销；本模块只负责 `perf` 原生模块与
+/// 性能运行时生命周期，**不**再重复注册/注销 perf 工具。
 ///
 /// **每应用性能模式（todos 20/23/24）生命周期**：全局开关
 /// `perf.profiles.enabled`（[ConfigKeys.perfProfilesEnabled]）**默认 OFF**。
@@ -457,9 +467,6 @@ class PerfMonitorModule extends AppModule {
   /// 会话 / 监视器）。生产为 `null`（使用 [_buildCoordinator] 的真实装配）。
   @visibleForTesting
   static PerfProfilesCoordinator Function()? coordinatorFactoryOverride;
-
-  /// 性能监控 Agent 工具（只读）。在 [onInit] 构建，[onUnregister] 用同一批名注销。
-  List<AgentToolModule> _perfTools = const <AgentToolModule>[];
 
   /// 每应用性能模式运行时；全局开关 OFF（或未启动）时为 `null`。
   PerfProfilesCoordinator? _perfProfiles;
@@ -487,16 +494,6 @@ class PerfMonitorModule extends AppModule {
   PerfProfilesCoordinator? get perfProfiles => _perfProfiles;
 
   @override
-  Future<void> onInit(ModuleContext context) async {
-    // 纯按需功能：启动不预热 / 不采样 / 不触达 FFI（构造工具仅持有闭包），
-    // 仅把只读 Agent 工具登记到运行时工具清单；全量工具单一来源仍是
-    // AgentToolsModule.tools，main.dart 注入的注销回调会过滤由 agent_tools
-    // 仍持有的同名工具，避免 perf_monitor 下线误删。
-    _perfTools = PerfTools().tools;
-    context.registerAgentTools?.call(_perfTools);
-  }
-
-  @override
   Future<void> onRegister(ModuleContext context) async {
     context.bindService?.call(PerfModule, PerfModule.instance);
     await _attachProfiles();
@@ -507,10 +504,6 @@ class PerfMonitorModule extends AppModule {
   Future<void> onUnregister(ModuleContext context) async {
     await _detachProfiles();
     await _detachHistoryGate();
-    context.unregisterAgentTools?.call(
-      _perfTools.map((t) => t.toolName).toList(),
-    );
-    _perfTools = const <AgentToolModule>[];
     context.unbindService?.call(PerfModule);
   }
 
