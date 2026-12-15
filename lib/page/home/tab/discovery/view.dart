@@ -323,11 +323,12 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
 
   SliverGridDelegate _buildGridDelegate(BuildContext context) {
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-    final scaleExtra = (textScale - 1.0).clamp(0.0, 1.5).toDouble() * 44.0;
+    final scaleExtra = (textScale - 1.0).clamp(0.0, 1.5).toDouble() * 40.0;
 
     return SliverGridDelegateWithMaxCrossAxisExtent(
-      maxCrossAxisExtent: 180,
-      mainAxisExtent: 152.0 + scaleExtra,
+      // 手机竖屏约 3 列（旧版 3 列），宽屏自动增加列数。
+      maxCrossAxisExtent: 130,
+      mainAxisExtent: 126.0 + scaleExtra,
       crossAxisSpacing: AppSpacing.sm,
       mainAxisSpacing: AppSpacing.sm,
     );
