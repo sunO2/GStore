@@ -383,7 +383,11 @@
 - 修复 `update_cutover_parity_test` 对 `AgentService` 拆分后 `UpdateFacade` 引用位置的检查；
 - Dart 3.14 / languageVersion 3.13 下 `prefer_initializing_formals` 基线漂移：刷新 `docs/qa-baseline.json`（+140 条均为既有代码，Wave 3 新文件 0 条 findings）；`scripts/ci/dart_analyze_baseline.sh` PASS（new findings = 0）；
 - 全量阻塞测试门禁（`scripts/ci/run_flutter_tests.sh gate --no-pub`，Flutter 3.50.1）：**PASS，+5922 ~28 -0，All tests passed!**（约 3 分 49 秒）；
-- release APK 需在集成后用显式 `RUSTUP_TOOLCHAIN=1.92.0-x86_64-unknown-linux-gnu` 重新构建（首次构建 Gradle 子进程 cargo/rustup 下载导致等待）。
+- release APK 构建完成（Flutter 3.50.1 / Rust 1.92.0，`aarch64-linux-android`）：
+  - 产物：`build/app/outputs/flutter-apk/app-release.apk`（74.5MB）
+  - SHA-256：`dd86a87902dd9c97e3a330b125f0100837769d7eb42f89c37b4f1cb6651e79cd`
+  - 说明：构建首次因本机 `1.92.0` toolchain 缺失 `aarch64-linux-android` 目标且下载受限而等待；经代理 `192.168.0.2:7893` 补齐 target 后构建成功（Gradle `assembleRelease` 130s）。
+- Wave 3 共 7 个分组提交已推送到 Forgejo `feat/a2ui-canvas-poc`；`fj v0.7.0` 无 git commit/push 子命令，因此提交使用 git 完成并推送到 Forgejo remote，`fj` 用于仓库/发布列表校验。
 
 ---
 
