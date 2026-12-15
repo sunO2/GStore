@@ -1,3 +1,7 @@
+// ignore: unnecessary_import
+import 'dart:async';
+// ignore: unnecessary_import
+import 'dart:convert';
 import 'dart:io';
 import 'package:a2ui_agent/a2ui_agent.dart' as a2ui_agent;
 import 'package:flutter/foundation.dart';
@@ -13,6 +17,7 @@ import 'package:installed_apps/installed_apps.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:gstore/core/agent/a2ui_inline.dart';
 import 'package:gstore/core/agent/a2ui_render_validation.dart';
+import 'package:gstore/core/agent/agent_approval.dart';
 import 'package:gstore/core/agent/agent_inline_cards.dart';
 import 'package:gstore/core/agent/agent_memory_store.dart';
 import 'package:gstore/core/agent/agent_notification_service.dart';
@@ -153,6 +158,7 @@ class _ModelConfirmationPause {
     required this.toolNames,
     required this.trace,
     required this.turnId,
+    required this.sessionId,
   });
 
   final AgentMessage message;
@@ -162,6 +168,9 @@ class _ModelConfirmationPause {
   final List<String> toolNames;
   final AgentTurnTrace trace;
   final String? turnId;
+
+  /// 暂停时所属会话 ID（用于审批凭据绑定，防止切会话后复用）。
+  final String sessionId;
 }
 
 /// Agent 对话消息（UI 层模型）
@@ -643,10 +652,11 @@ class AgentService {
 
   /// 切会话/启动时从 meta 读取累计值，并按当前消息重算上下文估算。
   Future<void> _loadSessionTokens() async {
+    if (_disposed) return;
     final session = _sessionStore?.current;
     _tokensSessionId = session?.id;
     if (session == null) {
-      sessionTokens.value = AgentSessionTokenStats.empty;
+      _setSessionTokens(AgentSessionTokenStats.empty);
       return;
     }
 
@@ -662,25 +672,27 @@ class AgentService {
     } catch (error) {
       appLog.warning('AgentService: 读取会话 token 统计失败 - $error');
     }
-    if (_tokensSessionId != session.id) return;
-    sessionTokens.value = stats.copyWith(
+    if (_disposed || _tokensSessionId != session.id) return;
+    _setSessionTokens(stats.copyWith(
       contextTokens: _estimateSessionContextTokens(),
       updatedAt: DateTime.now().millisecondsSinceEpoch,
-    );
+    ));
   }
 
   /// 消息/摘要变化后重算上下文（仅当前会话）。
   void _refreshSessionContextTokens() {
+    if (_disposed) return;
     final currentId = _sessionStore?.current?.id;
     if (currentId == null || currentId != _tokensSessionId) return;
-    sessionTokens.value = sessionTokens.value.copyWith(
+    _setSessionTokens(sessionTokens.value.copyWith(
       contextTokens: _estimateSessionContextTokens(),
       updatedAt: DateTime.now().millisecondsSinceEpoch,
-    );
+    ));
   }
 
   /// 累加 provider 返回的 usage（每次模型调用）。
   void _recordSessionUsage(GenerationUsage usage) {
+    if (_disposed) return;
     // 生成本回合的会话（测试直接跑 loop 时未标记回合会话，退化为当前会话）
     final turnSessionId = _turnSessionId ?? _sessionStore?.current?.id;
     final currentId = _sessionStore?.current?.id;
@@ -690,11 +702,11 @@ class AgentService {
       return;
     }
     final stats = sessionTokens.value;
-    sessionTokens.value = stats.copyWith(
+    _setSessionTokens(stats.copyWith(
       inputTokens: stats.inputTokens + (usage.inputTokens ?? 0),
       outputTokens: stats.outputTokens + (usage.outputTokens ?? 0),
       updatedAt: DateTime.now().millisecondsSinceEpoch,
-    );
+    ));
   }
 
   Future<void> _persistSessionTokens(
@@ -713,6 +725,7 @@ class AgentService {
 
   /// 回合收尾：刷新上下文估算 → 落库 → 超过 1M 自动压缩。
   Future<void> _finalizeSessionTokens() async {
+    if (_disposed) return;
     final session = _sessionStore?.current;
     if (session == null || session.id != _tokensSessionId) {
       _turnSessionId = null;
@@ -726,11 +739,12 @@ class AgentService {
     _turnSessionId = null;
     _refreshSessionContextTokens();
     await _persistSessionTokens(session.id, sessionTokens.value);
+    if (_disposed) return;
     await _maybeCompactSession(session.id);
   }
 
   Future<void> _maybeCompactSession(String sessionId) async {
-    if (_busy) return;
+    if (_disposed || _busy) return;
     final session = _sessionStore?.current;
     if (session == null || session.id != sessionId) return;
     final limit = debugSessionContextLimitTokens;
@@ -755,6 +769,7 @@ class AgentService {
     AgentSession session, {
     int keepUserTurns = _compactKeepUserTurns,
   }) async {
+    if (_disposed) return false;
     final msgs = List<SessionMessage>.of(_allSessionMessages);
     final keepFrom = _compactKeepFromIndex(msgs, keepUserTurns);
     if (keepFrom <= 0) {
@@ -796,6 +811,7 @@ class AgentService {
     session.updatedAt = DateTime.now().millisecondsSinceEpoch;
     _persistedToolIds.clear();
     await _sessionStore?.save();
+    if (_disposed) return false;
 
     // 可见的压缩提示（持久化，模型后续也能看到已压缩过）。
     final notice = AgentMessage(
@@ -821,7 +837,7 @@ class AgentService {
       compactCount: sessionTokens.value.compactCount + 1,
       updatedAt: now,
     );
-    sessionTokens.value = stats;
+    _setSessionTokens(stats);
     await _persistSessionTokens(session.id, stats);
     _logAi('◆ 会话上下文压缩', data: {
       'sessionId': session.id,
@@ -1067,8 +1083,17 @@ class AgentService {
     final m = _model;
     if (m == null) return false;
     if (!m.toolsEnabled) return true;
-    final b = m.effectiveBaseUrl.toLowerCase();
-    return b.contains('127.0.0.1') || b.contains('localhost');
+    return debugIsLocalBaseUrl(m.effectiveBaseUrl);
+  }
+
+  /// 测试接缝：按 baseUrl 精确判定是否 loopback 本地模型端点（A1.4）。
+  @visibleForTesting
+  static bool debugIsLocalBaseUrl(String baseUrl) {
+    final uri = Uri.tryParse(baseUrl.trim());
+    if (uri == null || !uri.hasAuthority) return false;
+    final host =
+        uri.host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
+    return host == '127.0.0.1' || host == '::1' || host == 'localhost';
   }
 
   /// 本地小模型的精简系统提示（不含 16 条工具清单——那些对本地模型既不可用也极其占 token）
@@ -1519,6 +1544,10 @@ class AgentService {
   }
 
   /// 确认工具执行（用户确认/选项选择/多选勾选）
+  ///
+  /// 注意（安全复核）：这里**不再签发**任何回合级/宽泛授权。模型单独用
+  /// 良性问题取得确认后，不得据此放行任意敏感工具；敏感工具执行前必须由
+  /// `_runAction` 绑定实际工具与参数向用户确认（或来自同批精确审批凭据）。
   Future<String> _confirmAction(Map<String, dynamic> params) async {
     final question = params['question']?.toString() ?? '';
     final options = _parseOptions(params['options']);
@@ -1527,6 +1556,23 @@ class AgentService {
         params['multiSelect']?.toString() == 'true';
     return _requestUserConfirmation(question,
         options: options, multiSelect: multiSelect);
+  }
+
+  /// 用户选择是否为“确认/允许”（空/取消/拒绝等均视为否定）。
+  static bool _isPositiveConfirmationChoice(String choice) {
+    final c = choice.trim();
+    if (c.isEmpty) return false;
+    if (c == '取消' ||
+        c == '用户已取消' ||
+        c == '否' ||
+        c == '拒绝' ||
+        c == '不允许' ||
+        c.contains('取消') ||
+        c.contains('拒绝') ||
+        c.contains('不允许')) {
+      return false;
+    }
+    return true;
   }
 
   /// 下载文件选项前缀（与 _cacheManageAction 解析保持一致）
@@ -1807,6 +1853,27 @@ class AgentService {
   /// 值为用户选择（多选一时为所选选项，二选一时为 '确认'/'取消'）
   final Map<String, Completer<String>> _pendingConfirmations = {};
 
+  /// S1：敏感工具一次性审批台账（只在用户确认后签发，执行时校验并消费）。
+  final AgentApprovalLedger _approvalLedger = AgentApprovalLedger();
+
+  /// 审批凭据绑定的会话 ID（回合开始时捕获，切会话不串用）。
+  String get _approvalSessionId =>
+      _turnSessionId ?? _sessionStore?.current?.id ?? '';
+
+  /// 审批凭据绑定的回合 ID。
+  String get _approvalTurnId => _currentTurnId ?? '';
+
+  /// 取消并清理所有等待中的工具级确认（dispose/stopGenerating）。
+  void _cancelPendingConfirmations() {
+    final pending = _pendingConfirmations.values.toList();
+    _pendingConfirmations.clear();
+    if (pending.isEmpty) return;
+    for (final completer in pending) {
+      if (!completer.isCompleted) completer.complete('取消');
+    }
+    AgentNotificationService.instance.onConfirmResolved();
+  }
+
   /// 模型工具回合的确认暂停（仅一条；用户处理后继续）。
   _ModelConfirmationPause? _modelConfirmationPause;
 
@@ -1908,21 +1975,59 @@ class AgentService {
   int debugSessionContextLimitTokens = kAgentSessionContextLimitTokens;
 
   /// 发布消息列表变更（结构性增删/整体替换后调用）。
-  void _notifyMessages() => messages.value = List.of(messages.value);
+  void _notifyMessages() {
+    if (_disposed) return;
+    messages.value = List.of(messages.value);
+  }
 
   /// 追加一条消息（尾部）。
-  void _addMessage(AgentMessage m) => messages.value = [...messages.value, m];
+  void _addMessage(AgentMessage m) {
+    if (_disposed) return;
+    messages.value = [...messages.value, m];
+  }
 
   /// 移除一条消息（按对象引用）。
-  void _removeMessage(AgentMessage m) =>
-      messages.value = messages.value.where((e) => e != m).toList();
+  void _removeMessage(AgentMessage m) {
+    if (_disposed) return;
+    messages.value = messages.value.where((e) => e != m).toList();
+  }
 
   /// 头部插入更早历史消息。
-  void _prependMessages(List<AgentMessage> older) =>
-      messages.value = [...older, ...messages.value];
+  void _prependMessages(List<AgentMessage> older) {
+    if (_disposed) return;
+    messages.value = [...older, ...messages.value];
+  }
 
   /// 清空全部消息。
-  void _clearMessages() => messages.value = const [];
+  void _clearMessages() {
+    if (_disposed) return;
+    messages.value = const [];
+  }
+
+  /// 更新忙碌状态（dispose 后禁止写已销毁 ValueNotifier）。
+  void _setBusy(bool value) {
+    _busy = value;
+    if (_disposed) return;
+    if (busy.value != value) busy.value = value;
+  }
+
+  /// 更新会话 token 统计（dispose 后禁止写已销毁 ValueNotifier）。
+  void _setSessionTokens(AgentSessionTokenStats stats) {
+    if (_disposed) return;
+    sessionTokens.value = stats;
+  }
+
+  /// 更新文件访问开关（dispose 后禁止写已销毁 ValueNotifier）。
+  void _setFileAccessEnabled(bool value) {
+    if (_disposed) return;
+    if (fileAccessEnabled.value != value) fileAccessEnabled.value = value;
+  }
+
+  /// 更新当前工作区（dispose 后禁止写已销毁 ValueNotifier）。
+  void _setCurrentWorkspace(AgentWorkspaceInfo? info) {
+    if (_disposed) return;
+    currentWorkspace.value = info;
+  }
 
   /// 系统提示词（由 [AgentPrompt] 依据协议注册表生成）
   ///
@@ -2045,7 +2150,7 @@ class AgentService {
       _memoryStore = null;
       _traceStore = null;
       _mcpStore = null;
-      fileAccessEnabled.value = _enableFileAccess;
+      _setFileAccessEnabled(_enableFileAccess);
       _messages = [];
       _allSessionMessages = [];
       _loadedMessageCount = 0;
@@ -2057,7 +2162,7 @@ class AgentService {
       _memoryStore = await AgentMemoryStore.load();
       _traceStore = await AgentTraceStore.load();
       _mcpStore = await McpServerStore.load();
-      fileAccessEnabled.value = await AgentFileSettings.loadEnabled();
+      _setFileAccessEnabled(await AgentFileSettings.loadEnabled());
       await _disposeMcpClients();
       await _syncMcpTools();
       // 确保有当前会话
@@ -2070,7 +2175,7 @@ class AgentService {
       if (_workspaceIdOverride != null) {
         await _bindExplicitWorkspace();
       }
-      if (_enableFileAccess) fileAccessEnabled.value = true;
+      if (_enableFileAccess) _setFileAccessEnabled(true);
     }
 
     if (_disposed) return false;
@@ -2170,6 +2275,7 @@ class AgentService {
   /// 以用户消息为锚点：从尾部往前找最近的 N 条用户消息，
   /// 加载从最早那条用户消息到末尾的全部消息（完整回合，避免切分对话）
   void _loadSessionMessages() {
+    if (_disposed) return;
     _persistedToolIds.clear();
     final session = _sessionStore?.current;
     if (session == null) {
@@ -2219,6 +2325,7 @@ class AgentService {
     }
 
     _loadedMessageCount = _allSessionMessages.length - anchorStart;
+    if (_disposed) return;
     messages.value = _buildAgentMessages(
       _allSessionMessages.sublist(anchorStart),
     );
@@ -2230,6 +2337,7 @@ class AgentService {
 
   /// 为持久化的 running 确认消息重新注册等待 completer（重启/重进恢复交互）
   void _restorePendingConfirmations() {
+    if (_disposed) return;
     for (final msg in messages.value) {
       if (msg.isToolResult &&
           msg.toolType == AgentToolType.confirm &&
@@ -2553,7 +2661,7 @@ class AgentService {
     _sessionSummary = '';
     _summaryPersisted = '';
     _lastSummaryShape = '';
-    sessionTokens.value = AgentSessionTokenStats.empty;
+    _setSessionTokens(AgentSessionTokenStats.empty);
     _tokensSessionId = session.id;
     _switchToSession(session);
   }
@@ -2562,6 +2670,7 @@ class AgentService {
   ///
   /// 工具消息只用于 UI 展示，不注入模型上下文（与主助手恢复逻辑一致）。
   void restoreConversation(List<AgentMessage> restored) {
+    if (_disposed) return;
     _messages = [
       Message(
         role: Role.system,
@@ -2586,6 +2695,7 @@ class AgentService {
 
   /// 旁路会话（网页问答）：清空 UI 与模型上下文。
   void clearConversation() {
+    if (_disposed) return;
     _messages = [
       Message(
         role: Role.system,
@@ -2611,6 +2721,7 @@ class AgentService {
   /// 保存消息到当前会话（并持久化）
   /// 用户与助手文本消息 + 工具调用记录都会保存，以便重新进入会话时完整还原
   void _persistMessage(AgentMessage msg) {
+    if (_disposed) return;
     final session = _sessionStore?.current;
     if (session == null) return;
 
@@ -2861,11 +2972,7 @@ class AgentService {
             );
           }
           if (spec.name == confirmToolName) {
-            final question = input['question']?.toString() ?? '';
-            return ToolResult.response(await _requestUserConfirmation(
-              question,
-              options: _parseOptions(input['options']),
-            ));
+            return ToolResult.response(await _confirmAction(input));
           }
           if (spec.name == rememberToolName) {
             return ToolResult.response(
@@ -3175,6 +3282,140 @@ class AgentService {
   bool _isSensitiveTool(String name, Map<String, dynamic> params) =>
       AgentToolCatalog.byName(name)?.isSensitiveCall(params) ?? false;
 
+  /// 校验并消费敏感工具的精确一次性审批凭据（S1，fail-closed）。
+  ///
+  /// 仅接受严格匹配 `(toolName, canonicalArgsHash, sessionId, turnId)` 的
+  /// 凭据并立即消费；不存在任何宽泛/回合级授权兜底。
+  bool _consumeExactSensitiveApproval(
+    String name,
+    Map<String, dynamic> params, {
+    required String sessionId,
+    required String turnId,
+  }) {
+    if (_disposed) return false;
+    return _approvalLedger.consume(
+          toolName: name,
+          args: params,
+          sessionId: sessionId,
+          turnId: turnId,
+        ) ==
+        AgentApprovalResult.approved;
+  }
+
+  /// 敏感工具执行前授权门禁：先消费精确绑定凭据；没有凭据时，仅在确认
+  /// 界面可见的情况下向用户展示**实际工具与参数**并获得绑定该调用的确认。
+  ///
+  /// 返回 null 表示已授权（凭据已消费）；返回非 null 为给模型的拒绝文本。
+  Future<String?> _authorizeSensitiveToolAction(
+    String name,
+    Map<String, dynamic> params,
+  ) async {
+    if (_disposed) {
+      return '安全拦截：$name 未执行（服务已释放）。';
+    }
+    final sessionId = _approvalSessionId;
+    final turnId = _approvalTurnId;
+    if (_consumeExactSensitiveApproval(
+      name,
+      params,
+      sessionId: sessionId,
+      turnId: turnId,
+    )) {
+      return null;
+    }
+
+    // 后台/无确认界面：保持安全拦截，不发起无人确认的用户确认。
+    if (!_isConfirmationSurfaceVisible) {
+      _logAi('◆ 安全门禁拒绝敏感工具', data: {
+        'tool': name,
+        'reason': 'missing_exact_approval_background',
+      });
+      return '安全拦截：$name 属于敏感操作，缺少有效的一次性确认凭据，'
+          '且当前 AI 助手页不在前台，已拒绝执行。';
+    }
+
+    // 系统直接展示实际工具名/标签、操作详情、参数预览与参数哈希摘要，
+    // 不使用模型自由生成的确认问题，避免“良性问题骗确认”。
+    final choice = await _showSensitiveActionConfirmation(name, params);
+    if (!_isPositiveConfirmationChoice(choice)) {
+      _logAi('◆ 安全门禁拒绝敏感工具', data: {
+        'tool': name,
+        'reason': 'user_rejected_exact_confirmation',
+      });
+      return '安全拦截：用户已取消/拒绝 $name 的敏感操作确认，未执行。';
+    }
+    if (_disposed || _cancelRequested) {
+      return '安全拦截：$name 未执行（已停止或服务已释放）。';
+    }
+    if (_approvalSessionId != sessionId || _approvalTurnId != turnId) {
+      _logAi('◆ 安全门禁拒绝敏感工具', data: {
+        'tool': name,
+        'reason': 'context_changed_during_confirmation',
+      });
+      return '安全拦截：确认期间会话或回合已变化，$name 未执行。';
+    }
+
+    // 用户确认的是这次实际调用：签发精确绑定凭据并立即消费，只执行这一次。
+    _approvalLedger.issue(
+      toolName: name,
+      args: params,
+      sessionId: sessionId,
+      turnId: turnId,
+    );
+    if (_consumeExactSensitiveApproval(
+      name,
+      params,
+      sessionId: sessionId,
+      turnId: turnId,
+    )) {
+      _logAi('◆ 用户确认敏感工具实际调用', data: {
+        'tool': name,
+        'argsHash': AgentApprovalLedger.argsHash(params).substring(0, 24),
+        'mode': 'interactiveExact',
+      });
+      return null;
+    }
+    return '安全拦截：$name 的一次性确认凭据校验失败，未执行。';
+  }
+
+  /// 向用户展示实际敏感调用内容并发起确认（不信任模型生成的确认问题）。
+  Future<String> _showSensitiveActionConfirmation(
+    String name,
+    Map<String, dynamic> params,
+  ) {
+    final spec = AgentToolCatalog.byName(name);
+    final label = spec?.label ?? name;
+    final detail = spec == null ? name : _toolDetailFor(spec, params);
+    final digest = AgentApprovalLedger.argsHash(params);
+    Object? redacted;
+    try {
+      redacted = SecretRedactor.redactJson(params, redactStrings: true);
+    } catch (_) {
+      redacted = params;
+    }
+    String argsPreview;
+    try {
+      argsPreview = jsonEncode(redacted);
+    } catch (_) {
+      argsPreview = redacted.toString();
+    }
+    const maxPreviewChars = 320;
+    if (argsPreview.length > maxPreviewChars) {
+      argsPreview =
+          '${argsPreview.substring(0, maxPreviewChars)}…（参数过长已截断）';
+    }
+    final question = '敏感操作需要确认\n'
+        '工具：$label（$name）\n'
+        '操作：$detail\n'
+        '参数：$argsPreview\n'
+        '规范化参数摘要：${digest.substring(0, 24)}…\n\n'
+        '是否允许仅执行这一次操作？';
+    return _requestUserConfirmation(
+      question,
+      options: const ['允许', '取消'],
+    );
+  }
+
   /// 请求用户确认（创建确认节点，等待用户选择）
   /// [question] 确认问题；[options] 选项列表（null 时二选一确认/取消）
   /// [multiSelect] 是否多选（勾选多个选项后统一确认，默认单选/二选一）
@@ -3187,6 +3428,7 @@ class AgentService {
     List<String>? options,
     bool multiSelect = false,
   }) async {
+    if (_disposed) return '用户已取消';
     if (question.isEmpty) {
       return '确认问题不能为空';
     }
@@ -3208,6 +3450,7 @@ class AgentService {
     // 等待 UI 选择（resolveConfirmation 完成）
     final choice = await completer.future;
     _pendingConfirmations.remove(msg.id);
+    if (_disposed) return '用户已取消';
     // 确认已解决：清理待确认持久化 + 关闭通知
     _clearPendingConfirmation(msg.id);
     AgentNotificationService.instance.onConfirmResolved();
@@ -3271,6 +3514,7 @@ class AgentService {
     List<String>? options, {
     bool multiSelect = false,
   }) {
+    if (_disposed) return;
     final session = _sessionStore?.current;
     if (session == null) return;
     session.messages.removeWhere((m) =>
@@ -3306,6 +3550,7 @@ class AgentService {
   /// 随后新增——若残留 running 记录，重启后 _restorePendingConfirmations 会
   /// 把它恢复成"待确认"UI（多选框/按钮仍可点），与实际已选择不符。
   void _clearPendingConfirmation(String msgId) {
+    if (_disposed) return;
     final session = _sessionStore?.current;
     if (session == null) return;
     final before = session.messages.length;
@@ -3348,9 +3593,19 @@ class AgentService {
   /// - 二选一：'确认' 或 '取消'
   /// - 空字符串视为取消
   void resolveConfirmation(String msgId, String choice) {
+    if (_disposed) return;
     final paused = _modelConfirmationPause;
     if (paused != null && paused.message.id == msgId) {
       _modelConfirmationPause = null;
+      final confirmed = _isPositiveConfirmationChoice(choice);
+      if (confirmed) {
+        _grantApprovalsForModelPause(paused);
+      } else {
+        _approvalLedger.clearForContext(
+          sessionId: paused.sessionId,
+          turnId: paused.turnId ?? '',
+        );
+      }
       _clearPendingConfirmation(msgId);
       AgentNotificationService.instance.onConfirmResolved();
       final responseText = _applyConfirmationChoice(
@@ -3359,7 +3614,11 @@ class AgentService {
         paused.message.confirmOptions,
         paused.message.confirmMultiSelect,
       );
-      unawaited(_resumeAfterModelConfirmation(paused, responseText));
+      unawaited(_resumeAfterModelConfirmation(
+        paused,
+        responseText,
+        confirmed: confirmed,
+      ));
       return;
     }
 
@@ -3369,15 +3628,49 @@ class AgentService {
     }
   }
 
+  /// 用户确认模型回合后签发审批凭据（S1，严格按实际调用绑定）。
+  ///
+  /// 只有当同批请求中明确包含敏感工具请求时，才为这些精确请求签发
+  /// `(toolName, 参数哈希, sessionId, turnId)` 一次性凭据；同批没有敏感
+  /// 工具（例如单独的良性 confirmAction）时不签发任何授权，后续敏感工具
+  /// 必须重新由系统展示实际参数并取得用户确认。
+  void _grantApprovalsForModelPause(_ModelConfirmationPause paused) {
+    final sessionId = paused.sessionId;
+    final turnId = paused.turnId ?? '';
+    // 新一轮确认先清理同上下文旧凭据，避免残留授权叠加。
+    _approvalLedger.clearForContext(sessionId: sessionId, turnId: turnId);
+    var issued = 0;
+    for (final request in paused.requests) {
+      final name = request.toolRequest.name;
+      if (name == confirmToolName) continue;
+      final params = _toolInputMap(request.toolRequest.input);
+      if (!_isSensitiveTool(name, params)) continue;
+      _approvalLedger.issue(
+        toolName: name,
+        args: params,
+        sessionId: sessionId,
+        turnId: turnId,
+      );
+      issued++;
+    }
+    _logAi('◆ 用户确认签发敏感工具审批', data: {
+      'turnId': turnId,
+      'issued': issued,
+      'mode': issued == 0 ? 'none' : 'bound',
+    });
+  }
+
   /// 用户确认后继续同一模型回合。
   ///
   /// 同一批工具请求中，确认请求使用用户选择的结果；其余请求在确认后执行。
+  /// [confirmed] 为 false（用户取消）时，同批敏感工具直接拒绝，不再触发
+  /// 新的交互式确认，避免用户取消后仍被重复询问/误执行。
   Future<void> _resumeAfterModelConfirmation(
     _ModelConfirmationPause paused,
-    String confirmationOutput,
-  ) async {
-    _busy = true;
-    busy.value = true;
+    String confirmationOutput, {
+    bool confirmed = false,
+  }) async {
+    _setBusy(true);
     _currentTurnId = paused.turnId;
     _cancelRequested = false;
 
@@ -3398,9 +3691,24 @@ class AgentService {
       }
       if (_cancelRequested) {
         responses.add(_cancelledResponse(request, i));
-      } else {
-        responses.add(await _executeToolRequest(request, i));
+        continue;
       }
+      if (!confirmed) {
+        final input = _toolInputMap(request.toolRequest.input);
+        if (_isSensitiveTool(request.toolRequest.name, input)) {
+          responses.add(ToolResponsePart(
+            toolResponse: ToolResponse(
+              ref: request.toolRequest.ref ??
+                  '${request.toolRequest.name}-$i',
+              name: request.toolRequest.name,
+              output: '安全拦截：用户已取消敏感操作确认，'
+                  '未执行 ${request.toolRequest.name}。',
+            ),
+          ));
+          continue;
+        }
+      }
+      responses.add(await _executeToolRequest(request, i));
     }
 
     paused.trace.toolResponses += responses.length;
@@ -3476,8 +3784,8 @@ class AgentService {
         _persistTurnTrace(paused.trace);
         _activeStreamMsg = null;
         _resetA2uiTurnState();
-        _busy = false;
-        busy.value = false;
+        _setBusy(false);
+        _approvalLedger.clear();
         _currentTurnId = null;
         _cancelRequested = false;
         unawaited(_finalizeSessionTokens());
@@ -3496,12 +3804,16 @@ class AgentService {
     if (_cancelRequested) {
       return '已停止，工具调用被取消';
     }
-    // B5 安全护栏：敏感工具（卸载/清数据/恢复备份等）必须先经 confirmAction 确认。
-    // 页面不可见（后台执行）时，敏感工具未经用户确认 → 拒绝执行，避免静默破坏。
-    // （confirmAction 是独立的确认工具调用；此处拦截的是"跳过确认直接执行敏感操作"）
-    if (_isSensitiveTool(name, params) && !_isConfirmationSurfaceVisible) {
-      return '安全拦截：$name 需要用户确认，但 AI 助手页不在前台。'
-          '已通过通知发起确认，请先确认后再让助手执行。';
+    // S1 安全护栏：敏感工具（卸载/清数据/恢复备份/MCP/alwaysSensitive 等）
+    // 必须持有用户确认后签发的精确一次性审批凭据（绑定 toolName + 规范化
+    // 参数哈希 + sessionId + turnId），校验后立即消费。没有精确凭据时：
+    // 确认界面可见则由系统展示真实工具/参数直接向用户确认；不可见则拒绝。
+    // 不存在任何仅凭回合/前台可见放行的宽泛路径。
+    if (_isSensitiveTool(name, params)) {
+      final rejection = await _authorizeSensitiveToolAction(name, params);
+      if (rejection != null) {
+        return rejection;
+      }
     }
     // 工具调用前，把已输出的流式文本定稿为独立 agent 消息
     // （实现"回复→工具→回复→工具"的分步展示）
@@ -3828,9 +4140,8 @@ class AgentService {
   /// 执行一轮"后台继续生成"：把异步工具结果作为续接指令注入 Genkit 上下文，
   /// 复用一个内部生成回合（不加用户消息，模型依据结果继续回复）。
   Future<void> _runAgentContinuation(bool success, String toolResult) async {
-    if (!_initialized || _busy) return;
-    _busy = true;
-    busy.value = true;
+    if (_disposed || !_initialized || _busy) return;
+    _setBusy(true);
     AgentTurnTrace? traceRef;
     try {
       // 注入"异步工具完成"续接指令到上下文（用 user 角色——所有 LLM API 均接受，
@@ -3847,6 +4158,7 @@ class AgentService {
       // 用新的 turnId，独立展示这一轮"完成 → 建议"的回复
       _currentTurnId = 'turn-${DateTime.now().millisecondsSinceEpoch}';
       _turnSessionId = _sessionStore?.current?.id;
+      _approvalLedger.clear();
       _streamRaw = '';
       _activeStreamMsg = AgentMessage(
         isUser: false,
@@ -3980,8 +4292,8 @@ class AgentService {
       _activeStreamMsg = null;
       _persistA2uiTurnMessage();
       _resetA2uiTurnState();
-      _busy = false;
-      busy.value = false;
+      _setBusy(false);
+      _approvalLedger.clear();
       _currentTurnId = null;
       _cancelRequested = false;
       unawaited(_finalizeSessionTokens());
@@ -4046,6 +4358,7 @@ class AgentService {
     DownloadTask? downloadStatus,
     int? durationMs,
   }) {
+    if (_disposed) return;
     final idx = messages.value.indexWhere((e) => e.id == msg.id);
     if (idx < 0) return;
     final current = messages.value[idx];
@@ -4077,6 +4390,7 @@ class AgentService {
   /// 保持工具状态 running，仅更新 toolDetail（UI 显示当前阶段），
   /// 不产生新的消息记录。工具结束时由 [_updateToolMessage] 定稿。
   void _updateToolStep(String step) {
+    if (_disposed) return;
     final msg = _currentToolMsg;
     if (msg == null) return;
     final idx = messages.value.indexWhere((e) => e.id == msg.id);
@@ -4557,6 +4871,7 @@ class AgentService {
     void Function(DownloadTask)? onStatus,
     void Function(bool success, String message)? onFinished,
   ) {
+    if (_disposed) return;
     final id = task.id;
     if (id == null) {
       onStatus?.call(task);
@@ -4570,6 +4885,7 @@ class AgentService {
     // 订阅流：progress/merging/completed/failed 均推送，终态后取消
     StreamSubscription<DownloadTask>? sub;
     sub = service.watch(id).listen((da) {
+      if (_disposed) return;
       if (_cancelRequested) {
         // 用户停止：取消下载并结束订阅
         try {
@@ -4605,6 +4921,7 @@ class AgentService {
 
     // 竞态兜底：任务在订阅前已终态（watch 不再推送）时，读一次当前状态收尾
     unawaited(service.getTask(id).then((current) {
+      if (_disposed) return;
       if (current != null) {
         final terminal = current.status == DownloadStatusEnum.completed ||
             current.status == DownloadStatusEnum.failed ||
@@ -4628,7 +4945,7 @@ class AgentService {
     }));
 
     // 保留引用防止被 GC；终态后由回调 cancel
-    _downloadWatchSubs[id] = sub;
+    if (!_disposed) _downloadWatchSubs[id] = sub;
   }
 
   /// 推送下载进度通知（B2：退出页面后仍可见；页面内对话时消息卡进度条已实时展示，跳过）
@@ -5179,9 +5496,10 @@ class AgentService {
 
   /// 开启/关闭 AI 文件访问（设置页调用）。
   Future<void> setFileAccessEnabled(bool enabled) async {
-    fileAccessEnabled.value = enabled;
+    if (_disposed) return;
+    _setFileAccessEnabled(enabled);
     await AgentFileSettings.saveEnabled(enabled);
-    if (enabled && _sessionStore?.current != null) {
+    if (!_disposed && enabled && _sessionStore?.current != null) {
       await _loadSessionWorkspace();
     }
   }
@@ -5196,7 +5514,7 @@ class AgentService {
         (info.uri == null || !await SafWorkspaceFs.hasPermission(info.uri!))) {
       throw const AgentWorkspaceException('外部工作区授权已失效，请重新选择目录');
     }
-    currentWorkspace.value = info;
+    _setCurrentWorkspace(info);
     await _sessionStore?.writeMeta(
       'session_workspace:${session.id}',
       info.id,
@@ -5214,7 +5532,7 @@ class AgentService {
     final session = _sessionStore?.current;
     await workspaceService.removeWorkspace(workspaceId);
     final info = await workspaceService.currentWorkspace();
-    currentWorkspace.value = info;
+    _setCurrentWorkspace(info);
     if (session != null) {
       final key = 'session_workspace:${session.id}';
       final bound = await _sessionStore?.readMeta(key);
@@ -5231,7 +5549,7 @@ class AgentService {
     if (id.isEmpty) return;
     try {
       final info = await workspaceService.selectWorkspace(id);
-      currentWorkspace.value = info;
+      _setCurrentWorkspace(info);
     } catch (error) {
       appLog.warning('AgentService: 绑定工作区 $id 失败 - $error');
     }
@@ -5243,7 +5561,7 @@ class AgentService {
     if (session == null) {
       final info = await workspaceService
           .selectWorkspace(AgentWorkspaceService.defaultWorkspaceId);
-      currentWorkspace.value = info;
+      _setCurrentWorkspace(info);
       return;
     }
     String id = AgentWorkspaceService.defaultWorkspaceId;
@@ -5256,7 +5574,7 @@ class AgentService {
       appLog.warning('AgentService: 读取会话工作区失败 - $error');
     }
     final info = await workspaceService.selectWorkspace(id);
-    currentWorkspace.value = info;
+    _setCurrentWorkspace(info);
   }
 
   /// 本轮可下发的工具：未开启文件访问时剔除文件工具。
@@ -5694,12 +6012,14 @@ class AgentService {
   /// 停止当前生成（对话流 + 工具调用）
   /// 由输入栏停止按钮 / AiChatWidget 停止按钮回调调用
   void stopGenerating() {
+    if (_disposed) return;
     // 模型回合暂停等待确认时没有活跃的模型流：直接结束本轮，避免用户
     // 点了停止还要先处理确认框。
     final paused = _modelConfirmationPause;
     if (paused != null) {
       _modelConfirmationPause = null;
       _pendingConfirmations.remove(paused.message.id);
+      _cancelPendingConfirmations();
       _clearPendingConfirmation(paused.message.id);
       AgentNotificationService.instance.onConfirmResolved();
       _updateToolMessage(
@@ -5713,8 +6033,8 @@ class AgentService {
       _logAi('⏱ 回合结束（确认等待中停止）', data: paused.trace.toJson());
       _persistTurnTrace(paused.trace);
       _activeStreamMsg = null;
-      _busy = false;
-      busy.value = false;
+      _setBusy(false);
+      _approvalLedger.clear();
       final needsReconfigure = _pendingModelReconfigure;
       _pendingModelReconfigure = false;
       _currentTurnId = null;
@@ -5726,6 +6046,10 @@ class AgentService {
     }
 
     _cancelRequested = true;
+    _approvalLedger.clear();
+    // 工具级确认（文件/Cookie 等 _requestUserConfirmation）正在等待时必须
+    // 以“取消”完成，否则工具调用会永久挂起、无法结束本轮。
+    _cancelPendingConfirmations();
     // 中断正在执行的下载工具
     final download = _currentDownloadStatus;
     if (download != null && download.isActive) {
@@ -5837,6 +6161,25 @@ class AgentService {
     Map<String, dynamic> params,
   ) =>
       _runAction(name, params);
+
+  /// 测试接缝：敏感工具审批台账（S1）。
+  @visibleForTesting
+  AgentApprovalLedger get debugApprovalLedger => _approvalLedger;
+
+  /// 测试接缝：审批凭据绑定的当前 sessionId/turnId。
+  @visibleForTesting
+  String get debugApprovalSessionId => _approvalSessionId;
+
+  @visibleForTesting
+  String get debugApprovalTurnId => _approvalTurnId;
+
+  /// 测试接缝：当前待确认请求数量。
+  @visibleForTesting
+  int get debugPendingConfirmationCount => _pendingConfirmations.length;
+
+  /// 测试接缝：当前下载进度订阅数量。
+  @visibleForTesting
+  int get debugDownloadWatchSubCount => _downloadWatchSubs.length;
 
   /// 测试接缝：直接跑自定义 loop（不依赖 UI 初始化）
   @visibleForTesting
@@ -5963,6 +6306,11 @@ class AgentService {
       options,
       multiSelect: multiSelect,
     );
+    // 新的确认暂停期间清理旧的未消费敏感凭据，避免取消后仍被消费。
+    _approvalLedger.clearForContext(
+      sessionId: _approvalSessionId,
+      turnId: _currentTurnId ?? '',
+    );
     _modelConfirmationPause = _ModelConfirmationPause(
       message: msg,
       requests: List<ToolRequestPart>.of(requests),
@@ -5971,6 +6319,7 @@ class AgentService {
       toolNames: List<String>.of(toolNames),
       trace: trace,
       turnId: _currentTurnId,
+      sessionId: _approvalSessionId,
     );
     _lastTurnTrace = trace;
     _logAi('◆ 回合暂停等待确认', data: {
@@ -6356,12 +6705,7 @@ class AgentService {
       case useSkillToolName:
         return _skillStore.readSkill(input['skillName']?.toString() ?? '');
       case confirmToolName:
-        return _requestUserConfirmation(
-          input['question']?.toString() ?? '',
-          options: _parseOptions(input['options']),
-          multiSelect: input['multiSelect'] == true ||
-              input['multiSelect']?.toString() == 'true',
-        );
+        return _confirmAction(input);
       case rememberToolName:
         return _remember(input['text']?.toString() ?? '');
       case forgetToolName:
@@ -6433,8 +6777,8 @@ class AgentService {
     }
 
     if (_busy) return;
-    _busy = true;
-    busy.value = true;
+    _setBusy(true);
+    _approvalLedger.clear();
 
     // 开启新回合（该轮的用户/助手/工具消息共享 turnId）
     _currentTurnId = 'turn-${DateTime.now().millisecondsSinceEpoch}';
@@ -6665,8 +7009,8 @@ class AgentService {
         }
         _activeStreamMsg = null;
         _resetA2uiTurnState();
-        _busy = false;
-        busy.value = false;
+        _setBusy(false);
+        _approvalLedger.clear();
         final needsReconfigure = _pendingModelReconfigure;
         _pendingModelReconfigure = false;
         _currentTurnId = null;
@@ -6772,6 +7116,25 @@ class AgentService {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+
+    // A6.1：先完成等待中的工具确认，避免调用方永久挂起；后续写入由
+    // _disposed 守卫拦截，不再触碰已 dispose 的 ValueNotifier。
+    _cancelPendingConfirmations();
+    _modelConfirmationPause = null;
+    _approvalLedger.clear();
+
+    // A6.1：取消下载进度订阅，避免 dispose 后继续回调/写通知器。
+    final downloadSubs = _downloadWatchSubs.values.toList();
+    _downloadWatchSubs.clear();
+    for (final sub in downloadSubs) {
+      try {
+        unawaited(sub.cancel().then<void>((_) {}, onError: (Object _) {}));
+      } catch (_) {
+        // 忽略取消订阅异常（dispose 必须幂等、不抛出）
+      }
+    }
+    _currentDownloadStatus = null;
+
     _ai = null;
     _disposeAgentHttpClient();
     unawaited(_disposeMcpClients());

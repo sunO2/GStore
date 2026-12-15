@@ -5,9 +5,9 @@ import 'package:gstore/core/core.dart';
 
 /// 页面问答/内嵌 Surface 的敏感工具确认回归。
 ///
-/// 背景：`fileApprove` 是 alwaysSensitive，`_runAction` 原来只用
-/// `HomeTabVisibility.agentActive` 判断前台；页面问答是浏览器 sheet，
-/// AI 助手页不在前台 → 工具在进入确认前被拦截，用户看不到确认框。
+/// 背景：S1 之后，敏感工具（如 alwaysSensitive 的 `fileApprove`）在进入
+/// 工具自身确认流程前，必须先持有用户确认签发的**一次性审批凭据**；
+/// 仅凭 interactiveSurface / 页面在前台不再放行。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -44,10 +44,56 @@ void main() {
     'content': '// ==UserScript==\n// @name demo\n// ==/UserScript==\n',
   };
 
-  test('interactiveSurface 让 fileApprove 进入确认 UI，取消后不写入', () async {
+  test('interactiveSurface 无精确凭据时：系统展示真实操作确认，取消则安全拦截', () async {
     final service = buildService(interactiveSurface: true)
       ..fileAccessEnabled.value = true;
     addTearDown(service.dispose);
+
+    final future = service.debugRunAction('fileApprove', approveParams);
+    AgentMessage? confirmation;
+    for (var i = 0; i < 200 && confirmation == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      for (final m in service.messages.value.reversed) {
+        if (m.toolType == AgentToolType.confirm &&
+            m.toolStatus == AgentToolStatus.running) {
+          confirmation = m;
+          break;
+        }
+      }
+    }
+    expect(confirmation, isNotNull, reason: '应弹出绑定实际敏感操作的确认卡片');
+    final question = confirmation!.toolDetail ?? '';
+    expect(question, contains('fileApprove'));
+    expect(question, contains('scripts/demo.user.js'));
+
+    service.resolveConfirmation(confirmation.id, '取消');
+    final result = await future;
+    expect(result, contains('安全拦截'));
+  });
+
+  test('非交互 Surface 同样在进入确认前被后台安全门禁拦截', () async {
+    final service = buildService(interactiveSurface: false);
+    addTearDown(service.dispose);
+
+    final result = await service.debugRunAction('fileApprove', approveParams);
+    expect(result, contains('安全拦截'));
+    expect(
+      service.messages.value.any((m) => m.toolType == AgentToolType.confirm),
+      isFalse,
+    );
+  });
+
+  test('持有参数一致的一次性审批后，interactiveSurface 可进入工具确认 UI', () async {
+    final service = buildService(interactiveSurface: true)
+      ..fileAccessEnabled.value = true;
+    addTearDown(service.dispose);
+
+    service.debugApprovalLedger.issue(
+      toolName: 'fileApprove',
+      args: approveParams,
+      sessionId: service.debugApprovalSessionId,
+      turnId: service.debugApprovalTurnId,
+    );
 
     final future = service.debugRunAction('fileApprove', approveParams);
 
@@ -69,17 +115,5 @@ void main() {
     service.resolveConfirmation(confirmation.id, '取消');
     final result = await future;
     expect(result, contains('用户已取消'));
-  });
-
-  test('非交互 Surface 仍在进入确认前被后台安全门禁拦截', () async {
-    final service = buildService(interactiveSurface: false);
-    addTearDown(service.dispose);
-
-    final result = await service.debugRunAction('fileApprove', approveParams);
-    expect(result, contains('安全拦截'));
-    expect(
-      service.messages.value.any((m) => m.toolType == AgentToolType.confirm),
-      isFalse,
-    );
   });
 }
