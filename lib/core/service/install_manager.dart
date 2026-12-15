@@ -11,6 +11,15 @@ import 'package:gstore/core/rust/core_bootstrap.dart';
 import 'package:gstore/core/shell/rust_shizuku_runner.dart';
 import 'package:shizuku_api/shizuku_api.dart';
 
+/// 严格 Android 包名校验：仅允许 ASCII 字母/数字/下划线和点分隔，至少两段，
+/// 且首段以字母开头。禁止任何 shell 元字符/路径穿越/空白/换行。
+final RegExp _androidPackageNamePattern =
+    RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$');
+
+/// 校验包名是否符合 Android 包名规则（供命令构造与测试复用）。
+bool isValidAndroidPackageName(String packageName) =>
+    _androidPackageNamePattern.hasMatch(packageName);
+
 /// XAPK 扩展名判断（大小写不敏感）。
 bool isXapkPath(String path) => path.toLowerCase().endsWith('.xapk');
 
@@ -1416,10 +1425,23 @@ class InstallManager implements IInstallService {
     return _runShizukuCommand(_stageAndInstallCommand(filePath));
   }
 
+  /// 校验包名并记录安全日志（不记录原始危险输入或完整命令）。
+  bool _validatePackageNameForCommand(String packageName, String operation) {
+    if (isValidAndroidPackageName(packageName)) return true;
+    appLog.error('InstallManager: 拒绝非法包名（安全校验失败）', data: {
+      'operation': operation,
+      'packageNameLength': packageName.length,
+    });
+    return false;
+  }
+
   /// 卸载/停用/启用应用（Shizuku）
   /// [action] uninstall（卸载）/ disable（停用）/ enable（启用）
   /// 返回是否成功
   Future<bool> managePackage(String packageName, String action) async {
+    if (!_validatePackageNameForCommand(packageName, 'managePackage:$action')) {
+      return false;
+    }
     if (action == 'uninstall') {
       try {
         await _installFacade.uninstall(packageName);
@@ -1435,9 +1457,8 @@ class InstallManager implements IInstallService {
       }
     }
     final command = switch (action) {
-      'uninstall' => 'pm uninstall --user 0 "$packageName"',
-      'disable' => 'pm disable-user --user 0 "$packageName"',
-      'enable' => 'pm enable "$packageName"',
+      'disable' => 'pm disable-user --user 0 ${_shQuote(packageName)}',
+      'enable' => 'pm enable ${_shQuote(packageName)}',
       _ => '',
     };
     if (command.isEmpty) return false;
@@ -1446,19 +1467,28 @@ class InstallManager implements IInstallService {
 
   /// 清理应用数据（相当于清除全部数据，保留 APK）
   Future<bool> clearAppData(String packageName) async {
-    return _runShizukuCommand('pm clear "$packageName"');
+    if (!_validatePackageNameForCommand(packageName, 'clearAppData')) {
+      return false;
+    }
+    return _runShizukuCommand('pm clear ${_shQuote(packageName)}');
   }
 
   /// 清理应用缓存（仅缓存，不删除数据）
   /// 使用 pm clear --cache-only 只清除缓存目录，速度快不会卡 UI
   /// 注：不要使用 pm trim-caches（会全局扫描极慢导致 ANR）
   Future<bool> clearAppCache(String packageName) async {
-    return _runShizukuCommand('pm clear --cache-only "$packageName"');
+    if (!_validatePackageNameForCommand(packageName, 'clearAppCache')) {
+      return false;
+    }
+    return _runShizukuCommand('pm clear --cache-only ${_shQuote(packageName)}');
   }
 
   /// 强制停止应用
   Future<bool> forceStopApp(String packageName) async {
-    return _runShizukuCommand('am force-stop "$packageName"',
+    if (!_validatePackageNameForCommand(packageName, 'forceStopApp')) {
+      return false;
+    }
+    return _runShizukuCommand('am force-stop ${_shQuote(packageName)}',
         checkPmSuccess: false);
   }
 

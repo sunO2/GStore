@@ -373,7 +373,7 @@ void main() {
             await InstallManager.instance.clearAppData('com.example.app');
 
         expect(ok, isTrue);
-        expect(fakeApi.commands.single, 'pm clear "com.example.app"');
+        expect(fakeApi.commands.single, "pm clear 'com.example.app'");
       });
 
       test('forceStopApp（am 成功无输出）→ true', () async {
@@ -382,7 +382,7 @@ void main() {
             await InstallManager.instance.forceStopApp('com.example.app');
 
         expect(ok, isTrue);
-        expect(fakeApi.commands.single, 'am force-stop "com.example.app"');
+        expect(fakeApi.commands.single, "am force-stop 'com.example.app'");
       });
 
       test('silentInstall 返回 Success → true（默认 checkPmSuccess）', () async {

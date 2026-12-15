@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -74,6 +75,7 @@ class LocalLlmService {
   Directory? _dir;
   final Map<String, LocalLlmModel> _models = {};
   bool _indexed = false;
+  bool _indexLoadFailed = false;
 
   HttpServer? _server;
   String? _token;
@@ -84,7 +86,8 @@ class LocalLlmService {
   // ---------------------------------------------------------------- 目录/索引
 
   Future<Directory> _modelsDir() async {
-    if (_dir != null) return _dir!;
+    final cached = _dir;
+    if (cached != null) return cached;
     final base = await getApplicationSupportDirectory();
     final dir = Directory(p.join(base.path, 'gstore_models'));
     if (!dir.existsSync()) dir.createSync(recursive: true);
@@ -94,37 +97,74 @@ class LocalLlmService {
 
   Future<File> _indexFile() async => File(p.join((await _modelsDir()).path, 'models.json'));
 
+  /// 测试用：替换模型目录并重置内存索引状态。
+  @visibleForTesting
+  void debugResetForTest({Directory? dir}) {
+    _dir = dir;
+    _models.clear();
+    _indexed = false;
+    _indexLoadFailed = false;
+  }
+
   Future<void> _ensureIndex() async {
     if (_indexed) return;
     _indexed = true;
+    _indexLoadFailed = false;
+    File? indexFile;
+    var existed = false;
     try {
-      final f = await _indexFile();
-      if (f.existsSync()) {
-        final decoded = jsonDecode(await f.readAsString());
-        if (decoded is List) {
-          for (final e in decoded) {
-            if (e is Map<String, dynamic>) {
-              final m = LocalLlmModel.fromJson(e);
-              if (m.id.isNotEmpty) _models[m.id] = m;
-            }
+      indexFile = await _indexFile();
+      existed = indexFile.existsSync();
+      if (existed) {
+        final decoded = jsonDecode(await indexFile.readAsString());
+        if (decoded is! List) {
+          throw const FormatException('models.json 顶层不是数组');
+        }
+        final parsed = <String, LocalLlmModel>{};
+        for (final e in decoded) {
+          if (e is Map<String, dynamic>) {
+            final m = LocalLlmModel.fromJson(e);
+            if (m.id.isNotEmpty) parsed[m.id] = m;
           }
         }
+        _models.addAll(parsed);
       }
     } catch (e) {
-      appLog.error('LocalLlmService: 读取模型索引失败 - $e');
+      // 读取/解析失败时保留原文件并停止后续保存，避免用空索引覆盖 models.json。
+      _indexLoadFailed = true;
+      _models.clear();
+      appLog.error('LocalLlmService: 读取模型索引失败（保留原文件，不覆盖保存） - $e');
+      return;
     }
-    await _saveIndex();
+    // 已有合法索引时不重写（避免无意义的规范化写盘/缓存失效）；仅首次创建空索引。
+    if (!existed) {
+      await _saveIndex();
+    }
   }
 
   Future<void> _saveIndex() async {
+    if (_indexLoadFailed) {
+      appLog.warning('LocalLlmService: 模型索引加载失败，跳过保存以避免覆盖原文件');
+      return;
+    }
+    File? tmp;
     try {
       final f = await _indexFile();
-      await f.writeAsString(
+      tmp = File('${f.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+      await tmp.writeAsString(
         jsonEncode(_models.values.map((m) => m.toJson()).toList()),
         flush: true,
       );
+      await tmp.rename(f.path);
+      tmp = null;
     } catch (e) {
       appLog.error('LocalLlmService: 保存模型索引失败 - $e');
+      final leftover = tmp;
+      if (leftover != null && leftover.existsSync()) {
+        try {
+          await leftover.delete();
+        } catch (_) {}
+      }
     }
   }
 
@@ -205,8 +245,12 @@ class LocalLlmService {
   Future<void> deleteModel(String id) async {
     await _ensureIndex();
     final m = _models[id];
+    if (m == null) {
+      appLog.warning('LocalLlmService: 删除模型失败（未找到模型） - $id');
+      return;
+    }
     try {
-      final f = File(await modelPath(m!));
+      final f = File(await modelPath(m));
       if (f.existsSync()) await f.delete();
       final d = f.parent;
       if (d.existsSync()) await d.delete(recursive: true);
@@ -287,7 +331,8 @@ class LocalLlmService {
 
   /// 启动 loopback OpenAI 兼容端点：GET /v1/models、POST /v1/chat/completions。
   Future<String> startServer({int port = defaultPort}) async {
-    if (_server != null) return baseUrl!;
+    final existingBaseUrl = baseUrl;
+    if (existingBaseUrl != null) return existingBaseUrl;
     _token = await _loadOrCreateToken();
     HttpServer server;
     try {
@@ -301,7 +346,7 @@ class LocalLlmService {
     _serverPort = server.port;
     appLog.info('LocalLlmService: 本地端点已启动 http://127.0.0.1:$_serverPort/v1');
     unawaited(_serve(server));
-    return baseUrl!;
+    return baseUrl ?? 'http://127.0.0.1:$_serverPort/v1';
   }
 
   /// token 持久化：**跨启动保持不变**——否则每次重启端点都会换密钥，
@@ -434,8 +479,10 @@ ws ::= [ \t\n\r]*
     final m =
         RegExp(r'<tool_call>\s*(\{[\s\S]*?\})\s*</tool_call>').firstMatch(text);
     if (m == null) return null;
+    final payload = m.group(1);
+    if (payload == null) return null;
     try {
-      final obj = jsonDecode(m.group(1)!) as Map<String, dynamic>;
+      final obj = jsonDecode(payload) as Map<String, dynamic>;
       final name = (obj['name'] ?? '').toString();
       if (name.isEmpty) return null;
       var args = obj['arguments'];
