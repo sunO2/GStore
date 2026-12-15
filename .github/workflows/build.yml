@@ -13,8 +13,56 @@ env:
   SCCACHE_CACHE_SIZE: 10G
   CARGO_TERM_COLOR: always
 jobs:
+  flutter-test:
+    name: flutter test (host gate + env quarantine report)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v5
+
+      - name: Cache Flutter pub
+        uses: actions/cache@v6
+        id: flutter-test-pub-cache
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+
+      - name: Install host test dependencies (sqlite3)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev sqlite3
+
+      - name: Install dependencies
+        id: pub_get
+        run: flutter pub get
+
+      # Blocking gate: all test files except the tracked environment-only
+      # quarantine list in scripts/ci/run_flutter_tests.sh. Host SQLite is
+      # installed above so DB suites (snapshot_store/backup_js_channel) stay in
+      # this gate instead of being excluded.
+      - name: Run blocking Flutter test gate
+        run: bash scripts/ci/run_flutter_tests.sh gate
+
+      # Non-blocking visibility for the environment-dependent suites (loopback
+      # HttpServer blocked by flutter_test HttpOverrides, host .so, harness
+      # load failure). Expected failures here do not fail the workflow, but the
+      # bucket is still executed so it can be promoted back once fixed.
+      - name: Run environment-dependent Flutter tests (non-blocking report)
+        if: always() && steps.pub_get.outcome == 'success'
+        continue-on-error: true
+        run: bash scripts/ci/run_flutter_tests.sh env
+
   build:
     name: install dependencies
+    needs: flutter-test
     runs-on: ubuntu-latest
     steps:
 
@@ -248,9 +296,9 @@ jobs:
           GSTORE_MODULE_DIR: ${{ github.workspace }}/rust/release-modules
         run: bash scripts/ci/assert_proxy_module_artifacts.sh "$GSTORE_MODULE_DIR"
 
-      # 暂时禁用 flutter test（宿主/CI 环境缺失 libsqlite3.so 导致大量 DB 用例失败）；
-      # 恢复时取消下面一行注释即可。
-      # - run: flutter test
+      # flutter test 门禁已拆分到独立 job `flutter-test`（宿主安装 libsqlite3-dev，
+      # 环境性用例由 scripts/ci/run_flutter_tests.sh 单独隔离为非阻塞报告）；
+      # build job 通过 `needs: flutter-test` 被测试门禁阻塞。
 
       # 完整包：内置全部可下载模块 .so（保持既有行为与发布文件名）。
       # --obfuscate 收缩 Dart 符号表（libapp.so 更小），崩溃栈需用

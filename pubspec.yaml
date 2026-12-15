@@ -19,7 +19,13 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.38+1
 
 environment:
-  sdk: ^3.5.3
+  # 依据 pubspec.lock 的 sdks 段：dart ">=3.13.0 <4.0.0"、flutter ">=3.47.0"；
+  # CI 固定 Flutter 3.50.1（.github/workflows/*.yml）。a2ui_core / a2ui_flutter
+  # 等已解析依赖要求 Dart >=3.13，故此处与 lockfile 对齐而不是维持 ^3.5.3。
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+  # 后续项（本轮不执行）：Flutter 3.50 的 material_ui import 全仓迁移另行排期，
+  # 当前暂保留 package:flutter/material.dart 与 Cupertino 的既有导入。
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -55,10 +61,12 @@ dependencies:
     git:
       url: https://github.com/sunO2/installed_apps.git
       ref: 8d4861f4acf879840642351cb6d008157955f7ba
-  jovial_svg: any
-  path_provider: any
-  crypto: any
-  dio: any
+  # 主依赖约束按 pubspec.lock 当前解析版本收紧为 caret（不做破坏性升级）：
+  # jovial_svg 1.1.24 / path_provider 2.1.5 / crypto 3.0.8 / dio 5.8.0+1。
+  jovial_svg: ^1.1.24
+  path_provider: ^2.1.5
+  crypto: ^3.0.8
+  dio: ^5.8.0+1
   rhttp:
     git:
       url: https://github.com/sunO2/rhttp.git
@@ -78,7 +86,8 @@ dependencies:
 
 
   flutter_rust_bridge: 2.12.0
-  path: any
+  # pubspec.lock 解析版本 1.9.1。
+  path: ^1.9.1
   xml: ^6.5.0
   genkit: ^1.0.3
   genkit_google_genai: ^1.2.0
@@ -121,10 +130,13 @@ dev_dependencies:
   dart_pubspec_licenses: ^3.0.12
 
 # Rust FFI 配置
-  sqlite3: any
-  flutter_secure_storage_platform_interface: any
-  path_provider_platform_interface: any
-  fake_async: any
+  # 以下 any 同样按 pubspec.lock 当前解析版本收紧为 caret（不做升级）：
+  # sqlite3 2.7.4 / flutter_secure_storage_platform_interface 2.1.1 /
+  # path_provider_platform_interface 2.1.2 / fake_async 1.3.3。
+  sqlite3: ^2.7.4
+  flutter_secure_storage_platform_interface: ^2.1.1
+  path_provider_platform_interface: ^2.1.2
+  fake_async: ^1.3.3
 flutter_rust_bridge:
   # Rust 输入（模块路径）
   rust_input: gstore_host::bridge

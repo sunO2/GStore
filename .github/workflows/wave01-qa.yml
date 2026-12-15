@@ -24,6 +24,7 @@ on:
       - 'test/channel_migration_test.dart'
       - 'lib/core/**'
       - 'scripts/qa/**'
+      - 'scripts/ci/dart_analyze_baseline.sh'
       - 'scripts/dev/check_c_abi.sh'
       - 'scripts/dev/generate_c_header.sh'
       - 'docs/qa-baseline.json'
@@ -52,6 +53,7 @@ on:
       - 'test/channel_migration_test.dart'
       - 'lib/core/**'
       - 'scripts/qa/**'
+      - 'scripts/ci/dart_analyze_baseline.sh'
       - 'scripts/dev/check_c_abi.sh'
       - 'scripts/dev/generate_c_header.sh'
       - 'docs/qa-baseline.json'
@@ -153,16 +155,8 @@ jobs:
       - name: flutter pub get
         run: flutter pub get
 
-      - name: Dart analyze (baseline findings are tolerated; rc 0/2 only)
-        run: |
-          set +e
-          dart analyze lib/
-          rc=$?
-          set -e
-          echo "dart analyze exit=$rc"
-          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
-            exit "$rc"
-          fi
+      - name: Dart analyze (baseline-aware; NEW findings fail)
+        run: bash scripts/ci/dart_analyze_baseline.sh --baseline docs/qa-baseline.json
 
       - name: Rust contract tests
         run: cargo test --manifest-path rust/gstore_contract/Cargo.toml
