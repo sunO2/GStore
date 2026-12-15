@@ -6,12 +6,13 @@ library;
 
 import 'dart:convert';
 
-const String webViewFetchHookScript = r'''
+const String _webViewFetchHookTemplate = r'''
 (function () {
   if (window.__gstoreFetchHooked) return;
   window.__gstoreFetchHooked = true;
 
   var HANDLER = 'gstoreWebviewRequest';
+  var __gsToken = __GS_TOKEN_LITERAL__;
   var MAX_BODY = 65536;
   var queue = [];
 
@@ -62,6 +63,7 @@ const String webViewFetchHookScript = r'''
 
   function deliver(payload) {
     try {
+      payload.token = __gsToken;
       var bridge = window.flutter_inappwebview;
       if (bridge && typeof bridge.callHandler === 'function') {
         bridge.callHandler(HANDLER, payload).catch(function () {});
@@ -147,6 +149,16 @@ const String webViewFetchHookScript = r'''
   };
 })();
 ''';
+
+/// 构造带能力令牌的 fetch 抓包钩子；[token] 为空时保留无令牌版本
+/// （无头 WebView 会话不校验桥令牌）。
+String buildWebViewFetchHookScript({String? token}) =>
+    _webViewFetchHookTemplate.replaceAll(
+      '__GS_TOKEN_LITERAL__',
+      token == null ? "''" : jsonEncode(token),
+    );
+
+final String webViewFetchHookScript = buildWebViewFetchHookScript();
 
 /// Keeps `target="_blank"` and `window.open` inside the headless page.
 const String webViewNavigationHookScript = r'''
@@ -354,7 +366,7 @@ const String webViewPageInfoScript = '''
 /// 页面滚动方向 → Flutter：用于 WebView 上滑收起、下滑展开底部操作区。
 ///
 /// 只发送“方向变化 / 到顶”事件，避免滚动期间每帧跨 JS Bridge。
-const String webViewScrollHookScript = r'''
+const String _webViewScrollHookTemplate = r'''
 (function () {
   if (window.__gstoreScrollHooked) return;
   window.__gstoreScrollHooked = true;
@@ -366,7 +378,8 @@ const String webViewScrollHookScript = r'''
 
   function send(y, dir) {
     try {
-      window.flutter_inappwebview.callHandler('gstoreScroll', y, dir);
+      window.flutter_inappwebview.callHandler(
+        'gstoreScroll', y, dir, __GS_TOKEN_LITERAL__);
     } catch (e) {}
   }
 
@@ -399,3 +412,12 @@ const String webViewScrollHookScript = r'''
   }, { passive: true });
 })();
 ''';
+
+/// 构造带能力令牌的滚动方向钩子；[token] 为空时保留无令牌版本。
+String buildWebViewScrollHookScript({String? token}) =>
+    _webViewScrollHookTemplate.replaceAll(
+      '__GS_TOKEN_LITERAL__',
+      token == null ? "''" : jsonEncode(token),
+    );
+
+final String webViewScrollHookScript = buildWebViewScrollHookScript();

@@ -1,6 +1,5 @@
 import 'dart:collection';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
@@ -37,6 +36,7 @@ import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
 import 'package:gstore/core/webview/web_userscript_store.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
+import 'package:gstore/core/webview/webview_bridge_security.dart';
 import 'package:gstore/core/webview/webview_url_normalizer.dart';
 
 import 'web_address_bar.dart';
@@ -154,8 +154,11 @@ img, video, picture, canvas, svg, iframe {
   /// 每个脚本一枚 token，只出现在注入脚本的闭包里；桥调用据此反查脚本。
   final Map<String, String> _userScriptTokens = <String, String>{};
 
-  /// `blob:` 下载的分片缓冲：id → bytes。
-  final Map<String, BytesBuilder> _blobTransfers = <String, BytesBuilder>{};
+  /// 内建 JS Bridge 的每标签页能力令牌：只注入主框架脚本闭包，页面拿不到。
+  final String _bridgeToken = newWebViewBridgeToken();
+
+  /// `blob:` 下载的分片缓冲与 Dart 端边界守卫（20MB / 分片数 / id 生命周期）。
+  final BlobTransferGuard _blobTransfers = BlobTransferGuard();
   bool _isBookmarked = false;
 
   /// 标签页内的前进/后退记录。WebView 重启后原生栈是空的，
@@ -303,6 +306,25 @@ img, video, picture, canvas, svg, iframe {
   @override
   void dispose() {
     widget.tab.removeListener(_onTabStateChanged);
+    // 销毁后让所有进行中的异步回调失效，并清掉分片下载/脚本令牌/抓包缓存。
+    _siteColorRequestId++;
+    _blobTransfers.clear();
+    _userScriptTokens.clear();
+    _toolRequests.clear();
+    _toolLogs.clear();
+    _toolCaptureEnabled = false;
+    _toolHookAdded = false;
+    _pageChatMeta = null;
+    final pendingLoad = _toolLoad;
+    if (pendingLoad != null && !pendingLoad.isCompleted) {
+      pendingLoad.completeError(StateError('页面已关闭'));
+      // 若 _toolOpen 尚未走到 await load.future，先挂一个忽略监听，避免
+      // Completer 错误在销毁时序里变成未处理异步异常。
+      pendingLoad.future.ignore();
+    }
+    _toolLoad = null;
+    _controller = null;
+    _webView = null;
     _findController.dispose();
     _findFocus.dispose();
     super.dispose();
@@ -629,6 +651,7 @@ img, video, picture, canvas, svg, iframe {
   }
 
   void _notifyMeta() {
+    if (!mounted) return;
     _pageChatMeta?.value = (url: _currentUrl, title: _displayTitle);
     widget.tab.setLocation(
       url: _atHome ? null : _currentUrl,
@@ -716,14 +739,28 @@ img, video, picture, canvas, svg, iframe {
     };
   }
 
-  bool _isHomeAddress(String? url) {
-    if (url == null || url.isEmpty) return false;
-    final entry = _homeConfig.entryUrl;
-    if (entry == null) return isWebHomeUrl(url);
-    return url == entry ||
-        url.startsWith('$entry?') ||
-        url.startsWith('$entry#');
-  }
+  bool _isHomeAddress(String? url) => isAllowedHomeUrl(
+        url,
+        homeOrigin: kWebHomeOrigin,
+        builtin: _homeConfig.mode == WebHomeMode.builtin,
+        entryUrl: _homeConfig.entryUrl,
+      );
+
+  bool _isAllowedCurrentDocument() => isAllowedDocumentUrl(
+        _currentUrl,
+        homeOrigin: kWebHomeOrigin,
+        builtinHome: _homeConfig.mode == WebHomeMode.builtin,
+        homeEntryUrl: _homeConfig.entryUrl,
+      );
+
+  /// 内建桥接只接受主框架文档来源：普通 http(s) 页面或应用主页。
+  bool _isBridgeDocumentAllowed() => mounted && _isAllowedCurrentDocument();
+
+  bool _checkBridgeToken(Object? token) =>
+      mounted && isValidBridgeToken(token, _bridgeToken);
+
+  bool _isHomeDocumentAllowed() =>
+      mounted && _atHome && _isHomeAddress(_currentUrl);
 
   /// 构建内置主页文档（主题变量直接写进首帧，避免闪白）。
   String _buildHomeDocument() {
@@ -761,6 +798,7 @@ img, video, picture, canvas, svg, iframe {
     if (!mounted) return;
     final config = WebHomeStore.instance.config;
     final controller = _controller;
+    _blobTransfers.clear();
     setState(() {
       _homeConfig = config;
       _atHome = true;
@@ -778,6 +816,7 @@ img, video, picture, canvas, svg, iframe {
           debugPrint('WebPage: 读取内置主页失败 - $error');
         }
       }
+      if (!mounted) return;
       await controller.loadData(
         data: _buildHomeDocument(),
         baseUrl: WebUri(kWebHomeOrigin),
@@ -798,21 +837,27 @@ img, video, picture, canvas, svg, iframe {
 
   /// 主题变化时把新的变量推给已打开的主页。
   Future<void> _applyHomeTheme() async {
+    if (!mounted) return;
     final controller = _controller;
     if (controller == null) return;
     final payload = jsonEncode({
       'dark': _isDark,
       'css': _homeThemeCss(),
     });
-    await controller.evaluateJavascript(
-      source: 'window.__gstoreHome && window.__gstoreHome.setTheme($payload);',
-    );
+    try {
+      await controller.evaluateJavascript(
+        source: 'window.__gstoreHome && window.__gstoreHome.setTheme($payload);',
+      );
+    } catch (error) {
+      debugPrint('WebPage: 同步主页主题失败 - $error');
+    }
   }
 
   /// 分批抓 favicon（每次 3 个并发），抓到后推给主页替换首字母块。
   Future<void> _warmFavicons(List<String> hosts) async {
     const batchSize = 3;
     for (var start = 0; start < hosts.length; start += batchSize) {
+      if (!mounted) return;
       final end =
           start + batchSize > hosts.length ? hosts.length : start + batchSize;
       await Future.wait([
@@ -901,16 +946,26 @@ img, video, picture, canvas, svg, iframe {
     return null;
   }
 
+  WebUserScript? _scriptById(String id) {
+    for (final script in WebUserScriptStore.instance.scripts) {
+      if (script.id == id) return script;
+    }
+    return null;
+  }
+
   /// 把 `target=_blank` / `window.open` 交给 shell 开新标签页。
-  static const String _linkHookScript = r'''
+  ///
+  /// 令牌放在闭包变量里，只有主框架注入的这份脚本能取到。
+  String _linkHookScript(String token) => r'''
 (function () {
   if (window.__gstoreLinkHook) return;
   window.__gstoreLinkHook = true;
+  var __gsToken = __TOKEN__;
   function open(url) {
     try {
       var href = String(url || '');
       if (!/^https?:/i.test(href)) return false;
-      window.flutter_inappwebview.callHandler('gstoreOpenLink', href);
+      window.flutter_inappwebview.callHandler('gstoreOpenLink', href, __gsToken);
       return true;
     } catch (e) {
       return false;
@@ -937,13 +992,14 @@ img, video, picture, canvas, svg, iframe {
     return origOpen ? origOpen.apply(window, arguments) : null;
   };
 })();
-''';
+'''.replaceFirst('__TOKEN__', jsonEncode(token));
 
   /// 把 `blob:` 下载（导出 CSV/PDF、画布图片等）分片交给 Dart 落盘。
-  static const String _blobHookScript = r'''
+  String _blobHookScript(String token) => r'''
 (function () {
   if (window.__gstoreBlobHook) return;
   window.__gstoreBlobHook = true;
+  var __gsToken = __TOKEN__;
   function closestLink(node) {
     while (node && node !== document) {
       if (node.tagName === 'A') return node;
@@ -959,7 +1015,7 @@ img, video, picture, canvas, svg, iframe {
       if (blob.size > 20 * 1024 * 1024) {
         try {
           window.flutter_inappwebview.callHandler('gstoreBlobTooLarge', {
-            name: name, size: blob.size
+            name: name, size: blob.size, token: __gsToken
           });
         } catch (e) {}
         return;
@@ -976,7 +1032,8 @@ img, video, picture, canvas, svg, iframe {
           try {
             window.flutter_inappwebview.callHandler('gstoreBlobChunk', {
               id: id, name: name, mime: blob.type || '', index: index,
-              last: last, data: payload.substring(i, i + chunk)
+              last: last, data: payload.substring(i, i + chunk),
+              token: __gsToken
             });
           } catch (e) { return; }
           index++;
@@ -985,7 +1042,7 @@ img, video, picture, canvas, svg, iframe {
           try {
             window.flutter_inappwebview.callHandler('gstoreBlobChunk', {
               id: id, name: name, mime: blob.type || '', index: 0,
-              last: true, data: ''
+              last: true, data: '', token: __gsToken
             });
           } catch (e) {}
         }
@@ -1004,27 +1061,30 @@ img, video, picture, canvas, svg, iframe {
     transfer(href, name);
   }, true);
 })();
-''';
+'''.replaceFirst('__TOKEN__', jsonEncode(token));
 
   List<UserScript> _buildUserScripts() {
     final result = <UserScript>[
-      // 内建：新窗口链接 → 新标签页。
+      // 内建：新窗口链接 → 新标签页。只注入主框架，闭包携带能力令牌。
       UserScript(
-        source: _linkHookScript,
+        source: _linkHookScript(_bridgeToken),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         allowedOriginRules: const {'*'},
+        forMainFrameOnly: true,
       ),
-      // 内建：blob: 下载分片回传。
+      // 内建：blob: 下载分片回传。只注入主框架，闭包携带能力令牌。
       UserScript(
-        source: _blobHookScript,
+        source: _blobHookScript(_bridgeToken),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         allowedOriginRules: const {'*'},
+        forMainFrameOnly: true,
       ),
-      // 内建：页面滚动方向 → 收起/展开底部操作区。
+      // 内建：页面滚动方向 → 收起/展开底部操作区。只注入主框架。
       UserScript(
-        source: webViewScrollHookScript,
+        source: buildWebViewScrollHookScript(token: _bridgeToken),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         allowedOriginRules: const {'*'},
+        forMainFrameOnly: true,
       ),
     ];
     for (final script in WebUserScriptStore.instance.enabledScripts) {
@@ -1038,6 +1098,8 @@ img, video, picture, canvas, svg, iframe {
           source: source,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
           allowedOriginRules: script.originRules,
+          // 桥令牌只出现在主框架闭包里，避免子框架借脚本令牌调用原生桥。
+          forMainFrameOnly: true,
         ),
       );
     }
@@ -1063,25 +1125,40 @@ img, video, picture, canvas, svg, iframe {
     controller.addJavaScriptHandler(
       handlerName: 'gstoreBlobChunk',
       callback: (args) {
+        if (!_isBridgeDocumentAllowed()) return null;
         final raw = args.isNotEmpty ? args.first : null;
         if (raw is! Map) return null;
+        if (!_checkBridgeToken(raw['token'])) return null;
         final id = raw['id']?.toString() ?? '';
         if (id.isEmpty) return null;
         final data = raw['data']?.toString() ?? '';
-        final builder = _blobTransfers.putIfAbsent(
-          id,
-          () => BytesBuilder(copy: false),
+        final indexRaw = raw['index'];
+        final index = indexRaw is num
+            ? indexRaw.toInt()
+            : int.tryParse('${indexRaw ?? ''}');
+        if (index == null || index < 0) return null;
+        final result = _blobTransfers.addChunk(
+          id: id,
+          data: data,
+          index: index,
+          last: raw['last'] == true,
+          name: raw['name']?.toString() ?? '',
+          mime: raw['mime']?.toString() ?? '',
         );
-        if (data.isNotEmpty) {
-          try {
-            builder.add(base64Decode(data));
-          } catch (_) {
-            // 单块损坏就丢弃，避免整次下载变脏。
+        if (result.status == BlobChunkStatus.tooLarge) {
+          if (mounted) {
+            AppDialogs.showWarning('文件太大，网页直接生成的下载暂只支持 20MB 以内');
           }
+          return null;
         }
-        if (raw['last'] == true) {
-          _blobTransfers.remove(id);
-          unawaited(_finishBlobDownload(raw, builder.takeBytes()));
+        if (result.completed && mounted) {
+          unawaited(_finishBlobDownload(
+            <Object?, Object?>{
+              'name': result.name ?? raw['name'],
+              'mime': result.mime ?? raw['mime'],
+            },
+            result.bytes ?? Uint8List(0),
+          ));
         }
         return null;
       },
@@ -1089,8 +1166,11 @@ img, video, picture, canvas, svg, iframe {
     controller.addJavaScriptHandler(
       handlerName: 'gstoreBlobTooLarge',
       callback: (args) {
+        if (!_isBridgeDocumentAllowed()) return null;
         final raw = args.isNotEmpty ? args.first : null;
-        final size = raw is Map ? (raw['size'] as num?)?.toInt() : null;
+        if (raw is! Map) return null;
+        if (!_checkBridgeToken(raw['token'])) return null;
+        final size = (raw['size'] as num?)?.toInt();
         if (mounted) {
           final mb = size == null
               ? ''
@@ -1103,9 +1183,12 @@ img, video, picture, canvas, svg, iframe {
     controller.addJavaScriptHandler(
       handlerName: 'gstoreOpenLink',
       callback: (args) {
-        final url = args.isNotEmpty ? args.first?.toString() : null;
-        if (mounted && url != null && url.isNotEmpty) {
-          widget.onOpenInNewTab(url);
+        if (!_isBridgeDocumentAllowed()) return null;
+        final token = args.length > 1 ? args[1] : null;
+        if (!_checkBridgeToken(token)) return null;
+        final url = parseBridgeOpenUrl(args.isNotEmpty ? args.first : null);
+        if (url != null && mounted) {
+          widget.onOpenInNewTab(url.toString());
         }
         return null;
       },
@@ -1118,6 +1201,9 @@ img, video, picture, canvas, svg, iframe {
     controller.addJavaScriptHandler(
       handlerName: 'gstoreScroll',
       callback: (args) {
+        if (!_isBridgeDocumentAllowed()) return null;
+        final token = args.length > 2 ? args[2] : null;
+        if (!_checkBridgeToken(token)) return null;
         _onPageScroll(
           args.isNotEmpty ? args[0] : null,
           args.length > 1 ? args[1] : null,
@@ -1128,12 +1214,20 @@ img, video, picture, canvas, svg, iframe {
     controller.addJavaScriptHandler(
       handlerName: 'gstoreUserscript',
       callback: (args) async {
+        if (!mounted) return null;
         final raw = args.isNotEmpty ? args.first : null;
         if (raw is! Map) return null;
         final payload =
             raw.map((key, value) => MapEntry(key.toString(), value));
         final scriptId = _scriptIdForToken(payload['token']?.toString() ?? '');
         if (scriptId == null) return null;
+        if (!_isAllowedCurrentDocument()) return null;
+        final script = _scriptById(scriptId);
+        if (script == null ||
+            !script.enabled ||
+            !script.matchesUrl(_currentUrl)) {
+          return null;
+        }
         switch (payload['op']?.toString() ?? '') {
           case 'value.set':
             await WebUserScriptStore.instance.setValue(
@@ -1162,16 +1256,19 @@ img, video, picture, canvas, svg, iframe {
             }
             return null;
           case 'open':
-            final url = payload['url']?.toString() ?? '';
-            if (mounted && url.isNotEmpty) await _submitAddress(url);
+            final url = parseBridgeOpenUrl(payload['url']);
+            if (mounted && url != null) {
+              await _loadUrl(url.toString());
+            }
             return null;
           case 'clipboard':
+            if (!mounted) return null;
             await Clipboard.setData(
               ClipboardData(text: payload['text']?.toString() ?? ''),
             );
             return null;
           case 'xhr':
-            return _userscriptXhr(payload);
+            return _userscriptXhr(payload, scriptId: scriptId);
         }
         return null;
       },
@@ -1179,40 +1276,46 @@ img, video, picture, canvas, svg, iframe {
   }
 
   Future<Map<String, Object?>> _userscriptXhr(
-    Map<String, Object?> payload,
-  ) async {
-    final url = payload['url']?.toString() ?? '';
-    final uri = Uri.tryParse(url);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-      throw StateError('只有 http(s) 地址可以请求');
-    }
-    final headers = <String, String>{};
-    final rawHeaders = payload['headers'];
-    if (rawHeaders is Map) {
-      rawHeaders.forEach((key, value) {
-        if (key != null && value != null) {
-          headers[key.toString()] = value.toString();
+    Map<String, Object?> payload, {
+    required String scriptId,
+  }) async {
+    final uri = parseUserscriptRequestUrl(payload['url']);
+    final method = sanitizeUserscriptMethod(payload['method']);
+    final headers = sanitizeUserscriptRequestHeaders(payload['headers']);
+    final script = _scriptById(scriptId);
+    final authorized = script != null &&
+        script.enabled &&
+        script.matchesUrl(_currentUrl);
+    // 仅当目标与当前页面严格同源且脚本仍获授权时，才附带 WebView Cookie；
+    // 跨站/跨子域请求退化为匿名请求，避免脚本借 GM_xmlhttpRequest 读取他站 Cookie。
+    if (userscriptCanUseWebViewCookies(
+      target: uri,
+      pageUrl: _currentUrl,
+      scriptAuthorized: authorized,
+    )) {
+      try {
+        final cookies = await CookieManager.instance().getCookies(
+          url: WebUri(uri.toString()),
+        );
+        final pairs = <String>[];
+        for (final cookie in cookies) {
+          final pair = sanitizeCookiePair(
+            cookie.name,
+            cookie.value?.toString() ?? '',
+          );
+          if (pair != null) pairs.add(pair);
         }
-      });
-    }
-    // 带上 WebView 里该站点的 Cookie，脚本才能访问登录后的接口。
-    try {
-      final cookies =
-          await CookieManager.instance().getCookies(url: WebUri(url));
-      final hasCookie =
-          headers.keys.any((key) => key.toLowerCase() == 'cookie');
-      if (cookies.isNotEmpty && !hasCookie) {
-        headers['Cookie'] = cookies
-            .map((cookie) => '${cookie.name}=${cookie.value}')
-            .join('; ');
+        if (pairs.isNotEmpty) {
+          headers['Cookie'] = pairs.join('; ');
+        }
+      } catch (_) {
+        // 读不到 Cookie 就退化成匿名请求。
       }
-    } catch (_) {
-      // 读不到 Cookie 就退化成匿名请求。
     }
     final timeoutMs = (payload['timeout'] as num?)?.toInt() ?? 30000;
     final response = await WebUserScriptFetcher.request(
-      method: payload['method']?.toString() ?? 'GET',
-      url: url,
+      method: method,
+      url: uri.toString(),
       headers: headers,
       data: payload['data']?.toString(),
       timeout: Duration(milliseconds: timeoutMs.clamp(1000, 120000)),
@@ -1303,6 +1406,9 @@ img, video, picture, canvas, svg, iframe {
     controller.addJavaScriptHandler(
       handlerName: 'gstoreHome',
       callback: (args) {
+        // 主页桥只允许主页文档调用（内置伪 origin / 在线主题 / 本地 HTML），
+        // 普通网页即使能调用 flutter_inappwebview 也会被来源白名单拒绝。
+        if (!_isHomeDocumentAllowed()) return null;
         final raw = args.isNotEmpty ? args.first : null;
         if (raw is! Map) return null;
         switch (raw['action']?.toString() ?? '') {
@@ -1312,9 +1418,9 @@ img, video, picture, canvas, svg, iframe {
             if (mounted) _openAddressBar();
             return null;
           case 'open':
-            final url = raw['url']?.toString();
-            if (mounted && url != null && url.isNotEmpty) {
-              _submitAddress(url);
+            final url = parseBridgeOpenUrl(raw['url']);
+            if (mounted && url != null) {
+              unawaited(_submitAddress(url.toString()));
             }
             return null;
           case 'bookmarks':
@@ -1337,6 +1443,7 @@ img, video, picture, canvas, svg, iframe {
     if (next == null) return;
     final home = _isHomeAddress(next);
     if (!home && next == _currentUrl) return;
+    if (next != _currentUrl) _blobTransfers.clear();
     _currentUrl = next;
     _atHome = home;
     _isBookmarked = home ? false : WebBrowserStore.instance.isBookmarked(next);
@@ -1544,7 +1651,7 @@ img, video, picture, canvas, svg, iframe {
         origin: normalized,
         kinds: kinds,
       );
-      if (allow != true) return false;
+      if (!mounted || allow != true) return false;
     } else {
       // 已允许：记录本次申请的时间与次数。
       await SitePermissionStore.instance.record(
@@ -1565,16 +1672,18 @@ img, video, picture, canvas, svg, iframe {
     Map<Object?, Object?> meta,
     Uint8List bytes,
   ) async {
-    if (bytes.isEmpty) return;
+    if (!mounted || bytes.isEmpty) return;
     final rawName = (meta['name']?.toString() ?? '').trim();
     final name = _safeFileName(rawName.isEmpty ? 'download' : rawName);
     try {
       final support = await getApplicationSupportDirectory();
+      if (!mounted) return;
       final directory = Directory('${support.path}/blob_downloads');
       await directory.create(recursive: true);
       final path = '${directory.path}/$name';
       await File(path).writeAsBytes(bytes, flush: true);
       await WebDownloadLocationStore.instance.load();
+      if (!mounted) return;
       final location = WebDownloadLocationStore.instance.location;
       if (location.isSaf) {
         await WebDownloadSaver.instance.saveFileTo(
@@ -1591,11 +1700,13 @@ img, video, picture, canvas, svg, iframe {
   }
 
   Future<void> _handleDownload(DownloadStartRequest request) async {
+    if (!mounted) return;
     final url = request.url.toString();
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       AppDialogs.showError('不支持下载该链接');
       return;
     }
+    if (!mounted) return;
     final service = ModuleManager.instance.get<IDownloadService>();
     if (service == null) {
       AppDialogs.showError('下载模块未启用');
@@ -1755,15 +1866,17 @@ img, video, picture, canvas, svg, iframe {
         _toolHookAdded = true;
         await controller.addUserScript(
           userScript: UserScript(
-            source: webViewFetchHookScript,
+            source: buildWebViewFetchHookScript(token: _bridgeToken),
             injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-            forMainFrameOnly: false,
+            forMainFrameOnly: true,
           ),
         );
       }
       // 当前文档的 fetch 已经被原始脚本包过；补挂一次，覆盖打开面板之前的
       // 页面外，也保证单页应用后续请求能被捕获。
-      await controller.evaluateJavascript(source: webViewFetchHookScript);
+      await controller.evaluateJavascript(
+        source: buildWebViewFetchHookScript(token: _bridgeToken),
+      );
       await _seedToolResources();
     } catch (error) {
       debugPrint('WebPage: 注入页面问答抓包钩子失败 - $error');
@@ -1777,6 +1890,7 @@ img, video, picture, canvas, svg, iframe {
       final raw = await controller.evaluateJavascript(
         source: _performanceResourcesScript,
       );
+      if (!mounted) return;
       final text = raw is String ? raw : '';
       final decoded = jsonDecode(text);
       if (decoded is! List) return;
@@ -1818,10 +1932,12 @@ img, video, picture, canvas, svg, iframe {
   }
 
   dynamic _onToolFetchPayload(List<dynamic> args) {
-    if (!_toolCaptureEnabled) return null;
+    if (!_toolCaptureEnabled || !mounted) return null;
     final raw = args.isNotEmpty ? args.first : null;
     if (raw is! Map) return null;
     final payload = raw.map((key, value) => MapEntry(key.toString(), value));
+    if (!_checkBridgeToken(payload['token'])) return null;
+    if (!_isAllowedCurrentDocument()) return null;
     final url = payload['url']?.toString() ?? '';
     if (url.isEmpty) return null;
     Map<String, dynamic>? mapOf(Object? value) {
@@ -2298,13 +2414,14 @@ img, video, picture, canvas, svg, iframe {
   Future<HttpAuthResponse> _promptHttpAuth(
     URLAuthenticationChallenge challenge,
   ) async {
+    if (!mounted) return HttpAuthResponse();
     final space = challenge.protectionSpace;
     final credentials = await showWebHttpAuthSheet(
       context,
       host: space.host,
       realm: space.realm,
     );
-    if (credentials == null) return HttpAuthResponse();
+    if (!mounted || credentials == null) return HttpAuthResponse();
     return HttpAuthResponse(
       action: HttpAuthResponseAction.PROCEED,
       username: credentials.username,
@@ -2314,6 +2431,7 @@ img, video, picture, canvas, svg, iframe {
   }
 
   Future<void> _loadUrl(String url) async {
+    if (!mounted) return;
     // 地址栏粘贴 / 书签 / 历史里也可能是安装链接，统一走安装确认。
     if (looksLikeUserScriptUrl(url)) {
       await _installUserScript(url);
@@ -2321,6 +2439,7 @@ img, video, picture, canvas, svg, iframe {
     }
     final controller = _controller;
     if (controller == null) return;
+    _blobTransfers.clear();
     setState(() {
       _currentUrl = url;
       _atHome = false;
@@ -2437,13 +2556,15 @@ img, video, picture, canvas, svg, iframe {
   }
 
   Future<void> _applyNightMode() async {
+    if (!mounted) return;
     final controller = _controller;
     // 主页是 App 自己的界面，跟随主题，不做反色。
     if (controller == null || _atHome) return;
     final css = jsonEncode(_nightCss);
     final enabled = _settings.nightMode ? 'true' : 'false';
-    await controller.evaluateJavascript(
-      source: '''
+    try {
+      await controller.evaluateJavascript(
+        source: '''
 (function () {
   var id = '__gs_night_mode';
   var old = document.getElementById(id);
@@ -2455,7 +2576,10 @@ img, video, picture, canvas, svg, iframe {
   (document.head || document.documentElement).appendChild(style);
 })();
 ''',
-    );
+      );
+    } catch (error) {
+      debugPrint('WebPage: 同步夜间模式失败 - $error');
+    }
   }
 
   Future<void> _toggleDesktopMode() async {
@@ -2469,7 +2593,9 @@ img, video, picture, canvas, svg, iframe {
     );
     setState(() => _settings = next);
     await WebViewSettingsStore.instance.save(next);
+    if (!mounted) return;
     await controller.setSettings(settings: _webViewSettings());
+    if (!mounted) return;
     await controller.reload();
     if (mounted) {
       AppDialogs.showSuccess(enable ? '已切换到电脑模式' : '已切回手机模式');
@@ -2884,6 +3010,8 @@ img, video, picture, canvas, svg, iframe {
                                 onConsoleMessage: _onToolConsole,
                                 onLoadStart: (controller, url) {
                                   if (!mounted) return;
+                                  // 主文档导航开始：上一页未完成的 blob 分片全部作废。
+                                  _blobTransfers.clear();
                                   setState(() {
                                     _loading = true;
                                     _progress = 0;
@@ -2900,16 +3028,18 @@ img, video, picture, canvas, svg, iframe {
                                   if (load != null && !load.isCompleted) {
                                     load.complete();
                                   }
+                                  if (!mounted) return;
                                   // 页面问答开启抓包后，每次导航都重新挂 fetch 钩子。
                                   if (_toolCaptureEnabled) {
                                     unawaited(
                                       controller.evaluateJavascript(
-                                        source: webViewFetchHookScript,
+                                        source: buildWebViewFetchHookScript(
+                                          token: _bridgeToken,
+                                        ),
                                       ),
                                     );
                                     unawaited(_seedToolResources());
                                   }
-                                  if (!mounted) return;
                                   _historyEntryInLoad = false;
                                   setState(() {
                                     _loading = false;

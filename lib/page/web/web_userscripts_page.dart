@@ -1,9 +1,8 @@
+import 'package:file_picker/file_picker.dart';
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
-import 'package:go_router/go_router.dart';
 import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/webview/browser_script_repository.dart';

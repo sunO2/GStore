@@ -151,21 +151,19 @@ class WebPageChatStore {
     if (tabId <= 0) return;
     final store = await _ensureStore();
     final owner = _owner(tabId);
-    var target = store.currentFor(owner);
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (target == null) {
-      target = await store.createFor(
-        owner,
-        profileId: _module,
-        title: session.title.trim().isEmpty ? '页面问答' : session.title,
-        workspaceId: 'ws-tab-$tabId',
-        context: {
-          'url': session.url,
-          'title': session.title,
-          'tabId': tabId,
-        },
-      );
-    }
+    final target = store.currentFor(owner) ??
+        await store.createFor(
+          owner,
+          profileId: _module,
+          title: session.title.trim().isEmpty ? '页面问答' : session.title,
+          workspaceId: 'ws-tab-$tabId',
+          context: {
+            'url': session.url,
+            'title': session.title,
+            'tabId': tabId,
+          },
+        );
     target.title =
         session.title.trim().isEmpty ? target.title : session.title.trim();
     target.context = {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
@@ -9,6 +10,7 @@ import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_sheet.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/service/it_tools_service.dart';
+import 'package:gstore/core/webview/it_tools_webview_policy.dart';
 
 import 'tool_list.dart';
 
@@ -56,6 +58,9 @@ class _ItToolsPageState extends State<ItToolsPage> {
   bool _loading = true;
   String? _error;
 
+  /// 入口就绪后建立的导航/资源白名单（file 访问只能落在解压目录内）。
+  ItToolsWebViewPolicy? _policy;
+
   InAppWebViewController? _controller;
 
   /// 页面桥接已就绪（未就绪时 AppBar 上的动作禁用，避免点了没反应）
@@ -82,11 +87,20 @@ class _ItToolsPageState extends State<ItToolsPage> {
   late final InAppWebViewSettings _webViewSettings = InAppWebViewSettings(
     javaScriptEnabled: true,
     transparentBackground: true,
-    // file 源加载所需：不开 universal，页面会白屏且无报错
-    // （入口是 type="module" 脚本，被跨源策略拦截）。
+    // 保留 file 源能力的原因：离线包入口是 `<script type="module" crossorigin>`
+    // 且资源用相对路径加载；Android System WebView 在 file 源下关闭
+    // allowUniversalAccessFromFileURLs 会白屏且无报错（见开发文档 §2/§8）。
+    // 作为补偿控制：关闭 content 访问与外开窗口，并在下方通过
+    // ItToolsWebViewPolicy 把主框架导航限制为 index.html、子资源限制为解压目录
+    // 内的 file 以及 data/blob，禁止 http(s) 外联与其它协议。
     allowFileAccess: true,
     allowFileAccessFromFileURLs: true,
     allowUniversalAccessFromFileURLs: true,
+    allowContentAccess: false,
+    supportMultipleWindows: false,
+    javaScriptCanOpenWindowsAutomatically: false,
+    useShouldInterceptRequest: true,
+    mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
   );
 
   @override
@@ -104,6 +118,8 @@ class _ItToolsPageState extends State<ItToolsPage> {
 
   @override
   void dispose() {
+    _controller = null;
+    _webView = null;
     // 与 initState 的 beginUse 成对；若期间有清理请求，这里兑现（延迟清理）
     unawaited(ItToolsService.endUse());
     super.dispose();
@@ -129,6 +145,7 @@ class _ItToolsPageState extends State<ItToolsPage> {
       if (!mounted) return;
       setState(() {
         _entryPath = entryPath;
+        _policy = ItToolsWebViewPolicy(entryPath: entryPath);
         _loading = false;
       });
       debugPrint('ItToolsPage: 入口 $entryPath');
@@ -168,6 +185,7 @@ class _ItToolsPageState extends State<ItToolsPage> {
   }
 
   Future<void> _pushTheme() async {
+    if (!mounted) return;
     final controller = _controller;
     if (controller == null) return;
 
@@ -179,6 +197,7 @@ class _ItToolsPageState extends State<ItToolsPage> {
 
   /// 调用页面桥接 API（页面未接桥时静默失败）
   Future<void> _call(String expression) async {
+    if (!mounted) return;
     try {
       await _controller?.evaluateJavascript(source: expression);
     } catch (e) {
@@ -344,7 +363,34 @@ class _ItToolsPageState extends State<ItToolsPage> {
       },
       onLoadStop: (controller, url) {
         // 页面脚本就绪后补一次主题（首帧前的主题已随 URL query 下发）
-        _pushTheme();
+        if (mounted) _pushTheme();
+      },
+      shouldOverrideUrlLoading: (controller, action) async {
+        final raw = action.request.url;
+        final policy = _policy;
+        if (raw == null || policy == null) {
+          return NavigationActionPolicy.CANCEL;
+        }
+        final uri = Uri.tryParse(raw.toString());
+        if (uri == null || !policy.allowNavigation(uri)) {
+          return NavigationActionPolicy.CANCEL;
+        }
+        return NavigationActionPolicy.ALLOW;
+      },
+      shouldInterceptRequest: (controller, request) async {
+        final policy = _policy;
+        final uri = Uri.tryParse(request.url.toString());
+        if (policy != null && uri != null && policy.allowResource(uri)) {
+          return null;
+        }
+        return WebResourceResponse(
+          contentType: 'text/plain',
+          contentEncoding: 'utf-8',
+          data: Uint8List(0),
+          statusCode: 403,
+          reasonPhrase: 'Forbidden',
+          headers: const <String, String>{'content-type': 'text/plain'},
+        );
       },
     );
   }
