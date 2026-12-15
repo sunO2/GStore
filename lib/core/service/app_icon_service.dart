@@ -123,6 +123,9 @@ class AppIconService {
 
   /// 检查图标 URL 是否有效
   /// 如果图标 URL 为空或是相对路径，返回 false
+  ///
+  /// 保留同步签名以兼容公开 API；本地路径需要同步 stat 判定是否存在。
+  /// 异步调用路径优先使用 [_isValidIconUrlAsync] 避免阻塞 UI 线程。
   static bool isValidIconUrl(String? iconUrl) {
     if (iconUrl == null || iconUrl.isEmpty) {
       return false;
@@ -142,11 +145,24 @@ class AppIconService {
     return false;
   }
 
+  static Future<bool> _isValidIconUrlAsync(String? iconUrl) async {
+    if (iconUrl == null || iconUrl.isEmpty) {
+      return false;
+    }
+    if (iconUrl.startsWith('http://') || iconUrl.startsWith('https://')) {
+      return true;
+    }
+    if (iconUrl.startsWith('/') || iconUrl.startsWith('file://')) {
+      return File(iconUrl.replaceFirst('file://', '')).exists();
+    }
+    return false;
+  }
+
   /// 获取应用图标（带后备逻辑）
   /// 优先使用传入的 iconUrl，如果无效则尝试获取已安装应用的图标
   Future<String?> getAppIconWithFallback(String packageName, String? iconUrl) async {
     // 1. 检查原始图标是否有效
-    if (isValidIconUrl(iconUrl)) {
+    if (await _isValidIconUrlAsync(iconUrl)) {
       return iconUrl;
     }
 

@@ -180,7 +180,7 @@ class BrowserSessionStore {
     }
     final result = <int, Uint8List>{};
     for (final tab in tabs) {
-      final bytes = _readThumbnail(tab.thumbFile);
+      final bytes = await _readThumbnail(tab.thumbFile);
       if (bytes != null) result[tab.id] = bytes;
     }
     return result;
@@ -261,7 +261,7 @@ class BrowserSessionStore {
     await prefs.remove(_key);
     try {
       final directory = _directory;
-      if (directory != null && directory.existsSync()) {
+      if (directory != null && await directory.exists()) {
         await directory.delete(recursive: true);
       }
     } catch (_) {
@@ -308,14 +308,14 @@ class BrowserSessionStore {
     return 'png';
   }
 
-  Uint8List? _readThumbnail(String name) {
+  Future<Uint8List?> _readThumbnail(String name) async {
     if (name.isEmpty) return null;
     final directory = _directory;
     if (directory == null) return null;
     try {
       final file = File('${directory.path}/$name');
-      if (!file.existsSync()) return null;
-      return file.readAsBytesSync();
+      if (!await file.exists()) return null;
+      return await file.readAsBytes();
     } catch (_) {
       return null;
     }
@@ -326,7 +326,7 @@ class BrowserSessionStore {
     List<BrowserSessionTab> tabs,
   ) async {
     final directory = _directory;
-    if (directory == null || !directory.existsSync()) return;
+    if (directory == null || !await directory.exists()) return;
     final keep = {for (final tab in tabs) tab.thumbFile};
     // 刚写入、还没被本轮 JSON 引用的文件先留着（写图和落盘是并发的）。
     final cutoff = DateTime.now()
@@ -337,7 +337,7 @@ class BrowserSessionStore {
         if (entity is! File) continue;
         final name = entity.uri.pathSegments.last;
         if (keep.contains(name)) continue;
-        final stat = entity.statSync();
+        final stat = await entity.stat();
         if (stat.modified.millisecondsSinceEpoch >= cutoff) continue;
         await entity.delete();
       }

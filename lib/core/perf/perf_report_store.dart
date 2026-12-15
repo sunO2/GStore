@@ -79,7 +79,7 @@ class PerfReportStore {
   Future<Directory> _reportsDir() async {
     final base = await _directoryProvider();
     final dir = Directory('${base.path}${Platform.pathSeparator}$reportDirName');
-    if (!dir.existsSync()) {
+    if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
     return dir;
@@ -110,7 +110,7 @@ class PerfReportStore {
       final dir = await _reportsDir();
       final entries = <SavedPerfReport>[];
       final pattern = RegExp(r'^perf_(\d+)\.(json|csv)$');
-      for (final entity in dir.listSync()) {
+      await for (final entity in dir.list()) {
         if (entity is! File) continue;
         final name = entity.path.split(Platform.pathSeparator).last;
         final match = pattern.firstMatch(name);
@@ -140,7 +140,7 @@ class PerfReportStore {
   Future<String?> readReport(String path) async {
     try {
       final file = File(path);
-      if (!file.existsSync()) return null;
+      if (!await file.exists()) return null;
       return await file.readAsString();
     } catch (error) {
       debugPrint('[PerfReportStore] 读取报告失败: $error');
@@ -152,7 +152,7 @@ class PerfReportStore {
   Future<bool> deleteReport(String path) async {
     try {
       final file = File(path);
-      if (file.existsSync()) await file.delete();
+      if (await file.exists()) await file.delete();
       return true;
     } catch (error) {
       debugPrint('[PerfReportStore] 删除报告失败: $error');

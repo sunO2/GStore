@@ -52,7 +52,7 @@ class WebDownloadSaver {
     WebDownloadLocation location,
   ) async {
     final source = task.filePath;
-    if (source.isEmpty || !File(source).existsSync()) {
+    if (source.isEmpty || !await File(source).exists()) {
       AppDialogs.showError('下载完成但文件已不存在，无法保存到文件夹');
       return null;
     }
@@ -70,7 +70,7 @@ class WebDownloadSaver {
     required String fileName,
   }) async {
     if (!location.isSaf) return null;
-    if (!File(sourcePath).existsSync()) {
+    if (!await File(sourcePath).exists()) {
       AppDialogs.showError('文件不存在，无法保存到文件夹');
       return null;
     }

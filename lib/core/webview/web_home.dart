@@ -51,6 +51,8 @@ class WebHomeConfig {
         if (path.isEmpty) return false;
         final uri = Uri.tryParse(path);
         if (uri != null && uri.scheme == 'file') {
+          // 保留同步文件存在性检查：isUsable/entryUrl 是同步 getter（页面 build、
+          // 桥接来源校验同步消费），只能做一次 stat；改为异步会破坏公开 API。
           return File(uri.toFilePath()).existsSync();
         }
         return File(path).existsSync();

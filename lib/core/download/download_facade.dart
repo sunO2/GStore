@@ -105,8 +105,8 @@ class FrbDownloadBackend
       final module = moduleDbPath ??
           '${(await getApplicationDocumentsDirectory()).path}'
               '/gstore_mods/download/download.db';
-      _logLegacyMissing('floor', floor);
-      _logLegacyMissing('module', module);
+      await _logLegacyMissing('floor', floor);
+      await _logLegacyMissing('module', module);
       final api = await _ensureApi();
       final report = await api.importLegacy(
         floorDbPath: floor,
@@ -134,9 +134,9 @@ class FrbDownloadBackend
   static Future<String> _resolveFloorDbPath(String? override) async =>
       override ?? '${await getDatabasesPath()}/download_task.db';
 
-  void _logLegacyMissing(String label, String path) {
+  Future<void> _logLegacyMissing(String label, String path) async {
     try {
-      if (!File(path).existsSync()) {
+      if (!await File(path).exists()) {
         debugPrint(
           'download legacy import: $label db missing at $path (skipped)',
         );

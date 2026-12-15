@@ -220,7 +220,7 @@ class CoreCutover {
     final marker = File('${migrationDir.path}/$markerFileName');
 
     // Stale state short-circuit: a real marker file wins over everything.
-    if (marker.existsSync()) {
+    if (await marker.exists()) {
       // Marker-safe repair: the marker certifies the catalog/js/update cutover,
       // but a build whose "add to home" only wrote `added_apps` could have
       // skipped the channel metadata. If the legacy channel store still has rows
@@ -358,19 +358,20 @@ class CoreCutover {
     final backups = Directory('${migrationDir.path}/$backupsDirName');
     await backups.create(recursive: true);
 
-    final existing = backups
-        .listSync()
-        .whereType<File>()
+    final existing = await backups
+        .list()
+        .where((entity) => entity is File)
+        .map((entity) => entity as File)
         .where((file) => _isSnapshot(file.uri.pathSegments.last))
-        .toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
+        .toList();
+    existing.sort((a, b) => a.path.compareTo(b.path));
     for (final file in existing) {
-      if (_isValidSnapshot(file)) {
+      if (await _isValidSnapshot(file)) {
         debugPrint('[CoreCutover] reusing snapshot: ${file.path}');
         return file.path;
       }
       debugPrint('[CoreCutover] rejecting invalid snapshot: ${file.path}');
-      _tryDelete(file);
+      await _tryDelete(file);
     }
 
     final destination =
@@ -378,16 +379,16 @@ class CoreCutover {
     final temp = File('${destination.path}.tmp-$pid');
     try {
       await transport.exportSnapshot(path: temp.path);
-      if (!temp.existsSync()) {
+      if (!await temp.exists()) {
         throw StateError('exportSnapshot reported success but wrote no file');
       }
-      if (!_isValidSnapshot(temp)) {
+      if (!await _isValidSnapshot(temp)) {
         throw StateError('exportSnapshot wrote an unreadable SQLite file');
       }
       await temp.rename(destination.path);
     } catch (error) {
-      _tryDelete(temp);
-      _tryDelete(destination);
+      await _tryDelete(temp);
+      await _tryDelete(destination);
       throw CoreCutoverException(
         CoreCutoverException.snapshotFailed,
         'pre-closeout snapshot failed: $error',
@@ -396,10 +397,10 @@ class CoreCutover {
     return destination.path;
   }
 
-  static void _tryDelete(File file) {
-    if (!file.existsSync()) return;
+  static Future<void> _tryDelete(File file) async {
+    if (!await file.exists()) return;
     try {
-      file.deleteSync();
+      await file.delete();
     } catch (cleanupError) {
       debugPrint('[CoreCutover] snapshot cleanup failed: $cleanupError');
     }
@@ -407,20 +408,20 @@ class CoreCutover {
 
   /// A readable, non-truncated SQLite database: valid 16-byte header, a
   /// power-of-two page size, and a file length that is a whole number of pages.
-  static bool _isValidSnapshot(File file) {
+  static Future<bool> _isValidSnapshot(File file) async {
     RandomAccessFile? handle;
     try {
-      if (!file.existsSync()) return false;
-      final length = file.lengthSync();
+      if (!await file.exists()) return false;
+      final length = await file.length();
       if (length < 100) return false;
-      handle = file.openSync();
-      final header = handle.readSync(16);
+      handle = await file.open();
+      final header = await handle.read(16);
       if (header.length != 16 ||
           String.fromCharCodes(header) != 'SQLite format 3\u0000') {
         return false;
       }
-      handle.setPositionSync(16);
-      final pageBytes = handle.readSync(2);
+      await handle.setPosition(16);
+      final pageBytes = await handle.read(2);
       if (pageBytes.length != 2) return false;
       var pageSize = (pageBytes[0] << 8) | pageBytes[1];
       if (pageSize == 1) pageSize = 65536;
@@ -434,7 +435,7 @@ class CoreCutover {
       debugPrint('[CoreCutover] snapshot validation failed: $error');
       return false;
     } finally {
-      handle?.closeSync();
+      if (handle != null) await handle.close();
     }
   }
 
@@ -480,9 +481,9 @@ class CoreCutover {
       await temp.writeAsString(payload, flush: true);
       await temp.rename(marker.path);
     } catch (error) {
-      if (temp.existsSync()) {
+      if (await temp.exists()) {
         try {
-          temp.deleteSync();
+          await temp.delete();
         } catch (cleanupError) {
           debugPrint('[CoreCutover] marker temp cleanup failed: $cleanupError');
         }

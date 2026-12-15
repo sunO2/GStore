@@ -8,13 +8,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  late Directory directory;
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await BrowserSessionStore.instance.debugReset();
-    final directory = await Directory.systemTemp.createTemp('gstore-tabs');
+    directory = await Directory.systemTemp.createTemp('gstore-tabs');
     BrowserSessionStore.instance.debugSetDirectory(directory);
     addTearDown(() async {
-      if (directory.existsSync()) await directory.delete(recursive: true);
+      if (await directory.exists()) await directory.delete(recursive: true);
     });
   });
 
@@ -183,5 +185,28 @@ void main() {
       isEmpty,
     );
     expect(session.tabs, hasLength(1));
+  });
+
+  test('保存时异步清理过期孤立缩略图，保留引用与近期文件', () async {
+    final old = File('${directory.path}/old.png')
+      ..writeAsBytesSync(<int>[1]);
+    old.setLastModifiedSync(
+      DateTime.now().subtract(const Duration(minutes: 30)),
+    );
+    final recent = File('${directory.path}/recent.png')
+      ..writeAsBytesSync(<int>[2]);
+    final name = await BrowserSessionStore.instance.saveThumbnail(
+      1,
+      Uint8List.fromList(<int>[3]),
+    );
+
+    await BrowserSessionStore.instance.save(
+      tabs: [BrowserSessionTab(id: 1, url: 'https://a.com', thumbFile: name)],
+      active: 0,
+    );
+
+    expect(await old.exists(), isFalse);
+    expect(await recent.exists(), isTrue);
+    expect(await File('${directory.path}/$name').exists(), isTrue);
   });
 }

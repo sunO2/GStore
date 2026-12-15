@@ -68,6 +68,23 @@ void main() {
     expect(await store.deleteReport(saved.path), isTrue);
   });
 
+  test('listReports 忽略不匹配文件（异步遍历），读取无效路径返回 null', () async {
+    await store.saveReport(
+      format: PerfReportFormat.json,
+      content: 'ok',
+      timestamp: DateTime.fromMillisecondsSinceEpoch(5),
+    );
+    final reportsDir = Directory('${tempDir.path}/perf_reports')
+      ..createSync(recursive: true);
+    File('${reportsDir.path}/random.json').writeAsStringSync('x');
+    File('${reportsDir.path}/perf_not_a_ts.csv').writeAsStringSync('x');
+    Directory('${reportsDir.path}/perf_9.json').createSync();
+
+    final list = await store.listReports();
+    expect(list.map((e) => e.fileName), <String>['perf_5.json']);
+    expect(await store.readReport('${tempDir.path}/no-such-report.json'), isNull);
+  });
+
   test('基线 save/load/clear 往返', () async {
     expect(await store.loadBaseline(), isNull);
     await store.saveBaseline(<String, dynamic>{

@@ -131,7 +131,7 @@ class PerfHistoryStore {
   Future<PerfHistorySnapshot> load() async {
     try {
       final file = await _file();
-      if (!file.existsSync()) return const PerfHistorySnapshot();
+      if (!await file.exists()) return const PerfHistorySnapshot();
       final raw = await file.readAsString();
       if (raw.trim().isEmpty) return const PerfHistorySnapshot();
       final decoded = jsonDecode(raw);

@@ -173,7 +173,7 @@ class ChannelLoader {
           ? channelKey.substring(3)
           : channelKey;
       final file = File('${directory.path}/$fileName.zip');
-      if (file.existsSync()) file.deleteSync();
+      if (await file.exists()) await file.delete();
     }
     appLog.info('ChannelLoader: 渠道包渠道 $channelKey 已从 Rust 脚本通道删除');
   }

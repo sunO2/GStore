@@ -112,7 +112,7 @@ class FrbCoreCutoverBackend
     final legacyPresent = count == null || count > 0;
 
     var imported = 0;
-    if (File(source).existsSync()) {
+    if (await File(source).exists()) {
       imported += await _core.importMigrationFile('channel_db', source);
     }
 
@@ -155,7 +155,7 @@ class FrbCoreCutoverBackend
 
   @override
   Future<CutoverStepResult> resyncJsChannel() async {
-    final packs = _legacyPacks();
+    final packs = await _legacyPacks();
     final legacyPresent = packs.isNotEmpty;
 
     var imported = 0;
@@ -190,10 +190,10 @@ class FrbCoreCutoverBackend
         (addedAppsCount + tagCount + catalogCount) > 0;
 
     var imported = 0;
-    if (File(addedApps).existsSync()) {
+    if (await File(addedApps).exists()) {
       imported += await _core.importMigrationFile('added_apps_db', addedApps);
     }
-    if (File(catalog).existsSync()) {
+    if (await File(catalog).exists()) {
       imported += await _core.importMigrationFile('catalog_db', catalog);
     }
 
@@ -231,7 +231,7 @@ class FrbCoreCutoverBackend
     final imported =
         await _core.importMigrationFile('update_prefs', document.path);
 
-    final expected = _exportedPrefs(document);
+    final expected = await _exportedPrefs(document);
     final coreDb = await _core.coreDbPath();
     final rows =
         await _parity.count(coreDb, 'SELECT COUNT(*) FROM update_prefs');
@@ -245,22 +245,23 @@ class FrbCoreCutoverBackend
     );
   }
 
-  List<File> _legacyPacks() {
+  Future<List<File>> _legacyPacks() async {
     final dir = Directory(paths.legacyPacksDir);
-    if (!dir.existsSync()) return const <File>[];
-    final files = dir
-        .listSync()
-        .whereType<File>()
+    if (!await dir.exists()) return const <File>[];
+    final files = await dir
+        .list()
+        .where((entity) => entity is File)
+        .map((entity) => entity as File)
         .where((file) => file.path.endsWith('.zip'))
-        .toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
+        .toList();
+    files.sort((a, b) => a.path.compareTo(b.path));
     return files;
   }
 
   /// Row count, or `null` when the file exists but cannot be read (a corrupt
   /// source must be treated as "legacy data present" so the import fails).
   Future<int?> _count(String dbPath, String table) async {
-    if (!File(dbPath).existsSync()) return 0;
+    if (!await File(dbPath).exists()) return 0;
     try {
       return await _parity.count(dbPath, 'SELECT COUNT(*) FROM $table');
     } catch (_) {
@@ -268,9 +269,9 @@ class FrbCoreCutoverBackend
     }
   }
 
-  Map<String, String> _exportedPrefs(File document) {
+  Future<Map<String, String>> _exportedPrefs(File document) async {
     final decoded =
-        jsonDecode(document.readAsStringSync()) as Map<String, dynamic>;
+        jsonDecode(await document.readAsString()) as Map<String, dynamic>;
     final prefs = decoded['prefs'] as Map<String, dynamic>? ?? const {};
     return <String, String>{
       for (final entry in prefs.entries) entry.key: entry.value.toString(),

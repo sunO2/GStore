@@ -53,7 +53,7 @@ class CutoverParity {
     required String catalogPath,
     required String corePath,
   }) async {
-    if (File(addedAppsPath).existsSync()) {
+    if (await File(addedAppsPath).exists()) {
       final apps = await _keys(
         addedAppsPath,
         'SELECT channelId, appId FROM added_apps',
@@ -75,7 +75,7 @@ class CutoverParity {
       if (tags.difference(coreTags).isNotEmpty) return false;
     }
 
-    if (File(catalogPath).existsSync()) {
+    if (await File(catalogPath).exists()) {
       final apps = await _keys(catalogPath, 'SELECT appId FROM apps');
       final coreApps = await _keys(corePath, 'SELECT appId FROM apps');
       if (apps.difference(coreApps).isNotEmpty) return false;

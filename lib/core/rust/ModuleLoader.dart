@@ -517,7 +517,7 @@ class RustModuleLoader {
     final dir = await _moduleDir(name);
     try {
       if (!await Directory(dir).exists()) return false;
-      for (final entity in Directory(dir).listSync()) {
+      await for (final entity in Directory(dir).list()) {
         if (entity is! File) continue;
         if (_candidateVersion(p.basename(entity.path), name) != null) {
           return true;
@@ -554,7 +554,8 @@ class RustModuleLoader {
       }
     }
     final path = await _builtinSoPathReadOnly(name);
-    return path != null && File(path).existsSync();
+    if (path == null) return false;
+    return File(path).exists();
   }
 
   /// 内置产物是否存在（等于 [_builtinArtifactExists]；保留旧名供内部复用）。
@@ -571,7 +572,7 @@ class RustModuleLoader {
 
     final valid = <({String path, List<int> version})>[];
     try {
-      for (final entity in Directory(dir).listSync()) {
+      await for (final entity in Directory(dir).list()) {
         if (entity is! File) continue;
         final base = p.basename(entity.path);
         final version = _candidateVersion(base, name);
@@ -664,7 +665,8 @@ class RustModuleLoader {
 
     // 2. 内置（必要时 Kotlin `extractModule` 解压）→ 挂载。
     final builtinSo = await _builtinSoPath(name);
-    final builtinSoExists = builtinSo != null && File(builtinSo).existsSync();
+    final builtinSoExists =
+        builtinSo != null && await File(builtinSo).exists();
     if (builtinSoExists) {
       appLog.info('RustModuleLoader: $name 命中内置模块 $builtinSo');
       if (await _mountLocal(name, builtinSo)) return true;
@@ -926,7 +928,7 @@ class RustModuleLoader {
 
     // 先确认内置真实产物存在；不存在则直接失败，绝不触碰下载产物。
     final builtinSo = await _builtinSoPath(name);
-    if (builtinSo == null || !File(builtinSo).existsSync()) {
+    if (builtinSo == null || !await File(builtinSo).exists()) {
       appLog.info('RustModuleLoader: $name 无内置产物，回退非破坏性失败（保留已下载文件）');
       return false;
     }
@@ -1081,8 +1083,8 @@ class RustModuleLoader {
   /// 本地已下载模块的版本（挂载时写入 <module>/version）
   Future<String?> _localVersion(String name) async {
     final vFile = File(p.join(await _moduleDir(name), 'version'));
-    if (!vFile.existsSync()) return null;
     try {
+      if (!await vFile.exists()) return null;
       return (await vFile.readAsString()).trim();
     } catch (_) {
       return null;
@@ -1164,7 +1166,7 @@ class RustModuleLoader {
       );
       if (path == null || path.isEmpty) return null;
       final f = File(path);
-      return f.existsSync() ? f.path : null;
+      return (await f.exists()) ? f.path : null;
     } catch (e) {
       appLog.warning('RustModuleLoader: 提取内置模块失败 - $e');
       return null;
@@ -1698,7 +1700,7 @@ class RustModuleLoader {
 
         List<FileSystemEntity> entries;
         try {
-          entries = entity.listSync();
+          entries = await entity.list().toList();
         } catch (_) {
           continue; // 目录不可读 → 跳过，绝不因单个目录失败中断迁移
         }

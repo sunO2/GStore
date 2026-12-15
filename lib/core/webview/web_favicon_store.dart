@@ -65,6 +65,10 @@ class WebFaviconStore {
   }
 
   /// 当前可用的 data URI；过期 / 未命中 / 读盘失败都返回 null。
+  ///
+  /// 保留同步签名：调用方（主页站点列表/图标渲染）在同步 build 路径中直接取值，
+  /// 且这里只读一个已限制 ≤ 256KB 的本地 favicon 缓存文件，失败静默返回 null；
+  /// 改成异步会破坏公开 API 与首帧渲染顺序。
   String? dataUriFor(String host) {
     final entry = _index[_keyOf(host)];
     if (entry == null || !entry.ok) return null;
@@ -233,7 +237,7 @@ class WebFaviconStore {
     await prefs.remove(_indexKey);
     try {
       final directory = _directory;
-      if (directory != null && directory.existsSync()) {
+      if (directory != null && await directory.exists()) {
         await directory.delete(recursive: true);
       }
     } catch (_) {
