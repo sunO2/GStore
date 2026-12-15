@@ -750,7 +750,6 @@ void main() {
       'lib/page/update/view.dart',
       'lib/page/home/tab/applist/logic.dart',
       'lib/core/service/badge_service.dart',
-      'lib/core/agent/agent_service.dart',
       'lib/core/module/app_modules.dart',
     ]) {
       final source = File(path).readAsStringSync();
@@ -759,5 +758,22 @@ void main() {
       expect(source, contains('UpdateFacade'),
           reason: '$path must go through the facade');
     }
+
+    // AgentService was split into part modules; the facade call lives in one
+    // of its parts, so check the library as a whole.
+    final agentServiceFiles = Directory('lib/core/agent')
+        .listSync()
+        .whereType<File>()
+        .where((f) =>
+            RegExp(r'agent_service(_[a-z0-9_]+)?\.dart$').hasMatch(f.path))
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    expect(agentServiceFiles, isNotEmpty);
+    final agentSources =
+        agentServiceFiles.map((f) => f.readAsStringSync()).join('\n');
+    expect(agentSources, isNot(contains('UpdateManagerService')),
+        reason: 'AgentService must not reference the legacy service');
+    expect(agentSources, contains('UpdateFacade'),
+        reason: 'AgentService must go through the facade');
   });
 }

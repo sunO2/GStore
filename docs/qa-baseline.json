@@ -15,7 +15,8 @@
    "gstore_mod_qr": 101,
    "gstore_mod_repo": 101,
    "gstore_script": 0
-  }
+  },
+  "baseline_refreshed": "2026-12-16: Dart 3.14 languageVersion 3.13 baseline refresh (+140 pre-existing prefer_initializing_formals; new Wave 3 files 0 findings)"
  },
  "dart": [
   {
@@ -229,21 +230,9 @@
    "severity": "WARNING"
   },
   {
-   "file": "lib/page/settings/settings_page.dart",
-   "code": "unused_import",
-   "message": "Unused import: 'dart:io'.",
-   "severity": "WARNING"
-  },
-  {
    "file": "lib/compent/app_label_chips.dart",
    "code": "deprecated_member_use",
    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/compent/app_widget.dart",
-   "code": "deprecated_member_use",
-   "message": "'package:flutter/cupertino.dart' is deprecated and shouldn't be used. Use package:cupertino_ui/cupertino_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
    "severity": "INFO"
   },
   {
@@ -601,36 +590,6 @@
    "severity": "INFO"
   },
   {
-   "file": "lib/core/design/app_components.dart",
-   "code": "deprecated_member_use",
-   "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/design/app_components.dart",
-   "code": "prefer_const_constructors",
-   "message": "Use 'const' with the constructor to improve performance.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/design/app_components.dart",
-   "code": "prefer_const_declarations",
-   "message": "Use 'const' for final variables initialized to a constant value.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/design/app_components.dart",
-   "code": "prefer_const_declarations",
-   "message": "Use 'const' for final variables initialized to a constant value.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/design/app_components.dart",
-   "code": "prefer_const_declarations",
-   "message": "Use 'const' for final variables initialized to a constant value.",
-   "severity": "INFO"
-  },
-  {
    "file": "lib/core/design/app_dialogs.dart",
    "code": "deprecated_member_use",
    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
@@ -982,30 +941,6 @@
    "file": "lib/core/design/progress_log_sheet.dart",
    "code": "deprecated_member_use",
    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/di/ServiceContainer.dart",
-   "code": "file_names",
-   "message": "The file name 'ServiceContainer.dart' isn't a lower_case_with_underscores identifier.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/di/ServiceContainer.dart",
-   "code": "prefer_const_constructors",
-   "message": "Use 'const' with the constructor to improve performance.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/di/ServiceContainer.dart",
-   "code": "prefer_const_constructors",
-   "message": "Use 'const' with the constructor to improve performance.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/core/di/ServiceRegistrar.dart",
-   "code": "file_names",
-   "message": "The file name 'ServiceRegistrar.dart' isn't a lower_case_with_underscores identifier.",
    "severity": "INFO"
   },
   {
@@ -1843,12 +1778,6 @@
    "severity": "INFO"
   },
   {
-   "file": "lib/core/rust/generated/contract/envelope.pb.dart",
-   "code": "depend_on_referenced_packages",
-   "message": "The imported package 'fixnum' isn't a dependency of the importing package.",
-   "severity": "INFO"
-  },
-  {
    "file": "lib/core/rust/perf/PerfContract.dart",
    "code": "file_names",
    "message": "The file name 'PerfContract.dart' isn't a lower_case_with_underscores identifier.",
@@ -2197,12 +2126,6 @@
    "severity": "INFO"
   },
   {
-   "file": "lib/page/agent/chat_list_view.dart",
-   "code": "unnecessary_import",
-   "message": "The import of 'package:flutter/rendering.dart' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/material.dart'.",
-   "severity": "INFO"
-  },
-  {
    "file": "lib/page/agent/genkit_shadow_compare_page.dart",
    "code": "deprecated_member_use",
    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
@@ -2266,12 +2189,6 @@
    "file": "lib/page/agent/view.dart",
    "code": "deprecated_member_use",
    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
-   "severity": "INFO"
-  },
-  {
-   "file": "lib/page/agent/view.dart",
-   "code": "use_build_context_synchronously",
-   "message": "Don't use 'BuildContext's across async gaps.",
    "severity": "INFO"
   },
   {
@@ -3355,12 +3272,6 @@
    "severity": "INFO"
   },
   {
-   "file": "lib/page/update/view.dart",
-   "code": "prefer_const_constructors",
-   "message": "Use 'const' with the constructor to improve performance.",
-   "severity": "INFO"
-  },
-  {
    "file": "lib/page/web/view.dart",
    "code": "deprecated_member_use",
    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
@@ -3370,6 +3281,846 @@
    "file": "lib/page/webdav_config/view.dart",
    "code": "deprecated_member_use",
    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/agent_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/agent_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/agent_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/agent_session_store.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/agent_trace_store.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/sub_agent_orchestrator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/sub_agent_orchestrator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/sub_agent_orchestrator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/sub_agent_orchestrator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_file_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_file_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_file_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_file_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_file_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_script_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_script_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_script_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_script_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_subagent_tool.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_subagent_tool.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_subagent_tool.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_subagent_tool.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_subagent_tool.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_web_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_web_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_web_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_web_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/agent_web_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/perf_control_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/perf_control_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/perf_control_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/perf_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/perf_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/perf_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/agent/tools/perf_tunables_tools.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/cache/ReadmeCache.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/channel/impl/FdroidChannel.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/channel/impl/GitHubChannel.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/channel/impl/VivoChannel.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/channel/script_ui_request_router.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/config/config_memory_backend.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/config/config_memory_backend.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/config/migration/config_restore_adapter.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/download/download_facade.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/download/rust/download_push_stream.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/download/rust/download_push_stream.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/download/rust/download_push_stream.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/download/rust/download_push_stream.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/editor/code_document_source.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/editor/code_document_source.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/editor/code_document_source.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/editor/code_document_source.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/editor/code_document_source.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/event/live_refresh.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/event/live_refresh.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/image/image_disk_cache.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/install/install_facade.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/battery_history_recorder.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/binder_control_channel.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/binder_control_channel.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/charge_history_recorder.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/control_cpu.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/control_cpu.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/control_cpu.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/control_gpu.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/control_gpu.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/control_refresh_rate.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/control_refresh_rate.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/fps_session_recorder.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/fps_session_recorder.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/frame_monitor.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/frame_stats.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/miui_thermal.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_alert_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_auto_export_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_auto_export_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_auto_export_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_capability_probe.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_control_session.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_control_session.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_control_session.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_history_store.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profile_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profiles_coordinator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profiles_coordinator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profiles_coordinator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profiles_coordinator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/perf_profiles_coordinator.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/privileged_shell.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/privileged_shell.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/refresh_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/perf/refresh_auto_engine.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/qr_scan/zoom_controller.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/qr_scan/zoom_controller.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/request_debug/debug_cookie_jar.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/request_debug/debug_cookie_jar.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/request_debug/debug_cookie_jar.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/DioModuleFetcher.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/ModuleDownloader.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/ModuleDownloader.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/ModuleManifestClient.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/ModuleManifestClient.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/ModuleManifestClient.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/RustTask.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/RustTask.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/rust/core_cutover_backend.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/service/install_resume_bridge.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/service/proxy_connect_intent_bridge.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/service/proxy_connect_intent_bridge.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/service/proxy_status_notification.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/service/proxy_status_notification.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/websearch/web_search_service.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/webview/browser_tab_state.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/webview/browser_tab_state.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/webview/browser_tab_state.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/core/webview/browser_tab_state.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/perf/perf_control_actions.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/perf/perf_control_actions.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/perf/perf_control_actions.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/perf/perf_control_actions.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/perf/perf_control_actions.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/perf/perf_control_actions.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/perf/perf_control_actions.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/proxy/proxy_geo_provisioner.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/proxy/proxy_geo_provisioner.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/proxy/proxy_geo_provisioner.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/proxy/proxy_home_facade.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/proxy/proxy_home_facade.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
+   "severity": "INFO"
+  },
+  {
+   "file": "lib/page/proxy/proxy_site_probe.dart",
+   "code": "prefer_initializing_formals",
+   "message": "Use an initializing formal to assign a parameter to a field.",
    "severity": "INFO"
   }
  ],

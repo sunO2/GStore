@@ -351,20 +351,49 @@
 
 ---
 
-## 4. Wave 3 待执行（需独立分支/工作树，避免大规模结构修改与功能迭代冲突）
+## 4. Wave 3 执行记录（2026-12-16）
 
-1. **A2.1 AgentService 拆分**：
-   - 目标拆为 Session/ContextCompactor/ModelGateway/ToolRouter/TurnRunner/Approval/A2UI 等；`AgentService` 收敛 facade；
-   - 需在独立 worktree/分支执行并用分析器、定向测试与全量测试验证。
-2. **A2.2 BrowserTabPage 拆分**：
-   - 拆出 `BrowserTabController`、`BrowserJsBridge`、下载/用户脚本/站点色处理器；
-   - 减少整页 `setState`，改细粒度通知。
-3. **A2.3 其余大文件拆分**：discovery logic、backup service、proxy requests/request editor、app_components 等按领域拆分。
-4. **A3 模块系统收尾**：工具注册上下文完全接线、模块工具单一来源、失败隔离与热插拔测试。
-5. **A1 状态/DI 收敛**：逐页面迁移剩余 StatefulWidget/setState 到 Riverpod 或明确局部状态边界；逐步替换旧 `static instance` 有状态 Store。
-6. **Q3 命名与卫生**：`compent` 目录、文件名规范、`core.dart` 的 `dart:async/dart:convert` barrel 导出清理（需一次性全仓补直接 import）、静默 catch/unawaited 治理。
-7. **P2 剩余性能项**：剩余同步 I/O 清理（ModuleLoader/core_cutover/缓存管理/WebView 存储等）、大页面渲染优化（request editor/proxy requests）。
-8. **依赖升级**：Flutter 3.50 + `material_ui` 全仓 import 迁移（按 AGENTS 本轮不执行）、`pubspec.lock` 重新生成与验证。
+本轮已并发完成 6 个独立 Wave 3 Workstream：
+
+### WS-L AgentService 拆分（已完成）
+- `agent_service.dart` 7169 → 1806 行（-74.8%），通过 `part` + 私有 extension 按职责拆出 18 个文件（models/telemetry/context/session/mcp/approval/tools/actions/control_tools/download/async_tasks/app_tools/model/lifecycle/generation/a2ui/turn/messages）；
+- 公开 API、`@visibleForTesting` 接缝与敏感审批语义保持不变；拆分前 `test/agent_*.dart` 578 项通过、14 skipped。
+
+### WS-M BrowserTabPage 拆分（已完成）
+- `browser_tab_page.dart` 3574 → 2875 行（-19.6%），新增 `browser_js_bridge.dart`、`browser_user_script_coordinator.dart`、`browser_injected_scripts.dart`、`browser_site_color_coordinator.dart`、`browser_download_coordinator.dart`，并扩展 `browser_nav_history.dart`、`web_download.dart`、`web_suggestions.dart`；
+- 保留能力令牌/来源校验/blob 边界/userscript Cookie 边界/dispose 清理；相关 web 测试 307 项通过。
+
+### WS-N1 discovery/design 拆分（已完成）
+- `app_components.dart` 2291 → 18 行 barrel + 9 个组件文件，公开符号/import 路径兼容；
+- `discovery/logic.dart` 1942 → 1220 行，抽出 `add_app_search_sheet.dart`、`discovery_queries.dart`、`discovery_channels.dart`、`discovery_data_source.dart`；新增 `discovery_queries_split_test.dart`，164 项定向测试通过。
+
+### WS-N2 proxy/request/backup 拆分（已完成）
+- `proxy_requests_page.dart` 2759 → 1773 行，新增 model/widgets/export；
+- `request_editor_page.dart` 2573 → 1942 行，新增 helpers/sheets/response_pane；
+- `backup_service.dart` 2698 → 2258 行，新增 `lib/core/service/backup/` 下 archive/config codec 与 exception（保持 `includeSecrets`/解压边界兼容）；280 项定向测试通过。
+
+### WS-O 模块系统收尾（已完成）
+- `AgentToolsModule.tools` 成为唯一工具来源，`PerfMonitorModule` 不再重复注册/注销；修复 `AgentToolsModule.onUnregister` 顺序（先注销工具再解绑服务）；
+- `ModuleManager.unregisterModule` 隔离 `onUnregister` 异常；`main.dart` 抽出启动辅助函数并增强启动阶段报告；模块/启动相关测试 141+ 项通过。
+
+### WS-P 同步 I/O 治理（已完成）
+- WebView 存储、Perf 存储、AppIcon、Rust 模块/迁移/cutover、下载/渠道加载等 14 个文件可异步路径改 async IO；明确保留同步公开 API/后台 isolate 扫描并注明原因；183 项相关测试通过、1 项原生环境跳过。
+
+### 集成与验收
+- 修复 `update_cutover_parity_test` 对 `AgentService` 拆分后 `UpdateFacade` 引用位置的检查；
+- Dart 3.14 / languageVersion 3.13 下 `prefer_initializing_formals` 基线漂移：刷新 `docs/qa-baseline.json`（+140 条均为既有代码，Wave 3 新文件 0 条 findings）；`scripts/ci/dart_analyze_baseline.sh` PASS（new findings = 0）；
+- 全量阻塞测试门禁（`scripts/ci/run_flutter_tests.sh gate --no-pub`，Flutter 3.50.1）：**PASS，+5922 ~28 -0，All tests passed!**（约 3 分 49 秒）；
+- release APK 需在集成后用显式 `RUSTUP_TOOLCHAIN=1.92.0-x86_64-unknown-linux-gnu` 重新构建（首次构建 Gradle 子进程 cargo/rustup 下载导致等待）。
+
+---
+
+## 5. 后续待排期项（非本轮范围）
+
+1. **A1 状态/DI 收敛**：逐页面迁移剩余 StatefulWidget/setState 到 Riverpod 或明确局部状态边界；逐步替换旧 `static instance` 有状态 Store。
+2. **Q3 命名与卫生**：`compent` 目录、文件名规范、`core.dart` 的 `dart:async/dart:convert` barrel 导出清理（需一次性全仓补直接 import）、静默 catch/unawaited 治理。
+3. **P2 剩余性能项**：大页面渲染优化（request editor/proxy requests/proxy home 等）与剩余低风险同步 IO。
+4. **架构深化**：`AgentService` part 文件向真正独立构造注入模块演进；`BrowserTabPage` 页面问答 `_tool*`/抓包逻辑继续拆分；两者需专门回归与真机验证。
+5. **依赖升级**：Flutter 3.50 + `material_ui` 全仓 import 迁移（按 AGENTS 本轮不执行）、`pubspec.lock` 重新生成与验证。
 
 ---
 
