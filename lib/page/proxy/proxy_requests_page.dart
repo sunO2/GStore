@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
@@ -26,29 +24,11 @@ import 'proxy_capture_ca_gate.dart';
 import 'proxy_capture_debug_bridge.dart';
 import 'proxy_capture_detail_page.dart';
 import 'proxy_capture_settings_page.dart';
+import 'proxy_requests_export.dart';
 import 'proxy_requests_facade.dart';
+import 'proxy_requests_model.dart';
 import 'proxy_requests_paging.dart';
-
-/// 单次 `requests.get` 拉取上限（游标前向翻页的页大小）。
-const int _pageLimit = 200;
-
-/// 单次 `captures.get` 拉取上限；与 [ _pageLimit ] **独立**（两条流各自分页，
-/// join 只在展示层，不落盘）。
-const int _capturesLimit = 200;
-
-/// 自动前向翻页的页数上限（保护：坏后端重复返回满页时不会死循环）。
-/// 单流上限：200 × 64 = 12800 条，覆盖 ring/DB 的保留上限。
-const int _maxAutoPages = 64;
-
-/// 分组视图（Top 应用 / 域名 / IP、出站 / 规则分布）展示条数。
-const int _groupLimit = 5;
-
-/// 时间线趋势的桶数量与桶宽（按分钟聚合）。
-const int _trendBucketCount = 24;
-const int _trendBucketMs = 60 * 1000;
-
-/// 单次渲染请求行上限，避免超长列表一次性 build（取最新 N 条）。
-const int _maxRendered = 500;
+import 'proxy_requests_widgets.dart';
 
 /// 实时兜底轮询周期（脏信号为主、此定时器仅兜底）。
 const Duration _fallbackInterval = Duration(seconds: 2);
@@ -89,22 +69,9 @@ const List<String?> _methodOptions = <String?>[
   'OPTIONS',
 ];
 
-/// 列表排序方式（稳定排序：相等键保持原相对顺序）。
-enum _SortMode {
-  order('默认', TablerIcons.list),
-  newest('最新优先', TablerIcons.arrow_down),
-  oldest('最早优先', TablerIcons.arrow_up),
-  largest('按大小', TablerIcons.arrows_sort);
-
-  const _SortMode(this.label, this.icon);
-
-  final String label;
-  final IconData icon;
-}
-
 /// 导出另存的测试接缝：调用系统保存对话框并返回落地路径（取消 → `null`）。
 ///
-/// 生产默认走 [FilePicker.platform.saveFile]，测试注入假实现断言「保存被调用」。
+/// 生产默认走 [defaultProxyRequestsSaveFile]，测试注入假实现断言「保存被调用」。
 typedef ProxyRequestsSaveFile = Future<String?> Function({
   required String fileName,
   required Uint8List bytes,
@@ -325,7 +292,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   int _rangeMs = 0;
 
   /// 列表排序方式（默认沿用后端顺序）。
-  _SortMode _sortMode = _SortMode.order;
+  ProxyRequestsSortMode _sortMode = ProxyRequestsSortMode.order;
 
   /// 分析区是否展开（默认折叠）。
   bool _analysisExpanded = false;
@@ -341,8 +308,8 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
     _deleteFacade =
         widget.captureDeleteFacade ?? ProxyModuleCaptureDeleteFacade();
     _events = widget.events ?? ProxyModule.instance.events;
-    _saveFile = widget.saveFile ?? _defaultSaveFile;
-    _readFile = widget.readFile ?? _defaultReadFile;
+    _saveFile = widget.saveFile ?? defaultProxyRequestsSaveFile;
+    _readFile = widget.readFile ?? defaultProxyRequestsReadFile;
     _live = widget.initialLive;
     final initialDomain = widget.initialDomain?.trim() ?? '';
     if (initialDomain.isNotEmpty) {
@@ -463,10 +430,10 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
         if (page.records.isNotEmpty) {
           cursor = page.records.last.recordId;
         }
-        hasMore = page.records.length >= _pageLimit &&
+        hasMore = page.records.length >= kProxyRequestsPageLimit &&
             cursor != null &&
             cursor < page.nextCursor;
-      } while (hasMore && ++pages < _maxAutoPages);
+      } while (hasMore && ++pages < kProxyRequestsMaxAutoPages);
 
       final records = mergeById<RequestRecord>(
         const <RequestRecord>[],
@@ -527,7 +494,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       setState(() {
         _requests = merged;
         _requestsPage = page;
-        _requestsHasMore = page.records.length >= _pageLimit &&
+        _requestsHasMore = page.records.length >= kProxyRequestsPageLimit &&
             mergedCursor != null &&
             mergedCursor < page.nextCursor;
         // 首次整页加载失败后，若后续实时 / 兜底拉取成功，必须清除错误态，
@@ -598,10 +565,10 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
         if (page.records.isNotEmpty) {
           cursor = page.records.last.recordId;
         }
-        hasMore = page.records.length >= _capturesLimit &&
+        hasMore = page.records.length >= kProxyCapturesPageLimit &&
             cursor != null &&
             cursor < page.nextCursor;
-      } while (hasMore && ++pages < _maxAutoPages);
+      } while (hasMore && ++pages < kProxyRequestsMaxAutoPages);
 
       if (!mounted) return;
       setState(() {
@@ -637,7 +604,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   RequestGetRequest _buildRequest({int? cursor}) {
     return RequestGetRequest(
       cursor: cursor,
-      limit: _pageLimit,
+      limit: kProxyRequestsPageLimit,
       filter: _buildRequestsFilter(),
     );
   }
@@ -659,7 +626,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   CapturesGetRequest _buildCapturesRequest({int? cursor}) {
     return CapturesGetRequest(
       cursor: cursor,
-      limit: _capturesLimit,
+      limit: kProxyCapturesPageLimit,
       filter: _buildCapturesFilter(),
     );
   }
@@ -826,7 +793,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
     }
     if (!mounted) return;
 
-    final timestamp = _exportTimestamp();
+    final timestamp = proxyExportTimestamp(DateTime.now());
     final targets = <_ExportTarget>[
       if (result.csvPath != null && result.csvPath!.isNotEmpty)
         _ExportTarget(
@@ -877,155 +844,30 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
     }
   }
 
-  /// 生产默认另存：系统保存对话框（与日志 / 备份导出同机制）。
-  static Future<String?> _defaultSaveFile({
-    required String fileName,
-    required Uint8List bytes,
-    required List<String> allowedExtensions,
-  }) async {
-    final uri = await FilePicker.saveFile(
-      dialogTitle: '保存请求记录',
-      fileName: fileName,
-      bytes: bytes,
-    );
-    return uri?.toString();
-  }
-
-  /// 生产默认读取：读 Rust 侧生成的导出文件字节。
-  static Future<Uint8List> _defaultReadFile(String path) =>
-      File(path).readAsBytes();
-
-  /// 导出文件名时间戳（`yyyyMMdd_HHmmss`）。
-  String _exportTimestamp() {
-    final now = DateTime.now();
-    return '${now.year}${_two(now.month)}${_two(now.day)}_'
-        '${_two(now.hour)}${_two(now.minute)}${_two(now.second)}';
-  }
-
   // ==================== 数据叠加（展示层 join，不落盘） ====================
 
   /// 骨架行 + 孤儿 capture 行（未套用筛选、未截断）。
-  List<_UnifiedRow> _allRows() {
-    final requests = _requests;
-    final captures = _captures;
-
-    // `requestRecordId -> 最新 capture`（recordId 单调，取最大者作摘要）。
-    final byRequestId = <int, CaptureRecord>{};
-    for (final capture in captures) {
-      if (capture.requestRecordId == 0) continue;
-      final existing = byRequestId[capture.requestRecordId];
-      if (existing == null || capture.recordId > existing.recordId) {
-        byRequestId[capture.requestRecordId] = capture;
-      }
-    }
-
-    final skeletonIds = requests.map((record) => record.recordId).toSet();
-    final rows = <_UnifiedRow>[
-      for (final record in requests)
-        _UnifiedRow(request: record, capture: byRequestId[record.recordId]),
-    ];
-    // 未被骨架匹配的 capture（含孤儿 `requestRecordId == 0`）自成一行，绝不丢弃。
-    for (final capture in captures) {
-      if (capture.requestRecordId != 0 &&
-          skeletonIds.contains(capture.requestRecordId)) {
-        continue;
-      }
-      rows.add(_UnifiedRow(capture: capture));
-    }
-    return rows;
-  }
-
-  int _nowMs() => DateTime.now().millisecondsSinceEpoch;
+  List<ProxyRequestRow> _allRows() => buildProxyRequestRows(
+        requests: _requests,
+        captures: _captures,
+      );
 
   /// 当前窗口经本地筛选后的行（同时转发后端可支持的过滤字段）。
-  List<_UnifiedRow> _visibleRows(List<_UnifiedRow> allRows) {
-    final nowMs = _nowMs();
-    final matched = allRows.where((row) {
-      if (!_matchesSearch(row)) return false;
-      if (!_matchesFilters(row, nowMs)) return false;
-      return true;
-    }).toList();
-    final sorted = _sortRows(matched);
-    return sorted.length <= _maxRendered
-        ? sorted
-        : sorted.sublist(0, _maxRendered);
-  }
-
-  /// 稳定排序（相等键保持原相对顺序）。
-  List<_UnifiedRow> _sortRows(List<_UnifiedRow> rows) {
-    switch (_sortMode) {
-      case _SortMode.order:
-        return rows;
-      case _SortMode.newest:
-        return stableSortBy(rows, (a, b) => b.timeMs.compareTo(a.timeMs));
-      case _SortMode.oldest:
-        return stableSortBy(rows, (a, b) => a.timeMs.compareTo(b.timeMs));
-      case _SortMode.largest:
-        return stableSortBy(rows, (a, b) => b.sizeBytes.compareTo(a.sizeBytes));
-    }
-  }
-
-  bool _matchesSearch(_UnifiedRow row) {
-    if (_searchQuery.isEmpty) return true;
-    final haystack = <String>[
-      row.host,
-      row.path,
-      row.method,
-      row.request?.domain ?? '',
-      row.request?.dstIp ?? '',
-    ].join(' ').toLowerCase();
-    return haystack.contains(_searchQuery);
-  }
-
-  bool _matchesFilters(_UnifiedRow row, int nowMs) {
-    final capture = row.capture;
-    final request = row.request;
-    if (_protocol != null) {
-      if (capture == null ||
-          capture.protocol.toLowerCase() != _protocol!.toLowerCase()) {
-        return false;
-      }
-    }
-    if (_statusClass != null) {
-      if (capture == null || capture.statusCode ~/ 100 != _statusClass) {
-        return false;
-      }
-    }
-    if (_method != null) {
-      if (capture == null ||
-          capture.method.toUpperCase() != _method!.toUpperCase()) {
-        return false;
-      }
-    }
-    if (_errorsOnly) {
-      final isError = capture != null &&
-          (capture.mitmFailed || capture.statusCode >= 400);
-      if (!isError) return false;
-    }
-    if (_network != null) {
-      if (request == null || request.network != _network) return false;
-    }
-    if (_appQuery.isNotEmpty) {
-      if (request == null) return false;
-      final labels = request.packages
-          .map((pkg) => ProxyAppIdentityResolver.instance.lookup(pkg)?.label)
-          .whereType<String>();
-      final haystack =
-          '${request.packages.join(' ')} ${labels.join(' ')} ${request.uid ?? ''}'
-              .toLowerCase();
-      if (!haystack.contains(_appQuery)) return false;
-    }
-    if (_outboundQuery.isNotEmpty) {
-      if (request == null ||
-          !request.outbound.toLowerCase().contains(_outboundQuery)) {
-        return false;
-      }
-    }
-    if (_rangeMs > 0) {
-      final ts = row.timeMs;
-      if (ts > 0 && ts < nowMs - _rangeMs) return false;
-    }
-    return true;
+  List<ProxyRequestRow> _visibleRows(List<ProxyRequestRow> allRows) {
+    return visibleProxyRequestRows(
+      allRows: allRows,
+      searchQuery: _searchQuery,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      protocol: _protocol,
+      statusClass: _statusClass,
+      method: _method,
+      errorsOnly: _errorsOnly,
+      network: _network,
+      appQuery: _appQuery,
+      outboundQuery: _outboundQuery,
+      rangeMs: _rangeMs,
+      sortMode: _sortMode,
+    );
   }
 
   bool get _hasActiveFilters =>
@@ -1064,26 +906,26 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   // ==================== 排序 / 长按操作 ====================
 
   Future<void> _openSort() async {
-    final selected = await AppDialogs.showContentSheet<_SortMode>(
+    final selected = await AppDialogs.showContentSheet<ProxyRequestsSortMode>(
       title: '排序方式',
       icon: const Icon(TablerIcons.arrows_sort),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final mode in _SortMode.values)
+          for (final mode in ProxyRequestsSortMode.values)
             _ExportOption(
               key: Key('requests_sort_${mode.name}'),
               icon: mode.icon,
               title: mode.label,
               subtitle: mode == _sortMode ? '当前' : '',
-              onTap: () => AppDialogs.popSheet<_SortMode>(mode),
+              onTap: () => AppDialogs.popSheet<ProxyRequestsSortMode>(mode),
             ),
         ],
       ),
       actions: [
         TextButton(
-          onPressed: () => AppDialogs.popSheet<_SortMode>(null),
+          onPressed: () => AppDialogs.popSheet<ProxyRequestsSortMode>(null),
           child: const Text('取消'),
         ),
       ],
@@ -1093,7 +935,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   }
 
   /// 长按行：复制域名 / URL、分享文本、删除该抓包记录。
-  Future<void> _onRowLongPress(_UnifiedRow row) async {
+  Future<void> _onRowLongPress(ProxyRequestRow row) async {
     final capture = row.capture;
     final action = await AppDialogs.showContentSheet<String>(
       title: row.host.isEmpty ? '记录操作' : row.host,
@@ -1148,7 +990,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       case 'copy_url':
         await _copyToClipboard(capture?.url ?? '', '已复制 URL');
       case 'share':
-        await _copyToClipboard(_shareText(row), '已复制分享文本');
+        await _copyToClipboard(proxyRequestShareText(row), '已复制分享文本');
       case 'delete':
         if (capture != null) await _deleteCapture(capture);
     }
@@ -1164,19 +1006,6 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       if (!mounted) return;
       AppDialogs.showError('复制失败');
     }
-  }
-
-  String _shareText(_UnifiedRow row) {
-    final buffer = StringBuffer()
-      ..writeln('${row.method.isEmpty ? '—' : row.method} ${row.host}')
-      ..write(row.path.isEmpty ? '' : row.path);
-    final capture = row.capture;
-    if (capture != null && capture.url.isNotEmpty) {
-      buffer
-        ..writeln()
-        ..write(capture.url);
-    }
-    return buffer.toString().trim();
   }
 
   /// 单条删除（`captures.delete`）：危险确认 → 乐观移除 → 重载刷新计数。
@@ -1607,22 +1436,22 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
           spacing: AppSpacing.xl,
           runSpacing: AppSpacing.md,
           children: [
-            _OverviewMetric(
+            ProxyRequestsOverviewMetric(
               icon: TablerIcons.arrow_up,
               label: '总量',
               value: byteSize(totalBytes),
             ),
-            _OverviewMetric(
+            ProxyRequestsOverviewMetric(
               icon: TablerIcons.arrows_up_down,
               label: '请求数',
               value: '${records.length}',
             ),
-            _OverviewMetric(
+            ProxyRequestsOverviewMetric(
               icon: TablerIcons.bolt,
               label: '活跃',
               value: '$active',
             ),
-            _OverviewMetric(
+            ProxyRequestsOverviewMetric(
               icon: TablerIcons.server,
               label: '未知域名',
               value: '$unknownRatio%',
@@ -1641,53 +1470,53 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
           ),
         ],
         const SizedBox(height: AppSpacing.sm),
-        _GroupCard(
+        ProxyRequestsGroupCard(
           key: const Key('requests_group_apps'),
           title: 'Top 应用',
           icon: TablerIcons.apps,
-          rows: _groupTop(records, _appLabel),
+          rows: proxyGroupTop(records, proxyAppLabelForRequest),
         ),
-        _GroupCard(
+        ProxyRequestsGroupCard(
           key: const Key('requests_group_domains'),
           title: 'Top 域名',
           icon: TablerIcons.server,
-          rows: _groupTop(
+          rows: proxyGroupTop(
             records,
             (record) => record.domain.isEmpty ? '(未知域名)' : record.domain,
           ),
         ),
-        _GroupCard(
+        ProxyRequestsGroupCard(
           key: const Key('requests_group_ips'),
           title: 'Top IP',
           icon: TablerIcons.network,
-          rows: _groupTop(
+          rows: proxyGroupTop(
             records,
             (record) => record.dstIp.isEmpty ? '(未知 IP)' : record.dstIp,
           ),
         ),
-        _TrendCard(
+        ProxyRequestsTrendCard(
           key: const Key('requests_group_trend'),
-          counts: _trendBuckets(records),
+          counts: proxyTrendBuckets(records),
         ),
-        _DnsQualityCard(
+        ProxyRequestsDnsQualityCard(
           key: const Key('requests_group_dns'),
           known: known,
           total: records.length,
         ),
-        _GroupCard(
+        ProxyRequestsGroupCard(
           key: const Key('requests_group_outbound'),
           title: '出站分布',
           icon: TablerIcons.arrows_split,
-          rows: _groupTop(
+          rows: proxyGroupTop(
             records,
             (record) => record.outbound.isEmpty ? '未匹配' : record.outbound,
           ),
         ),
-        _GroupCard(
+        ProxyRequestsGroupCard(
           key: const Key('requests_group_rules'),
           title: '规则分布',
           icon: TablerIcons.list_check,
-          rows: _groupTop(
+          rows: proxyGroupTop(
             records,
             (record) => record.rule.isEmpty ? '未匹配规则' : record.rule,
           ),
@@ -1698,14 +1527,14 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
 
   List<Widget> _buildContentSlivers(
     BuildContext context,
-    List<_UnifiedRow> allRows,
+    List<ProxyRequestRow> allRows,
   ) {
     final error = _error;
     if (error != null) {
       return [
         SliverFillRemaining(
           hasScrollBody: false,
-          child: _EmptyState(
+          child: ProxyRequestsEmptyState(
             icon: TablerIcons.alert_circle,
             title: '请求列表不可用',
             message: error,
@@ -1721,7 +1550,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       return [
         SliverFillRemaining(
           hasScrollBody: false,
-          child: _EmptyState(
+          child: ProxyRequestsEmptyState(
             icon: hasAny ? TablerIcons.filter_off : TablerIcons.history_off,
             title: hasAny ? '无匹配请求' : '暂无请求记录',
             message: hasAny
@@ -1733,7 +1562,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
     }
     return [
       if (_capturesDegraded)
-        const SliverToBoxAdapter(child: _DegradedNotice()),
+        const SliverToBoxAdapter(child: ProxyRequestsDegradedNotice()),
       SliverToBoxAdapter(child: _buildListHeader(context, rows.length)),
       SliverPadding(
         padding: AppSpacing.onlyHorizontalLG,
@@ -1741,7 +1570,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
           itemCount: rows.length,
           itemBuilder: (context, index) {
             final row = rows[index];
-            return _UnifiedRowCard(
+            return ProxyRequestsRowCard(
               key: ValueKey(row.rowKey),
               row: row,
               onTap: () => _openRow(row),
@@ -1808,7 +1637,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
     );
   }
 
-  Future<void> _openRow(_UnifiedRow row) async {
+  Future<void> _openRow(ProxyRequestRow row) async {
     // 有 HTTP 详情（capture）→ 进入独立全屏详情页（「逐条 HTTP 请求详情」）。
     final capture = row.capture;
     if (capture != null) {
@@ -1866,326 +1695,15 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   Future<void> _showDetail(RequestRecord record) async {
     await AppDialogs.showContentSheet<void>(
       title: record.domain.isEmpty ? '请求详情' : record.domain,
-      subtitle: _formatDateTime(record.openTsMs),
+      subtitle: proxyFormatDateTime(record.openTsMs),
       icon: const Icon(TablerIcons.arrows_up_down),
-      content: _RequestDetail(record: record),
+      content: ProxyRequestsRequestDetail(record: record),
       actions: [
         TextButton(
           onPressed: () => AppDialogs.popSheet<void>(null),
           child: const Text('关闭'),
         ),
       ],
-    );
-  }
-}
-
-/// App 归属展示：可解析时优先人类可读应用名，其次包名，再次 `UID <n>`，
-/// 无包名且 `uid == null` 时显式「未知应用」。
-String _appLabel(RequestRecord record) {
-  if (record.packages.isNotEmpty) {
-    final packageName = record.packages.first;
-    final identity = ProxyAppIdentityResolver.instance.lookup(packageName);
-    if (identity != null && identity.label.isNotEmpty) return identity.label;
-    return packageName;
-  }
-  if (record.uid != null) return 'UID ${record.uid}';
-  return '未知应用';
-}
-
-/// 记录归属应用的图标路径；无包名 / 未解析 / 无图标 → `null`（不渲染前导图标）。
-String? _appIconPath(RequestRecord record) {
-  if (record.packages.isEmpty) return null;
-  return ProxyAppIdentityResolver.instance
-      .lookup(record.packages.first)
-      ?.iconPath;
-}
-
-/// 列表统一行：`requests` 骨架 + 可选的 `captures` HTTP 详情。
-///
-/// [request] 为 `null` 时是 capture 驱动行（孤儿 capture）。
-class _UnifiedRow {
-  const _UnifiedRow({this.request, this.capture});
-
-  final RequestRecord? request;
-  final CaptureRecord? capture;
-
-  bool get isOrphan => request == null;
-
-  /// 稳定 key：骨架行沿用 `request_row_<recordId>`，孤儿行用
-  /// `capture_row_<recordId>`（两者不会同 id 冲突）。
-  String get rowKey =>
-      isOrphan ? 'capture_row_${capture!.recordId}' : 'request_row_${request!.recordId}';
-
-  String get method => capture?.method ?? '';
-
-  String get host {
-    final captureHost = capture?.host ?? '';
-    if (captureHost.isNotEmpty) return captureHost;
-    final domain = request?.domain ?? '';
-    if (domain.isNotEmpty) return domain;
-    return request?.dstIp ?? '';
-  }
-
-  String get path => capture?.path ?? '';
-
-  int get statusCode => capture?.statusCode ?? 0;
-
-  bool get isError =>
-      capture != null && (capture!.mitmFailed || capture!.statusCode >= 400);
-
-  bool get decrypted => capture != null;
-
-  int get sizeBytes => capture != null
-      ? capture!.reqBytes + capture!.respBytes
-      : (request?.uploadBytes ?? 0) + (request?.downloadBytes ?? 0);
-
-  int? get durationMs => capture != null ? capture!.durationMs : request?.durationMs;
-
-  int get timeMs {
-    final started = capture?.startedAtMs ?? 0;
-    if (started > 0) return started;
-    return request?.openTsMs ?? 0;
-  }
-}
-
-/// 统一列表行：`方法徽标 · 域名/路径 · 状态 · 大小 · 耗时 · 时间`。
-class _UnifiedRowCard extends StatelessWidget {
-  const _UnifiedRowCard({
-    super.key,
-    required this.row,
-    required this.onTap,
-    this.onLongPress,
-  });
-
-  final _UnifiedRow row;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final capture = row.capture;
-    final request = row.request;
-
-    final method = row.method.isEmpty ? '—' : row.method;
-    final host = row.host.isEmpty ? '(未知)' : row.host;
-    final path = row.path;
-    final statusText =
-        capture == null ? '未解密' : (capture.statusCode == 0 ? '—' : '${capture.statusCode}');
-    final durationText =
-        row.durationMs == null ? '进行中' : '${row.durationMs} ms';
-    final meta = capture == null
-        ? '流级信息'
-        : '${capture.protocol.isEmpty ? 'http' : capture.protocol} · ${capture.scheme}';
-    final appLine = request != null
-        ? '${_appLabel(request)} · ${request.outbound.isEmpty ? '未匹配' : request.outbound}'
-        : '孤儿记录（无流骨架）';
-    final appIconPath = request == null ? null : _appIconPath(request);
-
-    return Card(
-      margin: AppSpacing.onlyVerticalXS,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: AppSpacing.allMD,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (appIconPath != null) ...[
-                AppIcon(
-                  url: appIconPath,
-                  width: AppTypography.iconXXL,
-                  height: AppTypography.iconXXL,
-                  borderRadius: AppRadius.circle,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-              ],
-              _MethodBadge(method: method, orphan: request == null),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            host,
-                            style: theme.textTheme.bodyMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (path.isNotEmpty) ...[
-                          const SizedBox(width: AppSpacing.xs),
-                          Flexible(
-                            child: Text(
-                              path,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Row(
-                      children: [
-                        Text(
-                          statusText,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: row.isError ? scheme.error : scheme.onSurface,
-                          ),
-                        ),
-                        if (capture != null && capture.mitmFailed) ...[
-                          const SizedBox(width: AppSpacing.sm),
-                          const _UpstreamFailedBadge(),
-                        ],
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            '$meta · ${byteSize(row.sizeBytes)} · $durationText',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      appLine,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                _formatTime(row.timeMs),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 「上游失败」角标：已拦截但上游拨号失败的 capture，区别于从未解密的流。
-class _UpstreamFailedBadge extends StatelessWidget {
-  const _UpstreamFailedBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      key: const Key('capture_upstream_failed_badge'),
-      padding: AppSpacing.horizontalSM_verticalXS,
-      decoration: BoxDecoration(
-        color: scheme.errorContainer,
-        borderRadius: AppRadius.allSM,
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        '上游失败',
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: scheme.onErrorContainer,
-          fontWeight: AppTypography.weightBold,
-        ),
-      ),
-    );
-  }
-}
-
-/// 方法徽标（等宽、固定最小宽度；未解密流显示 `—`）。
-class _MethodBadge extends StatelessWidget {
-  const _MethodBadge({required this.method, required this.orphan});
-
-  final String method;
-  final bool orphan;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      constraints: const BoxConstraints(minWidth: AppSpacing.huge),
-      padding: AppSpacing.horizontalSM_verticalXS,
-      decoration: BoxDecoration(
-        color: orphan
-            ? scheme.tertiaryContainer
-            : scheme.primaryContainer,
-        borderRadius: AppRadius.allSM,
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        method,
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: orphan ? scheme.onTertiaryContainer : scheme.onPrimaryContainer,
-          fontWeight: AppTypography.weightBold,
-          fontFamily: 'monospace',
-        ),
-      ),
-    );
-  }
-}
-
-/// `captures.get` 失败时的降级提示条（requests 列表仍然可用）。
-class _DegradedNotice extends StatelessWidget {
-  const _DegradedNotice();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      key: const Key('requests_captures_degraded'),
-      margin: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.sm,
-        AppSpacing.lg,
-        0,
-      ),
-      padding: AppSpacing.horizontalMD_verticalSM,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: AppRadius.allMD,
-      ),
-      child: Row(
-        children: [
-          Icon(
-            TablerIcons.alert_triangle,
-            size: AppTypography.iconMD,
-            color: scheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              'HTTP 详情不可用，仅显示流级信息',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -2251,509 +1769,4 @@ class _FilterChips<T> extends StatelessWidget {
       ],
     );
   }
-}
-
-/// 分组统计行（标签 + 计数 + 字节）。
-class _GroupRow {
-  const _GroupRow({
-    required this.label,
-    required this.count,
-    required this.bytes,
-  });
-
-  final String label;
-  final int count;
-  final int bytes;
-}
-
-/// 按 [keyOf] 聚合为 Top [limit] 行（计数降序，字节次序）。
-List<_GroupRow> _groupTop(
-  List<RequestRecord> records,
-  String Function(RequestRecord record) keyOf, {
-  int limit = _groupLimit,
-}) {
-  final counts = <String, int>{};
-  final bytes = <String, int>{};
-  for (final record in records) {
-    final key = keyOf(record);
-    counts[key] = (counts[key] ?? 0) + 1;
-    bytes[key] =
-        (bytes[key] ?? 0) + record.uploadBytes + record.downloadBytes;
-  }
-  final rows = counts.keys
-      .map((key) => _GroupRow(
-            label: key,
-            count: counts[key]!,
-            bytes: bytes[key]!,
-          ))
-      .toList()
-    ..sort((a, b) {
-      final byCount = b.count.compareTo(a.count);
-      return byCount != 0 ? byCount : b.bytes.compareTo(a.bytes);
-    });
-  return rows.take(limit).toList();
-}
-
-/// 时间线趋势：按分钟分桶计数，取最近 [_trendBucketCount] 个桶。
-List<int> _trendBuckets(List<RequestRecord> records) {
-  final buckets = <int, int>{};
-  for (final record in records) {
-    if (record.openTsMs <= 0) continue;
-    final bucket = record.openTsMs ~/ _trendBucketMs;
-    buckets[bucket] = (buckets[bucket] ?? 0) + 1;
-  }
-  if (buckets.isEmpty) return const <int>[];
-  final keys = buckets.keys.toList()..sort();
-  final recent = keys.length <= _trendBucketCount
-      ? keys
-      : keys.sublist(keys.length - _trendBucketCount);
-  return recent.map((key) => buckets[key]!).toList();
-}
-
-/// 总览指标（图标 + 标签 + 值 + 可选副值）。
-class _OverviewMetric extends StatelessWidget {
-  const _OverviewMetric({
-    required this.icon,
-    required this.label,
-    required this.value,
-    this.sub,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-  final String? sub;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: AppTypography.iconXS, color: scheme.primary),
-            const SizedBox(width: AppSpacing.xs),
-            Text(
-              label,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text(value, style: theme.textTheme.titleSmall),
-        if (sub != null)
-          Text(
-            sub!,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// 通用分组卡（Top 列表：标签 + 计数 + 字节）。
-class _GroupCard extends StatelessWidget {
-  const _GroupCard({
-    super.key,
-    required this.title,
-    required this.icon,
-    required this.rows,
-  });
-
-  final String title;
-  final IconData icon;
-  final List<_GroupRow> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      margin: AppSpacing.onlyVerticalXS,
-      child: Padding(
-        padding: AppSpacing.allMD,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                ColoredAliIcon(
-                  icon: icon,
-                  size: AppTypography.iconSM,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Text(title, style: theme.textTheme.titleSmall),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            if (rows.isEmpty)
-              Text(
-                '暂无数据',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              )
-            else
-              for (final row in rows) _GroupRowTile(row: row),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _GroupRowTile extends StatelessWidget {
-  const _GroupRowTile({required this.row});
-
-  final _GroupRow row;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Padding(
-      padding: AppSpacing.onlyVerticalXS,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              row.label,
-              style: theme.textTheme.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Text(
-            '${row.count} · ${byteSize(row.bytes)}',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 时间线趋势卡（自绘等高柱状，纯展示）。
-class _TrendCard extends StatelessWidget {
-  const _TrendCard({super.key, required this.counts});
-
-  final List<int> counts;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final maxCount = counts.isEmpty
-        ? 0
-        : counts.reduce((a, b) => a > b ? a : b);
-    return Card(
-      margin: AppSpacing.onlyVerticalXS,
-      child: Padding(
-        padding: AppSpacing.allMD,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                ColoredAliIcon(
-                  icon: TablerIcons.chart_line,
-                  size: AppTypography.iconSM,
-                  color: scheme.primary,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Text('时间线趋势', style: theme.textTheme.titleSmall),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            if (counts.isEmpty)
-              Text(
-                '暂无数据',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              )
-            else
-              SizedBox(
-                height: AppSpacing.huge,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    for (final count in counts)
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 1,
-                          ),
-                          child: FractionallySizedBox(
-                            alignment: Alignment.bottomCenter,
-                            heightFactor: maxCount == 0
-                                ? 0.0
-                                : (count / maxCount).clamp(0.02, 1.0).toDouble(),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: scheme.primary,
-                                borderRadius: AppRadius.allXS,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// DNS 质量卡（`domainKnown` 命中率）。
-class _DnsQualityCard extends StatelessWidget {
-  const _DnsQualityCard({
-    super.key,
-    required this.known,
-    required this.total,
-  });
-
-  final int known;
-  final int total;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final unknown = total - known;
-    final ratio = total == 0 ? 0 : ((known / total) * 100).round();
-    return Card(
-      margin: AppSpacing.onlyVerticalXS,
-      child: Padding(
-        padding: AppSpacing.allMD,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                ColoredAliIcon(
-                  icon: TablerIcons.shield_check,
-                  size: AppTypography.iconSM,
-                  color: scheme.primary,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Text('DNS 质量', style: theme.textTheme.titleSmall),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              '域名可解析 $ratio% · 已解析 $known · 未知 $unknown / 共 $total',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 请求详情（统一弹层内容，完整字段）。
-class _RequestDetail extends StatelessWidget {
-  const _RequestDetail({required this.record});
-
-  final RequestRecord record;
-
-  @override
-  Widget build(BuildContext context) {
-    final appIconPath = _appIconPath(record);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _DetailField(label: '记录 ID', value: '${record.recordId}'),
-        _DetailField(label: '连接 ID', value: record.connId),
-        _DetailField(label: '域名', value: record.domain),
-        _DetailField(
-          label: '域名状态',
-          value: record.domainKnown ? '已解析' : '未知（显示目标 IP）',
-        ),
-        _DetailField(label: '目标地址', value: '${record.dstIp}:${record.dstPort}'),
-        _DetailField(label: '入站（源）', value: record.src),
-        _DetailField(label: '网络', value: record.network),
-        _DetailField(
-          label: '应用',
-          value: _appLabel(record),
-          leading: appIconPath == null
-              ? null
-              : AppIcon(
-                  url: appIconPath,
-                  width: AppTypography.iconXL,
-                  height: AppTypography.iconXL,
-                  borderRadius: AppRadius.circle,
-                ),
-        ),
-        _DetailField(label: 'UID', value: record.uid?.toString() ?? '—'),
-        _DetailField(
-          label: 'UID 状态',
-          value: record.uidState.wire,
-        ),
-        if (record.packages.isNotEmpty)
-          _DetailField(label: '包名', value: record.packages.join(', ')),
-        _DetailField(label: '出站', value: record.outbound),
-        _DetailField(label: '规则', value: record.rule),
-        _DetailField(label: '规则载荷', value: record.rulePayload),
-        _DetailField(label: '上传', value: byteSize(record.uploadBytes)),
-        _DetailField(label: '下载', value: byteSize(record.downloadBytes)),
-        _DetailField(
-          label: '总计',
-          value: byteSize(record.uploadBytes + record.downloadBytes),
-        ),
-        _DetailField(
-          label: '耗时',
-          value: record.durationMs == null ? '进行中' : '${record.durationMs} ms',
-        ),
-        _DetailField(label: '开始', value: _formatDateTime(record.openTsMs)),
-        if (record.closeTsMs != null)
-          _DetailField(label: '结束', value: _formatDateTime(record.closeTsMs!)),
-        _DetailField(label: '结束原因', value: record.closeReason),
-      ],
-    );
-  }
-}
-
-/// 详情字段：标签 + 值（值用等宽字体）。
-class _DetailField extends StatelessWidget {
-  const _DetailField({
-    required this.label,
-    required this.value,
-    this.leading,
-  });
-
-  final String label;
-  final String value;
-
-  /// 可选的字段前置元素（如应用图标）；为 `null` 时布局与原来完全一致。
-  final Widget? leading;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final display = value.trim().isEmpty ? '—' : value;
-    return Padding(
-      padding: AppSpacing.onlyBottomMD,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.xs),
-          if (leading == null)
-            Text(
-              display,
-              style: AppTypography.code.copyWith(
-                color: theme.colorScheme.onSurface,
-              ),
-            )
-          else
-            Row(
-              children: [
-                leading!,
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    display,
-                    style: AppTypography.code.copyWith(
-                      color: theme.colorScheme.onSurface,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Center(
-      child: Padding(
-        padding: AppSpacing.allXL,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ColoredAliIcon(
-              icon: icon,
-              size: AppTypography.iconXXXL,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: AppSpacing.lg),
-              FilledButton(onPressed: onAction, child: Text(actionLabel!)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 两位补零。
-String _two(int value) => value.toString().padLeft(2, '0');
-
-/// 毫秒时间戳 → `HH:mm:ss`（0 = 空）。
-String _formatTime(int tsMs) {
-  if (tsMs <= 0) return '';
-  final time = DateTime.fromMillisecondsSinceEpoch(tsMs).toLocal();
-  return '${_two(time.hour)}:${_two(time.minute)}:${_two(time.second)}';
-}
-
-/// 毫秒时间戳 → `yyyy-MM-dd HH:mm:ss`（0 = 空）。
-String _formatDateTime(int tsMs) {
-  if (tsMs <= 0) return '';
-  final time = DateTime.fromMillisecondsSinceEpoch(tsMs).toLocal();
-  return '${time.year}-${_two(time.month)}-${_two(time.day)} '
-      '${_two(time.hour)}:${_two(time.minute)}:${_two(time.second)}';
 }

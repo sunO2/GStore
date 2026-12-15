@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
@@ -22,6 +21,11 @@ import 'package:gstore/core/rust/generated/bridge.dart' as rust;
 import 'package:gstore/core/service/core_snapshot_backup.dart';
 import 'package:gstore/core/webview/browser_script_repository.dart';
 import 'package:gstore/core/service/legacy_write_guard.dart';
+
+import 'backup/backup_archive_codec.dart';
+import 'backup/backup_config_codec.dart';
+
+export 'backup/backup_exception.dart' show BackupException;
 
 /// 备份/恢复进度日志回调（旁路输出，不影响返回/异常语义）
 typedef BackupLogCallback = void Function(String message, {bool isError});
@@ -183,19 +187,19 @@ class BackupService implements IBackupService {
       grouped.remove(LegacyConfigKeys.webdavPassword);
       if (grouped.containsKey(ConfigKeys.agentModels)) {
         grouped[ConfigKeys.agentModels] =
-            _stripSensitiveFields(grouped[ConfigKeys.agentModels]);
+            BackupConfigCodec.stripSensitiveFields(grouped[ConfigKeys.agentModels]);
       }
       if (grouped.containsKey(LegacyConfigKeys.agentModels)) {
-        grouped[LegacyConfigKeys.agentModels] =
-            _stripSensitiveFields(grouped[LegacyConfigKeys.agentModels]);
+        grouped[LegacyConfigKeys.agentModels] = BackupConfigCodec
+            .stripSensitiveFields(grouped[LegacyConfigKeys.agentModels]);
       }
     }
 
     final configs = <String, dynamic>{...grouped};
-    _addLegacyConfigAliases(configs, grouped);
+    BackupConfigCodec.addLegacyConfigAliases(configs, grouped);
 
-    final proxy = _nonEmptyString(grouped[ConfigKeys.proxyUrl]);
-    final webdav = await _exportWebDavConfig(
+    final proxy = BackupConfigCodec.nonEmptyString(grouped[ConfigKeys.proxyUrl]);
+    final webdav = BackupConfigCodec.exportWebDavConfig(
       grouped,
       includeSecrets: includeSecrets,
     );
@@ -227,180 +231,6 @@ class BackupService implements IBackupService {
       payload[LegacyConfigKeys.webdavConfig] = webdav;
     }
     return payload;
-  }
-
-  /// 递归移除 map 中的敏感字段（`apiKey` / `api_key` / `password` / `token`
-  /// / `secret`）。用于默认导出时清洗 Agent 模型列表等嵌套 JSON。
-  static Object? _stripSensitiveFields(Object? value) {
-    if (value is Map) {
-      final out = <String, dynamic>{};
-      for (final entry in value.entries) {
-        final key = entry.key.toString();
-        if (_isSensitiveFieldName(key)) continue;
-        out[key] = _stripSensitiveFields(entry.value);
-      }
-      return out;
-    }
-    if (value is List) {
-      return value.map(_stripSensitiveFields).toList();
-    }
-    if (value is String) {
-      final trimmed = value.trim();
-      if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-        try {
-          final decoded = jsonDecode(value);
-          return jsonEncode(_stripSensitiveFields(decoded));
-        } catch (_) {
-          // 非 JSON 字符串原样保留（例如空串/占位文本）。
-        }
-      }
-    }
-    return value;
-  }
-
-  static bool _isSensitiveFieldName(String name) {
-    final lowered = name.toLowerCase().replaceAll('-', '_');
-    return lowered.contains('apikey') ||
-        lowered.contains('api_key') ||
-        lowered.contains('password') ||
-        lowered.contains('passwd') ||
-        lowered.contains('secret') ||
-        lowered.contains('token') ||
-        lowered.contains('credential');
-  }
-
-  /// 脚本渠道环境变量名启发式判定：命中常见凭据命名则默认不导出。
-  static bool _isSensitiveEnvKey(String key) {
-    final lowered = key.toLowerCase().replaceAll('-', '_');
-    const markers = <String>[
-      'pass',
-      'pwd',
-      'secret',
-      'token',
-      'key',
-      'auth',
-      'credential',
-      'cookie',
-      'session',
-      'private',
-      'sign',
-      'salt',
-      'cert',
-    ];
-    return markers.any(lowered.contains);
-  }
-
-  /// Grouped wire key → legacy alias for keys whose names differ.
-  static const Map<String, String> _legacyAliasesByWireKey = <String, String>{
-    ConfigKeys.themeConfig: LegacyConfigKeys.themeConfig,
-    ConfigKeys.themeMode: LegacyConfigKeys.themeMode,
-    ConfigKeys.proxyUrl: LegacyConfigKeys.proxyUrl,
-    ConfigKeys.catalogUrl: LegacyConfigKeys.catalogUrl,
-    ConfigKeys.agentModels: LegacyConfigKeys.agentModels,
-    ConfigKeys.agentSelectedModelId: LegacyConfigKeys.agentSelectedModelId,
-    ConfigKeys.agentModelCatalog: LegacyConfigKeys.agentModelCatalog,
-    ConfigKeys.fdroidSources: LegacyConfigKeys.fdroidSources,
-    ConfigKeys.lastSourceId: LegacyConfigKeys.lastSourceId,
-    ConfigKeys.selectedChannels: LegacyConfigKeys.selectedChannels,
-    ConfigKeys.webdavUrl: LegacyConfigKeys.webdavUrl,
-    ConfigKeys.webdavUsername: LegacyConfigKeys.webdavUsername,
-    ConfigKeys.webdavPassword: LegacyConfigKeys.webdavPassword,
-    ConfigKeys.webdavBackupPath: LegacyConfigKeys.webdavBackupPath,
-    ConfigKeys.webdavEnableHttps: LegacyConfigKeys.webdavEnableHttps,
-  };
-
-  /// Adds the legacy mirror keys (C16) next to the grouped keys.
-  void _addLegacyConfigAliases(
-    Map<String, dynamic> configs,
-    Map<String, dynamic> grouped,
-  ) {
-    for (final entry in _legacyAliasesByWireKey.entries) {
-      if (grouped.containsKey(entry.key)) {
-        configs[entry.value] = grouped[entry.key];
-      }
-    }
-
-    final hasDownload =
-        grouped.keys.any((key) => key.startsWith('download.'));
-    if (hasDownload) {
-      configs[LegacyConfigKeys.downloadConfig] = <String, dynamic>{
-        'multiSegmentEnabled':
-            _asBool(grouped[ConfigKeys.downloadMultiSegmentEnabled]) ?? true,
-        'maxSegments': _asInt(grouped[ConfigKeys.downloadDefaultConnections]) ?? 8,
-        'segmentSizeBytes': 8 * 1024 * 1024,
-        'maxConcurrentDownloads':
-            _asInt(grouped[ConfigKeys.downloadMaxConcurrent]) ?? 3,
-        'wifiOnly': _asBool(grouped[ConfigKeys.downloadWifiOnly]) ?? false,
-        'maxRetryCount': _asInt(grouped[ConfigKeys.downloadMaxRetries]) ?? 3,
-      };
-    }
-
-    final hasUpdate = grouped.keys.any((key) => key.startsWith('update.'));
-    if (hasUpdate) {
-      final lastCheck =
-          _nonEmptyString(grouped[ConfigKeys.updateLastCheckTime]);
-      final lastVersion =
-          _nonEmptyString(grouped[ConfigKeys.updateLastUpdatedVersion]);
-      configs[LegacyConfigKeys.updateConfig] = <String, dynamic>{
-        'channel': _nonEmptyString(grouped[ConfigKeys.updateChannel]) ?? 'stable',
-        'autoUpdatePolicy': _legacyAutoUpdatePolicy(
-            grouped[ConfigKeys.updateAutoUpdatePolicy]),
-        'ignorePrerelease':
-            _asBool(grouped[ConfigKeys.updateIgnorePrerelease]) ?? true,
-        'silentUpdate': _asBool(grouped[ConfigKeys.updateSilentUpdate]) ?? false,
-        'checkIntervalHours':
-            _asInt(grouped[ConfigKeys.updateCheckIntervalHours]) ?? 24,
-        'lastCheckTime': lastCheck,
-        'lastUpdatedVersion': lastVersion,
-      };
-    }
-  }
-
-  /// Exports WebDAV as the legacy aggregate object (and the top-level mirror).
-  ///
-  /// Todo 31 unified WebDAV onto the Rust `webdav.*` store, so the grouped raw
-  /// values (which the `WebDavConfigManager` facade also reads) are the single
-  /// source of truth here. No second store is consulted.
-  Future<Map<String, dynamic>?> _exportWebDavConfig(
-    Map<String, dynamic> grouped, {
-    bool includeSecrets = false,
-  }) async {
-    final hasWebDav = grouped.keys.any((key) => key.startsWith('webdav.'));
-    if (!hasWebDav) return null;
-    final config = <String, dynamic>{
-      'url': _nonEmptyString(grouped[ConfigKeys.webdavUrl]) ?? '',
-      'username': _nonEmptyString(grouped[ConfigKeys.webdavUsername]) ?? '',
-      'backupPath':
-          _nonEmptyString(grouped[ConfigKeys.webdavBackupPath]) ?? '/GStore',
-      'enableHttps': _asBool(grouped[ConfigKeys.webdavEnableHttps]) ?? true,
-    };
-    if (includeSecrets) {
-      config['password'] =
-          _nonEmptyString(grouped[ConfigKeys.webdavPassword]) ?? '';
-    }
-    return config;
-  }
-
-  static String? _nonEmptyString(Object? value) {
-    if (value is! String || value.isEmpty) return null;
-    return value;
-  }
-
-  static bool? _asBool(Object? value) => value is bool ? value : null;
-
-  static int? _asInt(Object? value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    return null;
-  }
-
-  static String _legacyAutoUpdatePolicy(Object? value) {
-    return switch (_nonEmptyString(value)) {
-      'wifi_only' => 'wifiOnly',
-      'never' => 'never',
-      'always' => 'always',
-      _ => 'wifiOnly',
-    };
   }
 
   // ==================== 导出功能 ====================
@@ -591,7 +421,7 @@ class BackupService implements IBackupService {
               for (final entry in env.entries) {
                 final envKey = entry.key.toString();
                 // WS-C S3: 默认不导出敏感环境变量（密码/Token/Key 等）。
-                if (!effectiveIncludeSecrets && _isSensitiveEnvKey(envKey)) {
+                if (!effectiveIncludeSecrets && BackupConfigCodec.isSensitiveEnvKey(envKey)) {
                   omittedSensitiveEnvKeys++;
                   continue;
                 }
@@ -862,210 +692,20 @@ class BackupService implements IBackupService {
   /// limits (WS-C P2.2) before any content is parsed or restored.
   ///
   /// 超限统一抛出带明确原因的 [BackupException]，避免 gzip/tar bomb 耗尽内存。
-  ({
-    String jsonString,
-    Map<String, dynamic>? configData,
-    Map<String, List<int>> channelZipEntries,
-    Map<String, List<int>> userScriptEntries,
-  }) _extractBackupArchive(Uint8List bytes) {
-    if (bytes.length > debugMaxCompressedBackupBytes) {
-      throw BackupException(
-        '备份压缩体积超过上限（${bytes.length} bytes > '
-        '$debugMaxCompressedBackupBytes bytes）',
-      );
-    }
-    if (bytes.isEmpty) {
-      throw BackupException('备份文件为空');
-    }
-
-    final decompressedBytes = _decodeGzipLimited(bytes);
-    debugPrint(
-      'BackupService: Gzip 解压完成，大小: ${decompressedBytes.length} bytes',
+  ExtractedBackupArchive _extractBackupArchive(Uint8List bytes) {
+    return BackupArchiveCodec.extract(
+      bytes,
+      BackupArchiveLimits(
+        maxCompressedBytes: debugMaxCompressedBackupBytes,
+        maxDecompressedBytes: debugMaxDecompressedBackupBytes,
+        maxTarEntries: debugMaxBackupTarEntries,
+        maxEntryBytes: debugMaxBackupEntryBytes,
+        maxAppsJsonBytes: debugMaxAppsJsonBytes,
+        maxAppConfigJsonBytes: debugMaxAppConfigJsonBytes,
+        maxChannelZipEntryBytes: debugMaxChannelZipEntryBytes,
+        maxUserScriptEntryBytes: debugMaxUserScriptEntryBytes,
+      ),
     );
-
-    // 在 TarDecoder 真正创建 ArchiveFile 之前先扫描 tar header，拒绝条目数超限。
-    _preflightTar(decompressedBytes);
-    final archive = TarDecoder().decodeBytes(decompressedBytes);
-    if (archive.files.length > debugMaxBackupTarEntries) {
-      throw BackupException(
-        '备份归档条目数超过上限（${archive.files.length} > '
-        '$debugMaxBackupTarEntries）',
-      );
-    }
-    debugPrint('BackupService: Tar 解包完成，包含 ${archive.files.length} 个文件');
-
-    var jsonString = '';
-    Map<String, dynamic>? configData;
-    final channelZipEntries = <String, List<int>>{};
-    final userScriptEntries = <String, List<int>>{};
-
-    for (final archiveFile in archive.files) {
-      final name = archiveFile.name;
-      if (archiveFile.size > debugMaxBackupEntryBytes) {
-        throw BackupException(
-          '备份条目 $name 超过单项大小上限（${archiveFile.size} bytes）',
-        );
-      }
-      if (name == 'apps.json') {
-        final fileBytes = _readArchiveEntryBytes(
-          archiveFile,
-          debugMaxAppsJsonBytes,
-          'apps.json',
-        );
-        jsonString = utf8.decode(fileBytes);
-        debugPrint('BackupService: apps.json 已加载');
-      } else if (name == 'app_config.json') {
-        final fileBytes = _readArchiveEntryBytes(
-          archiveFile,
-          debugMaxAppConfigJsonBytes,
-          'app_config.json',
-        );
-        final decoded = jsonDecode(utf8.decode(fileBytes));
-        if (decoded is! Map) {
-          throw BackupException('app_config.json 格式无效');
-        }
-        configData = Map<String, dynamic>.from(decoded);
-        debugPrint('BackupService: app_config.json 已加载，包含 ${configData.length} 项配置');
-      } else if (name.startsWith('channels/')) {
-        // JS 脚本渠道 zip 包：暂存，数据导入完成后写回渠道包目录
-        final fileBytes = _readArchiveEntryBytes(
-          archiveFile,
-          debugMaxChannelZipEntryBytes,
-          name,
-        );
-        channelZipEntries[name] = fileBytes;
-        debugPrint('BackupService: 捕获渠道包条目 $name (${fileBytes.length} bytes)');
-      } else if (name.startsWith('userscripts/')) {
-        // 用户脚本文件库：暂存，应用数据恢复成功后写入脚本库。
-        final fileBytes = _readArchiveEntryBytes(
-          archiveFile,
-          debugMaxUserScriptEntryBytes,
-          name,
-        );
-        userScriptEntries[name] = fileBytes;
-        debugPrint(
-          'BackupService: 捕获用户脚本条目 $name (${fileBytes.length} bytes)',
-        );
-      }
-    }
-
-    return (
-      jsonString: jsonString,
-      configData: configData,
-      channelZipEntries: channelZipEntries,
-      userScriptEntries: userScriptEntries,
-    );
-  }
-
-  /// Streaming gzip decode with an output byte cap (avoids allocating the
-  /// whole decompressed payload before checking the bomb limit).
-  Uint8List _decodeGzipLimited(Uint8List bytes) {
-    final filter = RawZLibFilter.inflateFilter(gzip: true);
-    final builder = BytesBuilder(copy: false);
-    var total = 0;
-
-    void drain({bool flush = false, bool end = false}) {
-      while (true) {
-        final chunk = filter.processed(flush: flush, end: end);
-        if (chunk == null) break;
-        total += chunk.length;
-        if (total > debugMaxDecompressedBackupBytes) {
-          throw BackupException(
-            '备份解压后体积超过上限（> $debugMaxDecompressedBackupBytes bytes）',
-          );
-        }
-        builder.add(chunk);
-      }
-    }
-
-    const inputChunkSize = 64 * 1024;
-    for (var offset = 0; offset < bytes.length; offset += inputChunkSize) {
-      final end =
-          offset + inputChunkSize < bytes.length ? offset + inputChunkSize : bytes.length;
-      filter.process(bytes, offset, end);
-      drain(flush: false);
-    }
-    drain(flush: true, end: true);
-    return builder.takeBytes();
-  }
-
-  /// Lightweight tar header scan to reject too many entries before
-  /// `TarDecoder` stores file contents in memory.
-  void _preflightTar(Uint8List data) {
-    var offset = 0;
-    var entries = 0;
-    while (offset + 512 <= data.length) {
-      var allZero = true;
-      for (var i = offset; i < offset + 512; i++) {
-        if (data[i] != 0) {
-          allZero = false;
-          break;
-        }
-      }
-      if (allZero) break;
-
-      entries++;
-      if (entries > debugMaxBackupTarEntries) {
-        throw BackupException(
-          '备份归档条目数超过上限（> $debugMaxBackupTarEntries）',
-        );
-      }
-
-      final size = _parseTarOctal(data, offset + 124, 12);
-      if (size < 0) {
-        throw BackupException('备份归档 tar header 大小字段非法');
-      }
-      final contentBlocks = (size + 511) ~/ 512;
-      final nextOffset = offset + 512 + contentBlocks * 512;
-      if (nextOffset > data.length) {
-        // 截断的 tar 交给后续 TarDecoder 处理（保持原有异常语义）。
-        break;
-      }
-      offset = nextOffset;
-    }
-  }
-
-  static int _parseTarOctal(Uint8List data, int start, int length) {
-    var index = start;
-    final end = start + length;
-    while (index < end && data[index] == 0x20) {
-      index++;
-    }
-    final digits = StringBuffer();
-    while (index < end) {
-      final byte = data[index];
-      if (byte == 0 || byte == 0x20) break;
-      if (byte < 0x30 || byte > 0x37) return -1;
-      digits.writeCharCode(byte);
-      index++;
-    }
-    final raw = digits.toString();
-    if (raw.isEmpty) return 0;
-    return int.tryParse(raw, radix: 8) ?? -1;
-  }
-
-  Uint8List _readArchiveEntryBytes(
-    ArchiveFile archiveFile,
-    int maxBytes,
-    String label,
-  ) {
-    if (archiveFile.size > maxBytes) {
-      throw BackupException(
-        '备份条目 $label 超过单项大小上限（${archiveFile.size} bytes > '
-        '$maxBytes bytes）',
-      );
-    }
-    final content = archiveFile.content;
-    final bytes = content is Uint8List
-        ? content
-        : Uint8List.fromList(content as List<int>);
-    if (bytes.length > maxBytes) {
-      throw BackupException(
-        '备份条目 $label 超过单项大小上限（${bytes.length} bytes > '
-        '$maxBytes bytes）',
-      );
-    }
-    return bytes;
   }
 
   /// 从文件导入
@@ -1626,88 +1266,17 @@ class BackupService implements IBackupService {
     BackupImportResult result,
     BackupLogCallback? onLog,
   ) {
-    final kinds = <String>{};
-
-    void inspectConfigPayload(Object? payload) {
-      if (payload is! Map) return;
-      final configs = payload['configs'];
-      if (configs is Map) {
-        if (_hasNonEmptyString(configs[ConfigKeys.webdavPassword]) ||
-            _hasNonEmptyString(configs[LegacyConfigKeys.webdavPassword])) {
-          kinds.add('WebDAV 密码');
-        }
-        final legacyWebDav = configs[LegacyConfigKeys.webdavConfig];
-        if (legacyWebDav is Map &&
-            _hasNonEmptyString(legacyWebDav['password'])) {
-          kinds.add('WebDAV 密码');
-        }
-        if (_containsNonEmptyApiKey(configs[ConfigKeys.agentModels]) ||
-            _containsNonEmptyApiKey(configs[LegacyConfigKeys.agentModels])) {
-          kinds.add('Agent 模型 API Key');
-        }
-      }
-      final topWebDav = payload[LegacyConfigKeys.webdavConfig];
-      if (topWebDav is Map && _hasNonEmptyString(topWebDav['password'])) {
-        kinds.add('WebDAV 密码');
-      }
-    }
-
-    inspectConfigPayload(backupData.appConfig);
-    inspectConfigPayload(appConfigJson);
-
-    final extras = backupData.extras;
-    if (extras != null) {
-      if (_containsNonEmptyApiKey(extras['agent_models'])) {
-        kinds.add('Agent 模型 API Key');
-      }
-      final jsEnvs = extras['js_envs'];
-      if (jsEnvs is Map) {
-        outer:
-        for (final envRaw in jsEnvs.values) {
-          if (envRaw is! Map) continue;
-          for (final entry in envRaw.entries) {
-            if (!_isSensitiveEnvKey(entry.key.toString())) continue;
-            if (_hasNonEmptyString(entry.value?.toString())) {
-              kinds.add('脚本渠道敏感环境变量');
-              break outer;
-            }
-          }
-        }
-      }
-    }
-
+    final kinds = BackupConfigCodec.detectLegacyPlaintextSecretKinds(
+      backupAppConfig: backupData.appConfig,
+      appConfigJson: appConfigJson,
+      extras: backupData.extras,
+    );
     if (kinds.isEmpty) return;
     final warning =
         '备份包含明文敏感凭据（${kinds.join('、')}），已按旧格式兼容导入；请检查并修改相关凭据';
     result.securityWarnings.add(warning);
     appLog.warning('BackupService: 安全提示：$warning');
     onLog?.call('安全提示：$warning');
-  }
-
-  static bool _hasNonEmptyString(Object? value) =>
-      value is String && value.trim().isNotEmpty;
-
-  static bool _containsNonEmptyApiKey(Object? value) {
-    if (value is String) {
-      final trimmed = value.trim();
-      if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-        try {
-          return _containsNonEmptyApiKey(jsonDecode(value));
-        } catch (_) {
-          return false;
-        }
-      }
-      return false;
-    }
-    if (value is List) return value.any(_containsNonEmptyApiKey);
-    if (value is Map) {
-      for (final entry in value.entries) {
-        final key = entry.key.toString().toLowerCase().replaceAll('_', '');
-        if (key == 'apikey' && _hasNonEmptyString(entry.value)) return true;
-        if (_containsNonEmptyApiKey(entry.value)) return true;
-      }
-    }
-    return false;
   }
 
   /// Surfaces a blocked restore as a typed warning on the result and log.
@@ -2596,15 +2165,6 @@ class BackupStatistics {
     'disabledApps': disabledApps,
     'channelCounts': channelCounts,
   };
-}
-
-/// 备份异常
-class BackupException implements Exception {
-  final String message;
-  BackupException(this.message);
-
-  @override
-  String toString() => message;
 }
 
 /// Default `ConfigMigrationApi` for [BackupService]'s restore path.

@@ -34,7 +34,9 @@ import 'cookie_manager_sheet.dart';
 import 'debug_kv_editor.dart';
 import 'history_section.dart';
 import 'raw_request_view.dart';
-import 'response_viewer.dart';
+import 'request_editor_helpers.dart';
+import 'request_editor_response_pane.dart';
+import 'request_editor_sheets.dart';
 
 /// 编辑器分段。
 enum RequestEditorSegment {
@@ -410,9 +412,9 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
   Future<void> _openRowEditor(String keyPrefix, {DebugKvRow? row}) async {
     final isParams = keyPrefix == 'request-editor-param';
     final isHeaders = keyPrefix == 'request-editor-header';
-    final draft = await AppSheet.showCustom<_KvDraft>(
+    final draft = await AppSheet.showCustom<RequestEditorKvDraft>(
       context: context,
-      builder: (_) => _KvRowEditorSheet(
+      builder: (_) => RequestEditorKvRowEditorSheet(
         title: row == null ? '添加' : '编辑',
         initialName: row?.nameCtrl.text ?? '',
         initialValue: row?.valueCtrl.text ?? '',
@@ -513,37 +515,23 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
   // ==================== 草稿 ====================
 
   DebugAuth? _composeAuth() {
-    switch (_authType) {
-      case DebugAuthType.none:
-        return null;
-      case DebugAuthType.basic:
-        return DebugAuth(
-          type: DebugAuthType.basic,
-          username: _authUser.text,
-          password: _authPass.text,
-        );
-      case DebugAuthType.bearer:
-        return DebugAuth(type: DebugAuthType.bearer, token: _authToken.text);
-      case DebugAuthType.apiKey:
-        return DebugAuth(
-          type: DebugAuthType.apiKey,
-          apiKeyName: _authKeyName.text,
-          apiKeyValue: _authKeyValue.text,
-          apiKeyIn: _apiKeyIn,
-        );
-    }
+    return buildRequestEditorAuth(
+      authType: _authType,
+      username: _authUser.text,
+      password: _authPass.text,
+      token: _authToken.text,
+      apiKeyName: _authKeyName.text,
+      apiKeyValue: _authKeyValue.text,
+      apiKeyIn: _apiKeyIn,
+    );
   }
 
   DebugRequest _composeDraft() {
-    // 规范化持久化：显示 URL 的查询移入 `query[]`，`url` 只留 path + `#fragment`。
-    final parsed = parseUrlQuery(_url.text.trim());
-    final url =
-        rebuildUrl(parsed.base, parsed.fragment, const <DebugQueryParam>[]);
-    return DebugRequest(
+    return buildRequestEditorDraft(
       id: _draftId,
-      name: _name.text.trim(),
+      name: _name.text,
       method: _method,
-      url: url,
+      urlText: _url.text,
       headers: _headers
           .where((h) => h.nameCtrl.text.trim().isNotEmpty)
           .map((h) => DebugHeader(
@@ -556,8 +544,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       body: _body.text,
       bodyKind: _bodyKind,
       binarySource: _binarySource,
-      binaryFilePath:
-          _binarySource == DebugBinarySource.file ? _body.text.trim() : null,
       multipartFields: widget.request?.multipartFields ?? const [],
       overrides: widget.request?.overrides,
       auth: _composeAuth(),
@@ -806,48 +792,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
 
   // ==================== 动作 ====================
 
-  /// 把编辑器显式 cookie 组合为 `Cookie` 头值（跳过空名；同名保留首个）。
-  ///
-  /// **不**解析 cookie 内 `{{var}}`（与认证约定一致）。
-  static String _cookieHeaderFrom(List<DebugCookie> cookies) {
-    final parts = <String>[];
-    final seen = <String>{};
-    for (final cookie in cookies) {
-      final name = cookie.name.trim();
-      if (name.isEmpty || !seen.add(name)) continue;
-      parts.add('$name=${cookie.value}');
-    }
-    return parts.join('; ');
-  }
-
-  /// 把显式 cookie 头并入 [headers]：命中同名 `Cookie` 头则与之合并（编辑器
-  /// 条目优先），否则追加。
-  static List<DebugHeader> _withCookieHeader(
-    List<DebugHeader> headers,
-    String cookieHeader,
-  ) {
-    final next = <DebugHeader>[];
-    var replaced = false;
-    for (final header in headers) {
-      if (!replaced && header.name.toLowerCase() == 'cookie') {
-        final merged =
-            DebugCookieJar.mergeCookieHeader(cookieHeader, header.value);
-        next.add(DebugHeader(
-          name: header.name,
-          value: merged,
-          enabled: header.enabled,
-        ));
-        replaced = true;
-      } else {
-        next.add(header);
-      }
-    }
-    if (!replaced) {
-      next.add(DebugHeader(name: 'Cookie', value: cookieHeader));
-    }
-    return next;
-  }
-
   Future<void> _send() async {
     if (_sending) return;
     final draft = _composeDraft();
@@ -883,14 +827,14 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
 
     // 编辑器显式 Cookie 真正生效：并入 `Cookie` 头；与 jar 的同名去重由
     // `DebugSender` 在发送时完成（显式条目优先）。
-    final cookieHeader = _cookieHeaderFrom(draft.cookies);
+    final cookieHeader = requestEditorCookieHeader(draft.cookies);
     var sendHeaders = cookieHeader.isEmpty
         ? applied.headers
-        : _withCookieHeader(applied.headers, cookieHeader);
+        : withRequestEditorCookieHeader(applied.headers, cookieHeader);
 
     // `bodyKind` 真正影响线缆：按类型编码为字节；`none` 走旧 `body` 路径。
     final bodyText = resolve(draft.body);
-    final explicitContentType = _explicitContentType(sendHeaders);
+    final explicitContentType = requestEditorExplicitContentType(sendHeaders);
     BodyEncodeResult? encoded;
     try {
       encoded = await _encodeDraftBody(
@@ -996,28 +940,16 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
     }
   }
 
-  /// 返回首个启用的 `Content-Type` 值（大小写不敏感；无则 `null`）。
-  static String? _explicitContentType(List<DebugHeader> headers) {
-    for (final header in headers) {
-      if (header.enabled &&
-          header.name.trim().toLowerCase() == 'content-type' &&
-          header.value.isNotEmpty) {
-        return header.value;
-      }
-    }
-    return null;
-  }
-
   /// 打开 Cookie jar 管理弹层（统一底部弹层）。
   Future<void> _openCookieManager() =>
       CookieManagerSheet.show(context, jar: _facade.sender.cookieJar);
 
   /// 打开「网络选项」底部弹层；确认后写回 state 并标记脏值。
   Future<void> _openNetworkOptions() async {
-    final result = await AppSheet.showCustom<_NetworkOptions>(
+    final result = await AppSheet.showCustom<RequestEditorNetworkOptions>(
       context: context,
-      builder: (_) => _NetworkOptionsSheet(
-        initial: _NetworkOptions(
+      builder: (_) => RequestEditorNetworkOptionsSheet(
+        initial: RequestEditorNetworkOptions(
           timeoutMs: _timeoutMs,
           followRedirects: _followRedirects,
           useCookieJar: _useCookieJar,
@@ -1136,7 +1068,7 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
     final request = redactRequest(_composeDraft());
     await AppSheet.showCustom<void>(
       context: context,
-      builder: (_) => _CodeGenSheet(request: request),
+      builder: (_) => RequestEditorCodeGenSheet(request: request),
     );
   }
 
@@ -1241,7 +1173,7 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
                     ),
                     SliverPersistentHeader(
                       pinned: true,
-                      delegate: _SegmentSwitchHeaderDelegate(
+                      delegate: RequestEditorSegmentSwitchHeaderDelegate(
                         extent: 49,
                         child: Column(
                           children: [
@@ -1626,9 +1558,9 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
   ///
   /// 非法行由弹层就地反馈（`request-editor-kv-bulk-error`），**不**改动既有行。
   Future<void> _openBulkEdit(String keyPrefix) async {
-    final parsed = await AppSheet.showCustom<List<_KvDraft>>(
+    final parsed = await AppSheet.showCustom<List<RequestEditorKvDraft>>(
       context: context,
-      builder: (_) => const _KvBulkEditSheet(),
+      builder: (_) => const RequestEditorKvBulkEditSheet(),
     );
     if (parsed == null || parsed.isEmpty || !mounted) return;
     final rows = _rowsOf(keyPrefix);
@@ -1668,31 +1600,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       _bodyError = null;
       _dirty = true;
     });
-  }
-
-  /// 请求体输入框的提示文案（随 `bodyKind` / 二进制来源变化）。
-  String _bodyHintText() {
-    switch (_bodyKind) {
-      case DebugBodyKind.multipart:
-        return '每行一个字段：name=value';
-      case DebugBodyKind.binary:
-        switch (_binarySource) {
-          case DebugBinarySource.raw:
-            return '原始文本（按 UTF-8 字节发送）';
-          case DebugBinarySource.hex:
-            return '十六进制，如 0a ff 10';
-          case DebugBinarySource.base64:
-            return 'Base64 文本';
-          case DebugBinarySource.file:
-            return '本地文件绝对路径';
-        }
-      case DebugBodyKind.formUrlEncoded:
-        return '如 a=1&b=hello world';
-      case DebugBodyKind.json:
-      case DebugBodyKind.text:
-      case DebugBodyKind.none:
-        return '请求体';
-    }
   }
 
   Widget _buildBodyEditor(BuildContext context) {
@@ -1806,7 +1713,7 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
                 readOnly: false,
                 showLineNumbers: true,
                 language: _bodyLanguage,
-                hint: _bodyHintText(),
+                hint: requestEditorBodyHintText(_bodyKind, _binarySource),
                 wordWrap: false,
                 verticalScrollController:
                     _nestedScrollKey.currentState?.innerController,
@@ -1943,40 +1850,13 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
   }
 
   Widget _buildResponse(BuildContext context) {
-    if (_sending) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppLoading(size: AppLoadingSize.medium),
-            const SizedBox(height: AppSpacing.md),
-            TextButton.icon(
-              key: const Key('request-editor-cancel'),
-              onPressed: _cancelSend,
-              icon: const Icon(TablerIcons.x),
-              label: const Text('取消请求'),
-            ),
-          ],
-        ),
-      );
-    }
-    final response = _response;
-    final theme = Theme.of(context);
-    if (response == null) {
-      return Center(
-        child: Text(
-          '尚未发送请求',
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      );
-    }
     final env = _facade.store.activeEnvironment;
     final url =
         env == null ? _url.text : _facade.resolveEnvIn(_url.text, env).text;
-    return ResponseViewer(
-      response: response,
+    return RequestEditorResponsePane(
+      sending: _sending,
+      onCancel: _cancelSend,
+      response: _response,
       method: _method,
       url: url,
       onSaveAsRewrite: _facade.setCaptureRule,
@@ -2059,515 +1939,4 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       ),
     );
   }
-}
-
-/// 每请求网络选项值对象（弹层结果）。
-class _NetworkOptions {
-  const _NetworkOptions({
-    required this.timeoutMs,
-    required this.followRedirects,
-    required this.useCookieJar,
-    required this.skipTlsVerify,
-  });
-
-  final int timeoutMs;
-  final bool followRedirects;
-  final bool useCookieJar;
-  final bool skipTlsVerify;
-}
-
-/// 网络选项弹层（统一底部弹层骨架）。
-///
-/// 「跳过 TLS 证书校验」为危险开关：开启前必须经
-/// [AppDialogs.showConfirmSheet] 且 `isDangerous: true` 确认，取消则保持严格。
-class _NetworkOptionsSheet extends StatefulWidget {
-  const _NetworkOptionsSheet({required this.initial});
-
-  final _NetworkOptions initial;
-
-  @override
-  State<_NetworkOptionsSheet> createState() => _NetworkOptionsSheetState();
-}
-
-class _NetworkOptionsSheetState extends State<_NetworkOptionsSheet> {
-  late final TextEditingController _timeout;
-  late bool _followRedirects;
-  late bool _useCookieJar;
-  late bool _skipTlsVerify;
-  String? _timeoutError;
-
-  @override
-  void initState() {
-    super.initState();
-    _timeout = TextEditingController(text: widget.initial.timeoutMs.toString());
-    _followRedirects = widget.initial.followRedirects;
-    _useCookieJar = widget.initial.useCookieJar;
-    _skipTlsVerify = widget.initial.skipTlsVerify;
-  }
-
-  @override
-  void dispose() {
-    _timeout.dispose();
-    super.dispose();
-  }
-
-  int? _parseTimeout() {
-    final value = int.tryParse(_timeout.text.trim());
-    if (value == null || value <= 0) return null;
-    return value;
-  }
-
-  Future<void> _toggleSkipTls(bool value) async {
-    if (!value) {
-      setState(() => _skipTlsVerify = false);
-      return;
-    }
-    final confirmed = await AppDialogs.showConfirmSheet(
-      title: '跳过 TLS 证书校验？',
-      message: '跳过校验会接受自签名 / 无效证书，仅应临时用于你信任的调试目标，'
-          '存在中间人攻击风险。此设置只对当前请求生效。',
-      confirmText: '仍要跳过',
-      cancelText: '取消',
-      isDangerous: true,
-    );
-    if (!mounted) return;
-    if (confirmed == true) setState(() => _skipTlsVerify = true);
-  }
-
-  void _confirm() {
-    final timeoutMs = _parseTimeout();
-    if (timeoutMs == null) {
-      setState(() => _timeoutError = '超时必须是大于 0 的整数（毫秒）');
-      return;
-    }
-    Navigator.of(context).pop(_NetworkOptions(
-      timeoutMs: timeoutMs,
-      followRedirects: _followRedirects,
-      useCookieJar: _useCookieJar,
-      skipTlsVerify: _skipTlsVerify,
-    ));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return AppSheetScaffold(
-      title: '网络选项',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const Key('request-editor-net-timeout'),
-            controller: _timeout,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: '超时（毫秒）',
-              border: const OutlineInputBorder(),
-              errorText: _timeoutError,
-            ),
-            onChanged: (_) {
-              if (_timeoutError != null) setState(() => _timeoutError = null);
-            },
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Material(
-            type: MaterialType.transparency,
-            child: SwitchListTile(
-              key: const Key('request-editor-net-follow'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('跟随重定向'),
-              value: _followRedirects,
-              onChanged: (v) => setState(() => _followRedirects = v),
-            ),
-          ),
-          Material(
-            type: MaterialType.transparency,
-            child: SwitchListTile(
-              key: const Key('request-editor-net-jar'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('使用 Cookie jar'),
-              value: _useCookieJar,
-              onChanged: (v) => setState(() => _useCookieJar = v),
-            ),
-          ),
-          Material(
-            type: MaterialType.transparency,
-            child: SwitchListTile(
-              key: const Key('request-editor-net-skip-tls'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('跳过 TLS 证书校验'),
-              subtitle: Text(
-                '危险：仅对当前请求生效',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-              value: _skipTlsVerify,
-              onChanged: _toggleSkipTls,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          key: const Key('request-editor-net-cancel'),
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
-        ),
-        FilledButton(
-          key: const Key('request-editor-net-confirm'),
-          onPressed: _confirm,
-          child: const Text('完成'),
-        ),
-      ],
-    );
-  }
-}
-
-/// 键 + 值表单弹层：新建 / 编辑 KV 行共用。
-///
-/// 内容自带 controller 生命周期，故用独立 StatefulWidget（弹层退场动画结束后
-/// 才随 route 释放，避免提前 dispose 被退场帧引用）。
-///
-/// 值字段保留插入环境变量 / 粘贴 / 清空工具栏，并可选渲染建议 chips；
-/// 确认时以 [_KvDraft] 返回键 / 值，调用方负责写回或新增行。
-class _KvRowEditorSheet extends StatefulWidget {
-  const _KvRowEditorSheet({
-    required this.title,
-    this.initialName = '',
-    this.initialValue = '',
-    this.suggestions = const <String>[],
-    this.onPickInsertVariable,
-  });
-
-  /// 弹层标题（新建「添加」/ 编辑「编辑」）。
-  final String title;
-
-  /// 键初值。
-  final String initialName;
-
-  /// 值初值。
-  final String initialValue;
-
-  /// 值建议 chips（请求头段注入；为空不渲染）。
-  final List<String> suggestions;
-
-  /// 「插入环境变量」入口；为 null 时不渲染该按钮。
-  final void Function(TextEditingController controller)? onPickInsertVariable;
-
-  @override
-  State<_KvRowEditorSheet> createState() => _KvRowEditorSheetState();
-}
-
-class _KvRowEditorSheetState extends State<_KvRowEditorSheet> {
-  late final TextEditingController _name;
-  late final TextEditingController _value;
-  late final FocusNode _nameFocus;
-
-  @override
-  void initState() {
-    super.initState();
-    _name = TextEditingController(text: widget.initialName);
-    _value = TextEditingController(text: widget.initialValue);
-    _nameFocus = FocusNode();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _value.dispose();
-    _nameFocus.dispose();
-    super.dispose();
-  }
-
-  void _confirm() {
-    Navigator.of(context).pop(_KvDraft(_name.text, _value.text));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AppSheetScaffold(
-      key: const Key('request-editor-kv-row-editor'),
-      title: widget.title,
-      contentPadding: AppSpacing.onlyHorizontalXL,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const Key('request-editor-kv-editor-name'),
-            controller: _name,
-            focusNode: _nameFocus,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: '键',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          TextField(
-            key: const Key('request-editor-kv-editor-value'),
-            controller: _value,
-            minLines: 3,
-            maxLines: 6,
-            keyboardType: TextInputType.multiline,
-            decoration: const InputDecoration(
-              labelText: '值',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Wrap(
-            spacing: AppSpacing.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (widget.onPickInsertVariable != null)
-                IconButton(
-                  key: const Key('request-editor-insert-var'),
-                  tooltip: '插入环境变量',
-                  icon: const Icon(TablerIcons.variable),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => widget.onPickInsertVariable!(_value),
-                ),
-              AppEditorToolbar(controller: _value),
-            ],
-          ),
-          if (widget.suggestions.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.xs),
-            AppSuggestionChips(widget.suggestions, controller: _value),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          key: const Key('request-editor-kv-editor-cancel'),
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          key: const Key('request-editor-kv-editor-confirm'),
-          onPressed: _confirm,
-          child: const Text('完成'),
-        ),
-      ],
-    );
-  }
-}
-
-/// 批量编辑解析出的单行草稿。
-class _KvDraft {
-  const _KvDraft(this.name, this.value);
-
-  final String name;
-  final String value;
-}
-
-/// 批量编辑弹层：多行 `key: value` / `key=value` → 行列表。
-///
-/// 内容自带 controller 生命周期，故用独立 StatefulWidget（弹层退场动画结束后
-/// 才随 route 释放，避免提前 dispose 被退场帧引用）。
-class _KvBulkEditSheet extends StatefulWidget {
-  const _KvBulkEditSheet();
-
-  @override
-  State<_KvBulkEditSheet> createState() => _KvBulkEditSheetState();
-}
-
-class _KvBulkEditSheetState extends State<_KvBulkEditSheet> {
-  final TextEditingController _input = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _input.dispose();
-    super.dispose();
-  }
-
-  void _confirm() {
-    final parsed = _parseKvLines(_input.text);
-    if (parsed == null) {
-      setState(() => _error = '存在无法解析的行，请使用 key: value 或 key=value');
-      return;
-    }
-    Navigator.of(context).pop(parsed);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return AppSheetScaffold(
-      title: '批量编辑',
-      contentPadding: AppSpacing.onlyHorizontalXL,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const Key('request-editor-kv-bulk-input'),
-            controller: _input,
-            minLines: 5,
-            maxLines: null,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'key: value\nkey2=value2',
-              border: OutlineInputBorder(),
-            ),
-            onChanged: (_) {
-              if (_error != null) setState(() => _error = null);
-            },
-          ),
-          if (_error != null)
-            Padding(
-              padding: AppSpacing.onlyTopXS,
-              child: Text(
-                _error!,
-                key: const Key('request-editor-kv-bulk-error'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          key: const Key('request-editor-kv-bulk-cancel'),
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          key: const Key('request-editor-kv-bulk-confirm'),
-          onPressed: _confirm,
-          child: const Text('导入'),
-        ),
-      ],
-    );
-  }
-}
-
-/// 解析多行键值文本；任一非空行缺少 `:` / `=` 分隔或键为空时返回 `null`。
-List<_KvDraft>? _parseKvLines(String text) {
-  final result = <_KvDraft>[];
-  for (final raw in text.split('\n')) {
-    final line = raw.trim();
-    if (line.isEmpty) continue;
-    final index = _firstKvSeparator(line);
-    if (index == null) return null;
-    final name = line.substring(0, index).trim();
-    if (name.isEmpty) return null;
-    result.add(_KvDraft(name, line.substring(index + 1).trim()));
-  }
-  return result;
-}
-
-/// 行内第一个 `:` 或 `=` 的位置；都没有返回 `null`。
-int? _firstKvSeparator(String line) {
-  final colon = line.indexOf(':');
-  final equals = line.indexOf('=');
-  if (colon < 0) return equals < 0 ? null : equals;
-  if (equals < 0) return colon;
-  return colon < equals ? colon : equals;
-}
-
-/// 「生成代码」弹层：语言下拉 + 只读可选中代码片段。
-///
-/// 纯展示：代码由 [generateCode] 依据传入（已脱敏）的 [request] 生成；切换语言
-/// 仅重渲染，绝不修改请求。走统一底部弹层骨架（[AppSheetScaffold]），颜色 /
-/// 字号全取主题令牌。
-class _CodeGenSheet extends StatefulWidget {
-  const _CodeGenSheet({required this.request});
-
-  final DebugRequest request;
-
-  @override
-  State<_CodeGenSheet> createState() => _CodeGenSheetState();
-}
-
-class _CodeGenSheetState extends State<_CodeGenSheet> {
-  CodeGenLanguage _language = CodeGenLanguage.curl;
-
-  @override
-  Widget build(BuildContext context) {
-    final code = generateCode(widget.request, _language);
-    return AppSheetScaffold(
-      title: '生成代码',
-      subtitle: '复制到目标语言运行；{{var}} 占位符保持原样',
-      contentPadding: AppSpacing.onlyHorizontalXL,
-      content: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          DropdownButtonFormField<CodeGenLanguage>(
-            key: const Key('request-editor-codegen-language'),
-            initialValue: _language,
-            decoration: const InputDecoration(
-              labelText: '语言',
-              border: OutlineInputBorder(),
-            ),
-            items: CodeGenLanguage.values
-                .map(
-                  (language) => DropdownMenuItem<CodeGenLanguage>(
-                    value: language,
-                    child: Text(language.label),
-                  ),
-                )
-                .toList(),
-            onChanged: (value) {
-              if (value == null) return;
-              setState(() => _language = value);
-            },
-          ),
-          const SizedBox(height: AppSpacing.md),
-          SelectableText(
-            code,
-            key: const Key('request-editor-codegen-output'),
-            style: AppTypography.code,
-          ),
-        ],
-      ),
-      actions: [
-        FilledButton(
-          key: const Key('request-editor-codegen-close'),
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
-        ),
-      ],
-    );
-  }
-}
-
-/// 常驻的分段 tab 头（固定高度，SliverAppBar 收起后仍可见）。
-class _SegmentSwitchHeaderDelegate extends SliverPersistentHeaderDelegate {
-  const _SegmentSwitchHeaderDelegate({
-    required this.extent,
-    required this.child,
-  });
-
-  final double extent;
-  final Widget child;
-
-  @override
-  double get minExtent => extent;
-
-  @override
-  double get maxExtent => extent;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) {
-    return SizedBox(
-      height: extent,
-      child: ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        child: child,
-      ),
-    );
-  }
-
-  @override
-  bool shouldRebuild(covariant _SegmentSwitchHeaderDelegate oldDelegate) =>
-      true;
 }
