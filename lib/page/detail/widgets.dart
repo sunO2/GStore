@@ -228,22 +228,26 @@ class _ReadmeImage extends StatelessWidget {
 
   /// 全屏预览
   void _preview(BuildContext context) {
-    showDialog(
+    final scheme = Theme.of(context).colorScheme;
+    final backdrop = scheme.scrim.withValues(alpha: 0.87);
+    AppDialogs.showFullscreenPreview<void>(
       context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.black87,
+      barrierColor: backdrop,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: backdrop,
         child: GestureDetector(
-          onTap: () => Navigator.pop(context),
+          onTap: () => Navigator.of(dialogContext).pop(),
           child: InteractiveViewer(
             maxScale: 5,
             child: Center(
               child: _buildImage(
                 placeholder: const Center(
-                  child: CircularProgressIndicator(),
+                  child: AppLoading(size: AppLoadingSize.medium),
                 ),
-                errorWidget: const Icon(
+                errorWidget: Icon(
                   TablerIcons.photo_off,
-                  color: Colors.white70,
+                  // 深色预览遮罩上的高对比前景色（语义常量，固定白色系）
+                  color: AppColors.textOnDark.withValues(alpha: 0.7),
                   size: 48,
                 ),
                 // 全屏预览保留加载转圈与失败反馈
@@ -269,11 +273,7 @@ class _ReadmeImage extends StatelessWidget {
             height: 100,
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
             child: const Center(
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
+              child: AppLoading(size: AppLoadingSize.small),
             ),
           ),
           errorWidget: Container(
@@ -310,7 +310,7 @@ class _ReadmeImage extends StatelessWidget {
   }
 }
 
-/// 统计标签 chip：复用 StatTag 自带颜色工厂（背景/边框/文本色）
+/// 统计标签 chip：语义类型映射当前主题 ColorScheme（不硬编码颜色）
 class _StatTagChip extends StatelessWidget {
   final StatTag tag;
 
@@ -318,23 +318,35 @@ class _StatTagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = switch (tag.kind) {
+      StatTagKind.stars => scheme.tertiary,
+      StatTagKind.watchers => scheme.primary,
+      StatTagKind.forks => scheme.secondary,
+      StatTagKind.downloads => scheme.primary,
+      StatTagKind.rating => scheme.tertiary,
+      StatTagKind.favorites => scheme.error,
+    };
     return Container(
       padding: AppSpacing.horizontalMD_verticalXS,
       decoration: BoxDecoration(
-        color: tag.backgroundColor,
+        color: color.withValues(alpha: 0.16),
         borderRadius: AppRadius.allMD,
-        // 语义色（StatTag 工厂色）保留，宽度随主题 borderStyle
-        border: AppBorders.all(context, color: tag.borderColor),
+        // 语义色背景/边框随主题，宽度随 borderStyle
+        border: AppBorders.all(
+          context,
+          color: color.withValues(alpha: 0.32),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(tag.icon, size: AppTypography.iconXS, color: tag.textColor),
+          Icon(tag.icon, size: AppTypography.iconXS, color: color),
           const SizedBox(width: AppSpacing.xs),
           Text(
             tag.text,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: tag.textColor,
+                  color: color,
                   fontWeight: AppTypography.weightMedium,
                 ),
           ),
@@ -870,11 +882,11 @@ class _ScreenshotGallery extends StatelessWidget {
   /// 全屏预览（InteractiveViewer 缩放，页码指示，点击关闭）
   void _showPreview(BuildContext context, int index) {
     final scheme = Theme.of(context).colorScheme;
-    showDialog<void>(
+    AppDialogs.showFullscreenPreview<void>(
       context: context,
       barrierColor: scheme.scrim.withValues(alpha: 0.9),
-      builder: (_) => Dialog(
-        backgroundColor: Colors.transparent,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: scheme.surface.withValues(alpha: 0),
         insetPadding: const EdgeInsets.all(AppSpacing.sm),
         child: Stack(
           children: [
@@ -902,7 +914,7 @@ class _ScreenshotGallery extends StatelessWidget {
               child: IconButton(
                 tooltip: '关闭',
                 icon: Icon(TablerIcons.x, color: scheme.onSurface),
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () => Navigator.of(dialogContext).pop(),
               ),
             ),
             Positioned(
@@ -2023,7 +2035,8 @@ class _QrDialogContentState extends State<_QrDialogContent> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    // QR 白底衬板需保持纯白以保证夜间模式可扫码
+                    color: AppColors.white,
                     borderRadius: AppRadius.allSM,
                   ),
                   alignment: Alignment.center,

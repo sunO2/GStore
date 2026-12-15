@@ -642,6 +642,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
     bool isInitialized,
     AgentNotifier logic,
   ) {
+    final scheme = Theme.of(context).colorScheme;
     if (logic.agentUnavailable) {
       // Agent 模块未启用：降级提示（不渲染聊天区）
       return Container(
@@ -649,12 +650,12 @@ class _AgentPageState extends ConsumerState<AgentPage>
         margin: AppSpacing.onlyHorizontalMD,
         padding: AppSpacing.allMD,
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: scheme.surfaceContainerHighest,
           borderRadius: AppRadius.allMD,
         ),
         child: Row(
           children: [
-            const Icon(TablerIcons.info_circle, color: AppColors.warning),
+            Icon(TablerIcons.info_circle, color: scheme.error),
             const SizedBox(width: AppSpacing.md),
             const Expanded(
               child: Text('Agent 模块未启用，对话不可用'),
@@ -673,12 +674,12 @@ class _AgentPageState extends ConsumerState<AgentPage>
       margin: AppSpacing.onlyHorizontalMD,
       padding: AppSpacing.allMD,
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.primaryContainer,
+        color: scheme.primaryContainer,
         borderRadius: AppRadius.allMD,
       ),
       child: Row(
         children: [
-          const Icon(TablerIcons.alert_triangle, color: AppColors.warning),
+          Icon(TablerIcons.alert_triangle, color: scheme.error),
           const SizedBox(width: AppSpacing.md),
           const Expanded(
             child: Text('请先配置 LLM 模型（API Key）'),
@@ -999,7 +1000,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
     );
   }
 
-  /// 显示会话列表弹窗（切换/删除）
+  /// 显示会话列表弹层（切换/删除；统一走 AppSheet 骨架）
   Future<void> _showSessionList(
       BuildContext context, AgentNotifier logic) async {
     if (logic.agentUnavailable) return;
@@ -1008,13 +1009,24 @@ class _AgentPageState extends ConsumerState<AgentPage>
 
     final controller = logic.controller;
     if (controller == null) return;
+    if (!context.mounted) return;
 
-    showModalBottomSheet(
+    await AppSheet.showCustom<void>(
       context: context,
-      showDragHandle: true,
-      builder: (context) {
+      builder: (sheetContext) => AppSheetScaffold(
+        title: '会话列表',
+        maxHeightFactor: 0.6,
+        scrollable: false,
+        headerTrailing: TextButton.icon(
+          onPressed: () {
+            Navigator.of(sheetContext).pop();
+            logic.newSession();
+          },
+          icon: const Icon(TablerIcons.plus, size: 18),
+          label: const Text('新建'),
+        ),
         // 消息变化时刷新列表（会话增删/切换）
-        return ValueListenableBuilder<List<AgentMessage>>(
+        content: ValueListenableBuilder<List<AgentMessage>>(
           valueListenable: controller.messages,
           builder: (context, _, __) {
             final current = logic.controller;
@@ -1026,107 +1038,69 @@ class _AgentPageState extends ConsumerState<AgentPage>
             final sessions =
                 current.sessionStore?.sessionsFor(AgentOwner.assistant) ??
                     const <AgentSession>[];
-            return Padding(
-              padding: AppSpacing.allMD,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        '会话列表',
-                        style:
-                            Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  fontWeight: AppTypography.weightSemiBold,
-                                ),
+            final scheme = Theme.of(context).colorScheme;
+            if (sessions.isEmpty) {
+              return Padding(
+                padding: AppSpacing.allXL,
+                child: Text(
+                  '暂无会话，点击"新建"开始对话',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
                       ),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: () {
-                          Navigator.pop(context);
-                          logic.newSession();
-                        },
-                        icon: const Icon(TablerIcons.plus, size: 18),
-                        label: const Text('新建'),
-                      ),
-                    ],
+                ),
+              );
+            }
+            return ListView.builder(
+              shrinkWrap: true,
+              itemCount: sessions.length,
+              itemBuilder: (context, index) {
+                final session = sessions[index];
+                final isCurrent = session.id == currentId;
+                final itemScheme = Theme.of(context).colorScheme;
+                return ListTile(
+                  dense: true,
+                  leading: Icon(
+                    isCurrent
+                        ? TablerIcons.message_circle_filled
+                        : TablerIcons.message_circle,
+                    size: AppTypography.iconMD,
+                    color: isCurrent
+                        ? itemScheme.primary
+                        : itemScheme.onSurfaceVariant,
                   ),
-                  const SizedBox(height: AppSpacing.sm),
-                  if (sessions.isEmpty)
-                    Padding(
-                      padding: AppSpacing.allXL,
-                      child: Text(
-                        '暂无会话，点击"新建"开始对话',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: AppColors.textSecondary,
-                            ),
-                      ),
-                    )
-                  else
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: MediaQuery.sizeOf(context).height * 0.5,
-                      ),
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: sessions.length,
-                        itemBuilder: (context, index) {
-                          final session = sessions[index];
-                          final isCurrent = session.id == currentId;
-                          return ListTile(
-                            dense: true,
-                            leading: Icon(
-                              isCurrent
-                                  ? TablerIcons.message_circle_filled
-                                  : TablerIcons.message_circle,
-                              size: AppTypography.iconMD,
-                              color: isCurrent
-                                  ? Theme.of(context).colorScheme.primary
-                                  : AppColors.textSecondary,
-                            ),
-                            title: Text(
-                              session.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodyMedium
-                                  ?.copyWith(
-                                    fontWeight: isCurrent
-                                        ? AppTypography.weightSemiBold
-                                        : FontWeight.w400,
-                                  ),
-                            ),
-                            subtitle: Text(
-                              _formatSessionTime(session.updatedAt),
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(
-                                    color: AppColors.textTertiary,
-                                  ),
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(TablerIcons.trash, size: 18),
-                              onPressed: () async {
-                                Navigator.pop(context);
-                                await logic.deleteSession(session.id);
-                              },
-                            ),
-                            onTap: () {
-                              Navigator.pop(context);
-                              logic.switchSession(session.id);
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
+                  title: Text(
+                    session.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: isCurrent
+                              ? AppTypography.weightSemiBold
+                              : FontWeight.w400,
+                        ),
+                  ),
+                  subtitle: Text(
+                    _formatSessionTime(session.updatedAt),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: itemScheme.outline,
+                        ),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(TablerIcons.trash, size: 18),
+                    onPressed: () async {
+                      Navigator.of(sheetContext).pop();
+                      await logic.deleteSession(session.id);
+                    },
+                  ),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    logic.switchSession(session.id);
+                  },
+                );
+              },
             );
           },
-        );
-      },
+        ),
+      ),
     );
   }
 

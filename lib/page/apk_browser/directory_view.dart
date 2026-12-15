@@ -315,7 +315,7 @@ class _ApkDirectoryViewState extends State<ApkDirectoryView> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: AppLoading(size: AppLoadingSize.medium));
     }
     if (_error != null) {
       return _hint(_error!, TablerIcons.alert_circle);

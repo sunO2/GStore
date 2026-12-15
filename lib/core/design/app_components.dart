@@ -149,13 +149,14 @@ class AppButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final isEnabled = onPressed != null && !isDisabled && !isLoading;
 
     Widget buildChild() {
       if (isLoading) {
         return AppLoading(
           size: AppLoadingSize.small,
-          color: _getForegroundColor(),
+          color: _getForegroundColor(scheme),
         );
       }
 
@@ -184,12 +185,22 @@ class AppButton extends StatelessWidget {
 
     return SizedBox(
       width: isFullWidth ? double.infinity : null,
-      child: _buildButton(context, isEnabled, buildChild()),
+      child: _buildButton(context, scheme, isEnabled, buildChild()),
     );
   }
 
-  Widget _buildButton(BuildContext context, bool isEnabled, Widget child) {
+  Widget _buildButton(
+    BuildContext context,
+    ColorScheme scheme,
+    bool isEnabled,
+    Widget child,
+  ) {
     final padding = _getButtonPadding();
+    final disabledBackgroundColor = scheme.onSurface.withValues(alpha: 0.12);
+    final disabledForegroundColor = scheme.onSurface.withValues(alpha: 0.38);
+    final shape = RoundedRectangleBorder(
+      borderRadius: _getBorderRadius(),
+    );
 
     switch (style) {
       case AppButtonStyle.primary:
@@ -197,14 +208,12 @@ class AppButton extends StatelessWidget {
           onPressed: isEnabled ? onPressed : null,
           onLongPress: isEnabled ? onLongPress : null,
           style: ElevatedButton.styleFrom(
-            backgroundColor: _getBackgroundColor(),
-            foregroundColor: _getForegroundColor(),
-            disabledBackgroundColor: AppColors.grey300,
-            disabledForegroundColor: AppColors.grey600,
+            backgroundColor: _getBackgroundColor(scheme),
+            foregroundColor: _getForegroundColor(scheme),
+            disabledBackgroundColor: disabledBackgroundColor,
+            disabledForegroundColor: disabledForegroundColor,
             padding: padding,
-            shape: RoundedRectangleBorder(
-              borderRadius: _getBorderRadius(),
-            ),
+            shape: shape,
             elevation: 0,
           ),
           child: child,
@@ -215,13 +224,15 @@ class AppButton extends StatelessWidget {
           onPressed: isEnabled ? onPressed : null,
           onLongPress: isEnabled ? onLongPress : null,
           style: OutlinedButton.styleFrom(
-            foregroundColor: _getForegroundColor(),
-            disabledForegroundColor: AppColors.grey600,
+            foregroundColor: _getForegroundColor(scheme),
+            disabledForegroundColor: disabledForegroundColor,
             padding: padding,
-            side: BorderSide(color: _getBorderColor()),
-            shape: RoundedRectangleBorder(
-              borderRadius: _getBorderRadius(),
+            side: BorderSide(
+              color: isEnabled
+                  ? _getBorderColor(scheme)
+                  : scheme.outline.withValues(alpha: 0.38),
             ),
+            shape: shape,
           ),
           child: child,
         );
@@ -231,12 +242,10 @@ class AppButton extends StatelessWidget {
           onPressed: isEnabled ? onPressed : null,
           onLongPress: isEnabled ? onLongPress : null,
           style: TextButton.styleFrom(
-            foregroundColor: _getForegroundColor(),
-            disabledForegroundColor: AppColors.grey600,
+            foregroundColor: _getForegroundColor(scheme),
+            disabledForegroundColor: disabledForegroundColor,
             padding: padding,
-            shape: RoundedRectangleBorder(
-              borderRadius: _getBorderRadius(),
-            ),
+            shape: shape,
           ),
           child: child,
         );
@@ -246,14 +255,12 @@ class AppButton extends StatelessWidget {
           onPressed: isEnabled ? onPressed : null,
           onLongPress: isEnabled ? onLongPress : null,
           style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.error,
-            foregroundColor: AppColors.white,
-            disabledBackgroundColor: AppColors.grey300,
-            disabledForegroundColor: AppColors.grey600,
+            backgroundColor: _getBackgroundColor(scheme),
+            foregroundColor: _getForegroundColor(scheme),
+            disabledBackgroundColor: disabledBackgroundColor,
+            disabledForegroundColor: disabledForegroundColor,
             padding: padding,
-            shape: RoundedRectangleBorder(
-              borderRadius: _getBorderRadius(),
-            ),
+            shape: shape,
             elevation: 0,
           ),
           child: child,
@@ -261,30 +268,31 @@ class AppButton extends StatelessWidget {
     }
   }
 
-  Color _getBackgroundColor() {
+  Color _getBackgroundColor(ColorScheme scheme) {
     switch (style) {
       case AppButtonStyle.primary:
-        return AppColors.primary;
+        return scheme.primary;
       case AppButtonStyle.danger:
-        return AppColors.error;
+        return scheme.error;
       default:
-        return AppColors.transparent;
+        return Colors.transparent;
     }
   }
 
-  Color _getForegroundColor() {
+  Color _getForegroundColor(ColorScheme scheme) {
     switch (style) {
       case AppButtonStyle.primary:
+        return scheme.onPrimary;
       case AppButtonStyle.danger:
-        return AppColors.white;
+        return scheme.onError;
       case AppButtonStyle.secondary:
       case AppButtonStyle.text:
-        return AppColors.primary;
+        return scheme.primary;
     }
   }
 
-  Color _getBorderColor() {
-    return AppColors.primary;
+  Color _getBorderColor(ColorScheme scheme) {
+    return scheme.primary;
   }
 
   BorderRadius _getBorderRadius() {

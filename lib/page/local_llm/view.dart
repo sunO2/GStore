@@ -5,6 +5,7 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter/services.dart';
 
 import 'package:gstore/core/agent/agent_model_store.dart';
+import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/download/model/download_task.dart';
@@ -292,7 +293,7 @@ class _LocalLlmPageState extends State<LocalLlmPage> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  CircularProgressIndicator(),
+                  AppLoading(size: AppLoadingSize.medium),
                   SizedBox(height: AppSpacing.md),
                   Text('正在初始化本地推理模块…'),
                 ],
@@ -510,7 +511,10 @@ class _LocalLlmPageState extends State<LocalLlmPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (isLoaded)
-                      const Icon(TablerIcons.player_play_filled, color: Colors.green)
+                      Icon(
+                        TablerIcons.player_play_filled,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
                     else
                       IconButton(
                         tooltip: '加载',

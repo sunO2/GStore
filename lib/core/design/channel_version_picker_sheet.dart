@@ -38,16 +38,9 @@ class ChannelVersionPickerSheet {
     })? onBuildSelect,
     Future<List<VersionOption>> Function(String env)? onEnvChanged,
   }) {
-    return showModalBottomSheet<VersionSelection>(
+    return AppSheet.showCustom<VersionSelection>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.dialogSurface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.radiusSheet),
-        ),
-      ),
-      builder: (context) => _ChannelVersionPickerSheet(
+      builder: (sheetContext) => _ChannelVersionPickerSheet(
         title: title,
         envs: envs,
         versions: versions,
@@ -257,72 +250,73 @@ class _ChannelVersionPickerSheetState extends State<_ChannelVersionPickerSheet> 
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
 
     final filtered = _versionsFor(_selectedEnv);
 
-    // 弹框限高（屏高 70%）：版本多时列表内部滚动，不顶出屏幕；
-    // 确认/取消按钮固定在底部（不随列表滚动，始终可见）。
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.7;
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Column(
+    return AppSheetScaffold(
+      title: widget.title,
+      // 限高（屏高 70%）由 AppSheetScaffold.maxHeightFactor 统一处理；
+      // 版本列表自带滚动区，故关闭外层滚动以免嵌套。
+      maxHeightFactor: 0.7,
+      scrollable: false,
+      content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ===== 固定头部：标题 + env chips =====
+          // ===== 固定头部：env chips =====
           Padding(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.xl,
-              AppSpacing.xl,
+              0,
               AppSpacing.xl,
               0,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  widget.title,
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: AppTypography.weightSemiBold,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                // env 独立选择（chips）
-                Text(
-                  '环境',
-                  style: textTheme.labelLarge?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.xs,
+                // env 独立选择（chips）：与标签同行排布，保持紧凑
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    for (final env in widget.envs)
-                      ChoiceChip(
-                        label: Text(env),
-                        selected: _selectedEnv == env,
-                        onSelected: (_) => _selectEnv(env),
-                        selectedColor: colorScheme.secondaryContainer,
-                        checkmarkColor: colorScheme.onSecondaryContainer,
-                        labelStyle: textTheme.labelSmall,
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize:
-                            MaterialTapTargetSize.shrinkWrap,
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(AppRadius.radiusButton),
-                          side: BorderSide(
-                            color: _selectedEnv == env
-                                ? colorScheme.secondary
-                                : colorScheme.outlineVariant,
-                          ),
-                        ),
+                    Text(
+                      '环境',
+                      style: textTheme.labelLarge?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
                       ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
+                        children: [
+                          for (final env in widget.envs)
+                            ChoiceChip(
+                              label: Text(env),
+                              selected: _selectedEnv == env,
+                              onSelected: (_) => _selectEnv(env),
+                              selectedColor: colorScheme.secondaryContainer,
+                              checkmarkColor: colorScheme.onSecondaryContainer,
+                              labelStyle: textTheme.labelSmall,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                    AppRadius.radiusButton),
+                                side: BorderSide(
+                                  color: _selectedEnv == env
+                                      ? colorScheme.secondary
+                                      : colorScheme.outlineVariant,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.lg),
@@ -387,35 +381,19 @@ class _ChannelVersionPickerSheetState extends State<_ChannelVersionPickerSheet> 
                         },
                       ),
           ),
-
-          // ===== 固定底部：确认/取消按钮（不随列表滚动）=====
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.xl,
-                AppSpacing.md,
-                AppSpacing.xl,
-                AppSpacing.xl,
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  FilledButton(
-                    onPressed: _selectedVersion != null ? _confirm : null,
-                    child: const Text('确认切换'),
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
+      // 固定底部：确认/取消按钮（不随列表滚动）
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _selectedVersion != null ? _confirm : null,
+          child: const Text('确认切换'),
+        ),
+      ],
     );
   }
 }

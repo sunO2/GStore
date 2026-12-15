@@ -438,8 +438,8 @@ class _AppSnapshotComparePageState extends State<AppSnapshotComparePage> {
 
   static Color _kindColor(ThemeData theme, SnapshotDiffKind kind) =>
       switch (kind) {
-        SnapshotDiffKind.added => Colors.green.shade600,
+        SnapshotDiffKind.added => theme.colorScheme.primary,
         SnapshotDiffKind.removed => theme.colorScheme.error,
-        SnapshotDiffKind.changed => Colors.orange.shade700,
+        SnapshotDiffKind.changed => theme.colorScheme.tertiary,
       };
 }

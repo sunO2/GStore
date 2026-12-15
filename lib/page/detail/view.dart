@@ -104,7 +104,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         return Text(
           title,
           style: AppTypography.headlineSmall.copyWith(
-            color: AppColors.textPrimary,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
         );
       }),
@@ -399,7 +399,6 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         final count = data.received;
         // 防止除零错误
         final hasTotal = total > 0;
-        final progress = hasTotal ? (count / total).clamp(0.0, 1.0) : null;
         final percent =
             hasTotal ? ((count / total) * 100).toInt().clamp(0, 100) : 0;
         return FloatingActionButton(
@@ -407,9 +406,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
           child: Stack(
             alignment: AlignmentDirectional.center,
             children: [
-              CircularProgressIndicator(
-                value: progress,
-              ),
+              const AppLoading(size: AppLoadingSize.medium),
               Text(
                 hasTotal ? "$percent" : "...",
                 style: Theme.of(context).textTheme.labelSmall,

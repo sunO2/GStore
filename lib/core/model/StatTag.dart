@@ -1,6 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+/// 统计标签语义类型。
+///
+/// 模型层只描述语义，具体颜色由组件层按当前主题 `ColorScheme` 映射，
+/// 避免在数据模型中硬编码颜色（便于亮/暗主题与自定义主题适配）。
+enum StatTagKind {
+  stars,
+  watchers,
+  forks,
+  downloads,
+  rating,
+  favorites,
+}
+
 /// 统计标签数据模型
 /// 用于统一不同渠道的统计数据展示
 class StatTag {
@@ -10,14 +23,8 @@ class StatTag {
   /// 图标
   final IconData icon;
 
-  /// 背景颜色
-  final Color backgroundColor;
-
-  /// 边框颜色
-  final Color borderColor;
-
-  /// 文本颜色
-  final Color textColor;
+  /// 语义类型（由组件层映射为主题颜色）
+  final StatTagKind kind;
 
   /// 提示文字（可选）
   final String? tooltip;
@@ -25,9 +32,7 @@ class StatTag {
   StatTag({
     required this.text,
     required this.icon,
-    required this.backgroundColor,
-    required this.borderColor,
-    required this.textColor,
+    required this.kind,
     this.tooltip,
   });
 
@@ -43,9 +48,7 @@ class StatTag {
     return StatTag(
       text: formattedCount,
       icon: TablerIcons.star_filled,
-      backgroundColor: const Color(0xFFFFF9C4).withAlpha(40), // 黄色
-      borderColor: const Color(0xFFFFF9C4).withAlpha(80),
-      textColor: const Color(0xFFF9A825), // yellow[700]
+      kind: StatTagKind.stars,
       tooltip: 'Stars',
     );
   }
@@ -62,9 +65,7 @@ class StatTag {
     return StatTag(
       text: formattedCount,
       icon: TablerIcons.eye,
-      backgroundColor: const Color(0xFF2196F3).withAlpha(40), // 蓝色
-      borderColor: const Color(0xFF2196F3).withAlpha(80),
-      textColor: const Color(0xFF1976D2),
+      kind: StatTagKind.watchers,
       tooltip: 'Watchers',
     );
   }
@@ -81,9 +82,7 @@ class StatTag {
     return StatTag(
       text: formattedCount,
       icon: TablerIcons.arrows_split,
-      backgroundColor: const Color(0xFF4CAF50).withAlpha(40), // 绿色
-      borderColor: const Color(0xFF4CAF50).withAlpha(80),
-      textColor: const Color(0xFF388E3C),
+      kind: StatTagKind.forks,
       tooltip: 'Forks',
     );
   }
@@ -102,9 +101,7 @@ class StatTag {
     return StatTag(
       text: formattedCount,
       icon: TablerIcons.cloud_download,
-      backgroundColor: const Color(0xFFFF9800).withAlpha(40), // 橙色
-      borderColor: const Color(0xFFFF9800).withAlpha(80),
-      textColor: const Color(0xFFF57C00),
+      kind: StatTagKind.downloads,
       tooltip: '下载量',
     );
   }
@@ -119,9 +116,7 @@ class StatTag {
     return StatTag(
       text: text,
       icon: TablerIcons.star_filled,
-      backgroundColor: const Color(0xFFFFC107).withAlpha(40), // 琥珀色
-      borderColor: const Color(0xFFFFC107).withAlpha(80),
-      textColor: const Color(0xFFFF8F00),
+      kind: StatTagKind.rating,
       tooltip: '评分',
     );
   }
@@ -138,9 +133,7 @@ class StatTag {
     return StatTag(
       text: formattedCount,
       icon: TablerIcons.heart,
-      backgroundColor: const Color(0xFFE91E63).withAlpha(40), // 粉色
-      borderColor: const Color(0xFFE91E63).withAlpha(80),
-      textColor: const Color(0xFFC2185B),
+      kind: StatTagKind.favorites,
       tooltip: '收藏',
     );
   }

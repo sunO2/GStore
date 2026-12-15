@@ -27,16 +27,9 @@ class ChannelBuildHistorySheet {
     required List<BuildOption> builds,
     BuildOption? initialSelected,
   }) {
-    return showModalBottomSheet<BuildOption>(
+    return AppSheet.showCustom<BuildOption>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.dialogSurface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.radiusSheet),
-        ),
-      ),
-      builder: (context) => _ChannelBuildHistorySheet(
+      builder: (sheetContext) => _ChannelBuildHistorySheet(
         version: version,
         env: env,
         builds: builds,
@@ -81,127 +74,68 @@ class _ChannelBuildHistorySheetState extends State<_ChannelBuildHistorySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
 
-    // 弹框限高（屏高 70%）：构建多时列表内部滚动，不顶出屏幕；
-    // 确认/取消按钮固定在底部（不随列表滚动，始终可见）。
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.7;
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // ===== 固定头部：标题（版本/env）=====
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.xl,
-              AppSpacing.xl,
-              AppSpacing.xl,
-              AppSpacing.sm,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '历史构建 · ${widget.version}',
-                    style: textTheme.titleLarge?.copyWith(
-                      fontWeight: AppTypography.weightSemiBold,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: AppSpacing.onlyHorizontalSM,
-                  decoration: BoxDecoration(
-                    color: colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.radiusButton),
-                  ),
-                  child: Text(
-                    widget.env,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSecondaryContainer,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+    return AppSheetScaffold(
+      title: '历史构建 · ${widget.version}',
+      // 副标题：选择构建后确认，详情下载区切换为该构建
+      subtitle: '选择历史构建，确认后详情下载区切换为该构建（不会自动下载）',
+      headerTrailing: Container(
+        padding: AppSpacing.onlyHorizontalSM,
+        decoration: BoxDecoration(
+          color: colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(AppRadius.radiusButton),
+        ),
+        child: Text(
+          widget.env,
+          style: textTheme.labelSmall?.copyWith(
+            color: colorScheme.onSecondaryContainer,
           ),
-          // 副标题：选择构建后确认，详情下载区切换为该构建
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.xl,
-              0,
-              AppSpacing.xl,
-              AppSpacing.sm,
-            ),
-            child: Text(
-              '选择历史构建，确认后详情下载区切换为该构建（不会自动下载）',
-              style: textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-
-          // ===== 构建列表（独立滚动区，单选）=====
-          Expanded(
-            child: widget.builds.isEmpty
-                ? Center(
-                    child: Text(
-                      '暂无构建记录',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: AppSpacing.onlyHorizontalXL,
-                    itemCount: widget.builds.length,
-                    itemBuilder: (context, index) {
-                      final build = widget.builds[index];
-                      return Column(
-                        children: [
-                          _BuildSelectRow(
-                            option: build,
-                            isSelected: _selected?.num == build.num,
-                            onTap: () => setState(() => _selected = build),
-                          ),
-                          const Divider(height: 1),
-                        ],
-                      );
-                    },
-                  ),
-          ),
-
-          // ===== 固定底部：取消/确认按钮（不随列表滚动）=====
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.xl,
-                AppSpacing.md,
-                AppSpacing.xl,
-                AppSpacing.xl,
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  FilledButton(
-                    onPressed: _selected != null ? _confirm : null,
-                    child: const Text('确认切换'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
+      // 限高（屏高 70%）由 AppSheetScaffold.maxHeightFactor 统一处理；
+      // 构建列表自带滚动区，故关闭外层滚动以免嵌套。
+      maxHeightFactor: 0.7,
+      scrollable: false,
+      content: widget.builds.isEmpty
+          ? Center(
+              child: Text(
+                '暂无构建记录',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          : ListView.builder(
+              padding: AppSpacing.onlyHorizontalXL,
+              itemCount: widget.builds.length,
+              itemBuilder: (context, index) {
+                final build = widget.builds[index];
+                return Column(
+                  children: [
+                    _BuildSelectRow(
+                      option: build,
+                      isSelected: _selected?.num == build.num,
+                      onTap: () => setState(() => _selected = build),
+                    ),
+                    const Divider(height: 1),
+                  ],
+                );
+              },
+            ),
+      // 固定底部：取消/确认按钮（不随列表滚动）
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _selected != null ? _confirm : null,
+          child: const Text('确认切换'),
+        ),
+      ],
     );
   }
 }

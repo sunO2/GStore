@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:gstore/core/design/app_sheet.dart';
 import 'package:gstore/core/design/channel_build_history_sheet.dart';
 import 'package:gstore/core/design/channel_version_picker_sheet.dart';
 
@@ -74,9 +75,16 @@ void main() {
     final h = buildHarness();
     await openSheet(tester, h.app);
 
-    // 标题携带版本/env
+    // 统一弹层骨架：标题携带版本/env
     expect(find.text('历史构建 · 1.2.0'), findsOneWidget);
     expect(find.text('uat'), findsOneWidget);
+    final scaffold = tester.widget<AppSheetScaffold>(
+      find.byType(AppSheetScaffold),
+    );
+    expect(scaffold.title, '历史构建 · 1.2.0');
+    expect(scaffold.maxHeightFactor, 0.7);
+    expect(scaffold.showHandle, isTrue);
+    expect(scaffold.scrollable, isFalse);
 
     // 构建列表：num/时间/大小/构建者/更新日志
     expect(find.text('构建 #12'), findsOneWidget);

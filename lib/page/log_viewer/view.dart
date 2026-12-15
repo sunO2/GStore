@@ -64,7 +64,7 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
         actions: [
           // 级别筛选
           PopupMenuButton<LogLevel>(
-            icon: _buildLevelIcon(level),
+            icon: _buildLevelIcon(context, level),
             tooltip: '筛选日志级别',
             onSelected: (lv) =>
                 ref.read(logViewerFilterProvider.notifier).set(lv),
@@ -100,9 +100,10 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
             icon: const Icon(TablerIcons.trash),
             tooltip: '清空日志',
             onPressed: () {
-              AppDialogs.showDialog(
+              AppDialogs.showConfirmSheet(
+                context: context,
                 title: '清空日志',
-                content: '确定要清空所有日志吗？',
+                message: '确定要清空所有日志吗？',
                 confirmText: '清空',
                 cancelText: '取消',
                 isDangerous: true,
@@ -197,6 +198,7 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
     final filteredCount = ref.read(filteredLogsProvider).length;
     final hasFilter = _hasActiveFilter();
     final action = await AppDialogs.showBottomSheet<String>(
+      context: context,
       title: '更多',
       children: [
         Material(
@@ -207,7 +209,8 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
             subtitle: Text(hasFilter
                 ? '导出当前 $filteredCount 条日志（已应用过滤）'
                 : '导出当前 $filteredCount 条日志'),
-            onTap: () => AppDialogs.popSheet<String?>('download'),
+            onTap: () =>
+                AppDialogs.popSheet<String?>('download', context: context),
           ),
         ),
         Material(
@@ -221,7 +224,8 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
             trailing: keyword.isEmpty
                 ? null
                 : const Icon(TablerIcons.circle_check, size: 20),
-            onTap: () => AppDialogs.popSheet<String?>('filter'),
+            onTap: () =>
+                AppDialogs.popSheet<String?>('filter', context: context),
           ),
         ),
       ],
@@ -304,6 +308,7 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
     var input = ref.read(logViewerContentFilterProvider);
 
     final result = await AppDialogs.showBottomSheet<String>(
+      context: context,
       title: 'target 过滤',
       children: [
         Padding(
@@ -320,8 +325,10 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
                 autofocus: true,
                 textInputAction: TextInputAction.search,
                 onChanged: (value) => input = value,
-                onFieldSubmitted: (value) =>
-                    AppDialogs.popSheet<String?>(value.trim()),
+                onFieldSubmitted: (value) => AppDialogs.popSheet<String?>(
+                  value.trim(),
+                  context: context,
+                ),
                 decoration: InputDecoration(
                   labelText: '过滤内容',
                   hintText: '如 RUST- / repo / error',
@@ -343,19 +350,23 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
                 children: [
                   TextButton(
                     // 取消：返回 null，不改变现有过滤
-                    onPressed: () => AppDialogs.popSheet<String?>(null),
+                    onPressed: () =>
+                        AppDialogs.popSheet<String?>(null, context: context),
                     child: const Text('取消'),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   TextButton(
                     // 清除过滤：返回空串
-                    onPressed: () => AppDialogs.popSheet<String?>(''),
+                    onPressed: () =>
+                        AppDialogs.popSheet<String?>('', context: context),
                     child: const Text('清除'),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   FilledButton(
-                    onPressed: () =>
-                        AppDialogs.popSheet<String?>(input.trim()),
+                    onPressed: () => AppDialogs.popSheet<String?>(
+                      input.trim(),
+                      context: context,
+                    ),
                     child: const Text('应用'),
                   ),
                 ],
@@ -372,26 +383,27 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeScrollToLatest());
   }
 
-  Widget _buildLevelIcon(LogLevel level) {
-    Color color;
-    switch (level) {
-      case LogLevel.debug:
-        color = Colors.grey;
-        break;
-      case LogLevel.info:
-        color = Colors.blue;
-        break;
-      case LogLevel.warning:
-        color = Colors.orange;
-        break;
-      case LogLevel.error:
-        color = Colors.red;
-        break;
-      default:
-        color = Colors.green;
-    }
+  Widget _buildLevelIcon(BuildContext context, LogLevel level) {
+    return Icon(
+      TablerIcons.filter,
+      color: _logLevelColor(Theme.of(context).colorScheme, level),
+    );
+  }
+}
 
-    return Icon(TablerIcons.filter, color: color);
+/// 日志级别语义色：统一映射到当前主题 ColorScheme。
+Color _logLevelColor(ColorScheme scheme, LogLevel level) {
+  switch (level) {
+    case LogLevel.debug:
+      return scheme.outline;
+    case LogLevel.info:
+      return scheme.primary;
+    case LogLevel.warning:
+      return scheme.tertiary;
+    case LogLevel.error:
+      return scheme.error;
+    case LogLevel.all:
+      return scheme.onSurfaceVariant;
   }
 }
 
@@ -403,7 +415,8 @@ class _LogItemView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final levelColor = _levelColor(log.level);
+    final scheme = Theme.of(context).colorScheme;
+    final levelColor = _logLevelColor(scheme, log.level);
     final levelIcon = _levelIcon(log.level);
 
     return InkWell(
@@ -480,21 +493,6 @@ class _LogItemView extends StatelessWidget {
       buffer.writeln('$key: $value');
     });
     return buffer.toString().trimRight();
-  }
-
-  static Color _levelColor(LogLevel level) {
-    switch (level) {
-      case LogLevel.debug:
-        return Colors.grey;
-      case LogLevel.info:
-        return Colors.blue;
-      case LogLevel.warning:
-        return Colors.orange;
-      case LogLevel.error:
-        return Colors.red;
-      default:
-        return Colors.green;
-    }
   }
 
   static IconData _levelIcon(LogLevel level) {

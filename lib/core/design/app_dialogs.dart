@@ -43,23 +43,53 @@ class AppDialogs {
   /// 全局 Navigator context（MaterialApp.router 挂载后可用；测试环境为 null）。
   static BuildContext? get _navContext => appNavigatorKey.currentContext;
 
+  /// 解析调用上下文：优先显式传入的 [context]，否则回退全局 key。
+  ///
+  /// 无可用上下文时不再完全静默：通过 debugPrint 记录被丢弃的调用，
+  /// 便于排查全局 key 未挂载导致的提示/弹层缺失（不抛异常以保持兼容）。
+  static BuildContext? _resolveContext(BuildContext? context, String caller) {
+    if (context != null) {
+      if (context.mounted) return context;
+      debugPrint('[AppDialogs] $caller: 传入的 BuildContext 已卸载，忽略本次调用');
+      return null;
+    }
+    final ctx = _navContext;
+    if (ctx == null) {
+      debugPrint(
+        '[AppDialogs] $caller: 导航上下文未挂载'
+        '（appNavigatorKey.currentContext == null），忽略本次调用',
+      );
+    }
+    return ctx;
+  }
+
+  /// 解析 Navigator：优先显式 context，否则回退全局 navigator key。
+  static NavigatorState? _resolveNavigator(
+    BuildContext? context,
+    String caller,
+  ) {
+    if (context != null) {
+      if (!context.mounted) {
+        debugPrint('[AppDialogs] $caller: 传入的 BuildContext 已卸载，忽略本次调用');
+        return null;
+      }
+      final navigator = Navigator.maybeOf(context);
+      if (navigator != null) return navigator;
+    }
+    final navigator = appNavigatorKey.currentState;
+    if (navigator == null) {
+      debugPrint(
+        '[AppDialogs] $caller: Navigator 未挂载'
+        '（appNavigatorKey.currentState == null），忽略本次调用',
+      );
+    }
+    return navigator;
+  }
+
   static ThemeData get _theme {
     final ctx = _navContext;
     if (ctx != null) return Theme.of(ctx);
     return ThemeData.light();
-  }
-
-  static TextTheme get _textTheme => _theme.textTheme;
-  static ColorScheme get _colorScheme => _theme.colorScheme;
-
-  /// 主题边框侧边：宽度随主题 borderStyle（cardTheme.shape.side），颜色可覆盖。
-  /// 无任何宿主 context 时回退 1.0 宽度，保证不崩。
-  static BorderSide _themeBorderSide({Color? color}) {
-    final ctx = _navContext;
-    if (ctx != null) {
-      return AppBorders.sideOf(ctx, color: color);
-    }
-    return BorderSide(color: color ?? _colorScheme.borderLight, width: 1);
   }
 
   // ========== 确认 / 提示框（统一底部弹层）==========
@@ -86,6 +116,7 @@ class AppDialogs {
     bool isDangerous = false,
     Widget? icon,
     Color? iconColor,
+    BuildContext? context,
   }) {
     return showDialog(
       title: title,
@@ -97,6 +128,7 @@ class AppDialogs {
       isDangerous: isDangerous,
       icon: icon,
       iconColor: iconColor,
+      context: context,
     );
   }
 
@@ -108,6 +140,7 @@ class AppDialogs {
     String confirmText = '知道了',
     Widget? icon,
     Color? iconColor,
+    BuildContext? context,
   }) async {
     await showDialog(
       title: title,
@@ -116,6 +149,7 @@ class AppDialogs {
       cancelText: null,
       icon: icon,
       iconColor: iconColor,
+      context: context,
     );
   }
 
@@ -123,6 +157,7 @@ class AppDialogs {
   ///
   /// [content] 内容区，超出限高时自动内部滚动；
   /// [actions] 底部固定操作按钮；[scrollable] 内容自带滚动区时传 false。
+  /// [context] 显式上下文（新代码建议传入；不传回退全局 appNavigatorKey）。
   static Future<T?> showContentSheet<T>({
     String? title,
     String? subtitle,
@@ -132,8 +167,9 @@ class AppDialogs {
     List<Widget> actions = const <Widget>[],
     bool scrollable = true,
     double maxHeightFactor = 0.8,
+    BuildContext? context,
   }) {
-    final ctx = _navContext;
+    final ctx = _resolveContext(context, 'showContentSheet');
     if (ctx == null) return Future<T?>.value(null);
     return AppSheet.show<T>(
       context: ctx,
@@ -163,46 +199,52 @@ class AppDialogs {
     bool isDangerous = false,
     Widget? icon,
     Color? iconColor,
+    BuildContext? context,
   }) {
-    final ctx = _navContext;
+    final ctx = _resolveContext(context, 'showDialog');
     if (ctx == null) {
       return Future.value(null);
     }
-    return AppSheet.show<bool>(
+    final theme = Theme.of(ctx);
+    return AppSheet.showCustom<bool>(
       context: ctx,
-      title: title,
-      icon: icon,
-      iconColor: iconColor,
-      contentPadding: AppSpacing.onlyHorizontalXL,
-      content: _buildContent(content),
-      actions: [
-        if (cancelText != null)
-          TextButton(
-            onPressed: () {
-              popSheet<bool?>(false);
-              onCancel?.call();
-            },
-            child: Text(cancelText),
-          ),
-        if (confirmText != null)
-          FilledButton(
-            style: isDangerous
-                ? FilledButton.styleFrom(backgroundColor: _colorScheme.error)
-                : null,
-            onPressed: () {
-              popSheet<bool?>(true);
-              onConfirm?.call();
-            },
-            child: Text(confirmText),
-          ),
-      ],
+      builder: (sheetContext) => AppSheetScaffold(
+        title: title,
+        icon: icon,
+        iconColor: iconColor,
+        contentPadding: AppSpacing.onlyHorizontalXL,
+        content: _buildContent(content, theme.textTheme),
+        actions: [
+          if (cancelText != null)
+            TextButton(
+              onPressed: () {
+                Navigator.of(sheetContext).pop(false);
+                onCancel?.call();
+              },
+              child: Text(cancelText),
+            ),
+          if (confirmText != null)
+            FilledButton(
+              style: isDangerous
+                  ? FilledButton.styleFrom(
+                      backgroundColor: theme.colorScheme.error,
+                    )
+                  : null,
+              onPressed: () {
+                Navigator.of(sheetContext).pop(true);
+                onConfirm?.call();
+              },
+              child: Text(confirmText),
+            ),
+        ],
+      ),
     );
   }
 
   /// 内容标准化：Widget 原样使用，其余转文本。
-  static Widget _buildContent(dynamic content) {
+  static Widget _buildContent(dynamic content, TextTheme textTheme) {
     if (content is Widget) return content;
-    return Text(content.toString(), style: _textTheme.bodyMedium);
+    return Text(content.toString(), style: textTheme.bodyMedium);
   }
 
   // ========== Snackbar ==========
@@ -214,6 +256,7 @@ class AppDialogs {
     Duration duration = const Duration(seconds: 3),
     String? actionLabel,
     VoidCallback? onAction,
+    BuildContext? context,
   }) {
     _showSnackbar(
       title: title ?? '成功',
@@ -222,6 +265,7 @@ class AppDialogs {
       duration: duration,
       actionLabel: actionLabel,
       onAction: onAction,
+      context: context,
     );
   }
 
@@ -230,12 +274,14 @@ class AppDialogs {
     String message, {
     String? title,
     Duration duration = const Duration(seconds: 4),
+    BuildContext? context,
   }) {
     _showSnackbar(
       title: title ?? '错误',
       message: message,
       type: _SnackbarType.error,
       duration: duration,
+      context: context,
     );
   }
 
@@ -244,12 +290,14 @@ class AppDialogs {
     String message, {
     String? title,
     Duration duration = const Duration(seconds: 3),
+    BuildContext? context,
   }) {
     _showSnackbar(
       title: title ?? '警告',
       message: message,
       type: _SnackbarType.warning,
       duration: duration,
+      context: context,
     );
   }
 
@@ -258,12 +306,14 @@ class AppDialogs {
     String message, {
     String? title,
     Duration duration = const Duration(seconds: 3),
+    BuildContext? context,
   }) {
     _showSnackbar(
       title: title ?? '提示',
       message: message,
       type: _SnackbarType.info,
       duration: duration,
+      context: context,
     );
   }
 
@@ -272,12 +322,14 @@ class AppDialogs {
     String message, {
     String? title,
     Duration duration = const Duration(seconds: 3),
+    BuildContext? context,
   }) {
     _showSnackbar(
       title: title,
       message: message,
       type: _SnackbarType.normal,
       duration: duration,
+      context: context,
     );
   }
 
@@ -289,18 +341,45 @@ class AppDialogs {
     required Duration duration,
     String? actionLabel,
     VoidCallback? onAction,
+    BuildContext? context,
   }) {
+    // 解析呈现通道与主题：显式 context 优先，否则使用全局 ScaffoldMessengerKey。
+    final explicitContext = context;
+    final ThemeData theme;
+    if (explicitContext != null) {
+      if (!explicitContext.mounted) {
+        debugPrint('[AppDialogs] _showSnackbar: 传入的 BuildContext 已卸载，忽略本次调用');
+        return;
+      }
+      theme = Theme.of(explicitContext);
+    } else {
+      theme = _theme;
+    }
+    final scheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final messenger = explicitContext != null
+        ? (ScaffoldMessenger.maybeOf(explicitContext) ??
+            scaffoldMessengerKey.currentState)
+        : scaffoldMessengerKey.currentState;
+    if (messenger == null) {
+      debugPrint(
+        '[AppDialogs] _showSnackbar: ScaffoldMessenger 不可用，'
+        '未能显示 ${type.name} 提示: $message',
+      );
+      return;
+    }
+
     final IconData? icon;
     final Color indicatorColor;
 
     switch (type) {
       case _SnackbarType.success:
         icon = TablerIcons.circle_check_filled;
-        indicatorColor = _colorScheme.primary;
+        indicatorColor = scheme.primary;
         break;
       case _SnackbarType.error:
         icon = TablerIcons.alert_circle_filled;
-        indicatorColor = _colorScheme.error;
+        indicatorColor = scheme.error;
         break;
       case _SnackbarType.warning:
         icon = TablerIcons.alert_triangle_filled;
@@ -308,7 +387,7 @@ class AppDialogs {
         break;
       case _SnackbarType.info:
         icon = TablerIcons.info_circle_filled;
-        indicatorColor = _colorScheme.primary;
+        indicatorColor = scheme.primary;
         break;
       case _SnackbarType.normal:
         icon = null;
@@ -316,56 +395,51 @@ class AppDialogs {
         break;
     }
 
-    // 呈现通道：ScaffoldMessenger（挂载于 MaterialApp，见 main.dart）。
-    final messenger = scaffoldMessengerKey.currentState;
-    if (messenger != null) {
-      messenger
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (title != null && title.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                    child: Text(
-                      title,
-                      style: _textTheme.titleSmall?.copyWith(
-                        fontWeight: AppTypography.weightMedium,
-                      ),
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (title != null && title.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: Text(
+                    title,
+                    style: textTheme.titleSmall?.copyWith(
+                      fontWeight: AppTypography.weightMedium,
                     ),
                   ),
-                Row(
-                  children: [
-                    if (icon != null) ...[
-                      Icon(icon, size: 20, color: indicatorColor),
-                      const SizedBox(width: AppSpacing.sm),
-                    ],
-                    Expanded(
-                      child: Text(message, style: _textTheme.bodySmall),
-                    ),
-                  ],
                 ),
-              ],
-            ),
-            backgroundColor: _colorScheme.surface,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: AppRadius.allMD),
-            margin: AppSpacing.allLG,
-            duration: duration,
-            action: actionLabel == null || onAction == null
-                ? null
-                : SnackBarAction(
-                    label: actionLabel,
-                    textColor: _colorScheme.primary,
-                    onPressed: onAction,
+              Row(
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 20, color: indicatorColor),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
+                  Expanded(
+                    child: Text(message, style: textTheme.bodySmall),
                   ),
+                ],
+              ),
+            ],
           ),
-        );
-      return;
-    }
+          backgroundColor: scheme.surface,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: AppRadius.allMD),
+          margin: AppSpacing.allLG,
+          duration: duration,
+          action: actionLabel == null || onAction == null
+              ? null
+              : SnackBarAction(
+                  label: actionLabel,
+                  textColor: scheme.primary,
+                  onPressed: onAction,
+                ),
+        ),
+      );
   }
 
   // ========== BottomSheet ==========
@@ -381,8 +455,9 @@ class AppDialogs {
     required List<Widget> children,
     bool isScrollControlled = true,
     VoidCallback? onClose,
+    BuildContext? context,
   }) {
-    final ctx = _navContext;
+    final ctx = _resolveContext(context, 'showBottomSheet');
     if (ctx == null) {
       return Future.value(null);
     }
@@ -400,12 +475,12 @@ class AppDialogs {
   /// 关闭底部弹层并返回结果（经 appNavigatorKey 的 Navigator pop）。
   ///
   /// [AppDialogs.showBottomSheet] 的 children 是预构建 widget、拿不到 sheet
-  /// 自身的 context，关闭/返回值统一走这里。
-  static void popSheet<T>(T? result) {
-    final navigator = appNavigatorKey.currentState;
-    if (navigator != null) {
-      navigator.pop<T?>(result);
-    }
+  /// 自身的 context，关闭/返回值统一走这里。传入 [context] 时优先使用其
+  /// Navigator（不依赖全局 key）。
+  static void popSheet<T>(T? result, {BuildContext? context}) {
+    final navigator =
+        context != null && context.mounted ? Navigator.maybeOf(context) : null;
+    (navigator ?? appNavigatorKey.currentState)?.pop<T?>(result);
   }
 
   /// 显示选择列表底部弹层
@@ -419,23 +494,28 @@ class AppDialogs {
     required List<T> items,
     required T? selectedItem,
     required String Function(T item) itemLabel,
+    BuildContext? context,
   }) {
-    return showBottomSheet<T>(
-      title: title,
-      children: items
-          .map(
-            (item) => _SelectionItem(
-              label: itemLabel(item),
-              isSelected: item == selectedItem,
-              onTap: () {
-                final navigator = appNavigatorKey.currentState;
-                if (navigator != null) {
-                  navigator.pop<T>(item);
-                }
-              },
-            ),
-          )
-          .toList(),
+    final ctx = _resolveContext(context, 'showSelectionBottomSheet');
+    if (ctx == null) return Future<T?>.value(null);
+    return AppSheet.showCustom<T>(
+      context: ctx,
+      builder: (sheetContext) => AppSheetScaffold(
+        title: title,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: items
+              .map(
+                (item) => _SelectionItem(
+                  label: itemLabel(item),
+                  isSelected: item == selectedItem,
+                  onTap: () => Navigator.of(sheetContext).pop<T>(item),
+                ),
+              )
+              .toList(),
+        ),
+      ),
     );
   }
 
@@ -448,6 +528,7 @@ class AppDialogs {
     String confirmText = '确定',
     String cancelText = '取消',
     bool isDangerous = false,
+    BuildContext? context,
   }) {
     return showConfirmSheet(
       title: title,
@@ -455,6 +536,7 @@ class AppDialogs {
       confirmText: confirmText,
       cancelText: cancelText,
       isDangerous: isDangerous,
+      context: context,
     );
   }
 
@@ -463,6 +545,7 @@ class AppDialogs {
     String title = '操作成功',
     String? message,
     String confirmText = '确定',
+    BuildContext? context,
   }) {
     return showAlertSheet(
       title: title,
@@ -470,6 +553,7 @@ class AppDialogs {
       confirmText: confirmText,
       icon: const Icon(TablerIcons.circle_check_filled),
       iconColor: AppColors.success,
+      context: context,
     );
   }
 
@@ -478,6 +562,7 @@ class AppDialogs {
     String title = '操作失败',
     String? message,
     String confirmText = '确定',
+    BuildContext? context,
   }) {
     return showAlertSheet(
       title: title,
@@ -485,6 +570,7 @@ class AppDialogs {
       confirmText: confirmText,
       icon: const Icon(TablerIcons.alert_circle_filled),
       iconColor: AppColors.error,
+      context: context,
     );
   }
 
@@ -494,6 +580,7 @@ class AppDialogs {
     String? message,
     String confirmText = '继续',
     String cancelText = '取消',
+    BuildContext? context,
   }) {
     return showConfirmSheet(
       title: title,
@@ -502,6 +589,7 @@ class AppDialogs {
       cancelText: cancelText,
       icon: const Icon(TablerIcons.alert_triangle_filled),
       iconColor: AppColors.warning,
+      context: context,
     );
   }
 
@@ -511,6 +599,7 @@ class AppDialogs {
     String message = '此操作无法撤销，确定要删除吗？',
     String confirmText = '删除',
     String cancelText = '取消',
+    BuildContext? context,
   }) {
     return showConfirmSheet(
       title: title,
@@ -520,29 +609,56 @@ class AppDialogs {
       isDangerous: true,
       icon: const Icon(TablerIcons.trash),
       iconColor: AppColors.error,
+      context: context,
+    );
+  }
+
+  // ========== 全屏媒体预览 ==========
+
+  /// 全屏图片/媒体预览（非交互框，保留全屏缩放体验）。
+  ///
+  /// 页面不得再直接调用 `showDialog` 手写预览；统一经此入口，
+  /// 由调用方提供 [context] 与 [builder]（可用 builder 的 context 关闭）。
+  static Future<T?> showFullscreenPreview<T>({
+    required BuildContext context,
+    required WidgetBuilder builder,
+    Color? barrierColor,
+    bool barrierDismissible = true,
+  }) {
+    if (!context.mounted) {
+      debugPrint('[AppDialogs] showFullscreenPreview: 传入的 BuildContext 已卸载，忽略本次调用');
+      return Future<T?>.value(null);
+    }
+    return m.showDialog<T>(
+      context: context,
+      barrierColor: barrierColor,
+      barrierDismissible: barrierDismissible,
+      builder: builder,
     );
   }
 
   // ========== Loading ==========
 
-  /// 显示加载对话框（可叠加；navigator 未挂载时静默跳过）。
+  /// 显示加载对话框（可叠加；navigator 未挂载时记录 debug 日志并跳过）。
   ///
   /// 注意：Loading 是遮罩而非交互框，保留居中 Dialog 呈现。
-  static void showLoading({String message = '加载中...'}) {
-    final navigator = appNavigatorKey.currentState;
+  static void showLoading({String message = '加载中...', BuildContext? context}) {
+    final navigator = _resolveNavigator(context, 'showLoading');
     if (navigator == null) {
       return;
     }
     m.showDialog<void>(
       context: navigator.context,
       barrierDismissible: false,
-      builder: (_) => _buildLoadingDialog(message),
+      builder: (dialogContext) => _buildLoadingDialog(message, dialogContext),
     );
   }
 
   /// 关闭加载对话框（关闭最顶部的对话框）。
-  static void dismissLoading() {
-    final navigator = appNavigatorKey.currentState;
+  static void dismissLoading({BuildContext? context}) {
+    final navigator = context != null && context.mounted
+        ? Navigator.maybeOf(context)
+        : appNavigatorKey.currentState;
     if (navigator != null) {
       navigator.pop();
     }
@@ -554,31 +670,36 @@ class AppDialogs {
   /// `total <= 0` 时进度条为不确定态（转圈横条）。关闭统一走
   /// [dismissLoading]（与 Loading 共用一个 pop 通道）。
   ///
-  /// 与 [showLoading] 相同：navigator 未挂载时静默跳过。
+  /// 与 [showLoading] 相同：navigator 未挂载时记录 debug 日志并跳过。
   static void showProgress({
     required ValueListenable<({int done, int total, String message})> progress,
+    BuildContext? context,
   }) {
-    final navigator = appNavigatorKey.currentState;
+    final navigator = _resolveNavigator(context, 'showProgress');
     if (navigator == null) {
       return;
     }
     m.showDialog<void>(
       context: navigator.context,
       barrierDismissible: false,
-      builder: (_) => _buildProgressDialog(progress),
+      builder: (dialogContext) =>
+          _buildProgressDialog(progress, dialogContext),
     );
   }
 
   /// 构建进度对话框（主题令牌；不可取消）。
   static Widget _buildProgressDialog(
     ValueListenable<({int done, int total, String message})> progress,
+    BuildContext context,
   ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Dialog(
       elevation: 0,
-      backgroundColor: _colorScheme.dialogSurface,
+      backgroundColor: scheme.dialogSurface,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.allXL,
-        side: _themeBorderSide(color: _colorScheme.borderLight),
+        side: AppBorders.sideOf(context, color: scheme.borderLight),
       ),
       child: Padding(
         padding: AppSpacing.allXXL,
@@ -591,7 +712,7 @@ class AppDialogs {
               children: [
                 Text(
                   value.message,
-                  style: _textTheme.bodyMedium,
+                  style: theme.textTheme.bodyMedium,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: AppSpacing.lg),
@@ -604,7 +725,7 @@ class AppDialogs {
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   '${value.done}/$total',
-                  style: _textTheme.bodySmall,
+                  style: theme.textTheme.bodySmall,
                 ),
               ],
             );
@@ -615,13 +736,15 @@ class AppDialogs {
   }
 
   /// 构建加载对话框
-  static Widget _buildLoadingDialog(String message) {
+  static Widget _buildLoadingDialog(String message, BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Dialog(
       elevation: 0,
-      backgroundColor: _colorScheme.dialogSurface,
+      backgroundColor: scheme.dialogSurface,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.allXL,
-        side: _themeBorderSide(color: _colorScheme.borderLight),
+        side: AppBorders.sideOf(context, color: scheme.borderLight),
       ),
       child: Padding(
         padding: AppSpacing.allXXL,
@@ -632,7 +755,7 @@ class AppDialogs {
             const SizedBox(height: AppSpacing.lg),
             Text(
               message,
-              style: _textTheme.bodyMedium,
+              style: theme.textTheme.bodyMedium,
             ),
           ],
         ),
@@ -674,7 +797,8 @@ class _SelectionItem extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
         decoration: BoxDecoration(
           border: Border(
-            top: AppDialogs._themeBorderSide(
+            top: AppBorders.sideOf(
+              context,
               color: theme.colorScheme.borderLight,
             ),
           ),

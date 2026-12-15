@@ -367,7 +367,7 @@ class _UpdateTile extends StatelessWidget {
                       Text(
                         '${info.installedVersion} → ${info.latestVersion}',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: AppColors.textSecondary,
+                              color: scheme.onSurfaceVariant,
                             ),
                       ),
                       if (isUpdating && download != null) ...[
@@ -688,7 +688,7 @@ class _AppIcon extends StatelessWidget {
         child: Icon(
           TablerIcons.brand_android,
           size: AppTypography.iconMD,
-          color: AppColors.textSecondary,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       );
     }
@@ -703,8 +703,10 @@ class _AppIcon extends StatelessWidget {
           width: size,
           height: size,
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: const Icon(TablerIcons.brand_android,
-              color: AppColors.textSecondary),
+          child: Icon(
+            TablerIcons.brand_android,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
       ),
     );
@@ -963,9 +965,9 @@ class _CheckLogViewState extends State<_CheckLogView> {
       case CheckLogLevel.none:
         return scheme.outline;
       case CheckLogLevel.skip:
-        return const Color(0xFFB08D57);
+        return scheme.secondary;
       case CheckLogLevel.error:
-        return const Color(0xFFE57373);
+        return scheme.error;
     }
   }
 

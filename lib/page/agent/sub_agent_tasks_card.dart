@@ -9,6 +9,8 @@ library;
 
 import 'dart:convert';
 
+// 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';

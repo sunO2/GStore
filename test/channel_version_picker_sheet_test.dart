@@ -111,8 +111,15 @@ void main() {
     final h = buildHarness();
     await openSheet(tester, h.app);
 
-    // 标题
+    // 标题（统一弹层骨架 AppSheetScaffold）
     expect(find.text('切换版本'), findsOneWidget);
+    final scaffold = tester.widget<AppSheetScaffold>(
+      find.byType(AppSheetScaffold),
+    );
+    expect(scaffold.title, '切换版本');
+    expect(scaffold.maxHeightFactor, 0.7);
+    expect(scaffold.showHandle, isTrue);
+    expect(scaffold.scrollable, isFalse);
 
     // env chips
     for (final env in envs) {

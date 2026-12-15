@@ -191,9 +191,9 @@ class _AppSnapshotPageState extends State<AppSnapshotPage> {
             tooltip: '新建快照',
             icon: _capturing
                 ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    width: 24,
+                    height: 24,
+                    child: AppLoading(size: AppLoadingSize.small),
                   )
                 : const Icon(TablerIcons.photo_plus),
             onPressed: _capturing ? null : _capture,
@@ -201,7 +201,7 @@ class _AppSnapshotPageState extends State<AppSnapshotPage> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: AppLoading(size: AppLoadingSize.medium))
           : _records.isEmpty
               ? const SnapshotEmptyHint(
                   text: '还没有快照。\n创建快照可记录当前的应用信息，之后能对比出'

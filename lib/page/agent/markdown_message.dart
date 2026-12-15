@@ -2,7 +2,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:go_router/go_router.dart';
 import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/browser/browser_open_requests.dart';
 import 'package:gstore/core/core.dart';
@@ -264,9 +263,9 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
             color: scheme.surfaceContainerHighest,
             child: const Center(
               child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
+                width: 24,
+                height: 24,
+                child: AppLoading(size: AppLoadingSize.small),
               ),
             ),
           ),
@@ -291,7 +290,8 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
 
   /// 图片全屏预览
   void _previewImage(BuildContext context, Uri uri) {
-    showDialog<void>(
+    // 全屏图片预览固定使用深色遮罩/背景，保证任意主题下图片对比度。
+    AppDialogs.showFullscreenPreview<void>(
       context: context,
       barrierColor: Colors.black87,
       builder: (dialogContext) => Dialog(
@@ -305,10 +305,15 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
                 imageUrl: _proxiedImageUrl(uri),
                 fit: BoxFit.contain,
                 placeholder: (context, url) => const Center(
-                  child: CircularProgressIndicator(),
+                  // 深色预览遮罩上固定使用白色 loading，避免浅色主题 onSurface 不可见。
+                  child: AppLoading(
+                    size: AppLoadingSize.medium,
+                    color: Colors.white,
+                  ),
                 ),
                 errorWidget: (context, url, error) => const Icon(
                   TablerIcons.photo_off,
+                  // 深色预览遮罩上固定使用白色图标。
                   color: Colors.white70,
                   size: 48,
                 ),

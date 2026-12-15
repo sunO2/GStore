@@ -520,8 +520,11 @@ class _WelcomeView extends StatelessWidget {
                   .titleLarge
                   ?.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(height: 24),
-          const Text('可以试试这样问我：',
-              style: TextStyle(fontSize: 13, color: Colors.grey)),
+          Text('可以试试这样问我：',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant)),
           const SizedBox(height: 12),
           for (final q in _questions)
             Padding(
@@ -661,8 +664,10 @@ class _TurnTimeline extends StatelessWidget {
       BuildContext context, AgentMessage msg, bool isLast, int stepNumber) {
     final scheme = Theme.of(context).colorScheme;
     final isTool = msg.isToolResult;
-    final nodeColor =
-        isTool ? _timelineToolColor(msg.toolType) : scheme.primary;
+    final toolColors = isTool
+        ? _timelineToolColors(scheme, msg.toolType)
+        : (color: scheme.primary, onColor: scheme.onPrimary);
+    final nodeColor = toolColors.color;
     final content = Padding(
       padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
       child: isTool
@@ -687,7 +692,7 @@ class _TurnTimeline extends StatelessWidget {
           style: TextStyle(
             fontSize: 9,
             fontWeight: FontWeight.bold,
-            color: scheme.onPrimary,
+            color: toolColors.onColor,
           ),
         ),
       ),
@@ -820,7 +825,7 @@ class _TurnTimeline extends StatelessWidget {
                 size: 16,
                 color: pending
                     ? scheme.primary
-                    : (confirmed ? AppColors.success : scheme.error),
+                    : (confirmed ? scheme.primary : scheme.error),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -849,7 +854,8 @@ class _TurnTimeline extends StatelessWidget {
                     onPressed: () => _resolve(context, msg.id, '确认'),
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 8),
-                      backgroundColor: AppColors.success,
+                      backgroundColor: scheme.primary,
+                      foregroundColor: scheme.onPrimary,
                     ),
                     child: const Text('确认'),
                   ),
@@ -943,7 +949,7 @@ class _TurnTimeline extends StatelessWidget {
 
   Widget _buildToolChip(BuildContext context, AgentMessage tool) {
     final scheme = Theme.of(context).colorScheme;
-    final color = _timelineToolColor(tool.toolType);
+    final color = _timelineToolColor(scheme, tool.toolType);
     final isRunning = tool.toolStatus == AgentToolStatus.running;
     final isError = tool.toolStatus == AgentToolStatus.error;
 
@@ -1005,7 +1011,10 @@ void _showToolDetailSheet(BuildContext context, AgentMessage tool) {
     context: context,
     title: _timelineToolLabel(tool.toolType),
     icon: Icon(_timelineToolIcon(tool.toolType)),
-    iconColor: _timelineToolColor(tool.toolType),
+    iconColor: _timelineToolColor(
+      Theme.of(context).colorScheme,
+      tool.toolType,
+    ),
     contentPadding: AppSpacing.onlyHorizontalXL,
     content: SelectableText(
       detailText,
@@ -1036,7 +1045,8 @@ class _ToolBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = _toolColorOf(msg.toolType);
+    final scheme = Theme.of(context).colorScheme;
+    final color = _toolColorOf(scheme, msg.toolType);
     final isRunning = msg.toolStatus == AgentToolStatus.running;
 
     return Align(
@@ -1068,7 +1078,7 @@ class _ToolBubble extends StatelessWidget {
                               : TablerIcons.circle_check,
                           size: 16,
                           color: msg.toolStatus == AgentToolStatus.error
-                              ? AppColors.error
+                              ? scheme.error
                               : color,
                         ),
                   const SizedBox(width: 12),
@@ -1091,8 +1101,8 @@ class _ToolBubble extends StatelessWidget {
                               .labelSmall
                               ?.copyWith(
                                 color: msg.toolStatus == AgentToolStatus.error
-                                    ? AppColors.error
-                                    : AppColors.textSecondary,
+                                    ? scheme.error
+                                    : scheme.onSurfaceVariant,
                               ),
                         ),
                       ],
@@ -1123,72 +1133,60 @@ class _ToolBubble extends StatelessWidget {
           minHeight: 6,
           backgroundColor:
               Theme.of(context).colorScheme.surfaceContainerHighest,
-          color: Colors.orange,
+          color: Theme.of(context).colorScheme.primary,
         ),
       ),
     );
   }
 
-  static Color _toolColorOf(AgentToolType? type) => _timelineToolColor(type);
+  static Color _toolColorOf(ColorScheme scheme, AgentToolType? type) =>
+      _timelineToolColor(scheme, type);
 }
 
 // ---------------------------------------------------------------------------
 // 工具图标/标签/颜色（共享）
 // ---------------------------------------------------------------------------
 
-Color _timelineToolColor(AgentToolType? type) {
+// 工具色一律映射到当前主题 ColorScheme 语义角色（适配亮/暗主题）。
+// 图标、胶囊、时间轴节点共用同一套 role，节点序号文字使用对应 on* 色保证对比度。
+({Color color, Color onColor}) _timelineToolColors(
+  ColorScheme scheme,
+  AgentToolType? type,
+) {
   switch (type) {
     case AgentToolType.search:
-      return Colors.blue;
-    case AgentToolType.download:
-      return Colors.orange;
     case AgentToolType.install:
-      return Colors.green;
-    case AgentToolType.manageApp:
-      return Colors.indigo;
-    case AgentToolType.appInfo:
-      return Colors.teal;
     case AgentToolType.update:
-      return Colors.purple;
-    case AgentToolType.backup:
-      return Colors.brown;
-    case AgentToolType.manageDownload:
-      return Colors.orange;
-    case AgentToolType.theme:
-      return Colors.pink;
     case AgentToolType.fdroid:
-      return Colors.lightGreen;
-    case AgentToolType.webdav:
-      return Colors.cyan;
     case AgentToolType.installed:
-      return Colors.lime;
-    case AgentToolType.config:
-      return Colors.blueGrey;
-    case AgentToolType.files:
-      return Colors.brown;
     case AgentToolType.script:
-      return Colors.indigo;
-    case AgentToolType.subagent:
-      return Colors.teal;
     case AgentToolType.snapshot:
-      return Colors.deepPurple;
-    case AgentToolType.mcp:
-      return Colors.teal;
     case AgentToolType.web:
-      return Colors.lightBlue;
     case AgentToolType.webView:
-      return Colors.deepOrange;
     case AgentToolType.httpRequest:
-      return Colors.blueGrey;
     case AgentToolType.requestDebug:
-      return Colors.amber;
     case AgentToolType.a2ui:
-      return Colors.deepPurple;
-    case null:
+      return (color: scheme.primary, onColor: scheme.onPrimary);
+    case AgentToolType.download:
+    case AgentToolType.manageDownload:
+    case AgentToolType.backup:
+    case AgentToolType.theme:
+    case AgentToolType.appInfo:
+    case AgentToolType.files:
+      return (color: scheme.tertiary, onColor: scheme.onTertiary);
+    case AgentToolType.manageApp:
+    case AgentToolType.webdav:
+    case AgentToolType.config:
+    case AgentToolType.subagent:
+    case AgentToolType.mcp:
     case AgentToolType.confirm:
-      return Colors.indigo;
+    case null:
+      return (color: scheme.secondary, onColor: scheme.onSecondary);
   }
 }
+
+Color _timelineToolColor(ColorScheme scheme, AgentToolType? type) =>
+    _timelineToolColors(scheme, type).color;
 
 IconData _timelineToolIcon(AgentToolType? type) {
   switch (type) {

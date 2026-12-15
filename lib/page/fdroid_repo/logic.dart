@@ -550,7 +550,9 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
                     ? child
                     : SizedBox(
                         height: height,
-                        child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                        child: const Center(
+                          child: AppLoading(size: AppLoadingSize.small),
+                        ),
                       ),
                 errorBuilder: (c, e, st) => Container(
                   height: height,

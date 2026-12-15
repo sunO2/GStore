@@ -113,7 +113,7 @@ class _AppSnapshotAppsPageState extends State<AppSnapshotAppsPage> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: AppLoading(size: AppLoadingSize.medium))
           : _apps.isEmpty
               ? const _EmptyHint()
               : RefreshIndicator(
