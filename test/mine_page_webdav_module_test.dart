@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
-// ignore: depend_on_referenced_packages
-import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import 'package:gstore/core/config/config_registry.dart';
+import 'package:gstore/core/config/config_service.dart';
+import 'package:gstore/core/config/config_storage.dart';
+import 'package:gstore/core/config/config_store.dart';
 import 'package:gstore/core/module/module.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
@@ -38,17 +39,23 @@ class TestWebDavModule extends AppModule {
   Future<void> onUnregister(ModuleContext context) async {}
 }
 
-/// 预置 WebDAV 配置：mock flutter_secure_storage 平台接口（hasConfig 结果可控）
-void _mockWebDavConfig({required bool hasConfig}) {
-  FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform(
-    hasConfig
-        ? const {
-            'webdav_url': 'https://example.com/dav',
-            'webdav_username': 'user',
-            'webdav_password': 'pass',
-          }
-        : const {},
-  );
+/// 预置 WebDAV 配置：写入统一配置（ConfigService/ConfigStore 内存后端）。
+///
+/// WebDAV 配置已收敛到 Rust `webdav.*` key（由 ConfigService 读取），
+/// 不再读取旧的 flutter_secure_storage 键，因此测试通过内存后端提供配置。
+Future<void> _mockWebDavConfig({required bool hasConfig}) async {
+  ConfigStore.instance.resetForTest();
+  await ConfigStore.instance.initialize(storages: [
+    MemoryConfigStorage(),
+    MemoryConfigStorage(),
+  ]);
+  ConfigRegistry.registerAll(ConfigService.instance);
+  await ConfigService.instance.ensureReady();
+  if (!hasConfig) return;
+  await ConfigService.instance.set(
+      ConfigKeys.webdavUrl, 'https://example.com/dav');
+  await ConfigService.instance.set(ConfigKeys.webdavUsername, 'user');
+  await ConfigService.instance.set(ConfigKeys.webdavPassword, 'pass');
 }
 
 void main() {
@@ -66,8 +73,6 @@ void main() {
     await manager.activate(TestWebDavModule());
     expect(manager.isModuleEnabled('webdav'), isTrue);
     expect(manager.isInitialized('webdav'), isTrue);
-
-    _mockWebDavConfig(hasConfig: true);
   });
 
   /// 备份卡（'备份管理' 标题所在的 Card）
@@ -78,8 +83,14 @@ void main() {
   Finder arrowIn(Finder card) =>
       find.descendant(of: card, matching: find.byIcon(TablerIcons.chevron_down));
 
-  /// 泵起我的页并等异步初始化（_checkWebDavConfig + BackupLogic）完成
+  /// 泵起我的页并等异步初始化（_checkWebDavConfig + BackupLogic）完成。
+  ///
+  /// WebDAV 配置现在经 ConfigService 逐字段异步读取，链式 await 比旧的
+  /// secure storage mock 更长；多 pump 几帧让微任务队列完成后再 settle。
   Future<void> pumpMinePage(WidgetTester tester) async {
+    // 在 testWidgets 的异步 Zone 内初始化配置，避免复用 setUp Zone 中
+    // 已完成的 ConfigService Future 在 FakeAsync 下无法恢复。
+    await _mockWebDavConfig(hasConfig: true);
     await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(

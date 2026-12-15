@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gstore/core/config/config_registry.dart';
+import 'package:gstore/core/config/config_service.dart';
+import 'package:gstore/core/config/config_storage.dart';
+import 'package:gstore/core/config/config_store.dart';
 import 'package:gstore/core/fdroid/FdroidRepoManager.dart';
 import 'package:gstore/core/fdroid/FdroidRepoModels.dart';
 import 'package:gstore/core/rust/FdroidRustRepoManager.dart' as rust;
@@ -204,12 +208,19 @@ void main() {
   final bootstrap = ModuleBootstrap.instance;
   final moduleManager = RustModuleManager.instance;
 
-  setUp(() {
+  setUp(() async {
     bootstrap.debugReset();
     moduleManager.debugReset();
     rust.FdroidRustRepoManager.debugInstanceFactory = null;
     rust.FdroidRustRepoManager.debugTaskStarter = null;
     rust.FdroidRustRepoManager.setActiveSource(null);
+    ConfigStore.instance.resetForTest();
+    await ConfigStore.instance.initialize(storages: [
+      MemoryConfigStorage(),
+      MemoryConfigStorage(),
+    ]);
+    ConfigRegistry.registerAll(ConfigService.instance);
+    await ConfigService.instance.ensureReady();
     bootstrap.debugConfigure(
       ensureOverride: (
         String module, {

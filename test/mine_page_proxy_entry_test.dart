@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:gstore/core/module/module.dart';
 import 'package:gstore/core/module/module_manager.dart';
+import 'package:gstore/core/navigation/app_shell_navigator.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/routers.dart';
@@ -147,6 +148,9 @@ void main() {
         ),
       ],
     );
+    // 浏览器入口经 AppShellNavigator 切分支（生产由 main 绑定 appRouter）。
+    AppShellNavigator.attachRouter(() => router);
+    addTearDown(() => AppShellNavigator.attachRouter(() => null));
 
     await tester.pumpWidget(ProviderScope(
       child: MaterialApp.router(

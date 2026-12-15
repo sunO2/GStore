@@ -268,8 +268,16 @@ void main() {
 
       // Exactly ONE data read on the detail path.
       expect(facade.getDetailCalls, ['js_probe:com.example.one']);
-      // The page received the DTO projection verbatim.
-      expect(callbacks.refreshCalls.last, detailToMap(typed));
+      // The page received the DTO projection with nested `extra` fields promoted
+      // to the top-level flat contract (keeping the nested map for history).
+      final projected = detailToMap(typed);
+      final nestedExtra = projected['extra'] as Map<String, dynamic>;
+      final expected = Map<String, dynamic>.from(projected);
+      nestedExtra.forEach((key, value) {
+        expected.putIfAbsent(key, () => value);
+      });
+      expect(callbacks.refreshCalls.last, expected);
+      expect(callbacks.refreshCalls.last['env'], 'sit');
       // …and wrapped it in the single JS rendering adapter.
       expect(state.detailInfo, isA<JsChannelDetailProxy>());
       final detail = state.detailInfo!;
