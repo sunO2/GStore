@@ -1,17 +1,25 @@
+// ignore: unnecessary_import
+import 'dart:async';
+
 import 'package:gstore/core/core.dart';
 
 /// 数据库变化事件类型
 enum DatabaseChangeType {
   /// 应用添加
   appAdded,
+
   /// 应用删除
   appDeleted,
+
   /// 应用更新
   appUpdated,
+
   /// 批量导入
   batchImport,
+
   /// 批量删除
   batchDelete,
+
   /// 全量刷新
   fullRefresh,
 }
@@ -57,9 +65,7 @@ class DatabaseEventBus {
     DatabaseChangeType type,
     Function(DatabaseChangeEvent) callback,
   ) {
-    return _controller.stream
-        .where((e) => e.type == type)
-        .listen(callback);
+    return _controller.stream.where((e) => e.type == type).listen(callback);
   }
 
   /// 监听多个类型的事件（返回订阅，调用方可取消）

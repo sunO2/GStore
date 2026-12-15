@@ -1,4 +1,7 @@
+// ignore: unnecessary_import
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +16,7 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:gstore/compent/module_install_banner.dart';
 import 'package:gstore/core/boot/startup_gate.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/agent/agent_tool_module.dart';
 import 'package:gstore/core/download/download_pending_hint.dart';
 import 'package:gstore/core/download/download_task_watcher.dart';
 import 'package:gstore/core/download/rust/rust_download_service.dart';
@@ -56,56 +60,84 @@ registerService() async {
   // LogManager 单例惰性初始化（appLog 首次访问即创建；LogModule 负责注册到注册表）
   appLog.info('registerService: 开始');
   final sw = Stopwatch()..start();
+  final degradedSteps = <String>[];
+
+  Future<void> runStep(String name, FutureOr<void> Function() action) async {
+    try {
+      await action();
+    } catch (error, stackTrace) {
+      degradedSteps.add(name);
+      appLog.error('registerService: 步骤 $name 失败（降级继续）', data: {
+        'step': name,
+        'error': error.toString(),
+        'stack': stackTrace.toString(),
+      });
+    }
+  }
 
   // 统一事件总线：把 DB / 模块生命周期 / 配置事件源适配进 AppEventBus
   // （幂等；配置变化将经此下行到 Rust 模块）
-  AppEventBusBootstrap.initialize();
+  await runStep('event-bus-bootstrap', AppEventBusBootstrap.initialize);
 
   // 代理状态通知（应用级）：订阅代理模块事件，动态展示上/下行速率、当前订阅、
   // 当前节点与代理模式。best-effort，且不主动加载代理模块（按需安装门禁），
   // 初始化失败绝不影响启动。
-  unawaited(ProxyStatusNotificationService.instance.start());
+  await runStep(
+    'proxy-status-notification',
+    () => unawaited(ProxyStatusNotificationService.instance.start()),
+  );
 
   // 快捷设置磁贴「连接」意图桥（QS tile → MainActivity 的 ACTION_PROXY_CONNECT）：
   // 冷启动 / 回前台消费一次性请求，命中则复用首页同款连接编排器（best-effort，
   // 失败绝不影响启动）。
-  _startProxyConnectIntentBridge();
+  await runStep('proxy-connect-intent-bridge', _startProxyConnectIntentBridge);
 
   // 快捷设置磁贴「长按」意图桥：复用 ProxyConnectIntentBridge 作为通用 pending
   // 意图桥（仅注入接缝不同），冷启动 / 回前台消费一次性请求，命中则跳转代理页
   // （best-effort，失败绝不影响启动）。
-  _startProxyOpenIntentBridge();
+  await runStep('proxy-open-intent-bridge', _startProxyOpenIntentBridge);
 
   // 接线原生模块远程下载源：slim 包未内置 libgstore_mod_*.so 时，
   // 首次使用/管理页下载经此清单解析 Release 资产。Release 元数据
   //（api.github.com）直连；仅清单正文（github.com 资产）经代理读取。
   // 随包 v2 清单为签名 APK 内可信下限：其命名资产的哈希固定于 APK 内，
   // 网络/缓存不可用时亦可兜底（本地未生成该资产则自动关闭兜底）。
-  RustModuleLoader.instance.configureRemote(
-    manifestSource: ModuleManifestClient(
-      proxyProvider: ModuleDownloader.configuredProxy, // 与 .so 下载同一代理规则
-      bundledManifestLoader: (key) async {
-        try {
-          return await rootBundle.loadString(key);
-        } catch (_) {
-          return null; // 本地构建/未生成资产 → 关闭兜底
-        }
-      },
-    ),
-    downloader: DioModuleFetcher.rhttp(),
-  );
+  await runStep('rust-module-remote-source', () {
+    RustModuleLoader.instance.configureRemote(
+      manifestSource: ModuleManifestClient(
+        proxyProvider: ModuleDownloader.configuredProxy, // 与 .so 下载同一代理规则
+        bundledManifestLoader: (key) async {
+          try {
+            return await rootBundle.loadString(key);
+          } catch (_) {
+            return null; // 本地构建/未生成资产 → 关闭兜底
+          }
+        },
+      ),
+      downloader: DioModuleFetcher.rhttp(),
+    );
+  });
 
   // 统一「按需安装」门（on-use install gate）：llm 属大体积 arm64 模块，
   // 安装前必须经统一底部弹层确认（[ModuleInstallPolicy.confirm]）。
   // 处理器仅在真正请求安装时被调用，不阻塞启动；无宿主 context 时安全拒绝。
-  ModuleBootstrap.instance.setConfirmHandler(confirmLargeModuleInstall);
+  await runStep('module-install-confirm-handler', () {
+    ModuleBootstrap.instance.setConfirmHandler(confirmLargeModuleInstall);
+  });
 
   // 初始化模块中心：注入上下文（配置/Agent 工具/服务联动）并注册全部模块。
   // 模块通过 dependencies 声明依赖，ModuleManager 拓扑排序 + 分层并行初始化
   //（类似 Linux 包管理器：依赖就绪后才初始化下一层，同层无依赖模块并行）。
-  await _initModuleManager(sw);
+  await runStep('module-manager', () => _initModuleManager(sw));
 
-  appLog.info('registerService: 全部初始化完成（总耗时 ${sw.elapsedMilliseconds}ms）');
+  if (degradedSteps.isEmpty) {
+    appLog.info('registerService: 全部初始化完成（总耗时 ${sw.elapsedMilliseconds}ms）');
+  } else {
+    appLog.warning('registerService: 初始化完成但存在降级步骤', data: {
+      'elapsedMs': sw.elapsedMilliseconds,
+      'degradedSteps': degradedSteps,
+    });
+  }
 }
 
 /// 启动磁贴连接意图桥：冷启动 / 回前台消费 `consumeProxyConnect`，命中则连接。
@@ -236,15 +268,47 @@ Future<bool> confirmLargeModuleInstall(String module) async {
   return ok ?? false;
 }
 
-colorSchemeSeed(ColorScheme? color, Brightness brightness) {
-  if (null == color) {
-    if (brightness == Brightness.light) {
-      return ColorScheme.dark(brightness: brightness);
-    } else {
-      return ColorScheme.light(brightness: brightness);
-    }
-  }
-  return color;
+/// 构建注入给 [ModuleManager] 的模块上下文。
+///
+/// Agent 工具注册/注销回调以 [AgentToolsModule.tools] 为单一清单来源：
+/// - 注册：转发到当前已绑定的 [AgentService]（未绑定则忽略，由
+///   AgentToolsModule.onRegister 统一注册）；
+/// - 注销：过滤掉仍由在线 [AgentToolsModule] 持有的工具名，避免
+///   PerfMonitorModule 等模块下线时误删 AgentToolsModule 仍提供的工具。
+@visibleForTesting
+ModuleContext buildModuleContext(ModuleManager manager) {
+  return ModuleContext(
+    config: ConfigService.instance,
+    bindService: (type, impl) => manager.bindByType(type, impl),
+    unbindService: (type) => manager.unbindByType(type),
+    registerAgentTools: (rawTools) {
+      final tools =
+          rawTools.whereType<AgentToolModule>().toList(growable: false);
+      if (tools.isEmpty) return;
+      final agent = manager.get<AgentService>();
+      if (agent == null) {
+        // AgentToolsModule 尚未初始化或已禁用：由该模块统一注册，避免重复。
+        appLog.debug(
+            'ModuleContext.registerAgentTools: AgentService 未绑定，忽略 ${tools.length} 个工具');
+        return;
+      }
+      agent.registerAgentTools(tools);
+    },
+    unregisterAgentTools: (toolNames) {
+      final agent = manager.get<AgentService>();
+      if (agent == null) return;
+      final toolsModule = manager.getModule('agent_tools');
+      final ownedByAgentTools = toolsModule is AgentToolsModule
+          ? toolsModule.tools.map((t) => t.toolName).toSet()
+          : const <String>{};
+      final names = toolNames
+          .where((name) => !ownedByAgentTools.contains(name))
+          .toList(growable: false);
+      if (names.isEmpty) return;
+      agent.unregisterAgentTools(names);
+    },
+    manager: manager,
+  );
 }
 
 /// 初始化模块中心
@@ -255,40 +319,65 @@ colorSchemeSeed(ColorScheme? color, Brightness brightness) {
 Future<void> _initModuleManager(Stopwatch sw) async {
   final manager = ModuleManager.instance;
 
-  manager.injectContext(ModuleContext(
-    config: ConfigService.instance,
-    bindService: (type, impl) => manager.bindByType(type, impl),
-    unbindService: (type) => manager.unbindByType(type),
-    manager: manager,
-  ));
+  manager.injectContext(buildModuleContext(manager));
 
   // 内置模块清单（initializeModule 自动补注册依赖时查找）
   manager.registerKnownModules(() => [...InfraModules.all, ...CoreModules.all]);
 
-  // 注册全部模块（登记，不初始化）
-  manager.registerModule(LogModule());
+  // 注册全部模块（登记，不初始化）；单模块登记失败不阻断其余模块。
+  Future<void> registerOne(AppModule module) async {
+    try {
+      await manager.registerModule(module);
+    } catch (error, stackTrace) {
+      appLog.error('_initModuleManager: 注册模块 ${module.moduleName} 失败（降级继续）',
+          data: {
+            'module': module.moduleName,
+            'error': error.toString(),
+            'stack': stackTrace.toString(),
+          });
+    }
+  }
+
+  await registerOne(LogModule());
   for (final module in InfraModules.all) {
-    await manager.registerModule(module);
+    await registerOne(module);
   }
   for (final module in CoreModules.all) {
-    await manager.registerModule(module);
+    await registerOne(module);
   }
   appLog.info('_initModuleManager: 已注册 ${manager.moduleCount} 个模块');
 
   // 模块开关预置：按持久化配置禁用（仅 9 个可开关业务模块；update/badge/infra 恒启用）。
   // 必须位于 registerModule 循环之后、initializeAll 之前——disabled 模块启动即跳过
   //（_initModule 短路，isInitialized 保持 false，业务模块启动跳过真实生效）。
-  await ModuleToggleConfig.preApplyToggles(manager);
+  try {
+    await ModuleToggleConfig.preApplyToggles(manager);
+  } catch (error, stackTrace) {
+    appLog.error('_initModuleManager: 模块开关预置失败（降级继续初始化）', data: {
+      'error': error.toString(),
+      'stack': stackTrace.toString(),
+    });
+  }
 
   // 按依赖拓扑排序分层并行初始化
-  // 任一模块 onInit/onRegister 抛异常 → 记录日志后降级继续启动（不闪退），
-  // 已初始化模块的服务保持可用，失败模块对应功能降级（日志查看器可见）。
+  // 任一模块 onInit/onRegister 抛异常 → ModuleManager 捕获并记录，继续其他模块/层，
+  // 不闪退；已初始化模块的服务保持可用，失败模块对应功能降级（日志查看器可见）。
   final initSw = Stopwatch()..start();
   try {
     await manager.initializeAll();
     initSw.stop();
-    appLog
-        .info('_initModuleManager: 全部模块初始化完成（${initSw.elapsedMilliseconds}ms）');
+    final failures = manager.initFailures;
+    if (failures.isEmpty) {
+      appLog.info(
+          '_initModuleManager: 全部模块初始化完成（${initSw.elapsedMilliseconds}ms）');
+    } else {
+      appLog.warning(
+          '_initModuleManager: 模块初始化完成但存在降级（${failures.length} 个失败，'
+          '${initSw.elapsedMilliseconds}ms）',
+          data: {
+            'failedModules': failures.keys.toList(),
+          });
+    }
   } catch (e, st) {
     initSw.stop();
     appLog.error('_initModuleManager: 模块初始化异常（降级继续启动）', data: {
@@ -299,13 +388,78 @@ Future<void> _initModuleManager(Stopwatch sw) async {
   }
 }
 
-main() async {
+/// 全局错误处理重入保护：避免日志系统自身异常递归进入全局错误入口。
+bool _reportingGlobalError = false;
+
+/// 安装全局错误入口（Flutter framework 错误 + 平台/异步错误）。
+///
+/// 统一经 `appLog.error` 记录；日志写入本身异常时静默丢弃，禁止递归/崩溃。
+@visibleForTesting
+void installGlobalErrorHandlers() {
+  FlutterError.onError = (FlutterErrorDetails details) {
+    reportGlobalError(
+      details.exception,
+      details.stack ?? StackTrace.current,
+      source: 'flutter',
+      details: details,
+    );
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stackTrace) {
+    reportGlobalError(error, stackTrace, source: 'platform');
+    // 已处理：返回 true 避免平台继续上报/终止进程。
+    return true;
+  };
+}
+
+/// 统一上报未捕获异常到日志系统（best-effort，绝不抛出）。
+@visibleForTesting
+void reportGlobalError(
+  Object error,
+  StackTrace stackTrace, {
+  String source = 'zone',
+  FlutterErrorDetails? details,
+}) {
+  if (_reportingGlobalError) return;
+  _reportingGlobalError = true;
+  try {
+    final data = <String, dynamic>{
+      'source': source,
+      'error': error.toString(),
+      'stack': stackTrace.toString(),
+    };
+    if (details != null) {
+      if (details.library != null) data['library'] = details.library;
+      if (details.context != null) data['context'] = details.context.toString();
+    }
+    appLog.error('全局未捕获异常', data: data);
+  } catch (_) {
+    // 日志系统自身异常：静默丢弃，禁止递归触发全局错误入口。
+  } finally {
+    _reportingGlobalError = false;
+  }
+}
+
+void main() {
+  runZonedGuarded(
+    () {
+      installGlobalErrorHandlers();
+      unawaited(_bootstrap());
+    },
+    (error, stackTrace) {
+      reportGlobalError(error, stackTrace, source: 'zone');
+    },
+  );
+}
+
+Future<void> _bootstrap() async {
   final bootSw = Stopwatch()..start();
   void bootMark(String node) =>
       appLog.info('⏱️ boot: $node elapsedMs=${bootSw.elapsedMilliseconds}');
   bootMark('main-enter');
 
   WidgetsFlutterBinding.ensureInitialized();
+  // binding 初始化后再装一次，防止平台/引擎初始化过程重置 onError 句柄。
+  installGlobalErrorHandlers();
   // 首页/浏览器双根分支切换器的兜底路由（shell 首帧前也能导航）。
   AppShellNavigator.attachRouter(() => appRouter);
   // 启动页偏好：首帧前同步可用，GoRouter 首次 redirect 据此进入首页/浏览器。
@@ -364,6 +518,102 @@ main() async {
 /// 配置迁移进度框的载荷（与 [AppDialogs.showProgress] 的监听类型一致）。
 typedef BootMigrationProgress = ({int done, int total, String message});
 
+/// 启动配置阶段步骤标识（顺序与生产序列一致）。
+enum BootConfigPhaseStep {
+  coreReady('core-ready'),
+  configMigration('config-migration'),
+  configInit('config-init'),
+  deferredMigrations('deferred-migrations'),
+  batteryHistory('battery-history');
+
+  final String node;
+  const BootConfigPhaseStep(this.node);
+}
+
+/// 单个启动步骤的执行结果。
+class BootConfigStepStatus {
+  final BootConfigPhaseStep step;
+  final bool success;
+  final int elapsedMs;
+  final String? error;
+  final String? stackTrace;
+
+  const BootConfigStepStatus({
+    required this.step,
+    required this.success,
+    required this.elapsedMs,
+    this.error,
+    this.stackTrace,
+  });
+
+  bool get failed => !success;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'step': step.node,
+        'success': success,
+        'elapsedMs': elapsedMs,
+        if (error != null) 'error': error,
+      };
+
+  @override
+  String toString() =>
+      'BootConfigStepStatus(${step.node}, success=$success, ${elapsedMs}ms'
+      '${error == null ? '' : ', error=$error'})';
+}
+
+/// 启动配置阶段报告（所有步骤均被尝试执行，并记录成功/失败状态）。
+class BootConfigPhaseReport {
+  final List<BootConfigStepStatus> steps;
+
+  const BootConfigPhaseReport({required this.steps});
+
+  bool get allSucceeded => steps.every((s) => s.success);
+
+  bool get degraded => !allSucceeded;
+
+  List<BootConfigStepStatus> get failedSteps =>
+      steps.where((s) => s.failed).toList(growable: false);
+
+  BootConfigStepStatus? statusOf(BootConfigPhaseStep step) {
+    for (final s in steps) {
+      if (s.step == step) return s;
+    }
+    return null;
+  }
+}
+
+class _BootStepOutcome {
+  const _BootStepOutcome.success()
+      : ok = true,
+        error = null,
+        stackTrace = null;
+
+  const _BootStepOutcome.failure(this.error, this.stackTrace) : ok = false;
+
+  final bool ok;
+  final Object? error;
+  final StackTrace? stackTrace;
+}
+
+Future<_BootStepOutcome> _guardBootStep(Future<void> Function() action) async {
+  try {
+    await action();
+    return const _BootStepOutcome.success();
+  } catch (error, stackTrace) {
+    return _BootStepOutcome.failure(error, stackTrace);
+  }
+}
+
+Future<_BootStepOutcome> _guardBootOutcome(
+  Future<_BootStepOutcome> Function() action,
+) async {
+  try {
+    return await action();
+  } catch (error, stackTrace) {
+    return _BootStepOutcome.failure(error, stackTrace);
+  }
+}
+
 /// 配置启动阶段的可注入步骤（仅测试使用；生产全部使用默认实现）。
 ///
 /// 生产序列（Todo 23 / C13，确定性、单一路径）：
@@ -396,28 +646,96 @@ class BootConfigPhaseSeams {
 
 /// 运行「核心就绪之后」的配置启动阶段（生产唯一调用点：[_bootAfterFirstFrame]）。
 ///
-/// 每一步都 `await`，顺序固定；测试通过 [BootConfigPhaseSeams] 注入记录器，
-/// 不需要真实的 FFI / platform channel。迁移失败只记录日志，后续步骤照常执行，
-/// 因此启动始终可用（下次启动会因缺少 marker 重试迁移）。
+/// 每一步都 `await`，顺序固定；每步独立 try/catch 并记录状态（[BootConfigPhaseReport]），
+/// 单步失败只记录日志并继续后续步骤，绝不向上抛出。测试通过
+/// [BootConfigPhaseSeams] 注入记录器，不需要真实的 FFI / platform channel。
 @visibleForTesting
-Future<void> runBootConfigPhase({
+Future<BootConfigPhaseReport> runBootConfigPhase({
   BootConfigPhaseSeams seams = const BootConfigPhaseSeams(),
   void Function(String node)? mark,
 }) async {
-  await (seams.startCore ?? _defaultStartCore)();
-  mark?.call('core-ready');
+  final statuses = <BootConfigStepStatus>[];
 
-  await _runConfigMigrationWithProgress(seams);
-  mark?.call('config-migration');
+  BootConfigStepStatus record(
+    BootConfigPhaseStep step,
+    Stopwatch sw,
+    _BootStepOutcome outcome,
+  ) {
+    sw.stop();
+    final status = BootConfigStepStatus(
+      step: step,
+      success: outcome.ok,
+      elapsedMs: sw.elapsedMilliseconds,
+      error: outcome.error?.toString(),
+      stackTrace: outcome.stackTrace?.toString(),
+    );
+    statuses.add(status);
+    if (outcome.ok) {
+      appLog.debug('启动阶段 ${step.node} 完成（${status.elapsedMs}ms）');
+    } else {
+      appLog.error('启动阶段 ${step.node} 失败（降级继续）', data: {
+        'step': step.node,
+        'error': status.error,
+        'stack': status.stackTrace,
+      });
+    }
+    return status;
+  }
 
-  await (seams.initializeConfig ?? ConfigInitializer.initialize)();
-  mark?.call('config-init');
+  void callMark(String node) {
+    try {
+      mark?.call(node);
+    } catch (error, stackTrace) {
+      appLog.warning('启动阶段 mark($node) 回调失败（已忽略）', data: {
+        'error': error.toString(),
+        'stack': stackTrace.toString(),
+      });
+    }
+  }
 
-  await (seams.runDeferredMigrations ?? CoreBootstrap.runDeferredMigrations)();
-  mark?.call('deferred-migrations');
+  // 1) 核心就绪（失败也继续尝试后续步骤并逐项记录，不阻断 registerService）
+  var sw = Stopwatch()..start();
+  var outcome = await _guardBootStep(
+      () async => await (seams.startCore ?? _defaultStartCore)());
+  record(BootConfigPhaseStep.coreReady, sw, outcome);
+  callMark('core-ready');
 
-  await (seams.startBatteryHistory ?? _startBatteryHistoryRecorderIfEnabled)();
-  mark?.call('battery-history');
+  // 2) 配置迁移（内部吞掉进度框/迁移异常并回传结果，外层仍兜底 try/catch）
+  sw = Stopwatch()..start();
+  outcome =
+      await _guardBootOutcome(() => _runConfigMigrationWithProgress(seams));
+  record(BootConfigPhaseStep.configMigration, sw, outcome);
+  callMark('config-migration');
+
+  // 3) 配置初始化
+  sw = Stopwatch()..start();
+  outcome = await _guardBootStep(() async =>
+      await (seams.initializeConfig ?? ConfigInitializer.initialize)());
+  record(BootConfigPhaseStep.configInit, sw, outcome);
+  callMark('config-init');
+
+  // 4) 本地库迁移
+  sw = Stopwatch()..start();
+  outcome = await _guardBootStep(() async =>
+      await (seams.runDeferredMigrations ??
+          CoreBootstrap.runDeferredMigrations)());
+  record(BootConfigPhaseStep.deferredMigrations, sw, outcome);
+  callMark('deferred-migrations');
+
+  // 5) 电池历史采样器
+  sw = Stopwatch()..start();
+  outcome = await _guardBootStep(() async => await (seams.startBatteryHistory ??
+      _startBatteryHistoryRecorderIfEnabled)());
+  record(BootConfigPhaseStep.batteryHistory, sw, outcome);
+  callMark('battery-history');
+
+  final report = BootConfigPhaseReport(steps: List.unmodifiable(statuses));
+  if (report.degraded) {
+    appLog.warning('启动配置阶段存在降级步骤', data: {
+      'failedSteps': report.failedSteps.map((s) => s.step.node).toList(),
+    });
+  }
+  return report;
 }
 
 Future<void> _defaultStartCore() =>
@@ -442,12 +760,14 @@ void _defaultDismissMigrationProgress() => AppDialogs.dismissLoading();
 /// 不可用时**跳过进度框**并继续迁移——绝不因为 UI 不可用而放弃迁移/拖垮启动。
 ///
 /// UI 层只是装饰：显示/关闭进度框的异常都在这里被吞掉并降级为"无进度框"，
-/// 绝不能中断迁移，也绝不能向上抛出拖垮整个启动阶段。
-Future<void> _runConfigMigrationWithProgress(BootConfigPhaseSeams seams) async {
+/// 绝不能中断迁移。迁移异常/未完成以失败结果返回给阶段报告，不在本函数抛出。
+Future<_BootStepOutcome> _runConfigMigrationWithProgress(
+    BootConfigPhaseSeams seams) async {
   final progress = ValueNotifier<BootMigrationProgress>(
     (done: 0, total: 0, message: '正在迁移配置数据…'),
   );
   var sheetShown = false;
+  var outcome = const _BootStepOutcome.success();
   try {
     final navigatorReady =
         await (seams.navigatorReady ?? _navigatorReadyAfterFrame)();
@@ -500,13 +820,16 @@ Future<void> _runConfigMigrationWithProgress(BootConfigPhaseSeams seams) async {
     });
     if (!report.success && !report.alreadyDone) {
       appLog.warning('配置迁移未完成（非致命）：旧键保留，下次启动重试');
+      outcome = _BootStepOutcome.failure(
+        StateError(
+          '配置迁移未完成${report.errorCode == null ? '' : '（${report.errorCode}）'}',
+        ),
+        StackTrace.current,
+      );
     }
   } catch (error, stackTrace) {
     // ConfigMigrationTool.run 自身不抛；这里兜底，绝不让迁移拖垮启动。
-    appLog.error('配置迁移失败（非致命，下次启动重试）', data: {
-      'error': error.toString(),
-      'stack': stackTrace.toString(),
-    });
+    outcome = _BootStepOutcome.failure(error, stackTrace);
   } finally {
     if (sheetShown) {
       try {
@@ -525,6 +848,7 @@ Future<void> _runConfigMigrationWithProgress(BootConfigPhaseSeams seams) async {
       // dispose 是 best-effort：绝不因为清理失败而中断启动。
     }
   }
+  return outcome;
 }
 
 /// 等待一帧结束并确认导航已挂载（进度框依赖 [appNavigatorKey]）。
@@ -589,9 +913,32 @@ Future<void> _bootAfterFirstFrame(Stopwatch bootSw) async {
     // 清单推送不在这条关键路径上：原先的 `await CoreBootstrap.start();` 会同步
     // 等待 list-installed（真机 ≈314ms），而首页列表并不需要清单；现在只等事实 +
     // catalog，清单在后台推送（完成后再刷新更新状态），列表可提前 ~300ms 加载。
-    await runBootConfigPhase(mark: bootMark);
+    // 配置阶段自身逐步骤隔离且不抛出；这里再兜底一层，确保无论配置阶段发生
+    // 什么异常都仍尽力执行 registerService（降级启动）。
+    BootConfigPhaseReport? phaseReport;
+    try {
+      phaseReport = await runBootConfigPhase(mark: bootMark);
+      if (phaseReport.degraded) {
+        appLog.warning('配置启动阶段存在失败步骤（降级继续，尝试 registerService）', data: {
+          'failedSteps':
+              phaseReport.failedSteps.map((s) => s.step.node).toList(),
+        });
+      }
+    } catch (error, stackTrace) {
+      appLog.error('配置启动阶段异常（降级继续，仍尝试 registerService）', data: {
+        'error': error.toString(),
+        'stack': stackTrace.toString(),
+      });
+    }
 
-    await registerService();
+    try {
+      await registerService();
+    } catch (error, stackTrace) {
+      appLog.error('registerService 异常（降级继续启动）', data: {
+        'error': error.toString(),
+        'stack': stackTrace.toString(),
+      });
+    }
     bootMark('register-service');
 
     // 外部（Agent / 备份恢复 / 其他写入方）修改 proxy.* 时，重新推送给运行中的

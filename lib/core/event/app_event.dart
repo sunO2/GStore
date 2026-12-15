@@ -12,6 +12,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:gstore/core/logger/LogManager.dart';
+
 /// 事件来源
 enum AppEventSource {
   /// 应用内部（Dart 业务代码）
@@ -116,6 +118,7 @@ class AppEventBus {
   final Map<String, Duration> _typeThrottle = {};
   final Map<String, DateTime> _lastTypeTs = {};
   int _depth = 0;
+  bool _disposed = false;
 
   /// 护栏丢弃计数（可观测）
   int droppedDuplicate = 0;
@@ -144,18 +147,64 @@ class AppEventBus {
     _downlinkSink = sink;
   }
 
-  String _fingerprint(AppEvent e) {
-    Object? payload;
-    try {
-      payload = jsonEncode(e.data ?? const {});
-    } catch (_) {
-      payload = e.data?.toString();
+  /// 状态类事件（配置/数据库/模块/渠道/目录/主题）的合法状态转换不得被
+  /// 16ms payload 去重吞掉（例如 config A→B→A）。这些事件不做 payload 指纹，
+  /// 同时避免无谓的 jsonEncode 开销。
+  bool _isStateEvent(AppEvent e) {
+    switch (e.type) {
+      case AppEventTypes.configChanged:
+      case AppEventTypes.dbChanged:
+      case AppEventTypes.moduleLifecycle:
+      case AppEventTypes.themeChanged:
+      case AppEventTypes.channelChanged:
+      case AppEventTypes.catalogChanged:
+        return true;
     }
-    return '${e.type}|$payload';
+    return e.source == AppEventSource.config ||
+        e.source == AppEventSource.database ||
+        e.source == AppEventSource.module;
+  }
+
+  String _fingerprintValue(Object? value) {
+    if (value == null || value is bool || value is num || value is String) {
+      return '$value';
+    }
+    if (value is DateTime) return value.microsecondsSinceEpoch.toString();
+    if (value is Enum) return value.name;
+    try {
+      return jsonEncode(value);
+    } catch (_) {
+      return value.toString();
+    }
+  }
+
+  String _fingerprint(AppEvent e) {
+    final data = e.data;
+    if (data == null || data.isEmpty) return e.type;
+    // 常见事件载荷是扁平小 Map：直接拼接原始值，避免每次都 jsonEncode。
+    if (data.length <= 8) {
+      final sb = StringBuffer(e.type);
+      for (final entry in data.entries) {
+        sb
+          ..write('|')
+          ..write(entry.key)
+          ..write('=')
+          ..write(_fingerprintValue(entry.value));
+      }
+      return sb.toString();
+    }
+    try {
+      return '${e.type}|${jsonEncode(data)}';
+    } catch (_) {
+      return '${e.type}|$data';
+    }
   }
 
   /// 发布事件：过护栏（深度/限流/去重）后广播，再按需下行。
+  ///
+  /// downlink sink 异常会被捕获并记录日志，不向发布方冒泡。
   void publish(AppEvent event) {
+    if (_disposed) return;
     final now = DateTime.now();
 
     // 1) 同步分发深度：过深视为回环
@@ -174,15 +223,17 @@ class AppEventBus {
       }
     }
 
-    // 3) 去重窗口（同 type + payload 短时间重复）
-    final fp = _fingerprint(event);
-    final lastSame = _recent[fp];
-    if (lastSame != null && now.difference(lastSame) < dedupWindow) {
-      droppedDuplicate++;
-      return;
+    // 3) 去重窗口（仅非状态事件；状态事件必须完整送达，且不计算 payload 指纹）
+    if (!_isStateEvent(event)) {
+      final fp = _fingerprint(event);
+      final lastSame = _recent[fp];
+      if (lastSame != null && now.difference(lastSame) < dedupWindow) {
+        droppedDuplicate++;
+        return;
+      }
+      _pruneRecent(now);
+      _recent[fp] = now;
     }
-    _pruneRecent(now);
-    _recent[fp] = now;
     _lastTypeTs[event.type] = now;
 
     // 4) 分发（深度计数覆盖同步下行回调链）
@@ -192,7 +243,18 @@ class AppEventBus {
         _controller.add(event);
       }
       if (event.downlink) {
-        _downlinkSink?.call(event);
+        final sink = _downlinkSink;
+        if (sink != null) {
+          try {
+            sink(event);
+          } catch (error, stackTrace) {
+            appLog.error('AppEventBus: downlink sink 处理事件失败（已忽略）', data: {
+              'type': event.type,
+              'error': error.toString(),
+              'stack': stackTrace.toString(),
+            });
+          }
+        }
       }
     } finally {
       _depth--;
@@ -220,13 +282,13 @@ class AppEventBus {
   }
 
   /// 按类型订阅（返回订阅以便取消）
-  StreamSubscription<AppEvent> on(String type, void Function(AppEvent) callback) {
+  StreamSubscription<AppEvent> on(
+      String type, void Function(AppEvent) callback) {
     return stream.where((e) => e.type == type).listen(callback);
   }
 
   /// 类型流
-  Stream<AppEvent> streamOf(String type) =>
-      stream.where((e) => e.type == type);
+  Stream<AppEvent> streamOf(String type) => stream.where((e) => e.type == type);
 
   /// 配置变化流（可选按 key 过滤）
   Stream<AppEvent> configEvents([Iterable<String>? keys]) {
@@ -236,10 +298,15 @@ class AppEventBus {
     return s.where((e) => set.contains(e.data?['key']));
   }
 
-  /// 释放资源（测试/重置用）
+  /// 释放资源（测试/重置用）。释放后下次访问 [instance] 会重建新单例。
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _downlinkSink = null;
     resetGuards();
-    if (!_controller.isClosed) _controller.close();
+    if (!_controller.isClosed) unawaited(_controller.close());
+    if (identical(_instance, this)) {
+      _instance = null;
+    }
   }
 }
