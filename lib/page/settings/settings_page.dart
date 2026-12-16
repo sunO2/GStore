@@ -43,11 +43,7 @@ typedef _SelectedPackage = ({
 ///
 /// env 读取/保存与删除均走 Rust 脚本通道（`ScriptApi.getEnv/setEnv`、
 /// `ChannelLoader.removeChannel`）。
-typedef _ImportedChannel = ({
-  String key,
-  String name,
-  String description,
-});
+typedef _ImportedChannel = ({String key, String name, String description});
 
 class _SettingsPageState extends State<SettingsPage> {
   /// theme 模块是否在线（随模块上下线实时更新；下线时主题入口禁用）
@@ -111,9 +107,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('设置'),
-      ),
+      appBar: AppBar(title: const Text('设置')),
       body: ListView(
         children: [
           // Appearance section
@@ -183,18 +177,20 @@ class _SettingsPageState extends State<SettingsPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 // 当前主题模式（Riverpod 权威；theme 模块下线仅禁用入口，此处仍可读）
-                Consumer(builder: (context, ref, _) {
-                  final modeName = ref.watch(
-                    themeProvider.select((t) => t.mode.displayName),
-                  );
-                  return Text(
-                    modeName,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: AppTypography.weightMedium,
-                    ),
-                  );
-                }),
+                Consumer(
+                  builder: (context, ref, _) {
+                    final modeName = ref.watch(
+                      themeProvider.select((t) => t.mode.displayName),
+                    );
+                    return Text(
+                      modeName,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: AppTypography.weightMedium,
+                      ),
+                    );
+                  },
+                ),
                 const Icon(TablerIcons.chevron_right),
               ],
             ),
@@ -232,22 +228,30 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Column(
         children: [
           ListTile(
-            leading: const Icon(TablerIcons.cloud_upload,
-                size: AppTypography.iconMD),
+            leading: const Icon(
+              TablerIcons.cloud_upload,
+              size: AppTypography.iconMD,
+            ),
             title: const Text('数据备份'),
-            trailing: const Icon(TablerIcons.chevron_right,
-                size: AppTypography.iconSM),
+            trailing: const Icon(
+              TablerIcons.chevron_right,
+              size: AppTypography.iconSM,
+            ),
             onTap: () => context.push(AppRoute.backup),
           ),
           const Divider(height: 1),
           // 缓存管理（图片/README/图标等可再生缓存，单项或一键清理）
           ListTile(
-            leading:
-                const Icon(TablerIcons.clear_all, size: AppTypography.iconMD),
+            leading: const Icon(
+              TablerIcons.clear_all,
+              size: AppTypography.iconMD,
+            ),
             title: const Text('缓存管理'),
             subtitle: const Text('清理图片 / README 等缓存与已下载文件'),
-            trailing: const Icon(TablerIcons.chevron_right,
-                size: AppTypography.iconSM),
+            trailing: const Icon(
+              TablerIcons.chevron_right,
+              size: AppTypography.iconSM,
+            ),
             onTap: () => context.push(AppRoute.cacheManage),
           ),
         ],
@@ -265,23 +269,31 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           // 多源仓库：源 + 镜像配置
           ListTile(
-            leading:
-                const Icon(TablerIcons.source_code, size: AppTypography.iconMD),
+            leading: const Icon(
+              TablerIcons.source_code,
+              size: AppTypography.iconMD,
+            ),
             title: const Text('F-Droid 源管理'),
             subtitle: const Text('配置多个源与其镜像'),
-            trailing: const Icon(TablerIcons.chevron_right,
-                size: AppTypography.iconSM),
+            trailing: const Icon(
+              TablerIcons.chevron_right,
+              size: AppTypography.iconSM,
+            ),
             onTap: () => context.push(AppRoute.fdroidRepo),
           ),
           const Divider(height: 1),
           // 渠道包导入（Android 应用私有目录无法读取公共 Documents 文件，走应用内导入）
           ListTile(
-            leading: const Icon(TablerIcons.puzzle_filled,
-                size: AppTypography.iconMD),
+            leading: const Icon(
+              TablerIcons.puzzle_filled,
+              size: AppTypography.iconMD,
+            ),
             title: const Text('脚本渠道'),
             subtitle: const Text('从 .zip 渠道包文件导入自定义渠道'),
-            trailing: const Icon(TablerIcons.chevron_right,
-                size: AppTypography.iconSM),
+            trailing: const Icon(
+              TablerIcons.chevron_right,
+              size: AppTypography.iconSM,
+            ),
             onTap: () => _showScriptImportDialog(context),
           ),
           const Divider(height: 1),
@@ -291,8 +303,10 @@ class _SettingsPageState extends State<SettingsPage> {
             leading: const Icon(TablerIcons.code, size: AppTypography.iconMD),
             title: const Text('已导入渠道'),
             subtitle: Text('${_importedChannelCount()} 个渠道包'),
-            trailing: const Icon(TablerIcons.chevron_right,
-                size: AppTypography.iconSM),
+            trailing: const Icon(
+              TablerIcons.chevron_right,
+              size: AppTypography.iconSM,
+            ),
             onTap: () => _showScriptChannelManageDialog(context),
           ),
         ],
@@ -306,11 +320,15 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Column(
         children: [
           ListTile(
-            leading:
-                const Icon(TablerIcons.adjustments, size: AppTypography.iconMD),
+            leading: const Icon(
+              TablerIcons.adjustments,
+              size: AppTypography.iconMD,
+            ),
             title: const Text('模块管理'),
-            trailing: const Icon(TablerIcons.chevron_right,
-                size: AppTypography.iconSM),
+            trailing: const Icon(
+              TablerIcons.chevron_right,
+              size: AppTypography.iconSM,
+            ),
             onTap: () => context.push(AppRoute.moduleManage),
           ),
         ],
@@ -345,7 +363,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// 渠道包预览：包文件名 + 渠道标识 + 包 meta（名称/描述）或 entry.js 大小。
   Widget _buildZipPackagePreview(
-      BuildContext context, _SelectedPackage selected) {
+    BuildContext context,
+    _SelectedPackage selected,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final meta = selected.pkg.meta;
@@ -402,129 +422,132 @@ class _SettingsPageState extends State<SettingsPage> {
       children: [
         StatefulBuilder(
           builder: (dialogContext, setDialogState) {
-            // children 无水平 padding（标题才带），内容整体补左右边距避免贴边
-            return Padding(
-              padding: AppSpacing.onlyHorizontalLG,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+            // 骨架默认内容卡片已提供内边距，这里直接由 Column 承载。
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '从 .zip 渠道包文件导入自定义渠道',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                // 从文件选择 .zip 渠道包
+                OutlinedButton.icon(
+                  key: const Key('script_channel_file_button'),
+                  onPressed: () async {
+                    final picked = await _pickZipPackage();
+                    if (picked == null) return;
+                    final baseName = picked.name.toLowerCase().endsWith('.zip')
+                        ? picked.name.substring(0, picked.name.length - 4)
+                        : picked.name;
+                    if (!RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+                        .hasMatch(baseName)) {
+                      AppDialogs.showError(
+                        '渠道包文件名不能作为渠道标识（需字母/下划线开头，仅含字母数字/下划线）',
+                      );
+                      return;
+                    }
+                    final pkg = ChannelPackage.decode(picked.bytes);
+                    if (pkg == null) {
+                      AppDialogs.showError(
+                        '无效的渠道包：zip 根目录必须直接包含 entry.js'
+                        '（不要套文件夹；detail.js / meta.json 也必须提供）',
+                      );
+                      return;
+                    }
+                    // 从 meta.json 读取必需环境变量，预填入编辑器
+                    final reqVars = pkg.requiredEnvVars;
+                    final channelKey = 'js_$baseName';
+                    // 尝试加载已存在的环境变量（回显之前填过的值）：
+                    // Rust 轨读 ScriptApi 的渠道 env（与脚本 host.env.get 同一
+                    // 存储，敏感项从密钥存储解析）。Dart 旧轨已删除。
+                    var existingEnv = <String, String>{};
+                    try {
+                      existingEnv = await ScriptApi.instance.getEnv(
+                        key: channelKey,
+                      );
+                    } catch (_) {
+                      // 读取失败不影响，使用空值
+                    }
+                    final initial = <String, String>{};
+                    for (final key in reqVars) {
+                      initial[key] = existingEnv[key] ?? '';
+                    }
+                    requiredKeys = reqVars.toSet();
+                    envVars = Map.from(initial);
+                    setDialogState(() {
+                      selected = (
+                        fileName: picked.name,
+                        channelKey: 'js_$baseName',
+                        pkg: pkg,
+                        bytes: picked.bytes,
+                      );
+                    });
+                  },
+                  icon: const Icon(TablerIcons.upload),
+                  label: const Text('从文件选择渠道包 (.zip)'),
+                ),
+                if (selected != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _buildZipPackagePreview(dialogContext, selected!),
+                  const SizedBox(height: AppSpacing.sm),
+                  // 必需环境变量（meta.json 声明）
+                  if (requiredKeys.isNotEmpty) ...[
                     Text(
-                      '从 .zip 渠道包文件导入自定义渠道',
+                      '必需环境变量',
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      '脚本通过 host.env.get 读取，请填写以下值',
                       style: textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.md),
-                    // 从文件选择 .zip 渠道包
-                    OutlinedButton.icon(
-                      key: const Key('script_channel_file_button'),
-                      onPressed: () async {
-                        final picked = await _pickZipPackage();
-                        if (picked == null) return;
-                        final baseName = picked.name
-                                .toLowerCase()
-                                .endsWith('.zip')
-                            ? picked.name.substring(0, picked.name.length - 4)
-                            : picked.name;
-                        if (!RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
-                            .hasMatch(baseName)) {
-                          AppDialogs.showError(
-                              '渠道包文件名不能作为渠道标识（需字母/下划线开头，仅含字母数字/下划线）');
-                          return;
-                        }
-                        final pkg = ChannelPackage.decode(picked.bytes);
-                        if (pkg == null) {
-                          AppDialogs.showError('无效的渠道包：zip 根目录必须直接包含 entry.js'
-                              '（不要套文件夹；detail.js / meta.json 也必须提供）');
-                          return;
-                        }
-                        // 从 meta.json 读取必需环境变量，预填入编辑器
-                        final reqVars = pkg.requiredEnvVars;
-                        final channelKey = 'js_$baseName';
-                        // 尝试加载已存在的环境变量（回显之前填过的值）：
-                        // Rust 轨读 ScriptApi 的渠道 env（与脚本 host.env.get 同一
-                        // 存储，敏感项从密钥存储解析）。Dart 旧轨已删除。
-                        var existingEnv = <String, String>{};
-                        try {
-                          existingEnv =
-                              await ScriptApi.instance.getEnv(key: channelKey);
-                        } catch (_) {
-                          // 读取失败不影响，使用空值
-                        }
-                        final initial = <String, String>{};
-                        for (final key in reqVars) {
-                          initial[key] = existingEnv[key] ?? '';
-                        }
-                        requiredKeys = reqVars.toSet();
-                        envVars = Map.from(initial);
-                        setDialogState(() {
-                          selected = (
-                            fileName: picked.name,
-                            channelKey: 'js_$baseName',
-                            pkg: pkg,
-                            bytes: picked.bytes,
-                          );
-                        });
-                      },
-                      icon: const Icon(TablerIcons.upload),
-                      label: const Text('从文件选择渠道包 (.zip)'),
+                    const SizedBox(height: AppSpacing.sm),
+                    _ScriptChannelEnvEditor(
+                      initial: envVars,
+                      readOnlyKeys: requiredKeys,
+                      onChanged: (map) => envVars = map,
                     ),
-                    if (selected != null) ...[
-                      const SizedBox(height: AppSpacing.sm),
-                      _buildZipPackagePreview(dialogContext, selected!),
-                      const SizedBox(height: AppSpacing.sm),
-                      // 必需环境变量（meta.json 声明）
-                      if (requiredKeys.isNotEmpty) ...[
-                        Text('必需环境变量',
-                            style: textTheme.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w600)),
-                        const SizedBox(height: AppSpacing.xs),
-                        Text('脚本通过 host.env.get 读取，请填写以下值',
-                            style: textTheme.bodySmall
-                                ?.copyWith(color: scheme.onSurfaceVariant)),
-                        const SizedBox(height: AppSpacing.sm),
-                        _ScriptChannelEnvEditor(
-                          initial: envVars,
-                          readOnlyKeys: requiredKeys,
-                          onChanged: (map) => envVars = map,
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: AppSpacing.lg),
-                    // 操作按钮
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        TextButton(
-                          onPressed: () => AppDialogs.popSheet(false),
-                          child: const Text('取消'),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        FilledButton(
-                          onPressed: () async {
-                            final pkg = selected;
-                            if (pkg == null) {
-                              AppDialogs.showError('请先选择 .zip 渠道包文件');
-                              return;
-                            }
-                            // 校验必需环境变量是否已填写
-                            for (final key in requiredKeys) {
-                              if ((envVars[key] ?? '').trim().isEmpty) {
-                                AppDialogs.showError('请填写必需环境变量 $key');
-                                return;
-                              }
-                            }
-                            AppDialogs.popSheet(true);
-                          },
-                          child: const Text('导入'),
-                        ),
-                      ],
+                  ],
+                ],
+                const SizedBox(height: AppSpacing.lg),
+                // 操作按钮
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => AppDialogs.popSheet(false),
+                      child: const Text('取消'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    FilledButton(
+                      onPressed: () async {
+                        final pkg = selected;
+                        if (pkg == null) {
+                          AppDialogs.showError('请先选择 .zip 渠道包文件');
+                          return;
+                        }
+                        // 校验必需环境变量是否已填写
+                        for (final key in requiredKeys) {
+                          if ((envVars[key] ?? '').trim().isEmpty) {
+                            AppDialogs.showError('请填写必需环境变量 $key');
+                            return;
+                          }
+                        }
+                        AppDialogs.popSheet(true);
+                      },
+                      child: const Text('导入'),
                     ),
                   ],
                 ),
-              ),
+              ],
             );
           },
         ),
@@ -546,12 +569,10 @@ class _SettingsPageState extends State<SettingsPage> {
       // ScriptApi.setEnv. Nothing is written to the legacy channel directory.
       final pack = imported.pack;
       if (envVars.isNotEmpty) {
-        await ScriptApi.instance.setEnv(
-          key: pack.key,
-          env: envVars,
-        );
+        await ScriptApi.instance.setEnv(key: pack.key, env: envVars);
         AppDialogs.showSuccess(
-            '渠道包已导入（${pack.name}），环境变量已保存，脚本通过 host.env.get 读取');
+          '渠道包已导入（${pack.name}），环境变量已保存，脚本通过 host.env.get 读取',
+        );
       } else {
         AppDialogs.showSuccess('渠道包已导入（${pack.name}），可切到发现页查看');
       }
@@ -640,7 +661,9 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 删除渠道包：危险确认 → [ChannelLoader.removeChannel]（Rust/Dart 轨均由
   /// 其按 `CoreFlags.jsChannel` 分派：注销 + 删文件 + 清 env）。
   Future<void> _removeScriptChannel(
-      _ImportedChannel channel, StateSetter setDialogState) async {
+    _ImportedChannel channel,
+    StateSetter setDialogState,
+  ) async {
     final confirmed = await AppDialogs.showDialog(
       title: '删除渠道包',
       content: '确定删除「${channel.name}」（${channel.key}）？渠道包文件与环境变量将一并删除。',
@@ -735,8 +758,10 @@ class _SettingsPageState extends State<SettingsPage> {
           const Divider(height: 1),
           // 安装方式提示
           ListTile(
-            leading: const Icon(TablerIcons.device_mobile_down,
-                size: AppTypography.iconMD),
+            leading: const Icon(
+              TablerIcons.device_mobile_down,
+              size: AppTypography.iconMD,
+            ),
             title: const Text('安装方式'),
             subtitle: const Text('开启 Shizuku 后可静默安装应用，无需逐次确认；未授权时使用系统安装'),
             isThreeLine: true,
@@ -755,8 +780,10 @@ class _SettingsPageState extends State<SettingsPage> {
         leading: const Icon(TablerIcons.download, size: AppTypography.iconMD),
         title: const Text('下载设置'),
         subtitle: const Text('多段下载 · 并发数 · 仅 WiFi · 重试次数 · GitHub 代理'),
-        trailing:
-            const Icon(TablerIcons.chevron_right, size: AppTypography.iconSM),
+        trailing: const Icon(
+          TablerIcons.chevron_right,
+          size: AppTypography.iconSM,
+        ),
         onTap: () => showDownloadSettingsSheet(context),
       ),
     );
@@ -824,8 +851,10 @@ class _ScriptChannelEnvEditorState extends State<_ScriptChannelEnvEditor> {
   void _notify() => widget.onChanged(_collect());
 
   void _addRow() {
-    setState(() =>
-        _rows.add(_EnvRow(TextEditingController(), TextEditingController())));
+    setState(
+      () =>
+          _rows.add(_EnvRow(TextEditingController(), TextEditingController())),
+    );
     _notify();
   }
 
@@ -994,9 +1023,8 @@ class _ShizukuTileState extends State<_ShizukuTile> {
       });
     }
     if (mounted && granted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Shizuku 授权成功，可静默安装应用')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Shizuku 授权成功，可静默安装应用')));
     }
   }
 
@@ -1054,8 +1082,11 @@ class _ShizukuTileState extends State<_ShizukuTile> {
     }
 
     return const ListTile(
-      leading: Icon(TablerIcons.shield_filled,
-          size: AppTypography.iconMD, color: Colors.green),
+      leading: Icon(
+        TablerIcons.shield_filled,
+        size: AppTypography.iconMD,
+        color: Colors.green,
+      ),
       title: Text('Shizuku 状态'),
       subtitle: Text('已授权，可静默安装'),
     );
