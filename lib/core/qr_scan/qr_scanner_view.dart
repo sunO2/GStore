@@ -16,6 +16,7 @@ import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/logger/LogManager.dart';
 import 'package:gstore/core/qr_scan/zoom_controller.dart';
 import 'package:gstore/core/rust/QrRustDecoder.dart';
+import 'package:gstore/core/rust/module_progress_ownership.dart';
 
 import 'qr_frame_transform.dart';
 
@@ -129,6 +130,8 @@ class _QrScannerViewState extends State<QrScannerView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // 扫码视图在前台展示时由页面内准备提示接管 qr 模块进度，避免顶部横幅重复。
+    ModuleProgressOwnership.instance.begin('qr');
     if (widget.autoStart) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_start());
@@ -150,6 +153,7 @@ class _QrScannerViewState extends State<QrScannerView>
 
   @override
   void dispose() {
+    ModuleProgressOwnership.instance.end('qr');
     WidgetsBinding.instance.removeObserver(this);
     _focusLockTimer?.cancel();
     _capturedFrame?.dispose();
@@ -508,7 +512,8 @@ class _QrScannerViewState extends State<QrScannerView>
   }
 
   void _updateHint() {
-    final hint = _zoomBoundaryHint ??
+    final hint =
+        _zoomBoundaryHint ??
         _exposureHint ??
         (_eyePoints.isNotEmpty ? '检测到二维码，请移近/对准框内' : '未检测到，请将二维码对准框内');
     if (mounted && hint != _hint) setState(() => _hint = hint);
@@ -606,32 +611,38 @@ class _QrScannerViewState extends State<QrScannerView>
     _lastZoomLogAction = d.action.name;
     _lastZoomLogAt = now;
     final zc = _zoomController;
-    appLog.debug('QR_ZOOM', data: {
-      'zoom': double.parse(o.zoom.toStringAsFixed(2)),
-      'ratio': double.parse(o.ratio.toStringAsFixed(3)),
-      'emaRatio': double.parse((zc?.smoothedRatio ?? 0).toStringAsFixed(3)),
-      'detected': o.detected,
-      'checksumError': o.checksumError,
-      'sharpness': double.parse(o.sharpness.toStringAsFixed(2)),
-      'action': d.action.name,
-      'target': d.targetZoom == null
-          ? null
-          : double.parse(d.targetZoom!.toStringAsFixed(2)),
-      'applied': applied,
-      'zoomIneffective': zc?.zoomIneffective ?? false,
-      'levelGood': zc?.currentLevelProvenGood ?? false,
-    });
+    appLog.debug(
+      'QR_ZOOM',
+      data: {
+        'zoom': double.parse(o.zoom.toStringAsFixed(2)),
+        'ratio': double.parse(o.ratio.toStringAsFixed(3)),
+        'emaRatio': double.parse((zc?.smoothedRatio ?? 0).toStringAsFixed(3)),
+        'detected': o.detected,
+        'checksumError': o.checksumError,
+        'sharpness': double.parse(o.sharpness.toStringAsFixed(2)),
+        'action': d.action.name,
+        'target': d.targetZoom == null
+            ? null
+            : double.parse(d.targetZoom!.toStringAsFixed(2)),
+        'applied': applied,
+        'zoomIneffective': zc?.zoomIneffective ?? false,
+        'levelGood': zc?.currentLevelProvenGood ?? false,
+      },
+    );
   }
 
   void _logZoomBuckets() {
     final zc = _zoomController;
     if (zc == null) return;
-    appLog.info('QR_ZOOM_STATS', data: {
-      'buckets': {
-        for (final e in zc.buckets.entries)
-          (e.key / 4).toStringAsFixed(2): e.value.toJson(),
+    appLog.info(
+      'QR_ZOOM_STATS',
+      data: {
+        'buckets': {
+          for (final e in zc.buckets.entries)
+            (e.key / 4).toStringAsFixed(2): e.value.toJson(),
+        },
       },
-    });
+    );
   }
 
   void _setBoundaryHint(String hint) {
@@ -659,8 +670,9 @@ class _QrScannerViewState extends State<QrScannerView>
     if (n == 0) return;
     final mean = sum / n;
     final satRatio = saturated / n;
-    _overExposureStreak =
-        (satRatio > 0.06 || mean > 190) ? _overExposureStreak + 1 : 0;
+    _overExposureStreak = (satRatio > 0.06 || mean > 190)
+        ? _overExposureStreak + 1
+        : 0;
     _underExposureStreak = mean < 55 ? _underExposureStreak + 1 : 0;
     _maybeAdjustExposure();
     if (_overExposureStreak == 0 &&
@@ -678,8 +690,10 @@ class _QrScannerViewState extends State<QrScannerView>
     if (_overExposureStreak >= 3) {
       _overExposureStreak = 0;
       _lastExposureAdjustAt = now;
-      final next = (_currentExposureOffset - 0.5)
-          .clamp(_minExposureOffset, _maxExposureOffset);
+      final next = (_currentExposureOffset - 0.5).clamp(
+        _minExposureOffset,
+        _maxExposureOffset,
+      );
       if ((next - _currentExposureOffset).abs() < 0.01) {
         _setExposureHint('光线过曝，请调低屏幕亮度或避开反光');
       } else {
@@ -688,8 +702,10 @@ class _QrScannerViewState extends State<QrScannerView>
     } else if (_underExposureStreak >= 6) {
       _underExposureStreak = 0;
       _lastExposureAdjustAt = now;
-      final next = (_currentExposureOffset + 0.5)
-          .clamp(_minExposureOffset, _maxExposureOffset);
+      final next = (_currentExposureOffset + 0.5).clamp(
+        _minExposureOffset,
+        _maxExposureOffset,
+      );
       if ((next - _currentExposureOffset).abs() < 0.01) {
         _setExposureHint('光线太暗，请移到明亮处');
       } else {
@@ -747,8 +763,9 @@ class _QrScannerViewState extends State<QrScannerView>
     if (!blurry && !failing) return;
     _lastAutoFocusAt = now;
     final target = _eyePointsCenterInPreview();
-    unawaited(_refocusAt(
-        target ?? Offset(widget.dimension / 2, widget.dimension / 2)));
+    unawaited(
+      _refocusAt(target ?? Offset(widget.dimension / 2, widget.dimension / 2)),
+    );
   }
 
   Offset? _eyePointsCenterInPreview() {
@@ -827,8 +844,9 @@ class _QrScannerViewState extends State<QrScannerView>
     final rgba = Uint8List(w * h * 4);
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
-        final yi =
-            yPlane.bytesPerRow == w ? y * w + x : y * yPlane.bytesPerRow + x;
+        final yi = yPlane.bytesPerRow == w
+            ? y * w + x
+            : y * yPlane.bytesPerRow + x;
         final ui = uPlane.bytesPerRow == (w / 2).ceil()
             ? (y ~/ 2) * (w ~/ 2) + x ~/ 2
             : (y ~/ 2) * uPlane.bytesPerRow + x ~/ 2;
@@ -889,22 +907,16 @@ class _QrScannerViewState extends State<QrScannerView>
 
   void _decodeFreezeFrame(Uint8List rgba, int w, int h) {
     try {
-      ui.decodeImageFromPixels(
-        rgba,
-        w,
-        h,
-        ui.PixelFormat.rgba8888,
-        (img) {
-          if (!mounted) {
-            img.dispose();
-            return;
-          }
-          setState(() {
-            _capturedFrame?.dispose();
-            _capturedFrame = img;
-          });
-        },
-      );
+      ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, (img) {
+        if (!mounted) {
+          img.dispose();
+          return;
+        }
+        setState(() {
+          _capturedFrame?.dispose();
+          _capturedFrame = img;
+        });
+      });
     } catch (e) {
       appLog.error('QrScannerView: 定格帧生成失败 - $e');
     }
@@ -1004,12 +1016,13 @@ class _QrScannerViewState extends State<QrScannerView>
                           Text(
                             _hint,
                             textAlign: TextAlign.center,
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurface,
-                                      backgroundColor:
-                                          scheme.surface.withValues(alpha: 0.7),
-                                    ),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: scheme.onSurface,
+                                  backgroundColor: scheme.surface.withValues(
+                                    alpha: 0.7,
+                                  ),
+                                ),
                           ),
                         ],
                       ),
@@ -1056,9 +1069,8 @@ class _QrScannerViewState extends State<QrScannerView>
                 const SizedBox(height: AppSpacing.md),
                 Text(
                   _error ?? '相机不可用',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
             ),

@@ -30,6 +30,7 @@ export 'package:gstore/page/local_llm/view.dart';
 export 'package:gstore/page/installed_apps/view.dart';
 export 'package:gstore/page/installed_apps/sdk_analysis_page.dart';
 export 'package:gstore/page/module_manage/view.dart';
+export 'package:gstore/page/module_prepare/view.dart';
 export 'package:gstore/page/perf/view.dart';
 export 'package:gstore/page/perf/hardware_page.dart';
 export 'package:gstore/page/perf/control_page.dart';

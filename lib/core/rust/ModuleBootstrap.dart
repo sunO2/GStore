@@ -120,10 +120,7 @@ class _EnsureOutcome {
   /// 原始错误的栈（可空；软失败时为 `null`）。
   final StackTrace? stackTrace;
 
-  const _EnsureOutcome.success()
-      : ok = true,
-        error = null,
-        stackTrace = null;
+  const _EnsureOutcome.success() : ok = true, error = null, stackTrace = null;
 
   const _EnsureOutcome.failure(this.error, [this.stackTrace]) : ok = false;
 }
@@ -236,6 +233,14 @@ class ModuleBootstrap {
   final Map<String, RustModuleInstance> _instances =
       <String, RustModuleInstance>{};
 
+  /// 已由路由准备中转页完成「安装 + 加载」的模块集合。
+  ///
+  /// 路由守卫在进入目标页前已经通过 [prepareRouteModule] 完成准备，目标页
+  /// 后续按默认键或自定义身份键获取实例时无需再发布 `downloading` /
+  /// `initializing`（否则顶部横幅会在页面刚进入时闪一下）。[invalidate] 与
+  /// [debugReset] 会清除该标记。
+  final Set<String> _routePreparedModules = <String>{};
+
   // ---- 挂起保护 ----
 
   /// ensure 安装的**单一整体期限**（自底层安装启动起算的一次性 deadline）。
@@ -278,7 +283,8 @@ class ModuleBootstrap {
     String module, {
     required bool allowDownload,
     ModuleProgressCallback? onProgress,
-  })? _ensureOverride;
+  })?
+  _ensureOverride;
 
   /// 模块句柄加载覆盖（生产：`RustModuleManager.loadModule`）。
   Future<ModuleHandle> Function(String module)? _loadOverride;
@@ -363,11 +369,13 @@ class ModuleBootstrap {
       // loader 的 `_isLoaded` 短路使一次 ensureOnly 成功却无终态），这里补发一次
       // ready，保证「有缓存实例 ⇒ 可观测终态 ready」，绝不把 downloading 冻结。
       if (_lastStates[module]?.phase != ModuleBootstrapPhase.ready) {
-        _emit(ModuleBootstrapState(
-          module: module,
-          phase: ModuleBootstrapPhase.ready,
-          progress: 1.0,
-        ));
+        _emit(
+          ModuleBootstrapState(
+            module: module,
+            phase: ModuleBootstrapPhase.ready,
+            progress: 1.0,
+          ),
+        );
       }
       return Future<RustModuleInstance>.value(cached);
     }
@@ -416,6 +424,54 @@ class ModuleBootstrap {
   bool hasInstance(String module, {String instanceKey = ''}) =>
       _instances['$module#$instanceKey'] != null;
 
+  /// 当前已缓存的可观测状态（无则 `null`）。
+  ///
+  /// 供路由准备页在订阅 [watch] 之前同步读取初值，避免首帧空白。
+  ModuleBootstrapState? stateOf(String module) => _lastStates[module];
+
+  /// 同步判断模块是否已满足路由进入条件（不触发任何 IO/网络/FFI）。
+  ///
+  /// 判据：默认实例已缓存、或已由路由准备页完成准备、或最近一次自举阶段为
+  /// `ready`。路由 `redirect` 必须只依赖此同步判断，不能触达异步加载。
+  bool isReadyForRoute(String module) {
+    if (_instances['$module#'] != null) return true;
+    if (_routePreparedModules.contains(module)) return true;
+    return _lastStates[module]?.phase == ModuleBootstrapPhase.ready;
+  }
+
+  /// 路由级模块准备：确保模块已安装、挂载/加载，供进入目标页前的中转页调用。
+  ///
+  /// 复用所有既有单飞、确认策略与状态流：
+  /// * `download` / `repo` 走 [ensureMounted]（不创建默认 Dart 实例：
+  ///   download 由宿主自建实例，repo 按源身份创建实例）；
+  /// * 其余模块走 [acquire]（创建并缓存默认实例，目标页随后直接复用）。
+  ///
+  /// 失败/拒绝按既有异常模型向上抛出（[ModuleInstallFailedException] /
+  /// [ModuleInstallDeclinedException]），不在此处吞掉，以便中转页展示重试。
+  /// 成功后标记该模块为路由已准备，避免目标页再次触发加载态。
+  Future<void> prepareRouteModule(
+    String module, {
+    ModuleInstallPolicy? policy,
+  }) async {
+    if (isReadyForRoute(module)) {
+      _routePreparedModules.add(module);
+      return;
+    }
+    final effectivePolicy = policy ?? policyFor(module);
+    if (module == 'download' || module == 'repo') {
+      final ok = await ensureMounted(module, policy: effectivePolicy);
+      if (!ok) {
+        throw ModuleInstallFailedException(
+          module,
+          _lastStates[module]?.error ?? StateError('模块 $module 准备失败'),
+        );
+      }
+    } else {
+      await acquire(module, policy: effectivePolicy);
+    }
+    _routePreparedModules.add(module);
+  }
+
   /// 作废模块 [module] 的缓存实例与可观测状态（**回退到内置成功后**调用）。
   ///
   /// 语义与 [release] **不同且不可互相替代**：
@@ -444,11 +500,12 @@ class ModuleBootstrap {
     _instanceInFlight.remove(key);
     // 3) 递增模块代次：回退前启动的确保尝试全部作废（不可复用、不可对账 ready）。
     _moduleGeneration[module] = _currentModuleGeneration(module) + 1;
+    // 路由准备标记失效：回退/清除后必须重新经过路由准备页。
+    _routePreparedModules.remove(module);
     // 4) 清空可观测状态（_lastStates 移除该模块），发布 absent。
-    _emit(ModuleBootstrapState(
-      module: module,
-      phase: ModuleBootstrapPhase.absent,
-    ));
+    _emit(
+      ModuleBootstrapState(module: module, phase: ModuleBootstrapPhase.absent),
+    );
   }
 
   /// 仅确保模块可安装/可挂载（不创建实例）。
@@ -471,14 +528,19 @@ class ModuleBootstrap {
   ///
   /// `ensureOnly` 在没有缓存实例时按契约不发布终态，会让安装横幅永远停在
   /// downloading；这里补发 ready，保持横幅语义不变。
-  Future<bool> ensureMounted(String module, {ModuleInstallPolicy? policy}) async {
+  Future<bool> ensureMounted(
+    String module, {
+    ModuleInstallPolicy? policy,
+  }) async {
     final ok = await ensureOnly(module, policy: policy);
     if (ok) {
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.ready,
-        progress: 1.0,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.ready,
+          progress: 1.0,
+        ),
+      );
     }
     return ok;
   }
@@ -544,7 +606,8 @@ class ModuleBootstrap {
       String module, {
       required bool allowDownload,
       ModuleProgressCallback? onProgress,
-    })? ensureOverride,
+    })?
+    ensureOverride,
     Future<ModuleHandle> Function(String module)? loadOverride,
     ModuleInstanceFactory? factoryOverride,
     Future<void> Function(Duration duration)? delayOverride,
@@ -574,6 +637,7 @@ class ModuleBootstrap {
     _pendingEnsure.clear();
     _instanceInFlight.clear();
     _instances.clear();
+    _routePreparedModules.clear();
     _lastStates.clear();
   }
 
@@ -630,18 +694,20 @@ class ModuleBootstrap {
 
     final completer = Completer<_EnsureOutcome>();
     _ensureInFlight[module] = completer.future;
-    unawaited(_ensureOnlyInternal(module, policy).then(
-      (outcome) {
-        _ensureInFlight.remove(module);
-        if (!completer.isCompleted) completer.complete(outcome);
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        _ensureInFlight.remove(module);
-        if (!completer.isCompleted) {
-          completer.completeError(error, stackTrace);
-        }
-      },
-    ));
+    unawaited(
+      _ensureOnlyInternal(module, policy).then(
+        (outcome) {
+          _ensureInFlight.remove(module);
+          if (!completer.isCompleted) completer.complete(outcome);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          _ensureInFlight.remove(module);
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+      ),
+    );
     return completer.future;
   }
 
@@ -670,9 +736,7 @@ class ModuleBootstrap {
     if (effectivePolicy == ModuleInstallPolicy.confirm) {
       final handler = _confirmHandler;
       if (handler == null) {
-        throw StateError(
-          'ModuleBootstrap: 模块 "$module" 为确认策略但未注册确认处理器',
-        );
+        throw StateError('ModuleBootstrap: 模块 "$module" 为确认策略但未注册确认处理器');
       }
       var accepted = false;
       // 处理器异常（非超时）视为拒绝，但**保留原始错误**作为拒绝的 cause，使
@@ -688,18 +752,18 @@ class ModuleBootstrap {
           'ModuleBootstrap: 模块 "$module" 的确认处理器超时'
           '（>${_stepTimeout.inMilliseconds}ms），按未接受处理',
         );
-        _emit(ModuleBootstrapState(
-          module: module,
-          phase: ModuleBootstrapPhase.failed,
-          error: error,
-        ));
+        _emit(
+          ModuleBootstrapState(
+            module: module,
+            phase: ModuleBootstrapPhase.failed,
+            error: error,
+          ),
+        );
         return _EnsureOutcome.failure(error, stackTrace);
       } catch (error) {
         // 处理器异常一律视为拒绝（不安装、不崩溃），但绝不静默：记录原始错误并
         // 作为拒绝 cause 透出，保留真实失败原因。
-        debugPrint(
-          'ModuleBootstrap: 模块 "$module" 的确认处理器抛错，按拒绝处理: $error',
-        );
+        debugPrint('ModuleBootstrap: 模块 "$module" 的确认处理器抛错，按拒绝处理: $error');
         handlerError = error;
         accepted = false;
       }
@@ -718,11 +782,20 @@ class ModuleBootstrap {
     // 冻结（扫码页卡在「下载中」）。仅**有缓存实例**这一种情况发 ready，未创建
     // 实例的 ensureOnly 仍保持既有「成功不发布终态」契约。
     if (_instances['$module#'] != null) {
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.ready,
-        progress: 1.0,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.ready,
+          progress: 1.0,
+        ),
+      );
+      return const _EnsureOutcome.success();
+    }
+
+    // 路由准备页已完成「安装 + 加载」：目标页后续按身份键创建实例时直接
+    // 复用已加载模块，不再重新发布 downloading/initializing（避免顶部横幅
+    // 在进入目标页时闪现）。
+    if (_routePreparedModules.contains(module)) {
       return const _EnsureOutcome.success();
     }
 
@@ -740,7 +813,8 @@ class ModuleBootstrap {
     // 下方 _startEnsureAttempt 登记（生产下 loader 每模块单飞仍会返回同一底层
     // future，故绝不并发安装）。
     final pendingOrphan = _pendingEnsure[module];
-    final orphan = (pendingOrphan != null && !_attemptIsStale(module, pendingOrphan))
+    final orphan =
+        (pendingOrphan != null && !_attemptIsStale(module, pendingOrphan))
         ? pendingOrphan
         : null;
     if (orphan != null &&
@@ -756,18 +830,22 @@ class ModuleBootstrap {
         '已超过整体期限且其 loader future 不可取消（每模块单飞仍持有），'
         '不重发安装；仅当该 future 结束后后续调用才会真正重新安装',
       );
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.failed,
-        error: error,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.failed,
+          error: error,
+        ),
+      );
       return _EnsureOutcome.failure(error);
     }
 
-    _emit(ModuleBootstrapState(
-      module: module,
-      phase: ModuleBootstrapPhase.downloading,
-    ));
+    _emit(
+      ModuleBootstrapState(
+        module: module,
+        phase: ModuleBootstrapPhase.downloading,
+      ),
+    );
 
     final _PendingEnsure attempt;
     if (orphan == null || orphan.completed) {
@@ -786,11 +864,13 @@ class ModuleBootstrap {
         '模块 $module 安装确保整体超时（>${_stepTimeout.inMilliseconds}ms）',
         _stepTimeout,
       );
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.failed,
-        error: error,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.failed,
+          error: error,
+        ),
+      );
       return _EnsureOutcome.failure(error);
     }
 
@@ -806,21 +886,25 @@ class ModuleBootstrap {
         'ModuleBootstrap: 模块 "$module" 安装确保超时'
         '（>${_stepTimeout.inMilliseconds}ms），已释放单飞以便重试',
       );
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.failed,
-        error: error,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.failed,
+          error: error,
+        ),
+      );
       return _EnsureOutcome.failure(error, stackTrace);
     } catch (error, stackTrace) {
       // 网络/FFI/ABI 等任意异常：先发布终态 failed（保留原始错误），再让上层
       // 释放单飞；绝不从单飞路径逃逸而不留终态。
       attempt.settled = true;
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.failed,
-        error: error,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.failed,
+          error: error,
+        ),
+      );
       return _EnsureOutcome.failure(error, stackTrace);
     } finally {
       attempt.claimed = false;
@@ -829,11 +913,13 @@ class ModuleBootstrap {
     if (!ok) {
       attempt.settled = true;
       final error = StateError('模块 $module 安装/确保失败');
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.failed,
-        error: error,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.failed,
+          error: error,
+        ),
+      );
       return _EnsureOutcome.failure(error);
     }
     // 成功同样标记终结：本次尝试后的晚到进度不得把终态翻回 downloading。
@@ -846,9 +932,7 @@ class ModuleBootstrap {
         'ModuleBootstrap: 模块 "$module" 的第 ${attempt.generation} 次底层尝试'
         '已在回退后作废，丢弃其成功结果',
       );
-      return _EnsureOutcome.failure(
-        StateError('模块 $module 安装尝试已在回退后作废'),
-      );
+      return _EnsureOutcome.failure(StateError('模块 $module 安装尝试已在回退后作废'));
     }
     return const _EnsureOutcome.success();
   }
@@ -885,50 +969,61 @@ class ModuleBootstrap {
       final previous = lastProgress;
       if (previous != null && fraction < previous) return;
       lastProgress = fraction;
-      _emit(ModuleBootstrapState(
-        module: module,
-        phase: ModuleBootstrapPhase.downloading,
-        progress: fraction,
-        sizeBytes: lastSizeBytes,
-      ));
+      _emit(
+        ModuleBootstrapState(
+          module: module,
+          phase: ModuleBootstrapPhase.downloading,
+          progress: fraction,
+          sizeBytes: lastSizeBytes,
+        ),
+      );
     }
 
     // `Future.sync` 把 `_invokeEnsure` 的**同步**抛错也转换为 error future，
     // 使其落入下面的 catch 并发布终态 failed（与旧实现语义一致）。
-    attempt.future = Future<bool>.sync(() => _invokeEnsure(
-          module,
-          allowDownload: true,
-          onProgress: reportProgress,
-        ));
+    attempt.future = Future<bool>.sync(
+      () => _invokeEnsure(
+        module,
+        allowDownload: true,
+        onProgress: reportProgress,
+      ),
+    );
     _pendingEnsure[module] = attempt;
-    unawaited(attempt.future.then(
-      (ok) {
-        attempt.completed = true;
-        final tracked = identical(_pendingEnsure[module], attempt);
-        if (tracked) _pendingEnsure.remove(module);
-        if (ok && attempt.settled && !attempt.claimed && tracked &&
-            !_attemptIsStale(module, attempt)) {
-          // 孤儿在被放弃后成功：显式对账为 ready（产物确实就绪）。
-          // 但若该尝试已被 [invalidate] 作废（模块代次已变），绝不复活回退前状态。
-          debugPrint(
-            'ModuleBootstrap: 模块 "$module" 的孤儿安装（第 ${attempt.generation} '
-            '次底层尝试）稍后成功，对账为 ready',
-          );
-          _emit(ModuleBootstrapState(
-            module: module,
-            phase: ModuleBootstrapPhase.ready,
-            progress: 1.0,
-          ));
-        }
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        attempt.completed = true;
-        if (identical(_pendingEnsure[module], attempt)) {
-          _pendingEnsure.remove(module);
-        }
-        // 孤儿失败：终态 failed 早已发布且保留原始错误，此处不覆盖。
-      },
-    ));
+    unawaited(
+      attempt.future.then(
+        (ok) {
+          attempt.completed = true;
+          final tracked = identical(_pendingEnsure[module], attempt);
+          if (tracked) _pendingEnsure.remove(module);
+          if (ok &&
+              attempt.settled &&
+              !attempt.claimed &&
+              tracked &&
+              !_attemptIsStale(module, attempt)) {
+            // 孤儿在被放弃后成功：显式对账为 ready（产物确实就绪）。
+            // 但若该尝试已被 [invalidate] 作废（模块代次已变），绝不复活回退前状态。
+            debugPrint(
+              'ModuleBootstrap: 模块 "$module" 的孤儿安装（第 ${attempt.generation} '
+              '次底层尝试）稍后成功，对账为 ready',
+            );
+            _emit(
+              ModuleBootstrapState(
+                module: module,
+                phase: ModuleBootstrapPhase.ready,
+                progress: 1.0,
+              ),
+            );
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          attempt.completed = true;
+          if (identical(_pendingEnsure[module], attempt)) {
+            _pendingEnsure.remove(module);
+          }
+          // 孤儿失败：终态 failed 早已发布且保留原始错误，此处不覆盖。
+        },
+      ),
+    );
     return attempt;
   }
 
@@ -970,31 +1065,37 @@ class ModuleBootstrap {
         );
       }
       if (outcome.ok) {
-        _emit(ModuleBootstrapState(
-          module: module,
-          phase: ModuleBootstrapPhase.initializing,
-          attempt: attempt,
-        ));
+        if (!_routePreparedModules.contains(module)) {
+          _emit(
+            ModuleBootstrapState(
+              module: module,
+              phase: ModuleBootstrapPhase.initializing,
+              attempt: attempt,
+            ),
+          );
+        }
         try {
           final handle = await _loadHandle(module).timeout(_stepTimeout);
-          final effectiveFactory = factory ??
+          final effectiveFactory =
+              factory ??
               _factoryOverride ??
               (ModuleHandle h) =>
                   RustModuleInstance.createWithContext(module, h);
-          final instance =
-              await effectiveFactory(handle).timeout(_stepTimeout);
+          final instance = await effectiveFactory(handle).timeout(_stepTimeout);
           // 实例创建期间被作废：丢弃实例，绝不写回缓存。
           if (generation != _currentModuleGeneration(module)) {
             await _disposeQuietly(instance);
             throw const _AttemptInvalidated();
           }
           _instances[key] = instance;
-          _emit(ModuleBootstrapState(
-            module: module,
-            phase: ModuleBootstrapPhase.ready,
-            progress: 1.0,
-            attempt: attempt,
-          ));
+          _emit(
+            ModuleBootstrapState(
+              module: module,
+              phase: ModuleBootstrapPhase.ready,
+              progress: 1.0,
+              attempt: attempt,
+            ),
+          );
           return instance;
         } on _AttemptInvalidated {
           // 专用哨兵：该失败不可退避重试，直接以 [ModuleInstallFailedException]
@@ -1005,12 +1106,14 @@ class ModuleBootstrap {
           );
         } catch (error) {
           if (attempt >= maxAttempts) {
-            _emit(ModuleBootstrapState(
-              module: module,
-              phase: ModuleBootstrapPhase.failed,
-              error: error,
-              attempt: attempt,
-            ));
+            _emit(
+              ModuleBootstrapState(
+                module: module,
+                phase: ModuleBootstrapPhase.failed,
+                error: error,
+                attempt: attempt,
+              ),
+            );
             throw ModuleInstallFailedException(module, error);
           }
           await _backoff(attempt, baseDelay);
@@ -1018,12 +1121,14 @@ class ModuleBootstrap {
       } else {
         final error = outcome.error ?? StateError('模块 $module 安装/确保失败');
         if (attempt >= maxAttempts) {
-          _emit(ModuleBootstrapState(
-            module: module,
-            phase: ModuleBootstrapPhase.failed,
-            error: error,
-            attempt: attempt,
-          ));
+          _emit(
+            ModuleBootstrapState(
+              module: module,
+              phase: ModuleBootstrapPhase.failed,
+              error: error,
+              attempt: attempt,
+            ),
+          );
           throw ModuleInstallFailedException(module, error);
         }
         await _backoff(attempt, baseDelay);

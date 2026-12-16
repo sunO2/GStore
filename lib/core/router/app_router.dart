@@ -13,6 +13,7 @@ import 'package:gstore/page/app_snapshot/apps_list.dart';
 import 'package:gstore/page/proxy/proxy_capture_bridge.dart';
 
 import '../routers.dart';
+import 'module_route_guard.dart';
 import 'route_args.dart';
 
 /// 返回首页时重置键盘焦点（原 main.dart 的 HomeFocusResetObserver，随路由迁移）
@@ -35,12 +36,14 @@ class HomeFocusResetObserver extends NavigatorObserver {
 /// 全局导航 key 定义见 lib/core/navigation/nav_key.dart（appNavigatorKey）。
 
 /// 首页分支的 Navigator（StatefulShellRoute 保活）。
-final GlobalKey<NavigatorState> homeNavigatorKey =
-    GlobalKey<NavigatorState>(debugLabel: 'home-branch');
+final GlobalKey<NavigatorState> homeNavigatorKey = GlobalKey<NavigatorState>(
+  debugLabel: 'home-branch',
+);
 
 /// 浏览器分支的 Navigator（切回首页时不 pop，WebView 状态保留）。
-final GlobalKey<NavigatorState> webNavigatorKey =
-    GlobalKey<NavigatorState>(debugLabel: 'web-branch');
+final GlobalKey<NavigatorState> webNavigatorKey = GlobalKey<NavigatorState>(
+  debugLabel: 'web-branch',
+);
 
 /// 旧搜索路径（历史拼写 `/GStore/seawrch`）→ 规范路径重定向目标。
 ///
@@ -67,9 +70,7 @@ T? goRouterExtraAs<T>(BuildContext context, {String routeName = 'current'}) {
   final extra = goRouterExtraOf(context);
   if (extra == null) return null;
   if (extra is T) return extra as T;
-  debugPrint(
-    '[Router] $routeName: extra 期望 $T，实际 ${extra.runtimeType}，已忽略',
-  );
+  debugPrint('[Router] $routeName: extra 期望 $T，实际 ${extra.runtimeType}，已忽略');
   return null;
 }
 
@@ -84,7 +85,8 @@ T? goRouterExtraAs<T>(BuildContext context, {String routeName = 'current'}) {
 
 /// 阅读模式路由参数（安全强类型解析；缺失/非法值返回安全空值）。
 ({String text, String title, String url, int sessionId}) webReaderRouteArgs(
-    Object? extra) {
+  Object? extra,
+) {
   final args = routeExtraMap(extra, routeName: AppRoute.webReader);
   return (
     text: routeExtraString(args, 'text', routeName: AppRoute.webReader) ?? '',
@@ -101,7 +103,7 @@ T? goRouterExtraAs<T>(BuildContext context, {String routeName = 'current'}) {
 /// 传入预填；此时落到「改写规则」分区并把预填透传给页面。无 extra（普通入口）
 /// 或非预填 extra → 记录并返回 `null`，由页面取默认分区（行为不变）。
 ({RequestDebugSection? section, CaptureRulePrefill? rulePrefill})
-    requestDebugRouteArgs(Object? extra) {
+requestDebugRouteArgs(Object? extra) {
   final prefill = routeExtraAs<CaptureRulePrefill>(
     extra,
     routeName: AppRoute.requestDebug,
@@ -196,8 +198,9 @@ class _RootShell extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
 
   Future<void> _handleSystemBack() async {
-    final key =
-        navigationShell.currentIndex == 1 ? webNavigatorKey : homeNavigatorKey;
+    final key = navigationShell.currentIndex == 1
+        ? webNavigatorKey
+        : homeNavigatorKey;
     final navigator = key.currentState;
     if (navigator != null && await navigator.maybePop()) return;
     if (navigationShell.currentIndex == 1) {
@@ -244,11 +247,17 @@ final GoRouter appRouter = GoRouter(
     // 旧错误拼写 `/GStore/seawrch` 兼容重定向到规范路径 `/GStore/search`。
     final legacyTarget = legacyRouteRedirect(state.uri);
     if (legacyTarget != null) return legacyTarget;
-    return null;
+    // 插件路由中间件：目标页所需原生模块未就绪时跳到准备中转页。
+    return moduleRouteRedirect(state);
   },
   // 未知路由 / 路由构建失败兜底页，避免直接落到默认英文 Error 页。
   errorBuilder: buildRouteErrorPage,
   routes: [
+    GoRoute(
+      path: AppRoute.modulePrepare,
+      builder: (context, state) =>
+          ModulePreparePage(token: state.uri.queryParameters['token'] ?? ''),
+    ),
     StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) =>
           _RootShell(navigationShell: navigationShell),
@@ -279,10 +288,7 @@ final GoRouter appRouter = GoRouter(
                   transitionDuration: Duration.zero,
                   reverseTransitionDuration: Duration.zero,
                   transitionsBuilder: (_, __, ___, child) => child,
-                  child: WebPage(
-                    url: args.url,
-                    title: args.title,
-                  ),
+                  child: WebPage(url: args.url, title: args.title),
                 );
               },
             ),
@@ -334,10 +340,7 @@ final GoRouter appRouter = GoRouter(
         );
       },
     ),
-    GoRoute(
-      path: AppRoute.auth,
-      builder: (context, state) => const AuthPage(),
-    ),
+    GoRoute(path: AppRoute.auth, builder: (context, state) => const AuthPage()),
     GoRoute(
       path: AppRoute.fdroidRepo,
       builder: (context, state) => FdroidRepoPage(),

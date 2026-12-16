@@ -19,6 +19,8 @@ const Map<String, String> moduleInstallLabels = <String, String>{
   'repo': 'F-Droid 仓库',
   'download': '下载内核',
   'llm': '本地大模型',
+  'proxy': '网络代理',
+  'perf': '性能监控',
 };
 
 /// 返回模块的中文展示名；未收录的模块回退为原始模块名。
@@ -35,6 +37,8 @@ const Map<String, String> modulePurposeLabels = <String, String>{
   'repo': '用于 F-Droid 仓库搜索',
   'download': '用于接管下载任务',
   'llm': '用于本地模型推理',
+  'proxy': '用于代理、抓包与请求调试',
+  'perf': '用于采集设备性能与系统指标',
 };
 
 /// 返回模块的功能说明；未收录时为 `null`。
@@ -145,15 +149,17 @@ List<BannerCard> mergeBannerCards(
     if (!seenKeys.add(key)) {
       continue;
     }
-    cards.add(BannerCard(
-      cardKey: key,
-      label: moduleInstallLabel(module.module),
-      stage: _moduleStage(module.phase, module.progress),
-      progress: module.progress,
-      sizeBytes: module.sizeBytes,
-      fromModule: true,
-      detail: _moduleDetail(module.module, module.sizeBytes),
-    ));
+    cards.add(
+      BannerCard(
+        cardKey: key,
+        label: moduleInstallLabel(module.module),
+        stage: _moduleStage(module.phase, module.progress),
+        progress: module.progress,
+        sizeBytes: module.sizeBytes,
+        fromModule: true,
+        detail: _moduleDetail(module.module, module.sizeBytes),
+      ),
+    );
   }
 
   // 2) 任务其次；与已有键（模块或先前任务）冲突者被抑制。
@@ -164,17 +170,19 @@ List<BannerCard> mergeBannerCards(
     if (!seenKeys.add(task.cardKey)) {
       continue;
     }
-    cards.add(BannerCard(
-      cardKey: task.cardKey,
-      label: task.label,
-      // 具体阶段（如 `'正在下载仓库索引 42%'`）由生产者上报；未上报时补一句
-      // 通用动作句，避免卡片只剩标题+进度条、读不出「在干嘛」。
-      stage: task.stage ?? _taskFallbackStage,
-      progress: task.progress,
-      sizeBytes: task.sizeBytes,
-      fromModule: false,
-      detail: task.detail ?? _taskDetailFallback(task.sizeBytes),
-    ));
+    cards.add(
+      BannerCard(
+        cardKey: task.cardKey,
+        label: task.label,
+        // 具体阶段（如 `'正在下载仓库索引 42%'`）由生产者上报；未上报时补一句
+        // 通用动作句，避免卡片只剩标题+进度条、读不出「在干嘛」。
+        stage: task.stage ?? _taskFallbackStage,
+        progress: task.progress,
+        sizeBytes: task.sizeBytes,
+        fromModule: false,
+        detail: task.detail ?? _taskDetailFallback(task.sizeBytes),
+      ),
+    );
   }
 
   return cards;

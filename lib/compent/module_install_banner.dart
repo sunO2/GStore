@@ -10,6 +10,7 @@ import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/progress/task_progress.dart';
 import 'package:gstore/core/rust/ModuleBootstrap.dart';
+import 'package:gstore/core/rust/module_progress_ownership.dart';
 
 // 归并/去重/文案逻辑集中在 banner_merge.dart；此处再导出，保持既有
 // `moduleInstallLabel` 等调用点的导入路径不变。
@@ -30,16 +31,17 @@ export 'package:gstore/compent/banner_merge.dart'
 /// 从而**无需 FFI、无需网络**即可验证横幅的显示/隐藏。
 final moduleBootstrapStatesProvider =
     StreamProvider<List<ModuleBootstrapState>>((ref) {
-  return ModuleBootstrap.instance.states;
-});
+      return ModuleBootstrap.instance.states;
+    });
 
 /// 通用任务中枢状态聚合流 Provider（如 F-Droid 仓库索引同步）。
 ///
 /// 桥接 [TaskProgressHub.states]；真实 hub 默认没有任何条目，因此只覆盖
 /// [moduleBootstrapStatesProvider] 的既有测试不受影响。需要注入任务来源时，
 /// 在测试里覆盖本 Provider 即可。
-final taskProgressStatesProvider =
-    StreamProvider<List<TaskProgressState>>((ref) {
+final taskProgressStatesProvider = StreamProvider<List<TaskProgressState>>((
+  ref,
+) {
   return TaskProgressHub.instance.states;
 });
 
@@ -50,6 +52,8 @@ const Map<String, IconData> moduleInstallIcons = <String, IconData>{
   'repo': TablerIcons.source_code,
   'download': TablerIcons.download,
   'llm': TablerIcons.brain,
+  'proxy': TablerIcons.shield_check,
+  'perf': TablerIcons.gauge,
 };
 
 /// 返回模块的 Material 图标；未收录时回退为通用扩展图标。
@@ -111,28 +115,37 @@ class ModuleInstallBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final List<ModuleBootstrapState> modules =
         ref.watch(moduleBootstrapStatesProvider).valueOrNull ??
-            const <ModuleBootstrapState>[];
+        const <ModuleBootstrapState>[];
     final List<TaskProgressState> tasks =
         ref.watch(taskProgressStatesProvider).valueOrNull ??
-            const <TaskProgressState>[];
-    final List<BannerCard> cards = mergeBannerCards(modules, tasks);
+        const <TaskProgressState>[];
 
-    return Stack(
-      children: <Widget>[
-        child,
-        if (cards.isNotEmpty)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
-              child: IgnorePointer(
-                child: _BannerOverlay(cards: cards),
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: ModuleProgressOwnership.instance.suppressed,
+      builder: (context, suppressed, _) {
+        final List<ModuleBootstrapState> visibleModules = suppressed.isEmpty
+            ? modules
+            : modules
+                  .where((module) => !suppressed.contains(module.module))
+                  .toList(growable: false);
+        final List<BannerCard> cards = mergeBannerCards(visibleModules, tasks);
+
+        return Stack(
+          children: <Widget>[
+            child,
+            if (cards.isNotEmpty)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: IgnorePointer(child: _BannerOverlay(cards: cards)),
+                ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -219,8 +232,9 @@ class _BannerCardView extends StatelessWidget {
                           card.label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: textTheme.titleSmall
-                              ?.copyWith(color: scheme.onPrimaryContainer),
+                          style: textTheme.titleSmall?.copyWith(
+                            color: scheme.onPrimaryContainer,
+                          ),
                         ),
                       ),
                       if (card.stage != null) ...<Widget>[
@@ -246,8 +260,9 @@ class _BannerCardView extends StatelessWidget {
                       value: card.progress,
                       minHeight: AppSpacing.xs,
                       color: scheme.primary,
-                      backgroundColor: scheme.onPrimaryContainer
-                          .withValues(alpha: _progressTrackOpacity),
+                      backgroundColor: scheme.onPrimaryContainer.withValues(
+                        alpha: _progressTrackOpacity,
+                      ),
                     ),
                   ),
                   if (card.detail != null) ...<Widget>[

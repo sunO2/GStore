@@ -5,6 +5,9 @@ library;
 
 class AppRoute {
   static const String home = '/';
+
+  /// 插件准备中转页（由全局路由守卫在目标插件未就绪时跳转）。
+  static const String modulePrepare = '/GStore/modulePrepare';
   static const String appDetail = '/GStore/appDetail';
   static const String search = '/GStore/search';
 
