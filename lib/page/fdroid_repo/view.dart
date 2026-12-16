@@ -6,6 +6,7 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gstore/core/design/design_tokens.dart';
 import 'package:gstore/core/fdroid/FdroidRepoModels.dart';
+import 'package:gstore/core/fdroid/fdroid_repo_auto_sync.dart';
 import 'package:gstore/page/fdroid_repo/logic.dart';
 import 'package:gstore/page/fdroid_repo/state.dart';
 
@@ -17,7 +18,8 @@ class FdroidRepoPage extends ConsumerStatefulWidget {
   ConsumerState<FdroidRepoPage> createState() => _FdroidRepoPageState();
 }
 
-class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
+class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
+    with WidgetsBindingObserver {
   /// 页面控制器与状态（build 时从 ref 取，供各构建子方法使用）
   FdroidRepoNotifier get notifier => ref.read(fdroidRepoProvider.notifier);
   FdroidRepoState get state => ref.watch(fdroidRepoProvider);
@@ -25,8 +27,43 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 首次挂载初始化（等价原 GetX onInit；幂等，重复调用自动跳过）
-    Future.microtask(() => ref.read(fdroidRepoProvider.notifier).start());
+    Future.microtask(_bootstrap);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    // 回到前台时再次消费可能新到的深链（不会自动加源，仍需用户确认）。
+    if (lifecycle != AppLifecycleState.resumed) return;
+    Future.microtask(() async {
+      final n = ref.read(fdroidRepoProvider.notifier);
+      await n.start();
+      if (!mounted) return;
+      await _promptPendingDeepLink();
+    });
+  }
+
+  Future<void> _bootstrap() async {
+    final n = ref.read(fdroidRepoProvider.notifier);
+    await n.start();
+    if (!mounted) return;
+    await _promptPendingDeepLink();
+  }
+
+  /// 拿到 context 后弹出深链确认弹层（预填 url/name/fingerprint）。
+  Future<void> _promptPendingDeepLink() async {
+    if (!mounted) return;
+    final link = notifier.takePendingDeepLink();
+    if (link == null) return;
+    if (!mounted) return;
+    await notifier.confirmDeepLinkSource(context, link);
   }
 
   @override
@@ -126,7 +163,12 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
             if (stats.isEmpty)
               Text('暂无源', style: theme.textTheme.bodySmall)
             else
-              for (final stat in stats) _buildStatRow(theme, stat),
+              for (final stat in stats)
+                _buildStatRow(
+                  theme,
+                  stat,
+                  state.repoMetaBySourceId[stat.source.id],
+                ),
             if (stats.length > 1) ...[
               const Divider(height: 1),
               Padding(
@@ -153,17 +195,30 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
   ///
   /// 不套 ListTile：地址与同步详情可能较长，ListTile 的 subtitle 最多 3 行会截断，
   /// 这里用 Column 让它自然换行（长文本宁可换行也不省略）。
-  Widget _buildStatRow(ThemeData theme, FdroidSourceStat stat) {
+  Widget _buildStatRow(
+    ThemeData theme,
+    FdroidSourceStat stat,
+    Map<String, dynamic>? meta,
+  ) {
     final sync = stat.lastSync;
+    final health = _metaHealthLines(meta);
+    final archive = stat.source.archiveUrl ?? '';
     final detail = <String>[
-      [stat.source.repoUrl, if (!stat.enabled) '未启用'].join(' · '),
+      [
+        stat.source.repoUrl,
+        if (stat.source.priority != 0) '优先级 ${stat.source.priority}',
+        if (archive.isNotEmpty) 'Archive ${_shortUrl(archive)}',
+        if (!stat.enabled) '未启用',
+      ].join(' · '),
       if (sync != null)
         '上次同步 ${_formatSyncTime(sync.at)} · ${sync.incremental ? '增量' : '全量'}'
             '${sync.totalApps != null ? ' · ${sync.totalApps} 个应用' : ''}'
             '${sync.elapsedMs != null ? ' · ${sync.elapsedMs}ms' : ''}'
+            '${sync.verified ? ' · 校验通过' : ''}'
             '${sync.resolvedUrl != null && sync.resolvedUrl!.isNotEmpty ? '\n实际地址 ${sync.resolvedUrl}' : ''}'
       else
         '本次会话未同步',
+      if (health.isNotEmpty) health.join(' · '),
     ].join('\n');
 
     return Padding(
@@ -210,6 +265,43 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
     return sameDay ? hm : '${two(t.month)}-${two(t.day)} $hm';
   }
 
+  /// 源元信息健康行：失败计数 / 最近错误 / 校验状态 / 声明镜像 / 指纹。
+  List<String> _metaHealthLines(Map<String, dynamic>? meta) {
+    if (meta == null) return const [];
+    final lines = <String>[];
+    final verified = meta['verified'];
+    if (verified is bool) {
+      lines.add(verified ? '校验通过' : '校验未通过');
+    }
+    final failRaw = meta['fail_count'] ?? meta['failCount'];
+    final failCount = failRaw is num
+        ? failRaw.toInt()
+        : int.tryParse('${failRaw ?? ''}') ?? 0;
+    if (failCount > 0) lines.add('失败 $failCount 次');
+    final lastError = (meta['last_error'] ?? meta['lastError'])
+            ?.toString()
+            .trim() ??
+        '';
+    if (lastError.isNotEmpty) lines.add('最近错误：$lastError');
+    final mirrors = meta['mirrors'];
+    if (mirrors is List && mirrors.isNotEmpty) {
+      lines.add('声明镜像 ${mirrors.length} 条');
+    }
+    final fp = (meta['fingerprint'] ?? '').toString().trim();
+    if (fp.isNotEmpty) lines.add('指纹 ${_shortFingerprint(fp)}');
+    final resolved = (meta['resolved_url'] ?? meta['resolvedUrl'])
+            ?.toString()
+            .trim() ??
+        '';
+    if (resolved.isNotEmpty) lines.add('元信息地址 $resolved');
+    return lines;
+  }
+
+  String _shortUrl(String url) {
+    if (url.length <= 42) return url;
+    return '${url.substring(0, 24)}…${url.substring(url.length - 14)}';
+  }
+
   /// 构建操作按钮
   Widget _buildActionButtons(BuildContext context, FdroidRepoState state) {
     return Card(
@@ -229,10 +321,72 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
               label: const Text('清空数据'),
               onPressed: state.isLoading ? null : notifier.clearData,
             ),
+            const SizedBox(height: AppSpacing.sm),
+            OutlinedButton.icon(
+              icon: const Icon(TablerIcons.clock),
+              label: Text('自动同步：${_autoSyncLabel(state.autoSyncIntervalHours)}'),
+              onPressed: () => _showAutoSyncSheet(context),
+            ),
+            if (state.autoSyncSyncing || state.autoSyncLastAt != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                state.autoSyncSyncing
+                    ? '自动同步进行中…'
+                    : '上次自动同步 ${_formatSyncTime(state.autoSyncLastAt!)}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  String _autoSyncLabel(int hours) {
+    if (hours <= 0) return '关闭';
+    return '每 $hours 小时';
+  }
+
+  /// 自动同步设置弹层（关闭 / 6 / 12 / 24 小时）。
+  Future<void> _showAutoSyncSheet(BuildContext context) async {
+    final current = state.autoSyncIntervalHours;
+    final result = await AppSheet.showCustom<int>(
+      context: context,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        return AppSheetScaffold(
+          title: '自动同步',
+          subtitle: '仅同步已启用的源；默认关闭，避免后台自动消耗流量',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final hours in FdroidRepoAutoSyncScheduler.intervalOptions)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    hours == current
+                        ? TablerIcons.circle_check
+                        : TablerIcons.circle,
+                    color: hours == current
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                  title: Text(hours == 0 ? '关闭' : '每 $hours 小时'),
+                  subtitle: Text(
+                    hours == 0 ? '不自动同步（默认）' : '定时更新全部已启用的源',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  onTap: () => Navigator.of(sheetContext).pop(hours),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (result == null) return;
+    await notifier.setAutoSyncInterval(result);
   }
 
   /// 构建源列表
@@ -263,9 +417,12 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
           ),
           Divider(height: 1),
           ...state.sources.map((source) {
-            // 副标题展示地址 + （有则）镜像数/已固定指纹：第三方源的身份与可用性一眼可见
+            final archiveUrl = source.archiveUrl ?? '';
+            // 副标题展示地址 + 优先级 + Archive + 镜像数/指纹：身份与可用性一眼可见
             final meta = <String>[
               source.repoUrl,
+              '优先级 ${source.priority}',
+              if (archiveUrl.isNotEmpty) 'Archive ${_shortUrl(archiveUrl)}',
               if (source.mirrors.isNotEmpty) '镜像 ${source.mirrors.length}',
               if (source.fingerprint != null && source.fingerprint!.isNotEmpty)
                 '指纹已固定 ${_shortFingerprint(source.fingerprint!)}',
@@ -273,7 +430,7 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
             return ListTile(
               title: Text(source.name),
               subtitle: Text(meta),
-              isThreeLine: source.fingerprint != null,
+              isThreeLine: source.fingerprint != null || archiveUrl.isNotEmpty,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -286,7 +443,9 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
                   PopupMenuButton<String>(
                     tooltip: '更多',
                     onSelected: (v) {
-                      if (v == 'mirrors') {
+                      if (v == 'priority') {
+                        _showPrioritySheet(context, source);
+                      } else if (v == 'mirrors') {
                         notifier.configureMirrors(context, source);
                       } else if (v == 'edit') {
                         notifier.editSource(context, source);
@@ -295,6 +454,7 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
                       }
                     },
                     itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'priority', child: Text('设置优先级')),
                       PopupMenuItem(value: 'mirrors', child: Text('配置镜像')),
                       PopupMenuItem(value: 'edit', child: Text('编辑源')),
                       PopupMenuItem(value: 'delete', child: Text('删除源')),
@@ -308,6 +468,19 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
         ],
       ),
     );
+  }
+
+  /// 设置优先级弹层（数字越小越优先）。
+  Future<void> _showPrioritySheet(
+    BuildContext context,
+    FdroidSource source,
+  ) async {
+    final result = await AppSheet.showCustom<int>(
+      context: context,
+      builder: (_) => _PriorityEditorSheet(source: source),
+    );
+    if (result == null) return;
+    await notifier.setSourcePriority(source, result);
   }
 
   /// 构建搜索结果
@@ -408,5 +581,84 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
     final clean = fp.replaceAll(':', '').toUpperCase();
     if (clean.length <= 16) return clean;
     return '${clean.substring(0, 8)}…${clean.substring(clean.length - 8)}';
+  }
+}
+
+
+/// 源优先级编辑弹层：简洁数字输入 + 说明（数字越小越优先）。
+class _PriorityEditorSheet extends StatefulWidget {
+  const _PriorityEditorSheet({required this.source});
+
+  final FdroidSource source;
+
+  @override
+  State<_PriorityEditorSheet> createState() => _PriorityEditorSheetState();
+}
+
+class _PriorityEditorSheetState extends State<_PriorityEditorSheet> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: '${widget.source.priority}');
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final raw = _controller.text.trim();
+    final value = int.tryParse(raw);
+    if (value == null || value < 0) {
+      setState(() => _errorText = '请输入不小于 0 的整数');
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppSheetScaffold(
+      title: '设置优先级',
+      subtitle: '源：${widget.source.name}',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: '优先级',
+              helperText: '数字越小越优先（0 最高）',
+              errorText: _errorText,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            '当前优先级：${widget.source.priority}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
+      ],
+    );
   }
 }

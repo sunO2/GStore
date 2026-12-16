@@ -51,6 +51,9 @@ class MainActivity : FlutterActivity() {
         /// 外部链接打开通道（EventChannel）：其他应用/分享把 http(s) 链接交给本应用。
         private const val BROWSER_INTENT_CHANNEL = "gstore/browser_intent"
 
+        /// F-Droid 仓库深链通道（EventChannel）：fdroidrepo(s):// → 仓库页确认添加。
+        private const val FDROID_REPO_INTENT_CHANNEL = "gstore/fdroid_repo_intent"
+
         /// 网站权限（摄像头/麦克风/定位）运行时授权通道。
         private const val SITE_PERMISSIONS_CHANNEL = "gstore/site_permissions"
         private const val REQUEST_SITE_PERMISSIONS = 0x5AF2
@@ -101,6 +104,10 @@ class MainActivity : FlutterActivity() {
     private var browserIntentSink: EventChannel.EventSink? = null
     private var pendingBrowserUrl: String? = null
 
+    /// F-Droid 仓库深链 EventChannel sink；Dart 侧未监听时先缓存最新一条深链。
+    private var fdroidRepoIntentSink: EventChannel.EventSink? = null
+    private var pendingFdroidRepoUrl: String? = null
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -148,7 +155,15 @@ class MainActivity : FlutterActivity() {
     /// 处理「用 GStore 打开链接 / 分享链接到 GStore」。
     private fun handleBrowserIntent(intent: Intent?) {
         when (intent?.action) {
-            Intent.ACTION_VIEW -> queueBrowserUrl(intent.dataString)
+            Intent.ACTION_VIEW -> {
+                // F-Droid 仓库深链走专用通道，不能被当成 http(s) URL 交给浏览器。
+                val scheme = intent.data?.scheme?.lowercase()
+                if (scheme == "fdroidrepo" || scheme == "fdroidrepos") {
+                    queueFdroidRepoUrl(intent.dataString)
+                } else {
+                    queueBrowserUrl(intent.dataString)
+                }
+            }
             Intent.ACTION_SEND -> {
                 val url = extractFirstUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
                 if (url == null) {
@@ -169,6 +184,18 @@ class MainActivity : FlutterActivity() {
             sink.success(url)
         } else {
             pendingBrowserUrl = url
+        }
+    }
+
+    /// 缓存/推送 F-Droid 仓库深链（sink 尚未监听时保留最新一条待处理）。
+    private fun queueFdroidRepoUrl(raw: String?) {
+        val url = raw?.trim().orEmpty()
+        if (!url.startsWith("fdroidrepo://") && !url.startsWith("fdroidrepos://")) return
+        val sink = fdroidRepoIntentSink
+        if (sink != null) {
+            sink.success(url)
+        } else {
+            pendingFdroidRepoUrl = url
         }
     }
 
@@ -329,6 +356,20 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     browserIntentSink = null
+                }
+            })
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, FDROID_REPO_INTENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    fdroidRepoIntentSink = events
+                    pendingFdroidRepoUrl?.let {
+                        events.success(it)
+                        pendingFdroidRepoUrl = null
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    fdroidRepoIntentSink = null
                 }
             })
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
@@ -622,7 +663,15 @@ class MainActivity : FlutterActivity() {
                     }
                     try {
                         val pm = packageManager
-                        val packageInfo = pm.getPackageArchiveInfo(apkPath, PackageManager.GET_META_DATA)
+                        val signingFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            PackageManager.GET_SIGNING_CERTIFICATES
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val legacy = PackageManager.GET_SIGNATURES
+                            legacy
+                        }
+                        val flags = PackageManager.GET_META_DATA or signingFlag
+                        val packageInfo = pm.getPackageArchiveInfo(apkPath, flags)
                             ?: run {
                                 result.error("PARSE", "无法解析 APK: $apkPath", null)
                                 return@setMethodCallHandler
@@ -637,12 +686,47 @@ class MainActivity : FlutterActivity() {
                         val appName = appInfo?.loadLabel(pm)?.toString() ?: ""
                         val iconBytes = appInfo?.let { drawableToPngBytes(it.loadIcon(pm)) }
 
+                        // 提取签名证书 SHA-256 指纹列表（小写 hex，无冒号）：
+                        // API 28+ 用 GET_SIGNING_CERTIFICATES + signingCertificateHistory，
+                        // 旧 API 用 GET_SIGNATURES。供安装前签名校验比对期望指纹。
+                        val signerDigests = LinkedHashSet<String>()
+                        fun addSignature(signature: android.content.pm.Signature?) {
+                            if (signature == null) return
+                            try {
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                    .digest(signature.toByteArray())
+                                val hex = digest.joinToString("") { b ->
+                                    (b.toInt() and 0xff).toString(16).padStart(2, '0')
+                                }
+                                if (hex.isNotEmpty()) signerDigests.add(hex)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            val signingInfo = packageInfo.signingInfo
+                            if (signingInfo != null) {
+                                val signers = if (signingInfo.hasMultipleSigners()) {
+                                    signingInfo.apkContentsSigners
+                                } else {
+                                    signingInfo.signingCertificateHistory
+                                }
+                                signers?.forEach { addSignature(it) }
+                            }
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val legacySignatures = packageInfo.signatures
+                            legacySignatures?.forEach { addSignature(it) }
+                        }
+                        val signerSha256 = signerDigests.toList()
+
                         result.success(mapOf(
                             "packageName" to (packageInfo.packageName ?: ""),
                             "versionName" to (packageInfo.versionName ?: ""),
                             "versionCode" to (packageInfo.versionCode ?: 0),
                             "appName" to appName,
                             "iconBytes" to (iconBytes ?: ByteArray(0)),
+                            "signerSha256" to signerSha256,
+                            "signatures" to signerSha256,
                         ))
                     } catch (e: Exception) {
                         result.error("PARSE", "解析 APK 失败: ${e.message}", null)

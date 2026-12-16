@@ -397,6 +397,18 @@ fn build_registry() -> Vec<ConfigEntry> {
             .default_json(json!(""))
             .docs("F-Droid 当前源 ID", "F-Droid current source ID")
             .build(),
+        EntrySpec::new(
+            "fdroid",
+            "auto_sync_interval_hours",
+            ConfigValueType::Int,
+        )
+        .default_json(json!(0))
+        .agent()
+        .docs(
+            "F-Droid 自动同步间隔（小时；0=关闭，支持 6/12/24）",
+            "F-Droid auto-sync interval in hours (0=off; supports 6/12/24)",
+        )
+        .build(),
         EntrySpec::new("discovery", "selected_channels", ConfigValueType::StringList)
             .default_json(json!([]))
             .docs("发现页选中的渠道", "Selected channels on the discovery page")

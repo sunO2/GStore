@@ -3,11 +3,13 @@ import 'package:gstore/core/service/app_installer_channel.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/download/apk_expected_signer_registry.dart';
 import 'package:gstore/core/download/download_facade.dart';
 import 'package:gstore/core/install/install_facade.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/platform/platform_channel.dart';
 import 'package:gstore/core/rust/core_bootstrap.dart';
+import 'package:gstore/core/service/apk_signature_verifier.dart';
 import 'package:gstore/core/shell/rust_shizuku_runner.dart';
 import 'package:shizuku_api/shizuku_api.dart';
 
@@ -234,6 +236,71 @@ class InstallManager implements IInstallService {
     if (value is int) return value;
     if (value is num) return value.toInt();
     return int.tryParse('${value ?? ''}');
+  }
+
+  /// 安装前签名校验守卫：仅当本次下载登记了期望签名者（F-Droid 索引）时生效。
+  ///
+  /// - 无登记（GitHub/vivo/手动选包等）→ 返回 null 放行；
+  /// - 有登记 → 调用 [ApkSignatureVerifier] 解析 APK 签名证书并比对，通过返回
+  ///   null；不匹配/无法解析返回错误原因，调用方必须拒绝安装并记录日志。
+  Future<String?> _verifyApkSignatureForInstall(
+    String apkPath, {
+    String? appId,
+    String? version,
+    String? fileName,
+    String? moduleTaskId,
+  }) async {
+    if (!_isAndroid) return null;
+    if (!apkPath.toLowerCase().endsWith('.apk')) return null;
+
+    final registry = ApkExpectedSignerRegistry.instance;
+    var expected = registry.lookup(
+      filePath: apkPath,
+      appId: appId,
+      version: version,
+      fileName: fileName,
+    );
+    if (expected == null && registry.isEmpty) return null;
+    if (expected == null && moduleTaskId != null && moduleTaskId.isNotEmpty) {
+      try {
+        final dto = await DownloadFacade.instance.get(moduleTaskId);
+        if (dto != null) {
+          expected = registry.lookup(
+            filePath: apkPath,
+            appId: dto.appId,
+            version: dto.version,
+            fileName: dto.fileName,
+          );
+        }
+      } catch (e) {
+        debugPrint('InstallManager: 查询下载任务元数据失败（非致命） - $e');
+      }
+    }
+    if (expected == null) return null;
+
+    final result = await ApkSignatureVerifier.instance.verify(
+      apkPath: apkPath,
+      expectedSignerSha256: expected.expectedSignerSha256,
+    );
+    if (result.allowed) {
+      if (result.verified) {
+        debugPrint(
+          'InstallManager: APK 签名校验通过 - path=$apkPath '
+          'signer=${expected.expectedSignerSha256}',
+        );
+      }
+      return null;
+    }
+    final reason = result.reason ?? '签名校验失败';
+    appLog.error('InstallManager: 拒绝安装（APK 签名校验失败）', data: {
+      'apkPath': apkPath,
+      'appId': expected.appId,
+      'version': expected.version,
+      'fileName': expected.fileName,
+      'expectedSignerSha256': expected.expectedSignerSha256,
+      'reason': reason,
+    });
+    return reason;
   }
 
   /// 发起系统安装器前捕获目标包快照；平台读取失败 → [available]=false。
@@ -464,6 +531,8 @@ class InstallManager implements IInstallService {
     _xapkInstaller = AppInstallerChannel.installXapk;
     _installedVersionCheck = null;
     _installedSnapshotCheck = _defaultInstalledSnapshot;
+    ApkExpectedSignerRegistry.instance.clearForTest();
+    ApkSignatureVerifier.resetForTest();
   }
 
   /// 当前是否视为 Android 平台
@@ -709,6 +778,18 @@ class InstallManager implements IInstallService {
         request,
         status: InstallReportStatus.failed,
         error: 'CORE_E_INSTALL_APK_MISSING: $apkPath',
+      );
+      return (InstallOutcome.failed, method);
+    }
+    final signatureError = await _verifyApkSignatureForInstall(
+      apkPath,
+      moduleTaskId: request.moduleTaskId,
+    );
+    if (signatureError != null) {
+      await _reportRequest(
+        request,
+        status: InstallReportStatus.failed,
+        error: 'CORE_E_INSTALL_SIGNATURE_FAILED: $signatureError',
       );
       return (InstallOutcome.failed, method);
     }
@@ -1333,6 +1414,11 @@ class InstallManager implements IInstallService {
       return (InstallOutcome.failed, _preferredMethod);
     }
 
+    final signatureError = await _verifyApkSignatureForInstall(filePath);
+    if (signatureError != null) {
+      return (InstallOutcome.failed, _preferredMethod);
+    }
+
     if (isXapkPath(filePath)) {
       return _installXapkDirect(filePath);
     }
@@ -1422,6 +1508,8 @@ class InstallManager implements IInstallService {
 
   /// 静默安装（仅 Shizuku，返回是否成功）
   Future<bool> silentInstall(String filePath) async {
+    final signatureError = await _verifyApkSignatureForInstall(filePath);
+    if (signatureError != null) return false;
     return _runShizukuCommand(_stageAndInstallCommand(filePath));
   }
 

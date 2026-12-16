@@ -256,21 +256,55 @@ class FdroidRustRepoManager {
     appLog.info('FdroidRustRepoManager: bridge 就绪（repo 模块按需安装）');
   }
 
-  /// 下载**指定源**（Task 版）：镜像与开关都取自该源自己的配置，
-  /// 数据落在该源自己的库里（多源互不覆盖）。
-  static Future<RustTask> downloadRepositoryTaskFor(FdroidSource source) async {
-    final starter = debugTaskStarter;
-    if (starter != null) return starter(source);
-    final inst = await instanceForSource(source);
+  /// 指纹归一化：去冒号/空白并转大写（与 Rust 侧比较规则一致）
+  static String normalizeFingerprintHex(String? fingerprint) =>
+      (fingerprint ?? '')
+          .replaceAll(':', '')
+          .replaceAll(RegExp(r'\s+'), '')
+          .trim()
+          .toUpperCase();
+
+  /// 构造下载 payload（供测试断言字段；生产也走这里）
+  ///
+  /// [mode]：`main`（默认主仓库）或 `archive`（旧版本归档，仅合并 versions）。
+  @visibleForTesting
+  static Map<String, dynamic> buildDownloadSpec(
+    FdroidSource source, {
+    String mode = 'main',
+  }) {
+    final isArchive = mode == 'archive';
+    final url = isArchive ? (source.archiveUrl ?? '').trim() : source.repoUrl;
+    final expected = normalizeFingerprintHex(source.fingerprint);
     final enabledMirrors = [
       for (final m in source.mirrors)
         if (m.enabled) m.url,
     ];
-    final spec = jsonEncode({
-      'url': source.repoUrl,
-      if (source.useMirrors && enabledMirrors.isNotEmpty) 'mirrors': enabledMirrors,
-      'mirror_first': source.useMirrors && enabledMirrors.isNotEmpty,
-    });
+    return {
+      'url': url,
+      if (!isArchive && source.useMirrors && enabledMirrors.isNotEmpty)
+        'mirrors': enabledMirrors,
+      'mirror_first':
+          !isArchive && source.useMirrors && enabledMirrors.isNotEmpty,
+      'mode': mode,
+      if (expected.isNotEmpty) 'expected_fingerprint': expected,
+    };
+  }
+
+  /// 下载**指定源**（Task 版）：镜像与开关都取自该源自己的配置，
+  /// 数据落在该源自己的库里（多源互不覆盖）。
+  ///
+  /// [mode] 为 `archive` 时下载 `source.archiveUrl`（旧版本归档合并）。
+  static Future<RustTask> downloadRepositoryTaskFor(
+    FdroidSource source, {
+    String mode = 'main',
+  }) async {
+    if (mode == 'archive' && (source.archiveUrl ?? '').trim().isEmpty) {
+      throw StateError('FdroidRustRepoManager: 源「${source.name}」未配置 archiveUrl');
+    }
+    final starter = debugTaskStarter;
+    if (starter != null) return starter(source);
+    final inst = await instanceForSource(source);
+    final spec = jsonEncode(buildDownloadSpec(source, mode: mode));
     final numericId = int.tryParse(await inst.instanceId);
     return RustTasks.start(
       module: 'repo',
@@ -279,6 +313,10 @@ class FdroidRustRepoManager {
       payload: Uint8List.fromList(utf8.encode(spec)),
     );
   }
+
+  /// 下载**指定源**的旧版本归档仓库（mode=archive）
+  static Future<RustTask> downloadArchiveTaskFor(FdroidSource source) =>
+      downloadRepositoryTaskFor(source, mode: 'archive');
 
   /// 在**指定源**内搜索
   static Future<List<AppInfo>> searchAppsIn(FdroidSource source, String keyword, {int limit = 50}) async {

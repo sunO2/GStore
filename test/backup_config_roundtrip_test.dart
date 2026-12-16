@@ -716,6 +716,7 @@ const Map<String, _WireType> _registryTypes = <String, _WireType>{
   ConfigKeys.agentModelCatalog: _WireType.jsonObject,
   ConfigKeys.fdroidSources: _WireType.jsonArray,
   ConfigKeys.lastSourceId: _WireType.string,
+  ConfigKeys.fdroidAutoSyncIntervalHours: _WireType.integer,
   ConfigKeys.selectedChannels: _WireType.stringList,
   ConfigKeys.perfProfiles: _WireType.jsonObject,
   ConfigKeys.perfProfilesEnabled: _WireType.boolean,

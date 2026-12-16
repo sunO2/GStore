@@ -18,6 +18,8 @@
 //! ```
 //! JAR 签名文件（`META-INF/*.RSA|.DSA|.EC`）就是这个 ContentInfo 的 DER。
 
+#![allow(dead_code)]
+
 use sha2::{Digest, Sha256};
 
 /// 单个 TLV：`(tag, header_start, value_start, value_end)`

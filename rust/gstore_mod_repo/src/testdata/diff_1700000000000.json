@@ -1,0 +1,1 @@
+{"repo":{"timestamp":1700000000001},"packages":{"com.example.v2":{"metadata":{"name":"V2 App","summary":"updated","icon":{"en-US":{"name":"/com.example.v2/en-US/icon.png"}}},"versions":{"2":{"file":{"name":"v2_2.apk","size":20,"sha256":"bb"},"manifest":{"versionCode":2,"versionName":"2.0"},"added":1700000001}}}}}

@@ -111,9 +111,9 @@ void main() {
   });
 
   test('runtime keys match the committed Rust registry exactly', () {
-    expect(ConfigKeys.all.length, 54,
-        reason: 'Rust 注册表应恰好有 54 个条目');
-    expect(rust.length, 54, reason: 'fixture 与 Rust 注册表条目数不一致');
+    expect(ConfigKeys.all.length, 55,
+        reason: 'Rust 注册表应恰好有 55 个条目');
+    expect(rust.length, 55, reason: 'fixture 与 Rust 注册表条目数不一致');
     expect(ConfigKeys.all.toSet(), rustByKey.keys.toSet(),
         reason: 'ConfigKeys 与 Rust 注册表 key 集合不一致');
     for (final key in ConfigKeys.all) {

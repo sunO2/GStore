@@ -20,12 +20,16 @@ class NativeApkInfo {
   /// 图标 PNG 字节（可能为空）
   final Uint8List? iconBytes;
 
+  /// APK 签名证书 SHA-256 指纹列表（小写 hex，无冒号；可能为空）
+  final List<String> signerSha256;
+
   NativeApkInfo({
     required this.packageName,
     required this.versionName,
     required this.versionCode,
     required this.appName,
     this.iconBytes,
+    this.signerSha256 = const <String>[],
   });
 }
 
@@ -55,6 +59,16 @@ class ApkNativeService {
       final packageName = (result['packageName'] as String?) ?? '';
       if (packageName.isEmpty) return null;
 
+      final rawSigners = result['signerSha256'] ?? result['signatures'];
+      final signerSha256 = <String>[];
+      if (rawSigners is List) {
+        for (final item in rawSigners) {
+          if (item == null) continue;
+          final value = item.toString().trim();
+          if (value.isNotEmpty) signerSha256.add(value);
+        }
+      }
+
       return NativeApkInfo(
         packageName: packageName,
         versionName: (result['versionName'] as String?) ?? '',
@@ -63,6 +77,7 @@ class ApkNativeService {
         iconBytes: result['iconBytes'] is Uint8List
             ? (result['iconBytes'] as Uint8List)
             : null,
+        signerSha256: List<String>.unmodifiable(signerSha256),
       );
     } catch (e) {
       appLog.error('ApkNativeService: 解析 APK 失败 - $e');

@@ -190,6 +190,10 @@ class ConfigKeys {
   /// F-Droid 当前源 id
   static const String lastSourceId = 'fdroid.last_source_id';
 
+  /// F-Droid 自动同步间隔（小时；0 = 关闭，支持 6/12/24）
+  static const String fdroidAutoSyncIntervalHours =
+      'fdroid.auto_sync_interval_hours';
+
   /// 发现页选中的渠道（字符串列表）
   static const String selectedChannels = 'discovery.selected_channels';
 
@@ -308,6 +312,7 @@ class ConfigKeys {
     agentModelCatalog,
     fdroidSources,
     lastSourceId,
+    fdroidAutoSyncIntervalHours,
     selectedChannels,
     perfProfiles,
     perfProfilesEnabled,
@@ -715,6 +720,16 @@ const List<ConfigEntry> _appCoreConfigEntries = <ConfigEntry>[
     category: 'fdroid',
     description: 'F-Droid 当前源 ID',
     descriptionEn: 'F-Droid current source ID',
+  ),
+  ConfigEntry(
+    key: ConfigKeys.fdroidAutoSyncIntervalHours,
+    type: ConfigValueType.int,
+    defaultValue: 0,
+    agentAccessible: true,
+    category: 'fdroid',
+    description: 'F-Droid 自动同步间隔（小时；0=关闭，支持 6/12/24）',
+    descriptionEn:
+        'F-Droid auto-sync interval in hours (0=off; supports 6/12/24)',
   ),
   ConfigEntry(
     key: ConfigKeys.selectedChannels,

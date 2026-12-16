@@ -76,6 +76,10 @@ class FdroidSource {
   /// 用于确认第三方源身份（TOFU）；为空表示未固定。
   final String? fingerprint;
 
+  /// 可选的旧版本归档仓库地址（`archive.f-droid.org` 等）。
+  /// 主索引加载成功后追加合并归档中的旧版本 APK 元数据，失败不阻断主源。
+  final String? archiveUrl;
+
   FdroidSource({
     required this.id,
     required this.name,
@@ -86,6 +90,7 @@ class FdroidSource {
     List<dynamic>? mirrors,
     this.fingerprint,
     this.useMirrors = true,
+    this.archiveUrl,
   }) : mirrors = [
           for (final m in mirrors ?? const [])
             m is FdroidMirror ? m : FdroidMirror(url: m as String),
@@ -105,6 +110,7 @@ class FdroidSource {
           const [],
       fingerprint: json['fingerprint'] as String?,
       useMirrors: json['useMirrors'] as bool? ?? true,
+      archiveUrl: json['archiveUrl'] as String?,
     );
   }
 
@@ -119,6 +125,7 @@ class FdroidSource {
       'mirrors': mirrors.map((m) => m.toJson()).toList(),
       'useMirrors': useMirrors,
       if (fingerprint != null) 'fingerprint': fingerprint,
+      if (archiveUrl != null && archiveUrl!.isNotEmpty) 'archiveUrl': archiveUrl,
     };
   }
 
@@ -157,6 +164,7 @@ class FdroidSource {
     List<FdroidMirror>? mirrors,
     String? fingerprint,
     bool? useMirrors,
+    String? archiveUrl,
   }) {
     return FdroidSource(
       id: id ?? this.id,
@@ -167,6 +175,7 @@ class FdroidSource {
       mirrors: mirrors ?? this.mirrors,
       fingerprint: fingerprint ?? this.fingerprint,
       useMirrors: useMirrors ?? this.useMirrors,
+      archiveUrl: archiveUrl ?? this.archiveUrl,
     );
   }
 

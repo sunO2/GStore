@@ -165,6 +165,13 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
   /// 某源最近一次同步结果（未同步过返回 null）
   FdroidSyncInfo? syncInfoFor(FdroidSource source) => _syncInfo[identityKeyFor(source)];
 
+  /// 源身份键 → 最近一次 archive 追加加载的错误（主源成功但归档失败时记录，不阻断主源）
+  final Map<String, String> _archiveErrors = {};
+
+  /// 某源最近一次归档加载错误；null 表示未失败或未配置 archiveUrl。
+  String? archiveErrorFor(FdroidSource source) =>
+      _archiveErrors[identityKeyFor(source)];
+
   /// 源身份键 → 该源**实际生效**的资源基址（模块 `resolved_url`）。
   ///
   /// 资源地址的唯一产出方：由下载结果回填，冷启动/换源时用 [ensureBaseFor] 从该源
@@ -800,7 +807,20 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
         return (count: 0, ok: false);
       }
       // 用签名里提取的真实指纹做事后校验：自动回填 + 同源判定（保留原语义）
-      await _syncSignerFingerprint(source, result.payload);
+      final fingerprintOk = await _syncSignerFingerprint(source, result.payload);
+      if (!fingerprintOk) {
+        final message = _errorMessage ?? '「${source.name}」签名指纹校验失败';
+        if (_errorMessage == null || _errorMessage!.isEmpty) {
+          _errorMessage = message;
+        }
+        _failSyncTask(StateError(message));
+        notifyListeners();
+        return (count: 0, ok: false);
+      }
+      // 主索引成功后追加加载归档（失败仅记录，不阻断主源）
+      if ((source.archiveUrl ?? '').trim().isNotEmpty) {
+        await _loadArchiveFor(source);
+      }
       final count = await rust.FdroidRustRepoManager.appCountIn(source);
       // 解析/入库完成 → 就绪；终态 ready 由 _finishLoading 统一发布。
       _syncTicket?.update(stage: '已就绪', progress: 1.0);
@@ -1136,31 +1156,47 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
   }
 
   /// 移除源
-  /// 从下载结果里取模块提取的签名指纹（只解析证书 DER 后 SHA-256，不验签）
-  static String _fingerprintOf(List<int> payload) {
+  /// 从下载结果里取签名与指纹状态。
+  ///
+  /// 兼容旧后端载荷（无 `signature_verified` 字段时按既有 `signer_fingerprint`
+  /// 语义处理）；新载荷明确 `signature_verified=false` 时不得自动回填指纹。
+  static ({String fingerprint, bool? signatureVerified, bool? fingerprintMatched})
+      _downloadTrustInfo(List<int> payload) {
     try {
       final json = jsonDecode(utf8.decode(payload)) as Map<String, dynamic>;
-      return json['signer_fingerprint'] as String? ?? '';
+      final fp = (json['signer_fingerprint'] ?? json['fingerprint']) as String? ?? '';
+      final bool? sigVerified = json.containsKey('signature_verified')
+          ? json['signature_verified'] == true
+          : null;
+      final matchedRaw = json['fingerprint_matched'];
+      final bool? matched = matchedRaw is bool ? matchedRaw : null;
+      return (
+        fingerprint: fp,
+        signatureVerified: sigVerified,
+        fingerprintMatched: matched,
+      );
     } catch (_) {
-      return '';
+      return (fingerprint: '', signatureVerified: null, fingerprintMatched: null);
     }
   }
 
   /// 用真实指纹做事后处理：
-  /// 1) 源没记指纹 → **自动回填**（供同源判定/TOFU 使用；**不改变存储槽位**，
+  /// 1) 源没记指纹 → **自动回填**（仅在签名验证通过/旧载荷兼容时；**不改变存储槽位**，
   ///    槽位恒为 `storageIdentity(source)` = 源 id，避免首次加载中途翻槽）
   /// 2) 与已有源指纹相同 → 判定**同源重复**并提示
-  /// 3) 与已记指纹不一致 → 可疑（可能换了签名密钥），明确告警
-  /// 下载结果摘要：**增量是否生效一眼可见**（日志导出即可核对省了多少）
+  /// 3) 与已记指纹不一致 → 签名/指纹被拒绝，服务层加载失败（不静默成功）
+  /// 返回 false 表示需要让本次加载失败。
   void _logDownloadSummary(FdroidSource source, List<int> payload) {
     try {
       final m = jsonDecode(utf8.decode(payload)) as Map<String, dynamic>;
       final incremental = m['incremental'] == true;
       final resolved = m['resolved_url'] as String?;
+      final sigVerified = m['signature_verified'] == true;
       appLog.info('FdroidRepoManager: 「${source.name}」加载完成 → '
           '${incremental ? '增量更新（entry.json + diff）' : '全量下载'}'
           '，应用 ${m['total_apps']}，耗时 ${m['download_time_ms']}ms'
           '${m['verified'] == true ? '，SHA-256 已校验' : ''}'
+          '${sigVerified ? '，签名已验证' : ''}'
           '，地址 $resolved');
       // 按源记同步结果（含本次实际生效的基址）——供界面逐源如实展示
       _syncInfo[identityKeyFor(source)] = FdroidSyncInfo(
@@ -1180,18 +1216,41 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
     }
   }
 
-  Future<void> _syncSignerFingerprint(FdroidSource source, List<int> payload) async {
+  Future<bool> _syncSignerFingerprint(FdroidSource source, List<int> payload) async {
     _logDownloadSummary(source, payload);
-    final fp = _fingerprintOf(payload);
-    if (fp.isEmpty) return;
+    final info = _downloadTrustInfo(payload);
+    final fp = info.fingerprint;
     final i = _sources.indexWhere((s) => s.id == source.id);
-    if (i < 0) return;
-    final recorded = (_sources[i].fingerprint ?? '').replaceAll(':', '').toUpperCase();
-    final actual = fp.replaceAll(':', '').toUpperCase();
+    final recorded = i >= 0
+        ? (_sources[i].fingerprint ?? '').replaceAll(':', '').trim().toUpperCase()
+        : (source.fingerprint ?? '').replaceAll(':', '').trim().toUpperCase();
+
+    if (info.fingerprintMatched == false) {
+      _errorMessage = '「${source.name}」签名指纹与配置不一致，已拒绝加载';
+      appLog.error('FdroidRepoManager: $_errorMessage');
+      notifyListeners();
+      return false;
+    }
+    if (fp.isEmpty) return true;
+
+    final actual = rust.FdroidRustRepoManager.normalizeFingerprintHex(fp);
+    // 新后端明确未通过签名验证：不自动接受/回填未验签指纹
+    if (info.signatureVerified == false) {
+      if (recorded.isNotEmpty) {
+        _errorMessage = '「${source.name}」仓库签名未通过验证，已拒绝使用记录指纹的源';
+        appLog.error('FdroidRepoManager: $_errorMessage');
+        notifyListeners();
+        return false;
+      }
+      appLog.warning('FdroidRepoManager: 「${source.name}」下载结果未通过签名验证，'
+          '忽略未验签指纹，不自动回填');
+      return true;
+    }
+    if (i < 0) return true;
 
     for (final other in _sources) {
       if (other.id == source.id) continue;
-      final o = (other.fingerprint ?? '').replaceAll(':', '').toUpperCase();
+      final o = rust.FdroidRustRepoManager.normalizeFingerprintHex(other.fingerprint);
       if (o.isNotEmpty && o == actual) {
         appLog.warning('FdroidRepoManager: 「${source.name}」与「${other.name}」**同源**'
             '（签名指纹一致）——按 F-Droid 层级应只保留一个源，其余作为它的镜像');
@@ -1209,8 +1268,67 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
       }
       appLog.info('FdroidRepoManager: 已从签名回填「${source.name}」指纹 $fp');
     } else if (recorded != actual) {
-      appLog.warning('FdroidRepoManager: 「${source.name}」指纹与记录不一致'
-          '（记录=$recorded，实际=$actual）——仓库可能更换了签名密钥');
+      _errorMessage =
+          '「${source.name}」指纹与记录不一致（记录=$recorded，实际=$actual）——仓库可能更换了签名密钥';
+      appLog.error('FdroidRepoManager: $_errorMessage');
+      notifyListeners();
+      return false;
+    }
+    return true;
+  }
+
+  /// 主索引成功后追加加载 archive 仓库。
+  ///
+  /// - 失败只写入 [_archiveErrors] 并记日志，**不**设置 `_errorMessage` / 不阻断主源；
+  /// - 不覆盖主仓库的 resolved_url/指纹/元信息（Rust 侧 archive 模式只合并 versions）；
+  /// - 与主源加载同处 `_loadOneSource` 单飞 Future 内，避免并发重复下载。
+  Future<void> _loadArchiveFor(FdroidSource source) async {
+    final key = identityKeyFor(source);
+    final archiveUrl = (source.archiveUrl ?? '').trim();
+    if (archiveUrl.isEmpty) return;
+    _syncTicket?.update(stage: '加载归档版本…');
+    try {
+      final task = await rust.FdroidRustRepoManager.downloadArchiveTaskFor(source);
+      final sub = task.progress.listen((_) {});
+      RustTaskResult result;
+      try {
+        result = await task.completion.timeout(const Duration(minutes: 3));
+      } on TimeoutException {
+        await task.cancel();
+        rethrow;
+      } finally {
+        await sub.cancel();
+      }
+      if (result.outcome == RustTaskOutcome.error) {
+        _archiveErrors[key] = result.error;
+        appLog.warning(
+            'FdroidRepoManager: 「${source.name}」归档加载失败（不影响主源） - ${result.error}');
+        notifyListeners();
+        return;
+      }
+      if (result.outcome == RustTaskOutcome.cancelled) {
+        _archiveErrors[key] = '已取消';
+        appLog.warning('FdroidRepoManager: 「${source.name}」归档加载已取消（不影响主源）');
+        notifyListeners();
+        return;
+      }
+      _archiveErrors.remove(key);
+      var merged = '';
+      try {
+        final payload =
+            jsonDecode(utf8.decode(result.payload)) as Map<String, dynamic>;
+        merged = '${payload['total_apps'] ?? 0}';
+        if (payload['fingerprint_matched'] == false) {
+          _archiveErrors[key] = '归档签名指纹不匹配';
+        }
+      } catch (_) {}
+      appLog.info(
+          'FdroidRepoManager: 「${source.name}」归档合并完成（更新 $merged 个已有应用版本）');
+      notifyListeners();
+    } catch (e) {
+      _archiveErrors[key] = e.toString();
+      appLog.warning('FdroidRepoManager: 「${source.name}」归档加载失败（不影响主源） - $e');
+      notifyListeners();
     }
   }
 
@@ -1333,6 +1451,7 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
       try {
         final inst = await rust.FdroidRustRepoManager.instanceForSource(source);
         await inst.callModule('clear_apps');
+        _archiveErrors.remove(identityKeyFor(source));
         appLog.info('FdroidRepoManager: 源「${source.name}」逻辑身份已变，已清空其库槽');
       } catch (e) {
         appLog.error('FdroidRepoManager: 清空源「${source.name}」库槽失败 - $e');
@@ -1344,7 +1463,20 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
   }
 
   Future<void> removeSource(String sourceId) async {
+    FdroidSource? removed;
+    for (final s in _sources) {
+      if (s.id == sourceId) {
+        removed = s;
+        break;
+      }
+    }
     _sources.removeWhere((s) => s.id == sourceId);
+    if (removed != null) {
+      final key = identityKeyFor(removed);
+      _archiveErrors.remove(key);
+      _resolvedBases.remove(key);
+      _syncInfo.remove(key);
+    }
     notifyListeners();
     await _saveSources();
 
@@ -1364,8 +1496,9 @@ class FdroidRepoManager extends ChangeNotifier implements IFdroidRepoService {
     appLog.info('FdroidRepoManager: 开始清空数据...');
 
     try {
-      // 调用 Rust 清空数据库
+      // 调用 Rust 清空数据库（含 archive_* 归档元信息清理）
       final count = await rust.FdroidRustRepoManager.clearApps();
+      _archiveErrors.clear();
       appLog.info('FdroidRepoManager: 已清空 $count 个应用');
     } catch (e) {
       appLog.error('FdroidRepoManager: 清空数据失败 - $e');

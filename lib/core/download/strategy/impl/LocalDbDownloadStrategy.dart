@@ -33,6 +33,10 @@ class LocalDbDownloadStrategy extends BaseDownloadStrategy {
       log('未配置代理，使用原始URL');
     }
 
-    return buildBaseRequest(url: finalUrl);
+    return buildBaseRequest(
+      url: finalUrl,
+      expectedSha256: downloadInfo.resolvedExpectedSha256,
+      expectedSignerSha256: downloadInfo.resolvedExpectedSignerSha256,
+    );
   }
 }

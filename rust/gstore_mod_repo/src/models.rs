@@ -43,4 +43,13 @@ pub struct DownloadResult {
     /// 本次是否走了**增量更新**（entry.json + diff 合并）
     #[serde(default)]
     pub incremental: bool,
+    /// 是否完成了密码学签名验证（entry.jar / index-v1.jar）
+    #[serde(default)]
+    pub signature_verified: bool,
+    /// 与 signer_fingerprint 同值（语义更清晰的别名）
+    #[serde(default)]
+    pub fingerprint: String,
+    /// 源配置了指纹时是否匹配；未配置指纹（无约束）为 None
+    #[serde(default)]
+    pub fingerprint_matched: Option<bool>,
 }

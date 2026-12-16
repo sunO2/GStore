@@ -43,6 +43,11 @@ class VivoDownloadStrategy extends BaseDownloadStrategy {
     // Vivo 渠道直接使用原始 URL
     log('使用原始 URL: ${downloadInfo.url}');
 
-    return buildBaseRequest(url: downloadInfo.url, headers: headers);
+    return buildBaseRequest(
+      url: downloadInfo.url,
+      headers: headers,
+      expectedSha256: downloadInfo.resolvedExpectedSha256,
+      expectedSignerSha256: downloadInfo.resolvedExpectedSignerSha256,
+    );
   }
 }

@@ -204,6 +204,23 @@
     "example": null
   },
   {
+    "key": "fdroid.auto_sync_interval_hours",
+    "value_type": "int",
+    "revision": 0,
+    "sensitive": false,
+    "agent_accessible": true,
+    "visibility": "owner",
+    "default_json": 0,
+    "description_zh": "F-Droid 自动同步间隔（小时；0=关闭，支持 6/12/24）",
+    "description_en": "F-Droid auto-sync interval in hours (0=off; supports 6/12/24)",
+    "category": "fdroid",
+    "unit": null,
+    "min": null,
+    "max": null,
+    "enum_values": [],
+    "example": null
+  },
+  {
     "key": "fdroid.last_source_id",
     "value_type": "string",
     "revision": 0,

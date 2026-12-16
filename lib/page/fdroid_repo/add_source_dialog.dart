@@ -13,6 +13,7 @@ class AddSourceResult {
     required this.name,
     required this.url,
     this.fingerprint,
+    this.archiveUrl,
   });
 
   final String name;
@@ -20,6 +21,9 @@ class AddSourceResult {
 
   /// 深链里给出的仓库签名指纹（SHA-256，大写去冒号）；为空表示用户未固定
   final String? fingerprint;
+
+  /// 可选的 Archive 仓库地址（用于旧版本/归档索引；空表示未配置）
+  final String? archiveUrl;
 }
 
 /// 添加 F-Droid 源
@@ -46,8 +50,23 @@ class AddSourceDialog extends StatefulWidget {
     );
   }
 
+  /// 校验并归一化 Archive 仓库地址。
+  ///
+  /// - 空白输入返回 null（表示未配置）；
+  /// - 仅接受 http/https（含 `fdroidrepo://` / `fdroidrepos://` 归一化后）；
+  /// - 非法输入返回 null，由调用方区分「空」与「非法」。
+  static String? parseArchiveUrl(String input) {
+    final text = input.trim();
+    if (text.isEmpty) return null;
+    final parsed = FdroidRepoDeepLink.parse(text);
+    if (parsed == null) return null;
+    final uri = Uri.tryParse(parsed.url);
+    if (uri == null || uri.host.isEmpty) return null;
+    if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+    return parsed.url;
+  }
+
   /// 根据地址推导默认源名称（去掉 www. 的域名）
-  @visibleForTesting
   static String defaultSourceName(String url) {
     final host = Uri.tryParse(url)?.host ?? '';
     if (host.isEmpty) return '';
@@ -74,6 +93,7 @@ class AddSourceDialog extends StatefulWidget {
 class _AddSourceDialogState extends State<AddSourceDialog> {
   final _nameController = TextEditingController();
   final _urlController = TextEditingController();
+  final _archiveController = TextEditingController();
 
   /// 从深链解析出的期望指纹（大写去冒号）
   String? _fingerprint;
@@ -91,6 +111,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     if (init != null) {
       _nameController.text = init.name;
       _urlController.text = init.url;
+      _archiveController.text = init.archiveUrl ?? '';
       _fingerprint = init.fingerprint;
       _fingerprintHost = Uri.tryParse(init.url)?.host;
     }
@@ -102,6 +123,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     _urlController.removeListener(_onUrlChanged);
     _nameController.dispose();
     _urlController.dispose();
+    _archiveController.dispose();
     super.dispose();
   }
 
@@ -169,8 +191,24 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       AppDialogs.showError('请输入有效的仓库地址（http/https 或 fdroidrepos:// 深链）');
       return;
     }
+    final archiveText = _archiveController.text.trim();
+    String? archiveUrl;
+    if (archiveText.isNotEmpty) {
+      archiveUrl = AddSourceDialog.parseArchiveUrl(archiveText);
+      if (archiveUrl == null) {
+        AppDialogs.showError(
+          'Archive 仓库地址无效（需为 http/https 或 fdroidrepo(s):// 链接）',
+        );
+        return;
+      }
+    }
     Navigator.of(context).pop(
-      AddSourceResult(name: name, url: parsed.url, fingerprint: _fingerprint),
+      AddSourceResult(
+        name: name,
+        url: parsed.url,
+        fingerprint: _fingerprint,
+        archiveUrl: archiveUrl,
+      ),
     );
   }
 
@@ -197,6 +235,16 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
             controller: _nameController,
             decoration: const InputDecoration(
               labelText: '源名称',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          TextField(
+            controller: _archiveController,
+            decoration: const InputDecoration(
+              labelText: 'Archive 仓库地址（可选）',
+              hintText: 'https://archive.example.com/fdroid/repo',
+              helperText: '用于旧版本/归档索引，可留空',
               border: OutlineInputBorder(),
             ),
           ),

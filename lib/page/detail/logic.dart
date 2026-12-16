@@ -17,8 +17,14 @@ import 'package:gstore/core/event/live_refresh.dart';
 import 'package:gstore/core/model/AppDetailInfo.dart';
 import 'package:gstore/core/model/AppDetailRequest.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
+import 'package:gstore/core/download/core/download_request.dart';
 import 'package:gstore/core/download/model/download_task.dart';
 import 'package:gstore/core/download/download_module_unavailable_exception.dart';
+import 'package:gstore/core/download/strategy/impl/FdroidDownloadStrategy.dart';
+import 'package:gstore/core/download/strategy/impl/GitHubDownloadStrategy.dart';
+import 'package:gstore/core/download/strategy/impl/HttpDownloadStrategy.dart';
+import 'package:gstore/core/download/strategy/impl/LocalDbDownloadStrategy.dart';
+import 'package:gstore/core/download/strategy/impl/VivoDownloadStrategy.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/script/rust_script_detail_channel.dart';
 import 'package:gstore/core/script/rust_script_lane.dart';
@@ -411,12 +417,14 @@ class DetailLogic
     }
     unawaited(() async {
       try {
-        final task = await service.download(
-          appId,
-          appName,
-          version,
-          downloadUrl,
-          fileName,
+        final task = await _startDownloadTaskWithIntegrity(
+          service: service,
+          download: download,
+          appId: appId,
+          appName: appName,
+          version: version,
+          fileName: fileName,
+          downloadUrl: downloadUrl,
           downloadSize: download.size ?? downloadSize,
         );
         state.currentDownload = task;
@@ -440,6 +448,70 @@ class DetailLogic
         appLog.error('DetailLogic: startDownload 失败 - $e');
       }
     }());
+  }
+
+  /// 发起下载：若下载项带有完整性期望（sha256 / 期望签名者），走策略 +
+  /// `downloadWithContext` 把期望字段透传给下载内核；否则保持原有
+  /// `service.download` 路径，避免影响 GitHub/vivo 等渠道的既有行为。
+  Future<DownloadTask> _startDownloadTaskWithIntegrity({
+    required IDownloadService service,
+    required DownloadInfo download,
+    required String appId,
+    required String appName,
+    required String version,
+    required String fileName,
+    required String downloadUrl,
+    int? downloadSize,
+  }) async {
+    final expectedSha256 = download.resolvedExpectedSha256;
+    final expectedSignerSha256 = download.resolvedExpectedSignerSha256;
+    if (expectedSha256 != null || expectedSignerSha256 != null) {
+      DownloadRequest? request;
+      final detail = state.detailInfo;
+      if (detail != null) {
+        final manager = DownloadStrategyManager.instance;
+        if (!manager.hasStrategy(detail.channelType)) {
+          manager.registerAll([
+            LocalDbDownloadStrategy(),
+            VivoDownloadStrategy(),
+            GitHubDownloadStrategy(),
+            HttpDownloadStrategy(),
+            FdroidDownloadStrategy(),
+          ]);
+        }
+        try {
+          request = await manager.createRequest(download, detail);
+        } catch (e) {
+          appLog.warning('DetailLogic: 创建完整性下载请求失败，回退基础请求 - $e');
+        }
+      }
+      final merged = DownloadRequest(
+        url: request?.url ?? downloadUrl,
+        savePath: request?.savePath,
+        headers: request?.headers,
+        fileSize: request?.fileSize ?? download.size ?? downloadSize,
+        resume: request?.resume ?? true,
+        urlProvider: request?.urlProvider,
+        expectedSha256: request?.expectedSha256 ?? expectedSha256,
+        expectedSignerSha256:
+            request?.expectedSignerSha256 ?? expectedSignerSha256,
+      );
+      return service.downloadWithContext(
+        merged,
+        appId,
+        appName,
+        version,
+        fileName,
+      );
+    }
+    return service.download(
+      appId,
+      appName,
+      version,
+      downloadUrl,
+      fileName,
+      downloadSize: downloadSize,
+    );
   }
 
   /// 详情页下载即视为一次 APK 选择：写入 core 偏好，供后续更新匹配。
@@ -725,12 +797,14 @@ class DetailLogic
       if (service == null) return;
 
       try {
-        final task = await service.download(
-          appId,
-          appName,
-          version,
-          downloadUrl,
-          fileName,
+        final task = await _startDownloadTaskWithIntegrity(
+          service: service,
+          download: download,
+          appId: appId,
+          appName: appName,
+          version: version,
+          fileName: fileName,
+          downloadUrl: downloadUrl,
           downloadSize: download.size,
         );
 

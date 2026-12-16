@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:gstore/core/download/apk_integrity.dart';
 import 'package:gstore/core/download/core/download_request.dart';
 import 'package:gstore/core/download/strategy/IDownloadStrategy.dart';
 import 'package:gstore/core/model/IDetailInfo.dart';
@@ -46,12 +47,27 @@ abstract class BaseDownloadStrategy implements IDownloadStrategy {
     required String url,
     Map<String, String>? headers,
     int? fileSize,
+    String? expectedSha256,
+    String? expectedSignerSha256,
   }) {
+    final rawSha = expectedSha256?.trim() ?? '';
+    final normalizedSha = normalizeApkSha256Hex(expectedSha256);
+    if (rawSha.isNotEmpty && normalizedSha == null) {
+      log('忽略非法 expectedSha256: $expectedSha256');
+    }
+    final rawSigner = expectedSignerSha256?.trim() ?? '';
+    final normalizedSigner =
+        normalizeApkSignerSha256Hex(expectedSignerSha256);
+    if (rawSigner.isNotEmpty && normalizedSigner == null) {
+      log('忽略非法 expectedSignerSha256: $expectedSignerSha256');
+    }
     return DownloadRequest(
       url: url,
       savePath: null,
       headers: headers,
       fileSize: fileSize,
+      expectedSha256: normalizedSha,
+      expectedSignerSha256: normalizedSigner,
     );
   }
 

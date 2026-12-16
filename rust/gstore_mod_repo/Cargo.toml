@@ -11,6 +11,10 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # 索引完整性校验（entry.json 的 sha256）
 sha2 = "0.11.0"
+# entry.jar / index-v1.jar 的 JAR 签名验签（证书公钥验证）
+ring = "0.17"
+# JAR 清单摘要（旧仓库可能仍使用 SHA-1 摘要）
+sha1 = "0.11"
 # 基线索引压缩存盘（增量更新用；已随 zip 在依赖锁中）
 flate2 = "1.0"
 # 模块契约层（C ABI 结构体）

@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'package:gstore/core/download/apk_expected_signer_registry.dart';
+import 'package:gstore/core/download/apk_integrity.dart';
 import 'package:gstore/core/download/core/download_request.dart';
 import 'package:gstore/core/download/core_download_builder.dart';
 import 'package:gstore/core/download/download_facade.dart';
@@ -174,6 +176,8 @@ class RustDownloadService implements IDownloadService {
       saveFileName: request.savePath ?? saveFileName,
       installAfterDownload: installAfterDownload,
       headers: request.headers ?? const <String, String>{},
+      expectedSha256: request.expectedSha256,
+      expectedSignerSha256: request.expectedSignerSha256,
     );
   }
 
@@ -191,8 +195,26 @@ class RustDownloadService implements IDownloadService {
     bool installAfterDownload = false,
     bool forceDownload = false,
     Map<String, String> headers = const <String, String>{},
+    String? expectedSha256,
+    String? expectedSignerSha256,
   }) async {
     await _ensureCoreReady();
+
+    final rawSha = expectedSha256?.trim() ?? '';
+    final normalizedSha = normalizeApkSha256Hex(expectedSha256);
+    if (rawSha.isNotEmpty && normalizedSha == null) {
+      debugPrint(
+        'RustDownloadService: 忽略非法 expectedSha256（不阻断下载校验） - $expectedSha256',
+      );
+    }
+    final rawSigner = expectedSignerSha256?.trim() ?? '';
+    final normalizedSigner =
+        normalizeApkSignerSha256Hex(expectedSignerSha256);
+    if (rawSigner.isNotEmpty && normalizedSigner == null) {
+      debugPrint(
+        'RustDownloadService: 忽略非法 expectedSignerSha256 - $expectedSignerSha256',
+      );
+    }
 
     // An absolute save path short-circuits directory resolution; otherwise the
     // directory MUST live inside the FileProvider `<files-path>` root, because
@@ -213,6 +235,18 @@ class RustDownloadService implements IDownloadService {
       docsDir: docsDir,
       installAfterDownload: installAfterDownload,
       headers: headers,
+      expectedSha256: normalizedSha,
+    );
+
+    // 登记本次下载期望的签名证书指纹（按 destPath + appId/version/fileName），
+    // 供 InstallManager 在真正安装前校验 APK 签名。无期望（含非法）时清除同
+    // 路径旧登记，避免影响 GitHub/vivo 等渠道。
+    ApkExpectedSignerRegistry.instance.register(
+      filePath: core.destPath,
+      appId: core.appId,
+      version: core.version,
+      fileName: core.fileName,
+      expectedSignerSha256: normalizedSigner,
     );
 
     // `forceDownload` must re-download an existing file at the same path. The

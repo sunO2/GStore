@@ -3,6 +3,7 @@
 library;
 
 import 'package:gstore/core/channel/model/ChannelType.dart';
+import 'package:gstore/core/download/apk_integrity.dart';
 import 'package:gstore/core/model/StatTag.dart';
 
 /// 单个动态展示标签（跨渠道统一模型）。
@@ -116,6 +117,12 @@ class DownloadInfo {
   /// 哈希类型（如：sha256, md5）
   final String? hashType;
 
+  /// 期望的 APK 文件 SHA-256（可选；未显式提供时可回退 [hash]/[hashType]）
+  final String? expectedSha256;
+
+  /// 期望的 APK 签名证书 SHA-256 指纹（可选；无期望时跳过安装前签名校验）
+  final String? expectedSignerSha256;
+
   /// 是否可下载（脚本渠道可标记不可下载，如未配置凭证/认证失败；默认 true）
   final bool downloadable;
 
@@ -136,10 +143,28 @@ class DownloadInfo {
     this.platform,
     this.hash,
     this.hashType,
+    this.expectedSha256,
+    this.expectedSignerSha256,
     this.downloadable = true,
     this.note,
     this.extra,
   });
+
+  /// 归一化后的期望文件 SHA-256：优先 [expectedSha256]，未提供/非法时在
+  /// [hashType] 为空或 `sha256` 的前提下回退 [hash]。非法/非 sha256 返回 null。
+  String? get resolvedExpectedSha256 {
+    final explicit = normalizeApkSha256Hex(expectedSha256);
+    if (explicit != null) return explicit;
+    final type = (hashType ?? '').trim().toLowerCase();
+    if (type.isNotEmpty && type != 'sha256' && type != 'sha-256') {
+      return null;
+    }
+    return normalizeApkSha256Hex(hash);
+  }
+
+  /// 归一化后的期望签名证书 SHA-256 指纹；未提供或非法返回 null。
+  String? get resolvedExpectedSignerSha256 =>
+      normalizeApkSignerSha256Hex(expectedSignerSha256);
 
   /// 更新时间文本（读取 extra['updateTime'] 标签，非空才返回）
   String? get updateTimeText {

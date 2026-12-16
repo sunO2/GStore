@@ -29,6 +29,19 @@ class FdroidRepoState {
   /// 是否正在搜索
   final bool isSearching;
 
+  /// 按源 id 缓存的仓库元信息（`FdroidRustRepoManager.getRepoMetaIn`）：
+  /// fail_count / last_error / verified / fingerprint / mirrors / resolved_url 等。
+  final Map<String, Map<String, dynamic>> repoMetaBySourceId;
+
+  /// 自动同步间隔（小时；0 = 关闭）。
+  final int autoSyncIntervalHours;
+
+  /// 最近一次自动同步成功时间（内存态）。
+  final DateTime? autoSyncLastAt;
+
+  /// 是否正在自动同步。
+  final bool autoSyncSyncing;
+
   /// 已启用的源数量（多源并存，展示用）
   int get enabledSourcesCount => sources.where((s) => s.enabled).length;
 
@@ -57,6 +70,10 @@ class FdroidRepoState {
     this.statistics = const [],
     this.searchResults = const [],
     this.isSearching = false,
+    this.repoMetaBySourceId = const {},
+    this.autoSyncIntervalHours = 0,
+    this.autoSyncLastAt,
+    this.autoSyncSyncing = false,
   });
 
   FdroidRepoState copyWith({
@@ -68,6 +85,10 @@ class FdroidRepoState {
     List<FdroidSourceStat>? statistics,
     List<FdroidApp>? searchResults,
     bool? isSearching,
+    Map<String, Map<String, dynamic>>? repoMetaBySourceId,
+    int? autoSyncIntervalHours,
+    DateTime? autoSyncLastAt,
+    bool? autoSyncSyncing,
   }) {
     return FdroidRepoState(
       sources: sources ?? this.sources,
@@ -78,6 +99,11 @@ class FdroidRepoState {
       statistics: statistics ?? this.statistics,
       searchResults: searchResults ?? this.searchResults,
       isSearching: isSearching ?? this.isSearching,
+      repoMetaBySourceId: repoMetaBySourceId ?? this.repoMetaBySourceId,
+      autoSyncIntervalHours:
+          autoSyncIntervalHours ?? this.autoSyncIntervalHours,
+      autoSyncLastAt: autoSyncLastAt ?? this.autoSyncLastAt,
+      autoSyncSyncing: autoSyncSyncing ?? this.autoSyncSyncing,
     );
   }
 }

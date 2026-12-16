@@ -22,9 +22,15 @@ const MAX_INCREMENTAL_BASELINE_BYTES: usize = 32 * 1024 * 1024;
 /// 增量更新结果
 enum IncrementalOutcome {
     /// 已把 diff 合并并落库
-    Applied(Vec<AppInfo>, RepoMeta),
-    /// 本地索引已是最新（无需下载）
-    UpToDate,
+    Applied(IndexFetch),
+    /// 本地索引已是最新（无需下载）：保留现有 repo_meta
+    UpToDate {
+        meta: RepoMeta,
+        verified: bool,
+        signature_verified: bool,
+        fingerprint_matched: Option<bool>,
+        resolved_url: String,
+    },
     /// 需要回退全量下载（无基线 / 链不完整 / 校验失败 / 超体积）
     Fallback,
 }
@@ -105,6 +111,10 @@ pub struct DownloadSpec {
     pub url: String,
     pub mirrors: Vec<String>,
     pub mirror_first: bool,
+    /// 源配置的期望仓库签名指纹（可空；归一化比较，忽略冒号/大小写）
+    pub expected_fingerprint: String,
+    /// 下载模式："main"（默认）或 "archive"（旧版本归档，仅合并 versions）
+    pub mode: String,
 }
 
 impl DownloadSpec {
@@ -114,6 +124,11 @@ impl DownloadSpec {
         let trimmed = text.trim();
         if trimmed.starts_with('{') {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let mode = v["mode"]
+                    .as_str()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "main".to_string());
                 return DownloadSpec {
                     url: v["url"].as_str().unwrap_or_default().to_string(),
                     mirrors: v["mirrors"]
@@ -125,14 +140,97 @@ impl DownloadSpec {
                         })
                         .unwrap_or_default(),
                     mirror_first: v["mirror_first"].as_bool().unwrap_or(false),
+                    expected_fingerprint: v["expected_fingerprint"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string(),
+                    mode,
                 };
             }
         }
         DownloadSpec {
             url: trimmed.to_string(),
+            mode: "main".to_string(),
             ..Default::default()
         }
     }
+
+    fn is_archive(&self) -> bool {
+        self.mode.eq_ignore_ascii_case("archive")
+    }
+}
+
+/// 指纹归一化：只保留十六进制字符并大写（`AB:CD` 与 `abcd` 等价）
+fn normalize_fingerprint(fp: &str) -> String {
+    fp.chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect::<String>()
+        .to_ascii_uppercase()
+}
+
+/// 下载内部错误：`fatal=true` 表示信任链失败/取消，必须立即拒绝且不得写库
+#[derive(Debug)]
+struct FetchErr {
+    msg: String,
+    fatal: bool,
+}
+
+impl FetchErr {
+    fn fatal(msg: impl Into<String>) -> Self {
+        Self {
+            msg: msg.into(),
+            fatal: true,
+        }
+    }
+    fn nonfatal(msg: impl Into<String>) -> Self {
+        Self {
+            msg: msg.into(),
+            fatal: false,
+        }
+    }
+}
+
+/// 由 entry.jar / entry.json 拿到的入口信息
+#[derive(Clone, Debug)]
+struct FetchedEntry {
+    entry: crate::fdroid_url::EntryInfo,
+    fingerprint: String,
+    signature_verified: bool,
+    fingerprint_matched: Option<bool>,
+}
+
+/// 拉取/解析出的完整索引结果
+#[derive(Clone, Debug)]
+struct IndexFetch {
+    apps: Vec<AppInfo>,
+    meta: RepoMeta,
+    verified: bool,
+    signature_verified: bool,
+    fingerprint_matched: Option<bool>,
+}
+
+fn check_expected_fingerprint(
+    expected: &str,
+    actual_fp: &str,
+    context: &str,
+) -> Result<Option<bool>, FetchErr> {
+    let exp = normalize_fingerprint(expected);
+    if exp.is_empty() {
+        return Ok(None);
+    }
+    if actual_fp.is_empty() {
+        return Err(FetchErr::fatal(format!(
+            "{context}: 仓库没有可验证的签名指纹，无法匹配配置的指纹 {exp}"
+        )));
+    }
+    let actual = normalize_fingerprint(actual_fp);
+    if actual != exp {
+        return Err(FetchErr::fatal(format!(
+            "{context}: 签名指纹不匹配（期望 {exp}，实际 {actual}）"
+        )));
+    }
+    Ok(Some(true))
 }
 
 /// 由镜像 URL 生成候选仓库地址。
@@ -177,31 +275,366 @@ struct RepoMeta {
     mirrors: Vec<String>,
 }
 
-/// 解析仓库元信息：`repo.{name,description,icon,timestamp}` + `mirrors[].url`
-/// （官方镜像列表就写在索引文件里；第三方源同样可能带镜像）
+/// LocalizedText / LocalizedFile 取值：字符串直接取，对象取 name 或首选语言
+fn localized_repo_str(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Object(o) => {
+            if let Some(n) = o.get("name") {
+                if let Some(s) = n.as_str() {
+                    return s.to_string();
+                }
+            }
+            for key in ["en-US", "en", "zh-CN", "zh"] {
+                if let Some(x) = o.get(key) {
+                    let s = localized_repo_str(x);
+                    if !s.is_empty() {
+                        return s;
+                    }
+                }
+            }
+            for x in o.values() {
+                let s = localized_repo_str(x);
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+            String::new()
+        }
+        _ => String::new(),
+    }
+}
+
+/// 解析仓库元信息：`repo.{name,description,icon,timestamp}` + 镜像列表
+/// 兼容 v1 顶层 `mirrors` 与 v2 `repo.mirrors`（两处都读、去重）。
 fn parse_repo_meta(json: &serde_json::Value) -> RepoMeta {
     let mut meta = RepoMeta::default();
     if let Some(repo) = json.get("repo") {
-        meta.name = repo.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        meta.name = repo
+            .get("name")
+            .map(localized_repo_str)
+            .unwrap_or_default();
         meta.description = repo
             .get("description")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        meta.icon = repo.get("icon").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            .map(localized_repo_str)
+            .unwrap_or_default();
+        meta.icon = repo
+            .get("icon")
+            .map(localized_repo_str)
+            .unwrap_or_default();
         meta.timestamp = repo.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0);
     }
+    let mut seen = std::collections::HashSet::new();
+    let mut push_mirror = |m: &serde_json::Value, out: &mut Vec<String>| {
+        let url = m
+            .as_str()
+            .or_else(|| m.get("url").and_then(|v| v.as_str()))
+            .unwrap_or("");
+        let url = url.trim().trim_end_matches('/');
+        if !url.is_empty() && seen.insert(url.to_string()) {
+            out.push(url.to_string());
+        }
+    };
     if let Some(list) = json.get("mirrors").and_then(|v| v.as_array()) {
         for m in list {
-            if let Some(url) = m.get("url").and_then(|v| v.as_str()) {
-                if !url.is_empty() {
-                    meta.mirrors.push(url.trim_end_matches('/').to_string());
-                }
-            }
+            push_mirror(m, &mut meta.mirrors);
+        }
+    }
+    if let Some(list) = json
+        .get("repo")
+        .and_then(|r| r.get("mirrors"))
+        .and_then(|v| v.as_array())
+    {
+        for m in list {
+            push_mirror(m, &mut meta.mirrors);
         }
     }
     meta
 }
+
+/// v1 JAR 中内容条目名（标准 `index-v1.json` 优先，其次 XML 兜底）
+fn v1_jar_entry_name(jar_bytes: &[u8]) -> Result<String, String> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(jar_bytes))
+        .map_err(|e| format!("Failed to parse JAR: {e}"))?;
+    let names: Vec<String> = (0..zip.len())
+        .filter_map(|i| zip.by_index(i).ok().map(|e| e.name().to_string()))
+        .collect();
+    for cand in [
+        "index-v1.json",
+        "index.json",
+        "src/index-v1.json",
+        "index.xml",
+        "src/index.xml",
+    ] {
+        if let Some(hit) = names.iter().find(|n| n.as_str() == cand) {
+            return Ok(hit.clone());
+        }
+    }
+    Err("JAR 内未找到 index-v1.json / index.xml".to_string())
+}
+
+fn read_jar_entry_bytes(jar_bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(jar_bytes))
+        .map_err(|e| format!("Failed to parse JAR: {e}"))?;
+    let mut f = zip
+        .by_name(name)
+        .map_err(|e| format!("Failed to open {name}: {e}"))?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)
+        .map_err(|e| format!("Failed to read {name}: {e}"))?;
+    Ok(buf)
+}
+
+fn v1_as_i64(v: Option<&serde_json::Value>) -> Option<i64> {
+    match v? {
+        serde_json::Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        serde_json::Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+/// v1 时间戳以秒为主；若明显是毫秒则归一到秒
+fn v1_seconds(v: Option<&serde_json::Value>) -> Option<i64> {
+    v1_as_i64(v).map(|t| if t > 10_000_000_000 { t / 1000 } else { t })
+}
+
+fn v1_str_field(v: &serde_json::Value, key: &str) -> Option<String> {
+    let raw = v.get(key)?;
+    match raw {
+        serde_json::Value::String(s) => {
+            if s.is_empty() { None } else { Some(s.clone()) }
+        }
+        serde_json::Value::Object(_) => {
+            let s = localized_repo_str(raw);
+            if s.is_empty() { None } else { Some(s) }
+        }
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .find_map(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string()),
+        _ => None,
+    }
+}
+
+fn v1_versions_json(raw: Option<&serde_json::Value>) -> Option<String> {
+    let mut map = serde_json::Map::new();
+    let mut push_entry = |entry: &serde_json::Value, fallback_code: Option<i64>| {
+        let code = v1_as_i64(entry.get("versionCode"))
+            .or(fallback_code)
+            .unwrap_or(0);
+        if code <= 0 {
+            return;
+        }
+        let apk_name = entry
+            .get("apkName")
+            .or_else(|| entry.get("apkname"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let size = v1_as_i64(entry.get("size")).unwrap_or(0);
+        let hash = entry
+            .get("hash")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let hash_type = entry
+            .get("hashType")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let mut file = serde_json::Map::new();
+        file.insert("name".into(), serde_json::json!(apk_name));
+        file.insert("size".into(), serde_json::json!(size));
+        if !hash.is_empty() {
+            // 下游统一按 file.sha256 读取；v1 常见的 hashType=sha256 直接映射
+            file.insert("sha256".into(), serde_json::json!(hash));
+            if !hash_type.is_empty() {
+                file.insert("hashType".into(), serde_json::json!(hash_type));
+            }
+        }
+        let version_name = entry
+            .get("versionName")
+            .or_else(|| entry.get("version"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let mut manifest = serde_json::Map::new();
+        manifest.insert("versionCode".into(), serde_json::json!(code));
+        manifest.insert("versionName".into(), serde_json::json!(version_name));
+        let min_sdk = v1_as_i64(entry.get("minSdk"));
+        let target_sdk = v1_as_i64(entry.get("targetSdk"));
+        if min_sdk.is_some() || target_sdk.is_some() {
+            let mut uses_sdk = serde_json::Map::new();
+            if let Some(m) = min_sdk {
+                uses_sdk.insert("minSdkVersion".into(), serde_json::json!(m));
+            }
+            if let Some(t) = target_sdk {
+                uses_sdk.insert("targetSdkVersion".into(), serde_json::json!(t));
+            }
+            manifest.insert("usesSdk".into(), serde_json::Value::Object(uses_sdk));
+        }
+        if let Some(native) = entry.get("nativecode").or_else(|| entry.get("nativeCode")) {
+            let list: Vec<serde_json::Value> = match native {
+                serde_json::Value::Array(arr) => arr.clone(),
+                serde_json::Value::String(s) => s
+                    .split(',')
+                    .map(|x| x.trim())
+                    .filter(|x| !x.is_empty())
+                    .map(|x| serde_json::json!(x))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !list.is_empty() {
+                manifest.insert("nativecode".into(), serde_json::Value::Array(list));
+            }
+        }
+        if let Some(signer) = entry.get("signer").and_then(|v| v.as_str()) {
+            if !signer.is_empty() {
+                manifest.insert("signer".into(), serde_json::json!(signer));
+            }
+        }
+        let mut ver = serde_json::Map::new();
+        ver.insert("file".into(), serde_json::Value::Object(file));
+        ver.insert("manifest".into(), serde_json::Value::Object(manifest));
+        if let Some(added) = v1_seconds(entry.get("added")) {
+            ver.insert("added".into(), serde_json::json!(added));
+        }
+        for key in ["whatsNew", "antiFeatures", "releaseChannels"] {
+            if let Some(v) = entry.get(key) {
+                if !v.is_null() {
+                    ver.insert(key.into(), v.clone());
+                }
+            }
+        }
+        map.insert(code.to_string(), serde_json::Value::Object(ver));
+    };
+    match raw {
+        Some(serde_json::Value::Array(arr)) => {
+            for e in arr {
+                push_entry(e, None);
+            }
+        }
+        Some(serde_json::Value::Object(obj)) => {
+            for (k, e) in obj {
+                let fallback = k.parse::<i64>().ok();
+                push_entry(e, fallback);
+            }
+        }
+        _ => {}
+    }
+    if map.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&serde_json::Value::Object(map)).ok()
+    }
+}
+
+fn v1_metadata_json(pkg: &str, item: &serde_json::Value) -> String {
+    let mut obj = item.as_object().cloned().unwrap_or_default();
+    if !obj.contains_key("name") {
+        obj.insert("name".into(), serde_json::json!(pkg));
+    }
+    if !obj.contains_key("summary") {
+        obj.insert("summary".into(), serde_json::json!(""));
+    }
+    if !obj.contains_key("icon") {
+        obj.insert("icon".into(), serde_json::json!(format!("{pkg}.png")));
+    }
+    // v1 字段名与 v2 metadata 基本一致；保证时间字段以秒存
+    if let Some(t) = v1_seconds(item.get("added")) {
+        obj.insert("added".into(), serde_json::json!(t));
+    }
+    if let Some(t) = v1_seconds(item.get("lastUpdated")) {
+        obj.insert("lastUpdated".into(), serde_json::json!(t));
+    }
+    serde_json::to_string(&serde_json::Value::Object(obj)).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn v1_app_from_item(
+    pkg: &str,
+    item: &serde_json::Value,
+    versions: Option<String>,
+) -> AppInfo {
+    let name = v1_str_field(item, "name").unwrap_or_else(|| pkg.to_string());
+    let summary = v1_str_field(item, "summary").unwrap_or_default();
+    let icon = v1_str_field(item, "icon").unwrap_or_else(|| format!("{pkg}.png"));
+    let license = v1_str_field(item, "license");
+    let author_name = v1_str_field(item, "authorName").or_else(|| v1_str_field(item, "author"));
+    let source_code = v1_str_field(item, "sourceCode");
+    let web_site = v1_str_field(item, "webSite");
+    let categories = item
+        .get("categories")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let metadata = Some(v1_metadata_json(pkg, item));
+    AppInfo {
+        package_name: pkg.to_string(),
+        name,
+        summary,
+        icon,
+        license,
+        author_name,
+        source_code,
+        web_site,
+        categories,
+        added: v1_seconds(item.get("added")),
+        last_updated: v1_seconds(item.get("lastUpdated")),
+        metadata,
+        versions,
+    }
+}
+
+/// 解析标准 F-Droid v1 `index-v1.json`（顶层 repo/apps/packages）
+fn parse_index_v1_json(bytes: &[u8]) -> Result<(Vec<AppInfo>, RepoMeta), String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("解析 index-v1.json 失败: {e}"))?;
+    let meta = parse_repo_meta(&value);
+    let packages = value.get("packages").and_then(|v| v.as_object());
+    let mut apps: Vec<AppInfo> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(arr) = value.get("apps").and_then(|v| v.as_array()) {
+        for item in arr {
+            let Some(pkg) = item
+                .get("packageName")
+                .or_else(|| item.get("id"))
+                .or_else(|| item.get("package"))
+                .and_then(|v| v.as_str())
+            else {
+                continue;
+            };
+            if pkg.is_empty() || !seen.insert(pkg.to_string()) {
+                continue;
+            }
+            let versions = packages
+                .and_then(|m| m.get(pkg))
+                .and_then(|raw| v1_versions_json(Some(raw)));
+            apps.push(v1_app_from_item(pkg, item, versions));
+        }
+    }
+    if let Some(m) = packages {
+        for (pkg, raw) in m {
+            if seen.contains(pkg) {
+                continue;
+            }
+            let versions = v1_versions_json(Some(raw));
+            let fallback = serde_json::json!({"name": pkg, "summary": "", "icon": format!("{pkg}.png")});
+            apps.push(v1_app_from_item(pkg, &fallback, versions));
+            seen.insert(pkg.clone());
+        }
+    }
+    if apps.is_empty() && value.get("apps").is_none() && value.get("packages").is_none() {
+        return Err("index-v1.json 缺少 apps/packages".to_string());
+    }
+    Ok((apps, meta))
+}
+
 
 /// 仓库管理器 (简化版)
 #[derive(Clone)]
@@ -343,6 +776,11 @@ const APP_ICON_CHUNK_SIZE: usize = 500;
 #[cfg(test)]
 static ICON_QUERY_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+
+/// 串行化所有读取 `ICON_QUERY_COUNT` / 调用 `get_app_icons` 的测试，
+/// 避免 cargo test 并行执行时互相递增全局计数导致误报。
+#[cfg(test)]
+static ICON_QUERY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 行 → [AppInfo] 的**唯一**映射（13 列顺序必须与 [APP_SELECT_COLUMNS] 一致）
 fn app_from_row(row: &rusqlite::Row<'_>) -> SqliteResult<AppInfo> {
@@ -549,12 +987,13 @@ impl RepoManager {
             return Err("cancelled".to_string());
         }
 
-        debug_print!("Starting download from: {}", repo_url);
+        debug_print!("Starting download from: {} (mode={})", repo_url, spec.mode);
 
         let client = reqwest::Client::builder()
             .build()
             .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
+        let is_archive = spec.is_archive();
         // 候选地址按序尝试：主机名 → /fdroid/repo 自动发现（第三方源与独立应用私有源依赖此约定），
         // 深链 fdroidrepos:// 由 normalize_repo_urls 归一化为 https
         let mut primary = crate::fdroid_url::normalize_repo_urls(repo_url);
@@ -566,8 +1005,12 @@ impl RepoManager {
         for m in &spec.mirrors {
             configured.extend(mirror_candidates(m));
         }
-        // 索引声明并缓存的镜像（自动发现，作为回退）
-        let cached_mirrors = self.load_cached_mirrors();
+        // 索引声明并缓存的镜像（自动发现，作为回退）；archive 不得复用主仓库镜像
+        let cached_mirrors = if is_archive {
+            Vec::new()
+        } else {
+            self.load_cached_mirrors()
+        };
         let mut cached: Vec<String> = Vec::new();
         for m in &cached_mirrors {
             cached.extend(mirror_candidates(m));
@@ -594,61 +1037,112 @@ impl RepoManager {
             );
         }
 
+        let expected_fp = spec.expected_fingerprint.as_str();
         let mut last_err = String::new();
-        let mut fetched: Option<(Vec<AppInfo>, RepoMeta, bool, String)> = None;
-        let mut up_to_date_url: Option<String> = None;
+        let mut fetched: Option<(IndexFetch, String)> = None;
+        let mut up_to_date: Option<(
+            RepoMeta,
+            bool,
+            bool,
+            Option<bool>,
+            String,
+        )> = None;
         let mut is_incremental = false;
         for base in &candidates {
             if is_cancelled(cancel) {
                 return Err("cancelled".to_string());
             }
             debug_print!("trying repo candidate: {}", base);
-            // ① 增量优先：只下 diff（官方实测约全量的 1%）
-            match self.try_incremental(&client, base, instance_id).await {
-                IncrementalOutcome::Applied(apps, meta) => {
-                    fetched = Some((apps, meta, true, base.clone()));
-                    is_incremental = true;
-                    break;
+            if !is_archive {
+                // ① 增量优先：只下 diff（官方实测约全量的 1%）
+                match self
+                    .try_incremental(&client, base, instance_id, expected_fp)
+                    .await
+                {
+                    Ok(IncrementalOutcome::Applied(fetch)) => {
+                        fetched = Some((fetch, base.clone()));
+                        is_incremental = true;
+                        break;
+                    }
+                    Ok(IncrementalOutcome::UpToDate {
+                        meta,
+                        verified,
+                        signature_verified,
+                        fingerprint_matched,
+                        resolved_url,
+                    }) => {
+                        up_to_date = Some((
+                            meta,
+                            verified,
+                            signature_verified,
+                            fingerprint_matched,
+                            resolved_url,
+                        ));
+                        break;
+                    }
+                    Ok(IncrementalOutcome::Fallback) => {}
+                    Err(e) => {
+                        if e.fatal {
+                            return Err(e.msg);
+                        }
+                        last_err = format!("{base} -> {}", e.msg);
+                    }
                 }
-                IncrementalOutcome::UpToDate => {
-                    up_to_date_url = Some(base.clone());
-                    break;
-                }
-                IncrementalOutcome::Fallback => {}
             }
             // ② 全量
-            match self.fetch_index_from(&client, base, instance_id).await {
-                Ok((apps, meta, verified)) => {
-                    fetched = Some((apps, meta, verified, base.clone()));
+            match self
+                .fetch_index_from(&client, base, instance_id, expected_fp, is_archive)
+                .await
+            {
+                Ok(fetch) => {
+                    fetched = Some((fetch, base.clone()));
                     break;
                 }
                 Err(e) => {
-                    debug_print!("candidate failed: {} -> {}", base, e);
-                    last_err = format!("{base} -> {e}");
+                    if e.fatal {
+                        return Err(e.msg);
+                    }
+                    debug_print!("candidate failed: {} -> {}", base, e.msg);
+                    last_err = format!("{base} -> {}", e.msg);
                 }
             }
         }
-        if let Some(url) = up_to_date_url {
+        if let Some((meta, verified, signature_verified, fingerprint_matched, resolved_url)) =
+            up_to_date
+        {
             self.reset_fail_count();
             let count = self.get_app_count().unwrap_or(0);
+            // 保留现有 repo_meta 的全部字段，同时刷新本次验证得到的指纹/状态
+            let _ = self.save_repo_meta_status(
+                &meta,
+                &resolved_url,
+                verified,
+                signature_verified,
+                fingerprint_matched,
+            );
             debug_print!("索引已是最新，跳过下载（{count} 个应用）");
             return Ok(DownloadResult {
                 total_apps: count,
                 download_time_ms: start.elapsed().as_millis() as i32,
-                resolved_url: url,
-                verified: false,
-                mirror_count: 0,
-                repo_name: String::new(),
-                signer_fingerprint: String::new(),
+                resolved_url,
+                verified,
+                mirror_count: meta.mirrors.len() as i32,
+                repo_name: meta.name.clone(),
+                signer_fingerprint: meta.fingerprint.clone(),
                 incremental: true,
+                signature_verified,
+                fingerprint: meta.fingerprint.clone(),
+                fingerprint_matched,
             });
         }
 
-        let (apps, meta, verified, resolved_url) = match fetched {
+        let (fetch, resolved_url) = match fetched {
             Some(v) => v,
             None => {
-                // 全部候选失败 → 记一次连续失败（供界面提示"此源可能已失效"）
-                self.bump_fail_count(&last_err);
+                // 全部候选失败 → 记一次连续失败（archive 不污染主源健康计数）
+                if !is_archive {
+                    self.bump_fail_count(&last_err);
+                }
                 return Err(format!("所有候选地址均失败: {last_err}"));
             }
         };
@@ -657,64 +1151,146 @@ impl RepoManager {
             return Err("cancelled".to_string());
         }
 
+        let elapsed = start.elapsed();
+        if is_archive {
+            // 归档模式：只把 archive 的 versions 合并进已有主仓库应用，绝不覆盖主元数据/元信息
+            let updated = self.merge_archive_apps(&fetch.apps)?;
+            let _ = self.save_archive_meta(&fetch, &resolved_url, updated);
+            debug_print!(
+                "Archive merge complete: {} existing apps updated in {}ms (verified={}, signature_verified={})",
+                updated,
+                elapsed.as_millis(),
+                fetch.verified,
+                fetch.signature_verified
+            );
+            return Ok(DownloadResult {
+                total_apps: updated,
+                download_time_ms: elapsed.as_millis() as i32,
+                resolved_url,
+                verified: fetch.verified,
+                mirror_count: fetch.meta.mirrors.len() as i32,
+                repo_name: fetch.meta.name.clone(),
+                signer_fingerprint: fetch.meta.fingerprint.clone(),
+                incremental: false,
+                signature_verified: fetch.signature_verified,
+                fingerprint: fetch.meta.fingerprint.clone(),
+                fingerprint_matched: fetch.fingerprint_matched,
+            });
+        }
+
         // 保存到数据库
-        let count = self.save_apps(&apps)?;
-        self.save_repo_meta(&meta, &resolved_url, verified)?;
+        let count = self.save_apps(&fetch.apps)?;
+        self.save_repo_meta_status(
+            &fetch.meta,
+            &resolved_url,
+            fetch.verified,
+            fetch.signature_verified,
+            fetch.fingerprint_matched,
+        )?;
         self.reset_fail_count();
 
-        let elapsed = start.elapsed();
-
         debug_print!(
-            "Download complete: {} apps in {}ms (verified={}, mirrors={})",
+            "Download complete: {} apps in {}ms (verified={}, signature_verified={}, mirrors={})",
             count,
             elapsed.as_millis(),
-            verified,
-            meta.mirrors.len()
+            fetch.verified,
+            fetch.signature_verified,
+            fetch.meta.mirrors.len()
         );
 
         Ok(DownloadResult {
             total_apps: count,
             download_time_ms: elapsed.as_millis() as i32,
             resolved_url,
-            verified,
-            mirror_count: meta.mirrors.len() as i32,
-            repo_name: meta.name.clone(),
-            signer_fingerprint: meta.fingerprint.clone(),
+            verified: fetch.verified,
+            mirror_count: fetch.meta.mirrors.len() as i32,
+            repo_name: fetch.meta.name.clone(),
+            signer_fingerprint: fetch.meta.fingerprint.clone(),
             incremental: is_incremental,
+            signature_verified: fetch.signature_verified,
+            fingerprint: fetch.meta.fingerprint.clone(),
+            fingerprint_matched: fetch.fingerprint_matched,
         })
+    }
+
+    /// 下载并验证 entry.jar（信任锚）；entry.jar 不可用时兼容回退裸 entry.json（未验签）。
+    /// 返回 Ok(None) 表示仓库既无 entry.jar 也无 entry.json（旧仓库/裸 index-v2）。
+    async fn fetch_entry_verified(
+        &self,
+        client: &reqwest::Client,
+        base: &str,
+        expected_fp: &str,
+    ) -> Result<Option<FetchedEntry>, FetchErr> {
+        let jar_url = crate::fdroid_url::join_repo(base, "entry.jar");
+        if let Ok(resp) = client.get(&jar_url).send().await {
+            if resp.status().is_success() {
+                let jar_bytes = resp
+                    .bytes()
+                    .await
+                    .map_err(|e| FetchErr::fatal(format!("读取 entry.jar 失败: {e}")))?;
+                match crate::jar_signature::verify_jar_entry(&jar_bytes, "entry.json") {
+                    Ok(v) => {
+                        let matched =
+                            check_expected_fingerprint(expected_fp, &v.fingerprint, base)?;
+                        let entry = crate::fdroid_url::parse_entry(&v.entry_bytes).ok_or_else(
+                            || FetchErr::fatal("entry.jar 内 entry.json 解析失败".to_string()),
+                        )?;
+                        return Ok(Some(FetchedEntry {
+                            entry,
+                            fingerprint: v.fingerprint,
+                            signature_verified: true,
+                            fingerprint_matched: matched,
+                        }));
+                    }
+                    Err(crate::jar_signature::JarVerifyError::Unsigned) => {
+                        return Err(FetchErr::fatal(
+                            "entry.jar 未签名，拒绝信任该仓库入口".to_string(),
+                        ));
+                    }
+                    Err(crate::jar_signature::JarVerifyError::Invalid(e)) => {
+                        return Err(FetchErr::fatal(format!("entry.jar 签名校验失败: {e}")));
+                    }
+                }
+            }
+        }
+        // 兼容旧仓库：没有 entry.jar 时裸 entry.json（调用方按是否配置指纹决定是否接受）
+        let entry_url = crate::fdroid_url::join_repo(base, "entry.json");
+        let entry_bytes = match fetch_bytes(client, &entry_url).await {
+            Ok(b) => b,
+            Err(_) => return Ok(None),
+        };
+        let Some(entry) = crate::fdroid_url::parse_entry(&entry_bytes) else {
+            return Ok(None);
+        };
+        Ok(Some(FetchedEntry {
+            entry,
+            fingerprint: String::new(),
+            signature_verified: false,
+            fingerprint_matched: None,
+        }))
     }
 
     /// 从单个 base URL 拉取索引。
     ///
-    /// 顺序：`entry.json`（v2 入口，带索引 sha256 → **可校验**）→ `index-v2.json`（裸 JSON）
-    /// → `index-v1.jar`（旧格式回退，格式已由 fdroidserver 保留）。
-    /// 返回 (应用列表, 仓库元信息, 是否通过完整性校验)。
+    /// 顺序：`entry.jar`（签名 entry.json，带索引 sha256 → **可校验**）→ 回退裸 `entry.json`
+    /// → `index-v2.json`（裸 JSON）→ `index-v1.jar`（先 `index-v1.json`，再 XML 兜底）。
     async fn fetch_index_from(
         &self,
         client: &reqwest::Client,
         base: &str,
         instance_id: u64,
-    ) -> Result<(Vec<AppInfo>, RepoMeta, bool), String> {
-        // 1) entry.json：v2 的入口，列出索引文件名与 sha256
-        let entry = match client
-            .get(format!("{base}/entry.json"))
-            .send()
-            .await
-        {
-            Ok(resp) if resp.status().is_success() => match resp.bytes().await {
-                Ok(b) => crate::fdroid_url::parse_entry(&b),
-                Err(_) => None,
-            },
-            _ => None,
-        };
+        expected_fp: &str,
+        is_archive: bool,
+    ) -> Result<IndexFetch, FetchErr> {
+        // 1) 入口：优先验签 entry.jar；旧仓库回退裸 entry.json
+        let fetched_entry = self.fetch_entry_verified(client, base, expected_fp).await?;
+        let entry = fetched_entry.as_ref().map(|e| &e.entry);
 
         let index_name = entry
-            .as_ref()
             .and_then(|e| e.index.as_ref())
             .map(|i| i.name.clone())
             .unwrap_or_else(|| "index-v2.json".to_string());
         let expected_sha256 = entry
-            .as_ref()
             .and_then(|e| e.index.as_ref())
             .map(|i| i.sha256.clone())
             .unwrap_or_default();
@@ -727,70 +1303,143 @@ impl RepoManager {
                 if !expected_sha256.is_empty()
                     && !streamed_sha.eq_ignore_ascii_case(&expected_sha256)
                 {
-                    return Err(format!("{index_name} 的 SHA-256 与 entry.json 不一致"));
+                    return Err(FetchErr::nonfatal(format!(
+                        "{index_name} 的 SHA-256 与 entry.json 不一致"
+                    )));
                 }
                 let verified = !expected_sha256.is_empty();
-                // 顺带取 entry.jar（JAR 签名）提取**仓库真实指纹**：
-                // 仓库身份是签名密钥，不是地址——有了它才能判断"不同地址其实是同一个源"。
-                // 只解析证书 DER 后取 SHA-256，不做密码学校验（不引入密码学库）。
-                let mut signer_fingerprint = String::new();
-                if let Ok(resp_jar) = client.get(format!("{base}/entry.jar")).send().await {
-                    if resp_jar.status().is_success() {
-                        if let Ok(jar_bytes) = resp_jar.bytes().await {
-                            if let Some(fp) = crate::fingerprint::fingerprint_from_jar(&jar_bytes) {
-                                debug_print!("{base}: 仓库指纹 {fp}");
-                                signer_fingerprint = fp;
-                            }
-                        }
-                    }
-                }
-                // 仓库头（只需 repo / mirrors 两个小字段）——单独轻量解出，不必建整份 Value
+                let sig_verified = fetched_entry
+                    .as_ref()
+                    .map(|e| e.signature_verified)
+                    .unwrap_or(false);
+                let fp = fetched_entry
+                    .as_ref()
+                    .map(|e| e.fingerprint.clone())
+                    .unwrap_or_default();
+                // 配置了指纹必须有真实签名；否则拒绝（不能只告警）
+                let fingerprint_matched = check_expected_fingerprint(
+                    expected_fp,
+                    if sig_verified { fp.as_str() } else { "" },
+                    base,
+                )?;
                 let head = crate::index_parse::parse_index_head(&bytes);
                 let mut meta = parse_repo_meta(&head);
-                meta.fingerprint = signer_fingerprint;
+                if sig_verified {
+                    meta.fingerprint = fp.clone();
+                    if !fp.is_empty() {
+                        debug_print!("{base}: 仓库指纹 {fp}（签名已验证）");
+                    }
+                }
                 // **逐包流式解析**：不建整份索引的 Value 树（峰值内存 ≈ 单个包）
-                let apps =
-                    crate::index_parse::parse_index_v2_reader(std::io::Cursor::new(&bytes))?;
+                let apps = crate::index_parse::parse_index_v2_reader(std::io::Cursor::new(&bytes))
+                    .map_err(FetchErr::nonfatal)?;
                 // 存下基线索引（原始字节）+ 版本号：下次可走 entry.json 的 diff 做增量更新
-                if self.save_index_baseline_bytes(&bytes).is_ok() {
-                    if let Some(v) = entry.as_ref().map(|e| e.timestamp) {
+                // archive 不得覆盖主仓库的增量基线
+                if !is_archive && self.save_index_baseline_bytes(&bytes).is_ok() {
+                    if let Some(v) = entry.map(|e| e.timestamp) {
                         let _ = self.set_index_timestamp(v);
                     }
                 }
-                return Ok((apps, meta, verified));
+                return Ok(IndexFetch {
+                    apps,
+                    meta,
+                    verified,
+                    signature_verified: sig_verified,
+                    fingerprint_matched,
+                });
             }
             // 索引拉取/校验失败 → 继续尝试旧格式（index-v1.jar）
-            Err(e) => { debug_print!("{base}: 索引拉取失败 {e}"); }
+            Err(e) => {
+                debug_print!("{base}: 索引拉取失败 {e}");
+            }
         }
 
-        // 3) 旧格式回退
+        // 3) 旧格式回退：index-v1.jar（标准 v1 JSON 优先，XML 兜底）
         debug_print!("{base}: index-v2 不可用，回退 index-v1.jar");
         let resp_v1 = client
             .get(format!("{base}/index-v1.jar"))
             .send()
             .await
-            .map_err(|e| format!("请求 index-v1.jar 失败: {e}"))?;
+            .map_err(|e| FetchErr::nonfatal(format!("请求 index-v1.jar 失败: {e}")))?;
         if !resp_v1.status().is_success() {
-            return Err(format!("index-v1.jar 状态 {}", resp_v1.status()));
+            return Err(FetchErr::nonfatal(format!(
+                "index-v1.jar 状态 {}",
+                resp_v1.status()
+            )));
         }
         let jar_bytes = resp_v1
             .bytes()
             .await
-            .map_err(|e| format!("读取 index-v1.jar 失败: {e}"))?;
-        // 同一份 index-v1.jar 就能提指纹（它本身就是 JAR 签名文件）
-        let v1_fp = crate::fingerprint::fingerprint_from_jar(&jar_bytes).unwrap_or_default();
-        let apps = self.parse_index_v1_jar(&jar_bytes)?;
-        let mut meta = RepoMeta::default();
-        meta.fingerprint = v1_fp;
-        Ok((apps, meta, false))
+            .map_err(|e| FetchErr::nonfatal(format!("读取 index-v1.jar 失败: {e}")))?;
+        let entry_name = v1_jar_entry_name(&jar_bytes).map_err(FetchErr::nonfatal)?;
+        let (content_bytes, fingerprint, signature_verified) =
+            match crate::jar_signature::verify_jar_entry(&jar_bytes, &entry_name) {
+                Ok(v) => {
+                    debug_print!("{base}: index-v1.jar 签名已验证，指纹 {}", v.fingerprint);
+                    (v.entry_bytes, v.fingerprint, true)
+                }
+                Err(crate::jar_signature::JarVerifyError::Unsigned) => {
+                    if !expected_fp.trim().is_empty() {
+                        return Err(FetchErr::fatal(
+                            "index-v1.jar 未签名，无法验证配置的仓库指纹".to_string(),
+                        ));
+                    }
+                    let bytes =
+                        read_jar_entry_bytes(&jar_bytes, &entry_name).map_err(FetchErr::nonfatal)?;
+                    (bytes, String::new(), false)
+                }
+                Err(crate::jar_signature::JarVerifyError::Invalid(e)) => {
+                    return Err(FetchErr::fatal(format!(
+                        "index-v1.jar 签名校验失败: {e}"
+                    )));
+                }
+            };
+        let fingerprint_matched = check_expected_fingerprint(
+            expected_fp,
+            if signature_verified {
+                fingerprint.as_str()
+            } else {
+                ""
+            },
+            base,
+        )?;
+        let (apps, mut meta) =
+            self.parse_index_v1_content(&entry_name, &content_bytes).map_err(FetchErr::nonfatal)?;
+        meta.fingerprint = fingerprint;
+        Ok(IndexFetch {
+            apps,
+            meta,
+            verified: false,
+            signature_verified,
+            fingerprint_matched,
+        })
     }
 
     /// 写入仓库元信息与镜像列表（kv 表：缓存性质，可随时重建）
+    #[allow(dead_code)]
     fn save_repo_meta(
         &self,
         meta: &RepoMeta,
         resolved_url: &str,
         verified: bool,
+    ) -> Result<(), String> {
+        self.save_repo_meta_status(
+            meta,
+            resolved_url,
+            verified,
+            !meta.fingerprint.is_empty(),
+            None,
+        )
+    }
+
+    /// 写入仓库元信息（带信任链状态）；空字符串/空 mirrors 不覆盖已有非空值。
+    fn save_repo_meta_status(
+        &self,
+        meta: &RepoMeta,
+        resolved_url: &str,
+        verified: bool,
+        signature_verified: bool,
+        fingerprint_matched: Option<bool>,
     ) -> Result<(), String> {
         let conn = self
             .db
@@ -800,17 +1449,69 @@ impl RepoManager {
             "CREATE TABLE IF NOT EXISTS repo_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
         )
         .map_err(|e| format!("创建 repo_meta 失败: {e}"))?;
-        let mirrors_json = serde_json::to_string(&meta.mirrors).unwrap_or_else(|_| "[]".into());
+        let mut existing: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        if let Ok(mut stmt) = conn.prepare("SELECT k, v FROM repo_meta") {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for row in rows.flatten() {
+                    existing.insert(row.0, row.1);
+                }
+            }
+        }
+        let keep_nonempty = |key: &str, val: String| -> String {
+            if val.is_empty() {
+                if let Some(old) = existing.get(key) {
+                    if !old.is_empty() {
+                        return old.clone();
+                    }
+                }
+            }
+            val
+        };
+        let name = keep_nonempty("name", meta.name.clone());
+        let description = keep_nonempty("description", meta.description.clone());
+        let icon = keep_nonempty("icon", meta.icon.clone());
+        let fingerprint = keep_nonempty("fingerprint", meta.fingerprint.clone());
+        let topic_resolved = keep_nonempty("resolved_url", resolved_url.to_string());
+        let mirrors_json = if meta.mirrors.is_empty() {
+            existing
+                .get("mirrors")
+                .filter(|s| !s.is_empty() && s.as_str() != "[]")
+                .cloned()
+                .unwrap_or_else(|| "[]".to_string())
+        } else {
+            serde_json::to_string(&meta.mirrors).unwrap_or_else(|_| "[]".into())
+        };
+        let timestamp = if meta.timestamp == 0 {
+            existing
+                .get("timestamp")
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|v| *v != 0)
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "0".to_string())
+        } else {
+            meta.timestamp.to_string()
+        };
+        let signature_verified_s = if signature_verified { "1" } else { "0" };
+        let fingerprint_matched_s = match fingerprint_matched {
+            Some(true) => "1",
+            Some(false) => "0",
+            None => "",
+        };
         let rows = [
-            ("resolved_url", resolved_url.to_string()),
-            ("name", meta.name.clone()),
-            ("description", meta.description.clone()),
-            ("icon", meta.icon.clone()),
-            ("timestamp", meta.timestamp.to_string()),
+            ("resolved_url", topic_resolved),
+            ("name", name),
+            ("description", description),
+            ("icon", icon),
+            ("timestamp", timestamp),
             ("mirrors", mirrors_json),
             ("verified", if verified { "1" } else { "0" }.to_string()),
             // 仓库真实指纹（签名密钥）→ 供 Dart 侧自动回填与"同源判定"
-            ("fingerprint", meta.fingerprint.clone()),
+            ("fingerprint", fingerprint),
+            ("signature_verified", signature_verified_s.to_string()),
+            ("fingerprint_matched", fingerprint_matched_s.to_string()),
         ];
         for (k, v) in rows {
             conn.execute(
@@ -821,6 +1522,45 @@ impl RepoManager {
             .map_err(|e| format!("写入 repo_meta 失败: {e}"))?;
         }
         Ok(())
+    }
+
+    /// 从当前 repo_meta 还原 RepoMeta（UpToDate 时保留已有元信息用）
+    fn current_repo_meta(&self) -> RepoMeta {
+        let Ok(v) = self.get_repo_meta() else {
+            return RepoMeta::default();
+        };
+        RepoMeta {
+            fingerprint: v
+                .get("fingerprint")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            name: v
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            description: v
+                .get("description")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            icon: v
+                .get("icon")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            timestamp: v.get("timestamp").and_then(|x| x.as_i64()).unwrap_or(0),
+            mirrors: v
+                .get("mirrors")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|m| m.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
     }
 
     /// 读取仓库元信息（含镜像列表与完整性校验结果）
@@ -845,12 +1585,38 @@ impl RepoManager {
                     k,
                     serde_json::from_str(&v).unwrap_or(serde_json::Value::String(v.clone())),
                 );
-            } else if k == "timestamp" {
+            } else if k == "timestamp" || k == "index_timestamp" {
                 map.insert(k, serde_json::json!(v.parse::<i64>().unwrap_or(0)));
             } else if k == "fail_count" {
                 map.insert(k, serde_json::json!(v.parse::<i64>().unwrap_or(0)));
-            } else if k == "verified" {
+            } else if k == "verified"
+                || k == "signature_verified"
+                || k == "archive_verified"
+                || k == "archive_signature_verified"
+            {
                 map.insert(k, serde_json::json!(v == "1"));
+            } else if k == "archive_mirrors"
+                || k == "archive_mirror_count"
+                || k == "archive_timestamp"
+                || k == "archive_updated_apps"
+            {
+                let parsed = if k == "archive_mirrors" {
+                    serde_json::from_str(&v).unwrap_or(serde_json::Value::String(v.clone()))
+                } else {
+                    serde_json::json!(v.parse::<i64>().unwrap_or(0))
+                };
+                map.insert(k, parsed);
+            } else if k == "fingerprint_matched" {
+                map.insert(
+                    k,
+                    if v == "1" {
+                        serde_json::json!(true)
+                    } else if v == "0" {
+                        serde_json::json!(false)
+                    } else {
+                        serde_json::Value::Null
+                    },
+                );
             } else {
                 map.insert(k, serde_json::json!(v));
             }
@@ -922,42 +1688,30 @@ impl RepoManager {
         Ok(apps)
     }
 
-    /// 解析 index-v1.jar 文件 (XML 格式)
-    fn parse_index_v1_jar(&self, jar_bytes: &[u8]) -> Result<Vec<AppInfo>, String> {
-        use std::io::Read;
+    /// 解析 index-v1.jar 内容：优先标准 `index-v1.json`，XML 最后兜底
+    #[allow(dead_code)]
+    fn parse_index_v1_jar(
+        &self,
+        jar_bytes: &[u8],
+    ) -> Result<(Vec<AppInfo>, RepoMeta), String> {
+        let entry_name = v1_jar_entry_name(jar_bytes)?;
+        let bytes = read_jar_entry_bytes(jar_bytes, &entry_name)?;
+        self.parse_index_v1_content(&entry_name, &bytes)
+    }
 
-        debug_print!("Parsing index-v1.jar (XML format)");
-
-        let mut zip_archive = zip::ZipArchive::new(std::io::Cursor::new(jar_bytes))
-            .map_err(|e| format!("Failed to parse JAR: {}", e))?;
-
-        // 查找 index.xml - 先检查哪个文件存在
-        let xml_path = if zip_archive.by_name("index.xml").is_ok() {
-            debug_print!("Found XML file: index.xml");
-            "index.xml"
+    fn parse_index_v1_content(
+        &self,
+        entry_name: &str,
+        bytes: &[u8],
+    ) -> Result<(Vec<AppInfo>, RepoMeta), String> {
+        if entry_name.to_ascii_lowercase().ends_with(".json") {
+            parse_index_v1_json(bytes)
         } else {
-            debug_print!("index.xml not found, trying src/index.xml");
-            if zip_archive.by_name("src/index.xml").is_ok() {
-                debug_print!("Found XML file: src/index.xml");
-                "src/index.xml"
-            } else {
-                return Err("XML file not found in JAR".to_string());
-            }
-        };
-
-        // 现在重新打开文件以读取内容
-        let mut entry_file = zip_archive.by_name(xml_path)
-            .map_err(|e| format!("Failed to open {}: {}", xml_path, e))?;
-
-        let mut xml_bytes = Vec::new();
-        entry_file.read_to_end(&mut xml_bytes)
-            .map_err(|e| format!("Failed to read XML: {}", e))?;
-
-        // 解析 XML
-        let xml_str = std::str::from_utf8(&xml_bytes)
-            .map_err(|e| format!("Failed to parse XML UTF-8: {}", e))?;
-
-        self.parse_index_v1_xml_simple(xml_str)
+            let xml_str = std::str::from_utf8(bytes)
+                .map_err(|e| format!("Failed to parse XML UTF-8: {e}"))?;
+            let apps = self.parse_index_v1_xml_simple(xml_str)?;
+            Ok((apps, RepoMeta::default()))
+        }
     }
 
     /// 解析 index-v1 XML 内容
@@ -977,16 +1731,102 @@ impl RepoManager {
         let mut name = String::new();
         let mut summary = String::new();
         let mut icon = String::new();
+        let mut description = String::new();
+        let mut author: Option<String> = None;
         let mut license: Option<String> = None;
         let mut source: Option<String> = None;
         let mut web: Option<String> = None;
         let mut added: Option<i64> = None;
+        let mut last_updated: Option<i64> = None;
         let mut categories: Vec<String> = Vec::new();
         let mut in_application = false;
         // F-Droid index-v1 里 <name>/<summary>/<icon> 等字段可能嵌在 <localized> 里，
         // 只在 application 直接子节点收集，localized 内跳过（避免多语言互相覆盖）。
         let mut in_localized = false;
         let mut text = String::new();
+
+        // <package> 版本子元素
+        let mut in_package = false;
+        let mut pkg_version = String::new();
+        let mut pkg_code = String::new();
+        let mut pkg_apk = String::new();
+        let mut pkg_size = String::new();
+        let mut pkg_hash = String::new();
+        let mut pkg_native: Vec<String> = Vec::new();
+        let mut pkg_added: Option<i64> = None;
+        let mut pkg_min: Option<i64> = None;
+        let mut pkg_target: Option<i64> = None;
+        let mut versions_map: serde_json::Map<String, serde_json::Value> =
+            serde_json::Map::new();
+
+        let make_app = |pkg_name: &str,
+                        name: &str,
+                        summary: &str,
+                        icon: &str,
+                        description: &str,
+                        author: &Option<String>,
+                        license: &Option<String>,
+                        source: &Option<String>,
+                        web: &Option<String>,
+                        added: Option<i64>,
+                        last_updated: Option<i64>,
+                        categories: &Vec<String>,
+                        versions_map: &serde_json::Map<String, serde_json::Value>|
+         -> AppInfo {
+            let mut meta = serde_json::Map::new();
+            meta.insert("name".into(), serde_json::json!(name));
+            meta.insert("summary".into(), serde_json::json!(summary));
+            if !icon.is_empty() {
+                meta.insert("icon".into(), serde_json::json!(icon));
+            }
+            if !description.is_empty() {
+                meta.insert("description".into(), serde_json::json!(description));
+            }
+            if let Some(a) = author {
+                meta.insert("authorName".into(), serde_json::json!(a));
+            }
+            if let Some(l) = license {
+                meta.insert("license".into(), serde_json::json!(l));
+            }
+            if let Some(s) = source {
+                meta.insert("sourceCode".into(), serde_json::json!(s));
+            }
+            if let Some(w) = web {
+                meta.insert("webSite".into(), serde_json::json!(w));
+            }
+            if !categories.is_empty() {
+                meta.insert("categories".into(), serde_json::json!(categories));
+            }
+            if let Some(t) = added {
+                meta.insert("added".into(), serde_json::json!(t));
+            }
+            if let Some(t) = last_updated {
+                meta.insert("lastUpdated".into(), serde_json::json!(t));
+            }
+            let versions = if versions_map.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&serde_json::Value::Object(versions_map.clone())).ok()
+            };
+            AppInfo {
+                package_name: pkg_name.to_string(),
+                name: name.to_string(),
+                summary: summary.to_string(),
+                icon: icon.to_string(),
+                license: license.clone(),
+                author_name: author.clone(),
+                source_code: source.clone(),
+                web_site: web.clone(),
+                categories: categories.clone(),
+                added,
+                last_updated,
+                metadata: Some(
+                    serde_json::to_string(&serde_json::Value::Object(meta))
+                        .unwrap_or_else(|_| "{}".to_string()),
+                ),
+                versions,
+            }
+        };
 
         loop {
             match reader.read_event_into(&mut buf) {
@@ -995,13 +1835,29 @@ impl RepoManager {
                     match tag.as_str() {
                         "application" => {
                             in_application = true;
+                            in_localized = false;
                             pkg_name.clear(); name.clear(); summary.clear(); icon.clear();
-                            license = None; source = None; web = None; added = None;
+                            description.clear(); author = None; license = None;
+                            source = None; web = None; added = None; last_updated = None;
                             categories.clear();
+                            versions_map.clear();
+                            in_package = false;
                         }
                         "localized" => { if in_application { in_localized = true; } }
-                        "id" | "name" | "summary" | "icon" | "license" | "source" | "web"
-                        | "added" | "category" if in_application && !in_localized => {
+                        "package" if in_application && !in_localized => {
+                            in_package = true;
+                            pkg_version.clear(); pkg_code.clear(); pkg_apk.clear();
+                            pkg_size.clear(); pkg_hash.clear(); pkg_native.clear();
+                            pkg_added = None; pkg_min = None; pkg_target = None;
+                            text.clear();
+                        }
+                        "id" | "name" | "summary" | "icon" | "description" | "author"
+                        | "license" | "source" | "web" | "added" | "lastUpdated"
+                        | "category" | "version" | "code" | "apkname" | "size"
+                        | "hash" | "nativecode" | "minSdk" | "targetSdk"
+                        | "minsdk" | "targetsdk"
+                            if in_application && !in_localized =>
+                        {
                             text.clear();
                         }
                         _ => {}
@@ -1017,44 +1873,131 @@ impl RepoManager {
                 }
                 Ok(quick_xml::events::Event::End(e)) => {
                     let tag = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                    // 先处理 package 内部标签
+                    if in_package && !in_localized {
+                        match tag.as_str() {
+                            "version" => { pkg_version = text.clone(); }
+                            "code" => { pkg_code = text.clone(); }
+                            "apkname" => { pkg_apk = text.clone(); }
+                            "size" => { pkg_size = text.clone(); }
+                            "hash" => { pkg_hash = text.clone(); }
+                            "nativecode" => {
+                                for part in text.split(',') {
+                                    let p = part.trim();
+                                    if !p.is_empty() {
+                                        pkg_native.push(p.to_string());
+                                    }
+                                }
+                            }
+                            "added" => {
+                                if let Ok(ts) = text.trim().parse::<i64>() {
+                                    pkg_added = Some(if ts > 10_000_000_000 { ts / 1000 } else { ts });
+                                }
+                            }
+                            "minSdk" | "minsdk" => { pkg_min = text.trim().parse::<i64>().ok(); }
+                            "targetSdk" | "targetsdk" => { pkg_target = text.trim().parse::<i64>().ok(); }
+                            "package" => {
+                                let code = pkg_code.trim().parse::<i64>().unwrap_or(0);
+                                if code > 0 {
+                                    let mut file = serde_json::Map::new();
+                                    file.insert("name".into(), serde_json::json!(pkg_apk));
+                                    file.insert(
+                                        "size".into(),
+                                        serde_json::json!(pkg_size.trim().parse::<i64>().unwrap_or(0)),
+                                    );
+                                    if !pkg_hash.is_empty() {
+                                        file.insert("sha256".into(), serde_json::json!(pkg_hash));
+                                    }
+                                    let mut manifest = serde_json::Map::new();
+                                    manifest.insert("versionCode".into(), serde_json::json!(code));
+                                    manifest.insert(
+                                        "versionName".into(),
+                                        serde_json::json!(pkg_version),
+                                    );
+                                    if pkg_min.is_some() || pkg_target.is_some() {
+                                        let mut sdk = serde_json::Map::new();
+                                        if let Some(m) = pkg_min {
+                                            sdk.insert("minSdkVersion".into(), serde_json::json!(m));
+                                        }
+                                        if let Some(t) = pkg_target {
+                                            sdk.insert("targetSdkVersion".into(), serde_json::json!(t));
+                                        }
+                                        manifest.insert(
+                                            "usesSdk".into(),
+                                            serde_json::Value::Object(sdk),
+                                        );
+                                    }
+                                    if !pkg_native.is_empty() {
+                                        manifest.insert(
+                                            "nativecode".into(),
+                                            serde_json::json!(pkg_native),
+                                        );
+                                    }
+                                    let mut ver = serde_json::Map::new();
+                                    ver.insert("file".into(), serde_json::Value::Object(file));
+                                    ver.insert(
+                                        "manifest".into(),
+                                        serde_json::Value::Object(manifest),
+                                    );
+                                    if let Some(a) = pkg_added {
+                                        ver.insert("added".into(), serde_json::json!(a));
+                                    }
+                                    versions_map.insert(
+                                        code.to_string(),
+                                        serde_json::Value::Object(ver),
+                                    );
+                                }
+                                in_package = false;
+                                pkg_version.clear(); pkg_code.clear(); pkg_apk.clear();
+                                pkg_size.clear(); pkg_hash.clear(); pkg_native.clear();
+                                pkg_added = None; pkg_min = None; pkg_target = None;
+                                text.clear();
+                                buf.clear();
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     match tag.as_str() {
                         "application" => {
                             if in_application {
                                 if !pkg_name.is_empty() {
-                                    apps.push(AppInfo {
-                                        package_name: pkg_name.clone(),
-                                        name: name.clone(),
-                                        summary: summary.clone(),
-                                        icon: icon.clone(),
-                                        license: license.clone(),
-                                        author_name: None,
-                                        source_code: source.clone(),
-                                        web_site: web.clone(),
-                                        categories: categories.clone(),
-                                        added,
-                                        last_updated: None,
-                                        metadata: None,
-                                        versions: None,
-                                    });
+                                    apps.push(make_app(
+                                        &pkg_name, &name, &summary, &icon, &description,
+                                        &author, &license, &source, &web, added,
+                                        last_updated, &categories, &versions_map,
+                                    ));
                                 }
                                 in_application = false;
+                                in_package = false;
                                 pkg_name.clear(); name.clear(); summary.clear(); icon.clear();
-                                license = None; source = None; web = None; added = None;
+                                description.clear(); author = None; license = None;
+                                source = None; web = None; added = None; last_updated = None;
                                 categories.clear();
+                                versions_map.clear();
                             }
                         }
                         "localized" => { in_localized = false; }
-                        "id" if in_application && !in_localized => { pkg_name = text.clone(); }
-                        "name" if in_application && !in_localized => { name = text.clone(); }
-                        "summary" if in_application && !in_localized => { summary = text.clone(); }
-                        "icon" if in_application && !in_localized => { icon = text.clone(); }
-                        "license" if in_application && !in_localized => { license = Some(text.clone()); }
-                        "source" if in_application && !in_localized => { source = Some(text.clone()); }
-                        "web" if in_application && !in_localized => { web = Some(text.clone()); }
-                        "added" if in_application && !in_localized => {
-                            if let Ok(ts) = text.trim().parse::<i64>() { added = Some(ts); }
+                        "id" if in_application && !in_localized && !in_package => { pkg_name = text.clone(); }
+                        "name" if in_application && !in_localized && !in_package => { name = text.clone(); }
+                        "summary" if in_application && !in_localized && !in_package => { summary = text.clone(); }
+                        "icon" if in_application && !in_localized && !in_package => { icon = text.clone(); }
+                        "description" if in_application && !in_localized && !in_package => { description = text.clone(); }
+                        "author" if in_application && !in_localized && !in_package => { author = Some(text.clone()); }
+                        "license" if in_application && !in_localized && !in_package => { license = Some(text.clone()); }
+                        "source" if in_application && !in_localized && !in_package => { source = Some(text.clone()); }
+                        "web" if in_application && !in_localized && !in_package => { web = Some(text.clone()); }
+                        "added" if in_application && !in_localized && !in_package => {
+                            if let Ok(ts) = text.trim().parse::<i64>() {
+                                added = Some(if ts > 10_000_000_000 { ts / 1000 } else { ts });
+                            }
                         }
-                        "category" if in_application && !in_localized => {
+                        "lastUpdated" if in_application && !in_localized && !in_package => {
+                            if let Ok(ts) = text.trim().parse::<i64>() {
+                                last_updated = Some(if ts > 10_000_000_000 { ts / 1000 } else { ts });
+                            }
+                        }
+                        "category" if in_application && !in_localized && !in_package => {
                             let cat = text.trim().to_string();
                             if !cat.is_empty() { categories.push(cat); }
                         }
@@ -1064,21 +2007,11 @@ impl RepoManager {
                 Ok(quick_xml::events::Event::Eof) => {
                     // 容错：畸形 XML 可能丢失 </application> End 事件，EOF 时 flush
                     if in_application && !pkg_name.is_empty() {
-                        apps.push(AppInfo {
-                            package_name: pkg_name.clone(),
-                            name: name.clone(),
-                            summary: summary.clone(),
-                            icon: icon.clone(),
-                            license: license.clone(),
-                            author_name: None,
-                            source_code: source.clone(),
-                            web_site: web.clone(),
-                            categories: categories.clone(),
-                            added,
-                            last_updated: None,
-                            metadata: None,
-                            versions: None,
-                        });
+                        apps.push(make_app(
+                            &pkg_name, &name, &summary, &icon, &description,
+                            &author, &license, &source, &web, added,
+                            last_updated, &categories, &versions_map,
+                        ));
                     }
                     break;
                 }
@@ -1358,6 +2291,10 @@ impl RepoManager {
 
     fn set_index_timestamp(&self, timestamp: i64) -> Result<(), String> {
         let conn = self.db.lock().map_err(|e| format!("锁失败: {e}"))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS repo_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+        )
+        .map_err(|e| format!("创建 repo_meta 失败: {e}"))?;
         conn.execute(
             "INSERT INTO repo_meta (k, v) VALUES (?1, ?2)
              ON CONFLICT(k) DO UPDATE SET v = excluded.v",
@@ -1375,37 +2312,70 @@ impl RepoManager {
     /// - `entry.index.name` / `diffs[].name` 带前导 `/` → 用 `join_repo` 拼接
     ///
     /// 返回 `Fallback` 表示"需要回退全量下载"（无基线 / 无匹配 diff / 校验失败 / 超体积保护）。
+    /// 返回 `Err(FetchErr { fatal: true, .. })` 表示签名/指纹信任链失败，必须中止且不得写库。
     async fn try_incremental(
         &self,
         client: &reqwest::Client,
         base: &str,
         instance_id: u64,
-    ) -> IncrementalOutcome {
+        expected_fp: &str,
+    ) -> Result<IncrementalOutcome, FetchErr> {
         let baseline_ts = self.index_timestamp();
         if baseline_ts <= 0 {
-            return IncrementalOutcome::Fallback; // 无基线：只能全量
+            return Ok(IncrementalOutcome::Fallback); // 无基线：只能全量
         }
 
-        let entry_url = crate::fdroid_url::join_repo(base, "entry.json");
-        let entry_bytes = match fetch_bytes(client, &entry_url).await {
-            Ok(b) => b,
-            Err(_) => return IncrementalOutcome::Fallback,
+        // 优先通过 entry.jar 验签拿到 entry.json 与指纹；旧仓库回退裸 entry.json
+        let fetched = match self.fetch_entry_verified(client, base, expected_fp).await? {
+            Some(f) => f,
+            None => return Ok(IncrementalOutcome::Fallback),
         };
-        let Some(entry) = crate::fdroid_url::parse_entry(&entry_bytes) else {
-            return IncrementalOutcome::Fallback;
-        };
+        // 配置了指纹却拿不到已验签入口时，交给全量路径尝试（可能回退签名 v1 jar）
+        if !expected_fp.trim().is_empty() && !fetched.signature_verified {
+            return Ok(IncrementalOutcome::Fallback);
+        }
+        let entry = &fetched.entry;
+
         // 已是最新：本地时间戳与 entry 一致 → 不下载、不重写数据
         if entry.timestamp != 0 && entry.timestamp == baseline_ts {
-            return IncrementalOutcome::UpToDate;
+            let current_meta_value = self.get_repo_meta().ok();
+            let existing_verified = current_meta_value
+                .as_ref()
+                .and_then(|v| v.get("verified").and_then(|x| x.as_bool()))
+                .unwrap_or(false);
+            let existing_url = current_meta_value
+                .as_ref()
+                .and_then(|v| v.get("resolved_url").and_then(|x| x.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let mut meta = self.current_repo_meta();
+            if meta.fingerprint.is_empty()
+                && fetched.signature_verified
+                && !fetched.fingerprint.is_empty()
+            {
+                meta.fingerprint = fetched.fingerprint.clone();
+            }
+            let resolved_url = if existing_url.is_empty() {
+                base.to_string()
+            } else {
+                existing_url
+            };
+            return Ok(IncrementalOutcome::UpToDate {
+                meta,
+                verified: existing_verified,
+                signature_verified: fetched.signature_verified,
+                fingerprint_matched: fetched.fingerprint_matched,
+                resolved_url,
+            });
         }
         // 用本地 timestamp 去 diffs 里找**单级**差异（不是按版本号逐级链）
-        let Some((_, diff_ref)) = pick_diff(baseline_ts, &entry) else {
-            return IncrementalOutcome::Fallback;
+        let Some((_, diff_ref)) = pick_diff(baseline_ts, entry) else {
+            return Ok(IncrementalOutcome::Fallback);
         };
         let diff_url = crate::fdroid_url::join_repo(base, &diff_ref.name);
 
         let Some(mut index) = self.load_index_baseline() else {
-            return IncrementalOutcome::Fallback; // 本地无基线索引
+            return Ok(IncrementalOutcome::Fallback); // 本地无基线索引
         };
         let baseline_bytes = serde_json::to_vec(&index).map(|v| v.len()).unwrap_or(0);
         if baseline_bytes > MAX_INCREMENTAL_BASELINE_BYTES {
@@ -1413,7 +2383,7 @@ impl RepoManager {
                 "增量：基线索引过大（{}MB），回退全量",
                 baseline_bytes / 1024 / 1024
             );
-            return IncrementalOutcome::Fallback;
+            return Ok(IncrementalOutcome::Fallback);
         }
 
         let (diff_bytes, diff_sha) =
@@ -1421,18 +2391,19 @@ impl RepoManager {
                 Ok(v) => v,
                 Err(e) => {
                     debug_print!("增量：拉取 diff 失败 {diff_url} -> {e}");
-                    return IncrementalOutcome::Fallback;
+                    return Ok(IncrementalOutcome::Fallback);
                 }
             };
         if !diff_ref.sha256.is_empty() && !diff_sha.eq_ignore_ascii_case(&diff_ref.sha256) {
             debug_print!("增量：diff 校验失败 {diff_url}");
-            return IncrementalOutcome::Fallback;
+            return Ok(IncrementalOutcome::Fallback);
         }
+        let diff_verified = !diff_ref.sha256.is_empty();
         let patch: serde_json::Value = match serde_json::from_slice(&diff_bytes) {
             Ok(v) => v,
             Err(e) => {
                 debug_print!("增量：diff 解析失败 -> {e}");
-                return IncrementalOutcome::Fallback;
+                return Ok(IncrementalOutcome::Fallback);
             }
         };
         crate::merge_patch::apply(&mut index, &patch);
@@ -1442,23 +2413,52 @@ impl RepoManager {
             Ok(a) => a,
             Err(e) => {
                 debug_print!("增量：合并索引解析失败 -> {e}");
-                return IncrementalOutcome::Fallback;
+                return Ok(IncrementalOutcome::Fallback);
             }
         };
-        let meta = parse_repo_meta(&index);
+        let existing_meta = self.current_repo_meta();
+        let mut meta = parse_repo_meta(&index);
+        // 增量视图缺失元信息字段时保留既有值
+        if meta.name.is_empty() {
+            meta.name = existing_meta.name;
+        }
+        if meta.description.is_empty() {
+            meta.description = existing_meta.description;
+        }
+        if meta.icon.is_empty() {
+            meta.icon = existing_meta.icon;
+        }
+        if meta.mirrors.is_empty() {
+            meta.mirrors = existing_meta.mirrors;
+        }
+        if meta.timestamp == 0 {
+            meta.timestamp = existing_meta.timestamp;
+        }
+        // 保留既有真实指纹；仅当既有为空时用本次 entry.jar 验签结果回填
+        meta.fingerprint = if !existing_meta.fingerprint.is_empty() {
+            existing_meta.fingerprint
+        } else if fetched.signature_verified && !fetched.fingerprint.is_empty() {
+            fetched.fingerprint.clone()
+        } else {
+            String::new()
+        };
         let count = match self.save_apps(&apps) {
             Ok(c) => c,
             Err(e) => {
                 debug_print!("增量：入库失败 -> {e}");
-                return IncrementalOutcome::Fallback;
+                return Ok(IncrementalOutcome::Fallback);
             }
         };
         // 基线换成 entry 的 timestamp：下次就靠它找 diff
-        let new_baseline = if entry.timestamp != 0 { entry.timestamp } else { baseline_ts };
+        let new_baseline = if entry.timestamp != 0 {
+            entry.timestamp
+        } else {
+            baseline_ts
+        };
         if self.save_index_baseline(&index).is_err()
             || self.set_index_timestamp(new_baseline).is_err()
         {
-            return IncrementalOutcome::Fallback;
+            return Ok(IncrementalOutcome::Fallback);
         }
         self.reset_fail_count();
 
@@ -1468,7 +2468,106 @@ impl RepoManager {
             new_baseline,
             count
         );
-        IncrementalOutcome::Applied(apps, meta)
+        Ok(IncrementalOutcome::Applied(IndexFetch {
+            apps,
+            meta,
+            verified: diff_verified,
+            signature_verified: fetched.signature_verified,
+            fingerprint_matched: fetched.fingerprint_matched,
+        }))
+    }
+
+    /// 把 archive 索引里的 versions 按 versionCode 合并进主仓库已有应用。
+    /// - 只更新 apps 表中已存在的包（不插入已下架应用，避免污染主列表）
+    /// - 主仓库同 versionCode 优先，archive 只补充缺失版本
+    /// - 不触碰主元数据列（name/summary/icon/license/metadata 等）
+    fn merge_archive_apps(&self, apps: &[AppInfo]) -> Result<i32, String> {
+        use rusqlite::OptionalExtension;
+        let conn = self
+            .db
+            .lock()
+            .map_err(|e| format!("Failed to lock database: {e}"))?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Failed to begin transaction: {e}"))?;
+        let mut updated = 0i32;
+        for app in apps {
+            let Some(archive_versions) = app.versions.as_deref() else {
+                continue;
+            };
+            let existing: Option<Option<String>> = tx
+                .query_row(
+                    "SELECT versions FROM apps WHERE package_name = ?1",
+                    rusqlite::params![&app.package_name],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .map_err(|e| format!("查询主应用失败: {e}"))?;
+            let Some(existing_versions) = existing else {
+                continue; // 主仓库没有该应用 → 跳过
+            };
+            let Some(merged) =
+                merge_versions_json(existing_versions.as_deref(), archive_versions)
+            else {
+                continue;
+            };
+            tx.execute(
+                "UPDATE apps SET versions = ?1 WHERE package_name = ?2",
+                rusqlite::params![merged, &app.package_name],
+            )
+            .map_err(|e| format!("更新归档版本失败: {e}"))?;
+            updated += 1;
+        }
+        tx.commit()
+            .map_err(|e| format!("Failed to commit archive merge: {e}"))?;
+        Ok(updated)
+    }
+
+    /// 记录 archive 元信息到独立键，绝不覆盖主仓库 name/mirrors/fingerprint/resolved_url
+    fn save_archive_meta(
+        &self,
+        fetch: &IndexFetch,
+        resolved_url: &str,
+        updated: i32,
+    ) -> Result<(), String> {
+        let conn = self
+            .db
+            .lock()
+            .map_err(|e| format!("Failed to lock database: {e}"))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS repo_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+        )
+        .map_err(|e| format!("创建 repo_meta 失败: {e}"))?;
+        let mirrors = serde_json::to_string(&fetch.meta.mirrors).unwrap_or_else(|_| "[]".into());
+        let rows = [
+            ("archive_url", resolved_url.to_string()),
+            ("archive_name", fetch.meta.name.clone()),
+            ("archive_description", fetch.meta.description.clone()),
+            ("archive_icon", fetch.meta.icon.clone()),
+            ("archive_timestamp", fetch.meta.timestamp.to_string()),
+            ("archive_mirrors", mirrors),
+            ("archive_mirror_count", fetch.meta.mirrors.len().to_string()),
+            (
+                "archive_verified",
+                if fetch.verified { "1" } else { "0" }.to_string(),
+            ),
+            (
+                "archive_signature_verified",
+                if fetch.signature_verified { "1" } else { "0" }.to_string(),
+            ),
+            ("archive_fingerprint", fetch.meta.fingerprint.clone()),
+            ("archive_updated_apps", updated.to_string()),
+            ("archive_last_error", String::new()),
+        ];
+        for (k, v) in rows {
+            conn.execute(
+                "INSERT INTO repo_meta (k, v) VALUES (?1, ?2)
+                 ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+                rusqlite::params![k, v],
+            )
+            .map_err(|e| format!("写入 archive repo_meta 失败: {e}"))?;
+        }
+        Ok(())
     }
 
     pub fn clear_apps(&self) -> Result<i32, String> {
@@ -1477,7 +2576,17 @@ impl RepoManager {
 
         let count = conn.execute("DELETE FROM apps", [])
             .map_err(|e| format!("Failed to clear apps: {}", e))?;
-
+        // 同时清理归档相关元信息与增量基线，避免清空后仍被判定 UpToDate / 残留旧归档
+        if let Ok(mut stmt) = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='repo_meta'") {
+            let has_table = stmt.exists([]).unwrap_or(false);
+            if has_table {
+                let _ = conn.execute(
+                    "DELETE FROM repo_meta WHERE k LIKE 'archive_%' OR k = 'index_timestamp'",
+                    [],
+                );
+            }
+        }
+        let _ = std::fs::remove_file(self.baseline_path());
         Ok(count as i32)
     }
 
@@ -1524,6 +2633,62 @@ impl RepoManager {
     }
 }
 
+
+fn versions_value_to_map(value: serde_json::Value) -> std::collections::BTreeMap<String, serde_json::Value> {
+    let mut out = std::collections::BTreeMap::new();
+    match value {
+        serde_json::Value::Object(obj) => {
+            for (k, v) in obj {
+                out.insert(k, v);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                let code = item
+                    .pointer("/manifest/versionCode")
+                    .or_else(|| item.get("versionCode"))
+                    .and_then(|v| {
+                        v.as_i64()
+                            .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+                    });
+                if let Some(code) = code {
+                    if code > 0 {
+                        out.insert(code.to_string(), item);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// 合并主仓库与 archive 的 versions JSON（map key=versionCode）。
+/// 主仓库同 versionCode 优先；archive 只补充缺失版本。
+/// 返回 None 表示 archive 没有带来任何新版本（无需写库）。
+pub(crate) fn merge_versions_json(existing: Option<&str>, archive: &str) -> Option<String> {
+    let archive_value: serde_json::Value = serde_json::from_str(archive).ok()?;
+    let archive_map = versions_value_to_map(archive_value);
+    if archive_map.is_empty() {
+        return None;
+    }
+    let mut merged = existing
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .map(versions_value_to_map)
+        .unwrap_or_default();
+    let mut added = false;
+    for (code, ver) in archive_map {
+        if !merged.contains_key(&code) {
+            merged.insert(code, ver);
+            added = true;
+        }
+    }
+    if !added {
+        return None;
+    }
+    let obj: serde_json::Map<String, serde_json::Value> = merged.into_iter().collect();
+    serde_json::to_string(&serde_json::Value::Object(obj)).ok()
+}
 
 impl AppInfo {
     /// 从 JSON 值创建应用信息（index-v1 格式）
@@ -2191,6 +3356,7 @@ mod repo_meta_tests {
 
     #[test]
     fn get_app_icons_batches_over_500() {
+        let _guard = ICON_QUERY_TEST_LOCK.lock().unwrap();
         let mgr = fresh_manager("icons_batch");
         let mut fixture = Vec::with_capacity(1200);
         let mut expected: Vec<(String, String)> = Vec::new();
@@ -2219,6 +3385,7 @@ mod repo_meta_tests {
     /// 首页指向不可达主源、详情页指向镜像 —— 用户可见的回归（首页图标 ≡ 详情页图标不成立）。
     #[test]
     fn get_app_icons_uses_the_same_asset_base_as_get_app_by_package() {
+        let _guard = ICON_QUERY_TEST_LOCK.lock().unwrap();
         let mgr = fresh_manager("icons_asset_base");
         let pkg = "com.example.mirrored";
         // 配置源是主站（https://f-droid.org/repo），但实际下载落到镜像 → resolved_url 记录镜像
@@ -2414,6 +3581,610 @@ mod repo_meta_tests {
 
         drop(mgr);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── 信任链 / 增量 / v1 / archive 守卫测试 ─────────────────────
+
+    const TEST_FP: &str =
+        "A7:6B:6B:FC:E1:CB:3E:98:FF:EA:54:5D:5D:4A:E3:21:35:28:7B:F5:C5:2E:5B:21:08:21:FC:AA:22:8C:2C:37";
+    const TEST_FP_PLAIN: &str =
+        "a76b6bfce1cb3e98ffea545d5d4ae32135287bf5c52e5b210821fcaa228c2c37";
+
+    struct TestHttpServer {
+        base: String,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl TestHttpServer {
+        fn start(routes: std::collections::HashMap<String, Vec<u8>>) -> Self {
+            use std::io::{Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop2 = stop.clone();
+            let routes = Arc::new(routes);
+            let handle = std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                while !stop2.load(std::sync::atomic::Ordering::SeqCst) {
+                    if std::time::Instant::now() > deadline {
+                        break;
+                    }
+                    match listener.accept() {
+                        Ok((mut sock, _)) => {
+                            let mut buf = [0u8; 8192];
+                            let n = sock.read(&mut buf).unwrap_or(0);
+                            let req = String::from_utf8_lossy(&buf[..n]);
+                            let path = req
+                                .lines()
+                                .next()
+                                .and_then(|l| l.split_whitespace().nth(1))
+                                .unwrap_or("/")
+                                .split('?')
+                                .next()
+                                .unwrap_or("/")
+                                .to_string();
+                            let (status, body) = match routes.get(&path) {
+                                Some(b) => ("200 OK", b.clone()),
+                                None => ("404 Not Found", b"not found".to_vec()),
+                            };
+                            let header = format!(
+                                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            let _ = sock.write_all(header.as_bytes());
+                            let _ = sock.write_all(&body);
+                            let _ = sock.flush();
+                        }
+                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            Self {
+                base: format!("http://{addr}"),
+                stop,
+                handle: Some(handle),
+            }
+        }
+    }
+
+    impl Drop for TestHttpServer {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    #[test]
+    fn parse_repo_meta_reads_nested_repo_mirrors() {
+        let json: serde_json::Value = serde_json::from_str(
+            r#"{"repo":{"name":{"en-US":"Bitwarden"},"description":"d","icon":"i",
+                "timestamp":55,
+                "mirrors":[{"url":"https://mobileapp.bitwarden.com/fdroid/repo/"},
+                           {"url":"https://raw.githubusercontent.com/bitwarden/f-droid/main/fdroid/repo"}]}}"#,
+        )
+        .unwrap();
+        let meta = parse_repo_meta(&json);
+        assert_eq!(meta.name, "Bitwarden");
+        assert_eq!(meta.timestamp, 55);
+        assert_eq!(
+            meta.mirrors,
+            vec![
+                "https://mobileapp.bitwarden.com/fdroid/repo",
+                "https://raw.githubusercontent.com/bitwarden/f-droid/main/fdroid/repo"
+            ]
+        );
+    }
+
+    #[test]
+    fn download_spec_parses_fingerprint_and_mode() {
+        let spec = super::DownloadSpec::parse(
+            br#"{"url":"https://x/repo","expected_fingerprint":"ab:cd","mode":"archive"}"#,
+        );
+        assert_eq!(spec.url, "https://x/repo");
+        assert_eq!(spec.expected_fingerprint, "ab:cd");
+        assert_eq!(spec.mode, "archive");
+        assert!(spec.is_archive());
+        let def = super::DownloadSpec::parse(b"https://x/repo");
+        assert_eq!(def.mode, "main");
+        assert!(!def.is_archive());
+        assert!(def.expected_fingerprint.is_empty());
+    }
+
+    #[test]
+    fn save_repo_meta_preserves_nonempty_fields_on_empty_update() {
+        let mgr = fresh_manager("meta_preserve");
+        let first = RepoMeta {
+            fingerprint: TEST_FP.into(),
+            name: "Repo".into(),
+            description: "desc".into(),
+            icon: "icon.png".into(),
+            timestamp: 123,
+            mirrors: vec!["https://mirror.example/repo".into()],
+        };
+        mgr.save_repo_meta_status(&first, "https://main/repo", true, true, Some(true))
+            .unwrap();
+        // 空值更新不得覆盖
+        mgr.save_repo_meta_status(
+            &RepoMeta::default(),
+            "",
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        let meta = mgr.get_repo_meta().unwrap();
+        assert_eq!(meta["name"], "Repo");
+        assert_eq!(meta["description"], "desc");
+        assert_eq!(meta["icon"], "icon.png");
+        assert_eq!(meta["fingerprint"], TEST_FP);
+        assert_eq!(meta["timestamp"], 123);
+        assert_eq!(meta["mirrors"][0], "https://mirror.example/repo");
+        assert_eq!(meta["resolved_url"], "https://main/repo");
+        assert_eq!(meta["verified"], false);
+    }
+
+    #[test]
+    fn merge_versions_prefers_main_and_adds_archive_only() {
+        let existing = r#"{"1":{"file":{"name":"main_1.apk"},"manifest":{"versionCode":1}},"2":{"file":{"name":"main_2.apk"}}}"#;
+        let archive = r#"{"2":{"file":{"name":"archive_2.apk"}},"3":{"file":{"name":"archive_3.apk"},"manifest":{"versionCode":3}}}"#;
+        let merged = super::merge_versions_json(Some(existing), archive).expect("应合并出新增版本");
+        let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(v["1"]["file"]["name"], "main_1.apk");
+        assert_eq!(v["2"]["file"]["name"], "main_2.apk", "同 versionCode 主仓库优先");
+        assert_eq!(v["3"]["file"]["name"], "archive_3.apk");
+        // 再合并同一 archive 无新增 → None
+        assert!(super::merge_versions_json(Some(&merged), archive).is_none());
+        // 主仓库无版本时采用归档版本
+        let from_empty = super::merge_versions_json(None, archive).unwrap();
+        assert!(from_empty.contains("archive_3.apk"));
+    }
+
+    #[test]
+    fn parse_v1_signed_jar_reads_json_versions_metadata_and_repo_meta() {
+        let mgr = fresh_manager("v1_json");
+        let jar = include_bytes!("testdata/v1_signed.jar");
+        let (apps, meta) = mgr.parse_index_v1_jar(jar).expect("v1 jar 应可解析");
+        assert_eq!(apps.len(), 1);
+        let app = &apps[0];
+        assert_eq!(app.package_name, "com.example.v1");
+        assert_eq!(app.name, "V1 App");
+        assert_eq!(app.summary, "v1 summary");
+        assert_eq!(app.license.as_deref(), Some("GPL-3.0"));
+        assert_eq!(app.author_name.as_deref(), Some("Author"));
+        assert_eq!(app.added, Some(1600000000));
+        let metadata: serde_json::Value =
+            serde_json::from_str(app.metadata.as_deref().unwrap()).unwrap();
+        assert_eq!(metadata["description"], "long desc");
+        assert_eq!(metadata["featureGraphic"], "fg.png");
+        assert_eq!(metadata["antiFeatures"]["Tracking"], serde_json::json!([]));
+        let versions: serde_json::Value =
+            serde_json::from_str(app.versions.as_deref().unwrap()).unwrap();
+        let ver = &versions["123"];
+        assert_eq!(ver["file"]["name"], "com.example.v1_123.apk");
+        assert_eq!(ver["file"]["size"], 4321);
+        assert_eq!(ver["file"]["sha256"], "abc123");
+        assert_eq!(ver["manifest"]["versionCode"], 123);
+        assert_eq!(ver["manifest"]["versionName"], "1.2.3");
+        assert_eq!(ver["manifest"]["usesSdk"]["minSdkVersion"], 21);
+        assert_eq!(ver["manifest"]["usesSdk"]["targetSdkVersion"], 33);
+        assert_eq!(ver["manifest"]["nativecode"][0], "arm64-v8a");
+        assert_eq!(ver["manifest"]["signer"], "deadbeef");
+        assert_eq!(ver["added"], 1700000000);
+        assert_eq!(meta.name, "V1 Test Repo");
+        assert_eq!(meta.description, "v1 desc");
+        assert_eq!(meta.icon, "icon.png");
+        assert_eq!(meta.timestamp, 1700000000);
+        assert_eq!(meta.mirrors, vec!["https://mirror.example.org/fdroid/repo"]);
+    }
+
+    #[test]
+    fn parse_v1_xml_packages_populate_versions() {
+        let mgr = fresh_manager("v1_xml_pkg");
+        let xml = r#"<?xml version="1.0"?>
+<fdroid>
+<application id="com.xml.app"><id>com.xml.app</id><name>Xml App</name><summary>S</summary><icon>i.png</icon>
+<package><version>1.0</version><code>10</code><apkname>com.xml.app_10.apk</apkname><size>99</size><hash type="sha256">xy</hash><nativecode>arm64-v8a</nativecode><minSdk>21</minSdk><targetSdk>34</targetSdk></package>
+</application></fdroid>"#;
+        let apps = mgr.parse_index_v1_xml_simple(xml).unwrap();
+        assert_eq!(apps.len(), 1);
+        let versions: serde_json::Value =
+            serde_json::from_str(apps[0].versions.as_deref().unwrap()).unwrap();
+        assert_eq!(versions["10"]["file"]["name"], "com.xml.app_10.apk");
+        assert_eq!(versions["10"]["file"]["sha256"], "xy");
+        assert_eq!(versions["10"]["manifest"]["versionName"], "1.0");
+        assert_eq!(versions["10"]["manifest"]["nativecode"][0], "arm64-v8a");
+        assert_eq!(versions["10"]["manifest"]["usesSdk"]["minSdkVersion"], 21);
+        let metadata: serde_json::Value =
+            serde_json::from_str(apps[0].metadata.as_deref().unwrap()).unwrap();
+        assert_eq!(metadata["name"], "Xml App");
+    }
+
+    #[test]
+    fn download_repo_verifies_signed_entry_and_expected_fingerprint() {
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(
+            "/repo/entry.jar".into(),
+            include_bytes!("testdata/entry_full.jar").to_vec(),
+        );
+        routes.insert(
+            "/repo/index-v2.json".into(),
+            include_bytes!("testdata/index_full.json").to_vec(),
+        );
+        let server = TestHttpServer::start(routes);
+        let mgr = fresh_manager("trust_ok");
+        let spec = super::DownloadSpec {
+            url: format!("{}/repo", server.base),
+            mirrors: vec![],
+            mirror_first: false,
+            expected_fingerprint: TEST_FP_PLAIN.to_string(),
+            mode: "main".into(),
+        };
+        let dl = block_on(mgr.download_repo_cancellable(&spec, 0, None)).expect("签名仓库应下载成功");
+        assert_eq!(dl.total_apps, 1);
+        assert!(dl.verified, "索引 sha256 应通过校验");
+        assert!(dl.signature_verified, "entry.jar 应通过签名校验");
+        assert_eq!(dl.fingerprint_matched, Some(true));
+        assert_eq!(dl.signer_fingerprint, TEST_FP);
+        assert_eq!(dl.fingerprint, TEST_FP);
+        assert_eq!(dl.repo_name, "Signed Full Repo");
+        assert_eq!(dl.mirror_count, 1);
+        let meta = mgr.get_repo_meta().unwrap();
+        assert_eq!(meta["fingerprint"], TEST_FP);
+        assert_eq!(meta["signature_verified"], true);
+        assert_eq!(meta["fingerprint_matched"], true);
+        assert_eq!(meta["mirrors"][0], "https://mirror.example.org/fdroid/repo");
+    }
+
+    #[test]
+    fn download_repo_rejects_mismatched_fingerprint_without_writing() {
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(
+            "/repo/entry.jar".into(),
+            include_bytes!("testdata/entry_full.jar").to_vec(),
+        );
+        routes.insert(
+            "/repo/index-v2.json".into(),
+            include_bytes!("testdata/index_full.json").to_vec(),
+        );
+        let server = TestHttpServer::start(routes);
+        let mgr = fresh_manager("trust_mismatch");
+        mgr.save_apps(&[AppInfo {
+            package_name: "com.existing.keep".into(),
+            name: "Keep".into(),
+            summary: String::new(),
+            icon: String::new(),
+            license: None,
+            author_name: None,
+            source_code: None,
+            web_site: None,
+            categories: vec![],
+            added: None,
+            last_updated: None,
+            metadata: None,
+            versions: None,
+        }])
+        .unwrap();
+        let old_meta = RepoMeta {
+            fingerprint: "OLD:FP".into(),
+            name: "Old Repo".into(),
+            description: "old".into(),
+            icon: "old.png".into(),
+            timestamp: 42,
+            mirrors: vec!["https://old.mirror".into()],
+        };
+        mgr.save_repo_meta(&old_meta, "https://old/repo", true).unwrap();
+        let spec = super::DownloadSpec {
+            url: format!("{}/repo", server.base),
+            mirrors: vec![],
+            mirror_first: false,
+            expected_fingerprint: "0011".into(),
+            mode: "main".into(),
+        };
+        let err = block_on(mgr.download_repo_cancellable(&spec, 0, None))
+            .expect_err("指纹不匹配必须失败");
+        assert!(err.contains("指纹不匹配"), "错误应明确说明指纹不匹配: {err}");
+        assert_eq!(mgr.get_app_count().unwrap(), 1, "失败不得覆盖已有应用");
+        assert_eq!(
+            mgr.get_app_by_package("com.existing.keep").unwrap().unwrap().name,
+            "Keep"
+        );
+        let meta = mgr.get_repo_meta().unwrap();
+        assert_eq!(meta["name"], "Old Repo");
+        assert_eq!(meta["fingerprint"], "OLD:FP");
+        assert_eq!(meta["resolved_url"], "https://old/repo");
+    }
+
+    #[test]
+    fn download_repo_rejects_tampered_entry_jar() {
+        let mut routes = std::collections::HashMap::new();
+        routes.insert("/repo/entry.jar".into(), b"not a signed jar".to_vec());
+        routes.insert(
+            "/repo/index-v2.json".into(),
+            include_bytes!("testdata/index_full.json").to_vec(),
+        );
+        let server = TestHttpServer::start(routes);
+        let mgr = fresh_manager("trust_tamper");
+        let spec = super::DownloadSpec {
+            url: format!("{}/repo", server.base),
+            mirrors: vec![],
+            mirror_first: false,
+            expected_fingerprint: String::new(),
+            mode: "main".into(),
+        };
+        let err = block_on(mgr.download_repo_cancellable(&spec, 0, None))
+            .expect_err("损坏的 entry.jar 必须拒绝");
+        assert!(err.contains("签名校验失败"), "错误应明确: {err}");
+        assert_eq!(mgr.get_app_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn incremental_verifies_entry_jar_and_preserves_fingerprint_and_mirrors() {
+        let baseline: serde_json::Value =
+            serde_json::from_slice(include_bytes!("testdata/index_full.json")).unwrap();
+        let mgr = fresh_manager("incremental_meta");
+        mgr.save_index_baseline(&baseline).unwrap();
+        mgr.set_index_timestamp(1_700_000_000_000).unwrap();
+        let old_meta = RepoMeta {
+            fingerprint: TEST_FP.into(),
+            name: "Old".into(),
+            description: "old".into(),
+            icon: "old.png".into(),
+            timestamp: 1,
+            mirrors: vec!["https://old.mirror/repo".into()],
+        };
+        mgr.save_repo_meta(&old_meta, "https://old/repo", true).unwrap();
+
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(
+            "/repo/entry.jar".into(),
+            include_bytes!("testdata/entry_inc.jar").to_vec(),
+        );
+        routes.insert(
+            "/repo/diff/1700000000000.json".into(),
+            include_bytes!("testdata/diff_1700000000000.json").to_vec(),
+        );
+        let server = TestHttpServer::start(routes);
+        let spec = super::DownloadSpec {
+            url: format!("{}/repo", server.base),
+            mirrors: vec![],
+            mirror_first: false,
+            expected_fingerprint: TEST_FP.into(),
+            mode: "main".into(),
+        };
+        let dl = block_on(mgr.download_repo_cancellable(&spec, 0, None))
+            .expect("增量更新应成功");
+        assert!(dl.incremental, "应走增量路径");
+        assert!(dl.verified, "diff sha256 应校验通过");
+        assert!(dl.signature_verified, "增量路径也应验证 entry.jar");
+        assert_eq!(dl.signer_fingerprint, TEST_FP);
+        assert_eq!(dl.fingerprint_matched, Some(true));
+        let meta = mgr.get_repo_meta().unwrap();
+        assert_eq!(meta["fingerprint"], TEST_FP);
+        assert_eq!(meta["name"], "Signed Full Repo");
+        assert_eq!(meta["mirrors"][0], "https://mirror.example.org/fdroid/repo");
+        assert_eq!(meta["resolved_url"], format!("{}/repo", server.base));
+        let app = mgr
+            .get_app_by_package("com.example.v2")
+            .unwrap()
+            .unwrap();
+        let versions: serde_json::Value =
+            serde_json::from_str(app.versions.as_deref().unwrap()).unwrap();
+        assert!(versions.get("1").is_some(), "基线版本应保留");
+        assert!(versions.get("2").is_some(), "diff 新增版本应合入");
+    }
+
+    #[test]
+    fn up_to_date_preserves_existing_repo_meta_and_verifies_entry_jar() {
+        let baseline: serde_json::Value =
+            serde_json::from_slice(include_bytes!("testdata/index_full.json")).unwrap();
+        let mgr = fresh_manager("uptodate_meta");
+        mgr.save_index_baseline(&baseline).unwrap();
+        mgr.set_index_timestamp(1_700_000_000_000).unwrap();
+        let old_meta = RepoMeta {
+            fingerprint: TEST_FP.into(),
+            name: "Existing Name".into(),
+            description: "existing desc".into(),
+            icon: "existing.png".into(),
+            timestamp: 999,
+            mirrors: vec!["https://existing.mirror/repo".into()],
+        };
+        mgr.save_repo_meta(&old_meta, "https://existing/repo", true).unwrap();
+
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(
+            "/repo/entry.jar".into(),
+            include_bytes!("testdata/entry_full.jar").to_vec(),
+        );
+        let server = TestHttpServer::start(routes);
+        let spec = super::DownloadSpec {
+            url: format!("{}/repo", server.base),
+            mirrors: vec![],
+            mirror_first: false,
+            expected_fingerprint: TEST_FP.into(),
+            mode: "main".into(),
+        };
+        let dl = block_on(mgr.download_repo_cancellable(&spec, 0, None))
+            .expect("UpToDate 应成功");
+        assert!(dl.incremental);
+        assert!(dl.verified, "保留既有 verified");
+        assert!(dl.signature_verified, "UpToDate 仍应验证 entry.jar");
+        assert_eq!(dl.repo_name, "Existing Name");
+        assert_eq!(dl.signer_fingerprint, TEST_FP);
+        assert_eq!(dl.resolved_url, "https://existing/repo");
+        assert_eq!(dl.mirror_count, 1);
+        let meta = mgr.get_repo_meta().unwrap();
+        assert_eq!(meta["name"], "Existing Name");
+        assert_eq!(meta["description"], "existing desc");
+        assert_eq!(meta["icon"], "existing.png");
+        assert_eq!(meta["timestamp"], 999);
+        assert_eq!(meta["mirrors"][0], "https://existing.mirror/repo");
+        assert_eq!(meta["resolved_url"], "https://existing/repo");
+        assert_eq!(meta["fingerprint"], TEST_FP);
+        assert_eq!(meta["verified"], true);
+        assert_eq!(meta["signature_verified"], true);
+    }
+
+    #[test]
+    fn archive_download_merges_versions_without_overwriting_main() {
+        let mgr = fresh_manager("archive_merge");
+        let main_app = AppInfo {
+            package_name: "com.example.v1".into(),
+            name: "Main Name".into(),
+            summary: "main summary".into(),
+            icon: "com.example.v1/en-US/icon.png".into(),
+            license: Some("MIT".into()),
+            author_name: Some("Main Author".into()),
+            source_code: None,
+            web_site: None,
+            categories: vec!["Tools".into()],
+            added: Some(1),
+            last_updated: Some(2),
+            metadata: Some(r#"{"name":"Main Name"}"#.into()),
+            versions: Some(
+                r#"{"1":{"file":{"name":"main_1.apk","size":1},"manifest":{"versionCode":1,"versionName":"1.0"}}}"#
+                    .into(),
+            ),
+        };
+        let other_app = AppInfo {
+            package_name: "com.other.main".into(),
+            name: "Other".into(),
+            summary: String::new(),
+            icon: String::new(),
+            license: None,
+            author_name: None,
+            source_code: None,
+            web_site: None,
+            categories: vec![],
+            added: None,
+            last_updated: None,
+            metadata: None,
+            versions: Some(r#"{"9":{"file":{"name":"other.apk"}}}"#.into()),
+        };
+        mgr.save_apps(&[main_app, other_app]).unwrap();
+        let main_meta = RepoMeta {
+            fingerprint: "MAIN:FP".into(),
+            name: "Main Repo".into(),
+            description: "main desc".into(),
+            icon: "main.png".into(),
+            timestamp: 100,
+            mirrors: vec!["https://main.mirror/repo".into()],
+        };
+        mgr.save_repo_meta(&main_meta, "https://main/repo", true).unwrap();
+
+        let mut routes = std::collections::HashMap::new();
+        routes.insert(
+            "/archive/index-v1.jar".into(),
+            include_bytes!("testdata/v1_signed.jar").to_vec(),
+        );
+        let server = TestHttpServer::start(routes);
+        let spec = super::DownloadSpec {
+            url: format!("{}/archive", server.base),
+            mirrors: vec![],
+            mirror_first: false,
+            expected_fingerprint: TEST_FP_PLAIN.into(),
+            mode: "archive".into(),
+        };
+        let dl = block_on(mgr.download_repo_cancellable(&spec, 0, None))
+            .expect("archive 下载应成功");
+        assert_eq!(dl.total_apps, 1, "只更新已存在应用");
+        assert!(dl.signature_verified, "archive v1 jar 应验签");
+        assert_eq!(dl.fingerprint_matched, Some(true));
+
+        // 主应用：元数据不变，versions 合并（主 1 + archive 123）
+        let app = mgr.get_app_by_package("com.example.v1").unwrap().unwrap();
+        assert_eq!(app.name, "Main Name");
+        assert_eq!(app.summary, "main summary");
+        assert_eq!(app.author_name.as_deref(), Some("Main Author"));
+        assert_eq!(app.metadata.as_deref(), Some(r#"{"name":"Main Name"}"#));
+        let versions: serde_json::Value =
+            serde_json::from_str(app.versions.as_deref().unwrap()).unwrap();
+        assert!(versions.get("1").is_some(), "主仓库版本应保留");
+        assert!(versions.get("123").is_some(), "archive 版本应合入");
+        assert!(versions["123"]["file"]["name"]
+            .as_str()
+            .unwrap()
+            .ends_with("com.example.v1_123.apk"));
+        // 其他主应用不受影响
+        let other = mgr.get_app_by_package("com.other.main").unwrap().unwrap();
+        let other_versions: serde_json::Value =
+            serde_json::from_str(other.versions.as_deref().unwrap()).unwrap();
+        assert!(other_versions.get("9").is_some());
+        assert_eq!(mgr.get_app_count().unwrap(), 2, "archive 不得插入新应用");
+
+        // 主仓库元信息不得被 archive 覆盖；archive 信息存独立键
+        let meta = mgr.get_repo_meta().unwrap();
+        assert_eq!(meta["name"], "Main Repo");
+        assert_eq!(meta["fingerprint"], "MAIN:FP");
+        assert_eq!(meta["resolved_url"], "https://main/repo");
+        assert_eq!(meta["mirrors"][0], "https://main.mirror/repo");
+        assert_eq!(meta["archive_url"], format!("{}/archive", server.base));
+        assert_eq!(meta["archive_fingerprint"], TEST_FP);
+        assert_eq!(meta["archive_signature_verified"], true);
+        assert_eq!(meta["archive_updated_apps"], 1);
+
+        // 缺失应用不会被插入
+        let missing = AppInfo {
+            package_name: "com.not.in.main".into(),
+            name: "Missing".into(),
+            summary: String::new(),
+            icon: String::new(),
+            license: None,
+            author_name: None,
+            source_code: None,
+            web_site: None,
+            categories: vec![],
+            added: None,
+            last_updated: None,
+            metadata: None,
+            versions: Some(r#"{"5":{"file":{"name":"x.apk"}}}"#.into()),
+        };
+        assert_eq!(mgr.merge_archive_apps(&[missing]).unwrap(), 0);
+        assert!(mgr.get_app_by_package("com.not.in.main").unwrap().is_none());
+    }
+
+    #[test]
+    fn clear_apps_removes_archive_meta_and_index_timestamp() {
+        let mgr = fresh_manager("clear_archive");
+        mgr.save_repo_meta(&RepoMeta {
+            fingerprint: TEST_FP.into(),
+            name: "Main".into(),
+            ..Default::default()
+        }, "https://main/repo", true).unwrap();
+        mgr.set_index_timestamp(123456).unwrap();
+        let fetch = IndexFetch {
+            apps: vec![],
+            meta: RepoMeta {
+                fingerprint: TEST_FP.into(),
+                name: "Archive".into(),
+                ..Default::default()
+            },
+            verified: false,
+            signature_verified: true,
+            fingerprint_matched: Some(true),
+        };
+        mgr.save_archive_meta(&fetch, "https://archive/repo", 3).unwrap();
+        assert_eq!(mgr.get_repo_meta().unwrap()["archive_url"], "https://archive/repo");
+        mgr.clear_apps().unwrap();
+        let meta = mgr.get_repo_meta().unwrap();
+        assert!(meta.get("archive_url").is_none());
+        assert!(meta.get("index_timestamp").is_none());
+        assert_eq!(meta["name"], "Main", "主仓库元信息保留");
+        assert_eq!(meta["fingerprint"], TEST_FP);
     }
 
 }

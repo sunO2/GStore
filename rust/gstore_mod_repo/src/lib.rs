@@ -8,6 +8,7 @@
 mod fdroid_url;
 mod merge_patch;
 mod fingerprint;
+mod jar_signature;
 mod models;
 mod index_parse;
 mod repo;
@@ -243,9 +244,11 @@ fn dispatch_method(
             log_message(
                 1,
                 &format!(
-                    "repo: spec mirrors={} mirror_first={}",
+                    "repo: spec mirrors={} mirror_first={} mode={} expected_fingerprint={}",
                     spec.mirrors.len(),
-                    spec.mirror_first
+                    spec.mirror_first,
+                    spec.mode,
+                    if spec.expected_fingerprint.is_empty() { "-" } else { &spec.expected_fingerprint }
                 ),
             );
             // 下载串行（取消标志是实例级的，不能并发下载）；查询不受此闸门影响

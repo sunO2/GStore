@@ -79,6 +79,16 @@
                 <data android:scheme="http"/>
                 <data android:scheme="https"/>
             </intent-filter>
+            <!-- F-Droid 第三方仓库深链：fdroidrepos:// → https、fdroidrepo:// → http。
+                 与 http(s) 浏览器过滤器独立，由 MainActivity 识别后经专用通道交给
+                 仓库页确认，不自动添加源。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="fdroidrepo"/>
+                <data android:scheme="fdroidrepos"/>
+            </intent-filter>
             <!-- 分享任意文本时出现：自动提取其中的 http(s) 链接并用内置浏览器打开 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>

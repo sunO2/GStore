@@ -48,6 +48,11 @@ class GitHubDownloadStrategy extends BaseDownloadStrategy {
       log('添加 GitHub API Accept header');
     }
 
-    return buildBaseRequest(url: finalUrl, headers: headers);
+    return buildBaseRequest(
+      url: finalUrl,
+      headers: headers,
+      expectedSha256: downloadInfo.resolvedExpectedSha256,
+      expectedSignerSha256: downloadInfo.resolvedExpectedSignerSha256,
+    );
   }
 }

@@ -1,6 +1,7 @@
 /// F-Droid 仓库管理页面业务逻辑
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -11,8 +12,11 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gstore/core/design/design_tokens.dart';
+import 'package:gstore/core/fdroid/FdroidRepoDeepLink.dart';
 import 'package:gstore/core/fdroid/FdroidRepoManager.dart';
 import 'package:gstore/core/fdroid/FdroidRepoModels.dart';
+import 'package:gstore/core/fdroid/fdroid_repo_auto_sync.dart';
+import 'package:gstore/core/fdroid/fdroid_repo_intent_bridge.dart';
 import 'package:gstore/core/rust/FdroidRustRepoManager.dart';
 import 'package:gstore/page/fdroid_repo/add_source_dialog.dart';
 import 'package:gstore/page/fdroid_repo/mirror_dialog.dart';
@@ -36,36 +40,114 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
   /// 是否已执行过 [start]（防止重复初始化）
   bool _started = false;
 
+  /// 是否已释放（防止异步回调在 dispose 后写 state）。
+  bool _disposed = false;
+
+  /// 已消费但尚未由 UI 弹出的深链（等待页面 context 后确认）。
+  FdroidRepoDeepLink? _pendingDeepLink;
+
+  /// 当前已挂接监听的自动同步调度器。
+  FdroidRepoAutoSyncScheduler? _attachedScheduler;
+
+  /// 上次观察到的自动同步成功时间（用于触发统计/元信息刷新）。
+  DateTime? _lastObservedAutoSyncAt;
+
+  /// 测试 seam：注入待处理深链读取器（不触碰平台通道）。
+  @visibleForTesting
+  static FutureOr<FdroidRepoDeepLink?> Function()? debugPendingDeepLinkReader;
+
+  /// 测试 seam：注入源元信息读取器（避免真实 Rust/FFI 依赖）。
+  @visibleForTesting
+  static Future<Map<String, dynamic>?> Function(FdroidSource source)?
+      debugRepoMetaLoader;
+
+  /// 测试 seam：替换自动同步调度器单例。
+  @visibleForTesting
+  static FdroidRepoAutoSyncScheduler? debugAutoSyncSchedulerOverride;
+
+  FdroidRepoAutoSyncScheduler get _autoSync =>
+      debugAutoSyncSchedulerOverride ?? FdroidRepoAutoSyncScheduler.instance;
+
   @override
   FdroidRepoState build() {
+    final service = _service;
     final manager = _manager;
-    if (manager == null) {
+    _disposed = false;
+    manager?.addListener(_syncFromManager);
+    ref.onDispose(() {
+      _disposed = true;
+      manager?.removeListener(_syncFromManager);
+      final scheduler = _attachedScheduler;
+      if (scheduler != null) {
+        // 只解除页面监听，不停止调度器：自动同步由应用级生命周期管理，
+        // 离开仓库页后仍应按配置的间隔继续运行。
+        scheduler.removeListener(_onAutoSyncChanged);
+        _attachedScheduler = null;
+      }
+      searchController.dispose();
+    });
+    if (service == null) {
       // fdroid 模块未启用 → 页面降级为空状态提示
       return const FdroidRepoState(errorMessage: 'F-Droid 模块未启用');
     }
     // 订阅管理器响应式字段（源列表/加载进度/错误信息等）同步到页面状态
-    manager.addListener(_syncFromManager);
-    ref.onDispose(() {
-      manager.removeListener(_syncFromManager);
-      searchController.dispose();
-    });
     return FdroidRepoState(
-      sources: List.of(manager.sources),
-      currentSource: manager.currentSource,
-      isLoading: manager.isLoading,
-      loadingProgress: manager.loadingProgress * 100,
-      errorMessage: manager.errorMessage?.isNotEmpty == true
-          ? manager.errorMessage
+      sources: List.of(manager?.sources ?? service.sources),
+      currentSource: manager?.currentSource ?? service.currentSource,
+      isLoading: manager?.isLoading ?? false,
+      loadingProgress: (manager?.loadingProgress ?? 0) * 100,
+      errorMessage: manager?.errorMessage?.isNotEmpty == true
+          ? manager!.errorMessage
           : null,
     );
   }
 
   /// 页面挂载后初始化（view initState 调用，等价原 GetX onInit）。
-  /// 幂等：重复调用自动跳过（模块重新启用后可再次触发初始化）。
+  /// 幂等：重复调用自动跳过初始化，但仍会再次消费待处理深链
+  /// （页面已打开过又收到新深链时不会丢）。
   Future<void> start() async {
+    await _consumePendingDeepLink();
     if (_started) return;
     _started = true;
     await _initData();
+  }
+
+  /// 取出待确认深链（页面拿到 context 后调用；取出即清空）。
+  FdroidRepoDeepLink? takePendingDeepLink() {
+    final link = _pendingDeepLink;
+    _pendingDeepLink = null;
+    return link;
+  }
+
+  /// 从深链桥消费待处理深链（异常只记录，不影响页面初始化）。
+  Future<void> _consumePendingDeepLink() async {
+    try {
+      final reader = debugPendingDeepLinkReader;
+      final link = reader != null
+          ? await reader()
+          : FdroidRepoIntentBridge.instance.consumePending();
+      if (link != null) _pendingDeepLink = link;
+    } catch (e) {
+      appLog.error('FdroidRepoNotifier: 消费 F-Droid 深链失败 - $e');
+    }
+  }
+
+  /// 深链确认：预填名称/地址/指纹，用户确认后才走 addSource 相同校验保存。
+  Future<void> confirmDeepLinkSource(
+    BuildContext context,
+    FdroidRepoDeepLink link,
+  ) async {
+    if (!context.mounted) return;
+    final result = await AddSourceDialog.show(
+      context,
+      initial: AddSourceResult(
+        name: AddSourceDialog.defaultSourceName(link.url),
+        url: link.url,
+        fingerprint: link.fingerprint,
+      ),
+    );
+    if (result == null) return;
+    await _addSourceFromResult(result);
   }
 
   /// 将管理器的响应式字段同步到页面状态。
@@ -84,8 +166,8 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
 
   /// 初始化数据
   Future<void> _initData() async {
-    final manager = _manager;
-    if (manager == null) {
+    final service = _service;
+    if (service == null) {
       state = state.copyWith(errorMessage: 'F-Droid 模块未启用');
       return;
     }
@@ -94,20 +176,136 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     try {
       // 加载统计信息
       await _loadStatistics();
+      await _loadRepoMeta();
 
       // 冷启动：把各源实际生效的资源基址备好（只读各自的本地库，不触网）
       await _prefetchAllBases();
+      await _initAutoSync();
     } catch (e) {
       state = state.copyWith(errorMessage: '初始化失败: $e');
     }
   }
 
+  /// 加载每个源的仓库元信息（失败计数/最近错误/校验状态/指纹/声明镜像数）。
+  Future<void> _loadRepoMeta() async {
+    final sources = state.sources.isNotEmpty
+        ? state.sources
+        : (_service?.sources ?? const <FdroidSource>[]);
+    if (sources.isEmpty) {
+      if (!_disposed) {
+        state = state.copyWith(repoMetaBySourceId: const {});
+      }
+      return;
+    }
+    final metaBySource = <String, Map<String, dynamic>>{};
+    for (final source in sources) {
+      try {
+        final loader = debugRepoMetaLoader;
+        final meta = loader != null
+            ? await loader(source)
+            : await FdroidRustRepoManager.getRepoMetaIn(source);
+        if (meta != null) {
+          metaBySource[source.id] = Map<String, dynamic>.from(meta);
+        }
+      } catch (e) {
+        appLog.error('FdroidRepoNotifier: 读取源「${source.name}」元信息失败 - $e');
+      }
+    }
+    if (_disposed) return;
+    state = state.copyWith(repoMetaBySourceId: metaBySource);
+  }
+
+  /// 从配置读取自动同步间隔并启动/停止调度器。
+  Future<void> _initAutoSync() async {
+    final scheduler = _autoSync;
+    _attachAutoSync(scheduler);
+    final hours = await FdroidRepoAutoSyncConfig.readIntervalHours();
+    if (_disposed) return;
+    scheduler.applyConfig(hours);
+    if (hours > 0) {
+      scheduler.start();
+    } else {
+      scheduler.stop();
+    }
+    _lastObservedAutoSyncAt = scheduler.lastSyncAt;
+    state = state.copyWith(
+      autoSyncIntervalHours: hours,
+      autoSyncLastAt: scheduler.lastSyncAt,
+      autoSyncSyncing: scheduler.isSyncing,
+    );
+  }
+
+  void _attachAutoSync(FdroidRepoAutoSyncScheduler scheduler) {
+    if (_attachedScheduler == scheduler) return;
+    _attachedScheduler?.removeListener(_onAutoSyncChanged);
+    _attachedScheduler = scheduler;
+    scheduler.addListener(_onAutoSyncChanged);
+  }
+
+  void _onAutoSyncChanged() {
+    if (_disposed) return;
+    final scheduler = _attachedScheduler;
+    if (scheduler == null) return;
+    final last = scheduler.lastSyncAt;
+    final changed = last != _lastObservedAutoSyncAt;
+    _lastObservedAutoSyncAt = last;
+    state = state.copyWith(
+      autoSyncIntervalHours: scheduler.intervalHours,
+      autoSyncLastAt: last,
+      autoSyncSyncing: scheduler.isSyncing,
+    );
+    if (changed && last != null) {
+      unawaited(_refreshAfterAutoSync());
+    }
+  }
+
+  Future<void> _refreshAfterAutoSync() async {
+    try {
+      await _loadStatistics();
+      await _loadRepoMeta();
+      await _prefetchAllBases();
+    } catch (e) {
+      appLog.error('FdroidRepoNotifier: 自动同步后刷新失败 - $e');
+    }
+  }
+
+  /// 设置自动同步间隔（0=关闭，6/12/24 小时），持久化配置并即时生效。
+  Future<void> setAutoSyncInterval(int hours) async {
+    final normalized = FdroidRepoAutoSyncScheduler.normalizeInterval(hours);
+    final result = await FdroidRepoAutoSyncConfig.writeIntervalHours(normalized);
+    if (!result.success) {
+      AppDialogs.showError('保存自动同步设置失败: ${result.message}');
+      return;
+    }
+    final scheduler = _autoSync;
+    _attachAutoSync(scheduler);
+    scheduler.applyConfig(normalized);
+    if (normalized > 0) {
+      scheduler.start();
+    } else {
+      scheduler.stop();
+    }
+    if (!_disposed) {
+      state = state.copyWith(
+        autoSyncIntervalHours: normalized,
+        autoSyncLastAt: scheduler.lastSyncAt,
+        autoSyncSyncing: scheduler.isSyncing,
+      );
+    }
+    AppDialogs.showSuccess(
+      normalized == 0 ? '已关闭自动同步' : '已开启自动同步：每 $normalized 小时',
+    );
+  }
+
   /// 加载统计信息
   Future<void> _loadStatistics() async {
-    final manager = _manager;
-    if (manager == null) return;
+    final service = _service;
+    if (service == null) return;
     try {
-      state = state.copyWith(statistics: await manager.getStatistics());
+      final stats = await service.getStatistics();
+      if (!_disposed) {
+        state = state.copyWith(statistics: stats);
+      }
     } catch (e) {
       appLog.error('加载统计信息失败: $e');
     }
@@ -146,6 +344,7 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       await service.loadRepository();
 
       await _loadStatistics();
+      await _loadRepoMeta();
       await _prefetchAllBases();
       AppDialogs.showSuccess('仓库数据同步完成（${_syncSummaryLabel()}）');
     } catch (e) {
@@ -169,6 +368,7 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     try {
       final total = await service.loadAllEnabled();
       await _loadStatistics();
+      await _loadRepoMeta();
       // 各源实际生效的地址（resolved_url）与同步结果刚被回填 → 逐源展示
       await _prefetchAllBases();
       AppDialogs.showSuccess('同步完成：$total 个应用（${_syncSummaryLabel()}）');
@@ -192,9 +392,24 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
   Future<void> addSource(BuildContext context) async {
     final result = await AddSourceDialog.show(context);
     if (result == null) return;
+    await _addSourceFromResult(result);
+  }
 
+  /// 添加源的共享逻辑：深链确认弹层与手动添加入口都走这里。
+  Future<void> _addSourceFromResult(AddSourceResult result) async {
     final name = result.name;
     final url = result.url;
+    final rawArchive = result.archiveUrl?.trim() ?? '';
+    String? archiveUrl;
+    if (rawArchive.isNotEmpty) {
+      archiveUrl = AddSourceDialog.parseArchiveUrl(rawArchive);
+      if (archiveUrl == null) {
+        AppDialogs.showError(
+          'Archive 仓库地址无效（需为 http/https 或 fdroidrepo(s):// 链接）',
+        );
+        return;
+      }
+    }
 
     try {
       // 验证 URL 格式
@@ -264,6 +479,7 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
             ),
           );
         }
+        state = state.copyWith(sources: _managerOrEmptySources());
         AppDialogs.showSuccess('已挂到「${mirrorOwner.name}」的镜像列表');
         return;
       }
@@ -277,10 +493,13 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
         priority: state.sources.length + 1,
         // 深链里给出的指纹随源保存，供后续验签/指纹比对使用
         fingerprint: result.fingerprint,
+        archiveUrl: archiveUrl,
       );
 
       // 通过 F-Droid 服务添加源
       await service.addSource(newSource);
+      state = state.copyWith(sources: _managerOrEmptySources());
+      await _loadRepoMeta();
 
       AppDialogs.showSuccess('已添加源：$name');
     } catch (e) {
@@ -302,14 +521,32 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
         name: source.name,
         url: source.repoUrl,
         fingerprint: source.fingerprint,
+        archiveUrl: source.archiveUrl,
       ),
     );
     if (result == null) return;
     try {
-      final updated = source.copyWith(
+      final rawArchive = result.archiveUrl?.trim() ?? '';
+      String? archiveUrl;
+      if (rawArchive.isNotEmpty) {
+        archiveUrl = AddSourceDialog.parseArchiveUrl(rawArchive);
+        if (archiveUrl == null) {
+          AppDialogs.showError(
+            'Archive 仓库地址无效（需为 http/https 或 fdroidrepo(s):// 链接）',
+          );
+          return;
+        }
+      }
+      final updated = FdroidSource(
+        id: source.id,
         name: result.name,
         repoUrl: result.url,
-        fingerprint: result.fingerprint,
+        enabled: source.enabled,
+        priority: source.priority,
+        mirrors: source.mirrors,
+        useMirrors: source.useMirrors,
+        fingerprint: result.fingerprint ?? source.fingerprint,
+        archiveUrl: archiveUrl,
       );
       await service.updateSource(updated);
       final identityChanged =
@@ -318,15 +555,36 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
             repoUrl: source.repoUrl,
           ) !=
           FdroidRustRepoManager.sourceIdentity(
-            fingerprint: result.fingerprint,
-            repoUrl: result.url,
+            fingerprint: updated.fingerprint,
+            repoUrl: updated.repoUrl,
           );
       AppDialogs.showSuccess(
         identityChanged ? '已更新；仓库身份已变化，下次加载将写入新的数据槽' : '已更新',
       );
       state = state.copyWith(sources: _managerOrEmptySources());
+      await _loadRepoMeta();
     } catch (e) {
       AppDialogs.showError('更新失败: $e');
+    }
+  }
+
+  /// 设置源优先级（数字越小越优先；更新后刷新源列表）。
+  Future<void> setSourcePriority(FdroidSource source, int priority) async {
+    final service = _service;
+    if (service == null) {
+      AppDialogs.showError('F-Droid 模块未启用');
+      return;
+    }
+    if (priority < 0) {
+      AppDialogs.showError('优先级不能小于 0');
+      return;
+    }
+    try {
+      await service.updateSource(source.copyWith(priority: priority));
+      state = state.copyWith(sources: _managerOrEmptySources());
+      AppDialogs.showSuccess('已将「${source.name}」优先级设为 $priority');
+    } catch (e) {
+      AppDialogs.showError('设置优先级失败: $e');
     }
   }
 
@@ -359,6 +617,7 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     try {
       final total = await service.loadAllEnabled();
       await _loadStatistics();
+      await _loadRepoMeta();
       await _prefetchAllBases();
       AppDialogs.showSuccess(
         '已加载 ${state.enabledSourcesCount} 个源，共 $total 个应用（${_syncSummaryLabel()}）',
@@ -385,6 +644,7 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       await service.updateSource(
         source.copyWith(mirrors: result.mirrors, useMirrors: result.useMirrors),
       );
+      state = state.copyWith(sources: _managerOrEmptySources());
       AppDialogs.showSuccess('镜像配置已保存');
     } catch (e) {
       AppDialogs.showError('保存失败: $e');
@@ -663,6 +923,7 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     try {
       await service.clearData();
       await _loadStatistics();
+      await _loadRepoMeta();
       AppDialogs.showSuccess('数据已清空');
     } catch (e) {
       AppDialogs.showError('清空失败: $e');

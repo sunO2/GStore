@@ -25,6 +25,10 @@ class HttpDownloadStrategy extends BaseDownloadStrategy {
     // HTTP 渠道直接使用原始 URL，无特殊处理
     log('使用原始 URL: ${downloadInfo.url}');
 
-    return buildBaseRequest(url: downloadInfo.url);
+    return buildBaseRequest(
+      url: downloadInfo.url,
+      expectedSha256: downloadInfo.resolvedExpectedSha256,
+      expectedSignerSha256: downloadInfo.resolvedExpectedSignerSha256,
+    );
   }
 }

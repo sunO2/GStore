@@ -30,6 +30,8 @@ import 'package:gstore/core/module/module_toggle_config.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/perf/battery_history_gate.dart';
 import 'package:gstore/core/browser/browser_intents.dart';
+import 'package:gstore/core/fdroid/fdroid_repo_auto_sync.dart';
+import 'package:gstore/core/fdroid/fdroid_repo_intent_bridge.dart';
 import 'package:gstore/core/webview/webview_warmup.dart';
 import 'package:gstore/core/config/startup_preferences.dart';
 import 'package:gstore/core/navigation/app_shell_navigator.dart';
@@ -511,6 +513,13 @@ Future<void> _bootstrap() async {
 
   // 「用 GStore 打开链接 / 分享链接到 GStore」：监听 Android 侧推来的 URL。
   BrowserIntents.start();
+  // F-Droid 仓库深链（fdroidrepo[s]://）：监听原生推送并跳转仓库页等待确认。
+  // 桥内部吞掉异常，这里再兜底一层，确保绝不阻塞/破坏启动。
+  try {
+    FdroidRepoIntentBridge.instance.start();
+  } catch (error) {
+    debugPrint('[FdroidRepoIntentBridge] 启动失败（已忽略）: $error');
+  }
   WidgetsBinding.instance.addPostFrameCallback((_) {
     bootMark('first-frame');
     // 浏览器 WebView 预热：首帧后延迟启动，真正打开浏览器时直接释放。
@@ -945,6 +954,18 @@ Future<void> _bootAfterFirstFrame(Stopwatch bootSw) async {
     }
     bootMark('register-service');
 
+    // F-Droid 自动同步：按配置间隔（默认关闭）挂起应用级定时调度；页面仅
+    // 负责配置与展示，离开页面后调度器继续运行。失败只降级记录，不影响启动。
+    try {
+      await _startFdroidRepoAutoSync();
+    } catch (error, stackTrace) {
+      appLog.error('启动 F-Droid 自动同步失败（降级继续）', data: {
+        'error': error.toString(),
+        'stack': stackTrace.toString(),
+      });
+    }
+    bootMark('fdroid-auto-sync');
+
     // 外部（Agent / 备份恢复 / 其他写入方）修改 proxy.* 时，重新推送给运行中的
     // VPN 服务；仅监听四个代理设置键，100ms 防抖。启动时不主动 apply（VPN
     // 通常未运行，连接路径会读取配置）。best-effort，失败不影响启动。
@@ -1014,6 +1035,22 @@ void _redirectDebugPrintToAppLog() {
     if (_isChatUiNoise(message)) return;
     appLog.debug(message);
   };
+}
+
+/// 初始化应用级 F-Droid 自动同步调度器（默认关闭，读取持久化间隔）。
+Future<void> _startFdroidRepoAutoSync() async {
+  final hours = await FdroidRepoAutoSyncConfig.readIntervalHours();
+  final scheduler = FdroidRepoAutoSyncScheduler.instance;
+  scheduler.applyConfig(hours);
+  if (hours > 0) {
+    scheduler.start();
+  } else {
+    scheduler.stop();
+  }
+  appLog.info('F-Droid 自动同步初始化完成', data: {
+    'intervalHours': hours,
+    'active': scheduler.isActive,
+  });
 }
 
 /// 冷启动不主动加载下载模块；仅当上次可能仍有未完成任务时后台恢复 watcher。

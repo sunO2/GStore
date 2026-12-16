@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/channel/IChannel.dart';
@@ -14,6 +16,7 @@ import 'package:gstore/core/design/design_tokens.dart';
 import 'package:gstore/core/fdroid/FdroidRepoManager.dart';
 import 'package:gstore/core/agent/platform_arch.dart';
 import 'package:gstore/core/fdroid/FdroidRepoModels.dart';
+import 'package:gstore/core/fdroid/fdroid_version_selector.dart';
 import 'package:gstore/core/rust/FdroidRustRepoManager.dart';
 import 'package:gstore/core/logger/LogManager.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
@@ -39,10 +42,14 @@ import 'package:gstore/core/service/legacy_write_guard.dart';
 @visibleForTesting
 String normalizeRepoAssetPath(String iconKey) {
   if (iconKey.isEmpty) return '';
-  if (iconKey.startsWith('http://') || iconKey.startsWith('https://')) return iconKey;
+  if (iconKey.startsWith('http://') || iconKey.startsWith('https://')) {
+    return iconKey;
+  }
   var path = iconKey.split('?').first;
   final m = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]+(.*)$').firstMatch(path);
-  if (m != null) path = m.group(1) ?? path;
+  if (m != null) {
+    path = m.group(1) ?? path;
+  }
   final idx = path.lastIndexOf('/repo/');
   if (idx >= 0) path = path.substring(idx + '/repo/'.length);
   return path.replaceAll(RegExp(r'^/+'), '');
@@ -76,7 +83,8 @@ String repoAssetKey(String raw, {String baseHost = ''}) {
   if (v.isEmpty) return '';
   final uri = Uri.tryParse(v);
   if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
-    final own = baseHost.isNotEmpty && uri.host.toLowerCase() == baseHost.toLowerCase();
+    final own =
+        baseHost.isNotEmpty && uri.host.toLowerCase() == baseHost.toLowerCase();
     // 外部资源：保留完整地址；本仓库资源：取其路径再归一为仓库内相对路径
     return own ? normalizeRepoAssetPath(uri.path) : v;
   }
@@ -84,7 +92,6 @@ String repoAssetKey(String raw, {String baseHost = ''}) {
 }
 
 class FdroidChannel extends IChannel with AppUpdateCheckMixin {
-
   /// 图标地址归一化（**唯一入口**，别再在调用点特判形态）
   ///
   /// 真机踩到的坑：索引/库里存下来的 icon 形态很杂——
@@ -100,18 +107,26 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
           : joinRepoUrl(_assetBaseFor(sourceId), 'icons/$appId.png');
     }
     // 纯逻辑在 normalizeRepoAssetPath / joinRepoUrl（有单测）
-    return joinRepoUrl(_assetBaseFor(sourceId), normalizeRepoAssetPath(iconKey));
+    return joinRepoUrl(
+      _assetBaseFor(sourceId),
+      normalizeRepoAssetPath(iconKey),
+    );
   }
 
   final Dio _dio;
+
+  /// 设备上下文（可选注入，便于单测确定性验证 ABI/SDK 兼容选择）
+  final String? _deviceAbiOverride;
+  final int? _deviceSdkOverride;
 
   /// F-Droid 仓库服务（注册表注入：fdroid 模块下线时为 null → 软降级）
   IFdroidRepoService? get _repoService =>
       ModuleManager.instance.get<IFdroidRepoService>();
 
   /// 具体管理器（模块上线时绑定的实现为 FdroidRepoManager，承载响应式源状态）
-  FdroidRepoManager? get _repoManager =>
-      _repoService is FdroidRepoManager ? _repoService as FdroidRepoManager : null;
+  FdroidRepoManager? get _repoManager => _repoService is FdroidRepoManager
+      ? _repoService as FdroidRepoManager
+      : null;
 
   /// Channel 数据库（存储用户添加的应用）
   ChannelDatabase? _database;
@@ -160,15 +175,19 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
     String? description,
     int? priority,
     bool enabled = true,
-  })  : _dio = dio,
-        info = ChannelInfo(
-          type: ChannelType.fdroid,
-          name: name ?? 'F-Droid',
-          description: description ?? 'F-Droid 开源应用市场',
-          priority: priority,
-          enabled: enabled,
-          supportOffline: false,
-        );
+    String? deviceAbi,
+    int? deviceSdk,
+  }) : _dio = dio,
+       _deviceAbiOverride = deviceAbi,
+       _deviceSdkOverride = deviceSdk,
+       info = ChannelInfo(
+         type: ChannelType.fdroid,
+         name: name ?? 'F-Droid',
+         description: description ?? 'F-Droid 开源应用市场',
+         priority: priority,
+         enabled: enabled,
+         supportOffline: false,
+       );
 
   @override
   Future<void> initialize() async {
@@ -217,7 +236,9 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       }
 
       // 从 Channel 数据库获取 F-Droid 渠道的应用
-      final channelApps = await _database!.dao.getAppsByChannel(ChannelType.fdroid.code);
+      final channelApps = await _database!.dao.getAppsByChannel(
+        ChannelType.fdroid.code,
+      );
 
       // 先把这批记录各自所属源的"实际生效基址"备好（冷启动首次为本地库读取）
       await _ensureBases(channelApps.map((e) => e.sourceIdentity));
@@ -228,10 +249,12 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
 
         // 处理图标 URL
         // 图标地址统一归一化（见 _absoluteIconUrl 注释）
-        final iconUrl = _absoluteIconUrl(channelApp.icon,
-            appId: channelApp.appId,
-            // ★ 必须传"记录所属源"：否则基址退回当前源 → 第三方源图标拼上官方镜像 → 404
-            sourceId: channelApp.sourceIdentity);
+        final iconUrl = _absoluteIconUrl(
+          channelApp.icon,
+          appId: channelApp.appId,
+          // ★ 必须传"记录所属源"：否则基址退回当前源 → 第三方源图标拼上官方镜像 → 404
+          sourceId: channelApp.sourceIdentity,
+        );
 
         debugPrint('FdroidChannel: 图标处理 - 原始=${channelApp.icon}, 最终=$iconUrl');
 
@@ -282,42 +305,53 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       final results = await service.searchApps(keyword, limit: 50);
 
       // 转换为 AppInfo
-      final apps = await Future.wait(results.map((appMap) async {
-        final categories = appMap['categories'] as List<dynamic>? ?? [];
-        final packageName = appMap['packageName'] ?? '';
+      final apps = await Future.wait(
+        results.map((appMap) async {
+          final categories = appMap['categories'] as List<dynamic>? ?? [];
+          final packageName = appMap['packageName'] ?? '';
 
-        // 处理图标 URL（统一归一化，见 _absoluteIconUrl）
-        final iconUrl =
-            _absoluteIconUrl(appMap['icon']?.toString() ?? '', appId: packageName);
+          // 处理图标 URL（统一归一化，见 _absoluteIconUrl）
+          final iconUrl = _absoluteIconUrl(
+            appMap['icon']?.toString() ?? '',
+            appId: packageName,
+          );
 
-        // 【搜索结果取证】一次看清"为什么没图标"：模块原始值 vs 我们交给 UI 的最终值
-        //  - rawIcon 为空          → 索引/模块侧就没给图标
-        //  - finalIcon 含 '/https://' → 拼接把绝对地址二次前缀了（拼接契约问题）
-        //  - 两者都正常但图不出     → 该地址本身取不到（镜像/路径问题），需实地取一次
-        debugPrint('FdroidChannel: 搜索结果 - {packageName: $packageName, '
+          // 【搜索结果取证】一次看清"为什么没图标"：模块原始值 vs 我们交给 UI 的最终值
+          //  - rawIcon 为空          → 索引/模块侧就没给图标
+          //  - finalIcon 含 '/https://' → 拼接把绝对地址二次前缀了（拼接契约问题）
+          //  - 两者都正常但图不出     → 该地址本身取不到（镜像/路径问题），需实地取一次
+          debugPrint(
+            'FdroidChannel: 搜索结果 - {packageName: $packageName, '
             'name: ${appMap['name']}, rawIcon: ${appMap['icon']}, '
             'finalIcon: $iconUrl, sourceId: ${appMap['sourceId'] ?? _currentSourceKey()}, '
-            'keys: ${appMap.keys.join(",")}}');
-        debugPrint('FdroidChannel: 搜索结果字段 - 原始 map = $appMap');
-        debugPrint('FdroidChannel: 图标处理 - packageName=$packageName, 最终=$iconUrl');
+            'keys: ${appMap.keys.join(",")}}',
+          );
+          debugPrint('FdroidChannel: 搜索结果字段 - 原始 map = $appMap');
+          debugPrint(
+            'FdroidChannel: 图标处理 - packageName=$packageName, 最终=$iconUrl',
+          );
 
-        return AppSummary(
-          appId: packageName,
-          packageName: (packageName as String).isNotEmpty ? packageName : null,
-          name: appMap['name'] ?? '',
-          user: appMap['authorName'] ?? '',
-          repositories: packageName,
-          icon: iconUrl,
-          // ① 携带"结果所属源"：服务层带了就用它（跨源查询场景），否则用当前源
-          //    （这批结果正是从当前源查出来的）。写入侧据此落库，避免"猜源"。
-          extra: {
-            if ((appMap['sourceId'] ?? _currentSourceKey()) != null)
-              'sourceId': (appMap['sourceId'] ?? _currentSourceKey()).toString(),
-          },
-          des: appMap['summary'] ?? '',
-          category: categories.cast<String>(),
-        );
-      }).toList());
+          return AppSummary(
+            appId: packageName,
+            packageName: (packageName as String).isNotEmpty
+                ? packageName
+                : null,
+            name: appMap['name'] ?? '',
+            user: appMap['authorName'] ?? '',
+            repositories: packageName,
+            icon: iconUrl,
+            // ① 携带"结果所属源"：服务层带了就用它（跨源查询场景），否则用当前源
+            //    （这批结果正是从当前源查出来的）。写入侧据此落库，避免"猜源"。
+            extra: {
+              if ((appMap['sourceId'] ?? _currentSourceKey()) != null)
+                'sourceId': (appMap['sourceId'] ?? _currentSourceKey())
+                    .toString(),
+            },
+            des: appMap['summary'] ?? '',
+            category: categories.cast<String>(),
+          );
+        }).toList(),
+      );
 
       appLog.info('FdroidChannel: 搜索到 ${apps.length} 个结果');
       return ChannelResult.success(
@@ -355,11 +389,14 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       //    只认应用**自己携带**的源（搜索结果/渠道库读回都已打标）；确实没有时宁可留空，
       //    也不写"当前选中源"——写错源比不写更糟（详情会静默查到别的源上）。
       final carried = app.extra?['sourceId']?.toString();
-      final sourceKey = (carried != null && carried.isNotEmpty) ? carried : null;
+      final sourceKey = (carried != null && carried.isNotEmpty)
+          ? carried
+          : null;
       if (sourceKey == null) {
-        appLog.warning('添加应用：记录未携带源标识 → 不再猜测源，详情走跨源兜底', data: {
-          'appId': app.appId,
-        });
+        appLog.warning(
+          '添加应用：记录未携带源标识 → 不再猜测源，详情走跨源兜底',
+          data: {'appId': app.appId},
+        );
       }
 
       // 图标**只存仓库内相对路径**（不是完整 URL）：镜像/域名变化时读侧用
@@ -376,7 +413,7 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
         name: app.name,
         user: app.user,
         repositories: app.repositories,
-        icon: iconPath,  // 存储归一化的路径（不包含 /icons 前缀）
+        icon: iconPath, // 存储归一化的路径（不包含 /icons 前缀）
         description: app.des,
         category: categoryStr,
         addTime: DateTime.now().millisecondsSinceEpoch,
@@ -437,7 +474,9 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       // 1. 优先从 ChannelDatabase 读取
       if (!forceRefresh && _database != null) {
         try {
-          final channelApps = await _database!.dao.getAppsByChannel(ChannelType.fdroid.code);
+          final channelApps = await _database!.dao.getAppsByChannel(
+            ChannelType.fdroid.code,
+          );
           ChannelAddedApp? app;
           for (final item in channelApps) {
             if (item.appId == appId) {
@@ -453,9 +492,14 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
             await _ensureBases([sourceId]);
 
             // 处理图标 URL（使用与 searchApps 相同的逻辑）
-            final iconUrl = _absoluteIconUrl(app.icon,
-            appId: app.appId, sourceId: sourceId);
-            debugPrint('FdroidChannel: 从数据库读取应用信息，图标处理 - 原始=${app.icon}, 最终=$iconUrl');
+            final iconUrl = _absoluteIconUrl(
+              app.icon,
+              appId: app.appId,
+              sourceId: sourceId,
+            );
+            debugPrint(
+              'FdroidChannel: 从数据库读取应用信息，图标处理 - 原始=${app.icon}, 最终=$iconUrl',
+            );
             final appInfo = AppSummary(
               appId: app.appId,
               name: app.name,
@@ -480,10 +524,18 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
         }
       }
 
-      // 2. 数据库没有或 forceRefresh，通过网络 API 获取
-      final response = await _dio.get(
-        '$_apiBaseUrl/v1/packages/$appId',
-      );
+      // 2. 数据库没有或 forceRefresh，通过网络 API 获取（仅官方源允许）
+      final source = _resolveSourceForNetwork(null);
+      if (source == null || !_isOfficialFdroidSource(source)) {
+        return ChannelResult.failure(
+          from: ChannelType.fdroid,
+          error: source == null
+              ? '无法确定当前仓库源，请先同步仓库索引'
+              : '当前源「${source.name}」不支持 f-droid.org API 查询，请先同步该源索引',
+        );
+      }
+
+      final response = await _dio.get('$_apiBaseUrl/v1/packages/$appId');
 
       if (response.statusCode != 200) {
         return ChannelResult.failure(
@@ -502,8 +554,11 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       }
 
       // 构造完整的图标URL（API 返回的常是相对路径；统一归一化 + 镜像优先）
-      final iconUrl =
-          _absoluteIconUrl(data['icon']?.toString() ?? '', appId: packageName);
+      final iconUrl = _absoluteIconUrl(
+        data['icon']?.toString() ?? '',
+        appId: packageName,
+        sourceId: source.id,
+      );
       final app = AppSummary(
         appId: packageName,
         packageName: packageName,
@@ -548,12 +603,13 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
           return _mirrorFirstUrlOf(s);
         }
       }
-      appLog.warning('资源基址：记录里的源标识未匹配到任何源，退回当前源',
-          data: {'sourceId': sourceId});
+      appLog.warning('资源基址：记录里的源标识未匹配到任何源，退回当前源', data: {'sourceId': sourceId});
     }
     if (sourceId == null || sourceId.isEmpty) {
-      appLog.warning('资源基址：记录未携带源标识 → 退回当前源（第三方源图标会拼错）',
-          data: {'currentSource': _repoService?.currentSource?.name});
+      appLog.warning(
+        '资源基址：记录未携带源标识 → 退回当前源（第三方源图标会拼错）',
+        data: {'currentSource': _repoService?.currentSource?.name},
+      );
     }
     return _fallbackRepoUrl;
   }
@@ -562,7 +618,8 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
   Future<void> _ensureBases(Iterable<String?> sourceIds) async {
     final svc = _repoService;
     if (svc == null) return;
-    for (final id in sourceIds.whereType<String>().where((e) => e.isNotEmpty).toSet()) {
+    for (final id
+        in sourceIds.whereType<String>().where((e) => e.isNotEmpty).toSet()) {
       for (final s in svc.sources) {
         if (FdroidRustRepoManager.identityMatches(s, id)) {
           await svc.ensureBaseFor(s);
@@ -617,13 +674,15 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       final recordSourceId = await _sourceIdForApp(appId);
       await _ensureBases([recordSourceId]);
       if (!forceRefresh && service != null) {
-        appLog.info('详情查询定位源', data: {
-          'appId': appId,
-          'sourceId': recordSourceId ?? '(记录无源标识→跨源兜底)',
-        });
+        appLog.info(
+          '详情查询定位源',
+          data: {'appId': appId, 'sourceId': recordSourceId ?? '(记录无源标识→跨源兜底)'},
+        );
         try {
-          final appData =
-              await service.getAppByPackageName(appId, sourceId: recordSourceId);
+          final appData = await service.getAppByPackageName(
+            appId,
+            sourceId: recordSourceId,
+          );
           if (appData != null) {
             final metadataJson = appData['metadata'] as String?;
             final versionsJson = appData['versions'] as String?;
@@ -678,7 +737,10 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
     try {
       // 更新检测同样要按**记录所属源**查（多源下不同源的版本可能不同）
       final sourceId = await _sourceIdForApp(appId);
-      final appData = await service.getAppByPackageName(appId, sourceId: sourceId);
+      final appData = await service.getAppByPackageName(
+        appId,
+        sourceId: sourceId,
+      );
       if (appData != null) {
         final metadataJson = appData['metadata'] as String?;
         final versionsJson = appData['versions'] as String?;
@@ -692,16 +754,44 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
           );
           if (result.success && result.data != null) {
             final detail = result.data!;
-            // 按设备架构选择最佳下载包
-            final bestDownload =
-                await PlatformArch.selectBestDownload(detail.downloads);
+            // 更新选择不依赖下载列表顺序：按当前设备 ABI/SDK + 稳定通道语义重选
+            final entries = _parseVersionEntries(versionsJson);
+            final selected = await _selectRecommendedVersion(
+              entries,
+              metadataJson,
+              appData,
+            );
+            if (selected == null) {
+              final abi = await _currentDeviceAbi();
+              final sdk = await _currentDeviceSdk();
+              return ChannelResult.failure(
+                from: ChannelType.fdroid,
+                error:
+                    '未找到适用于当前设备的兼容稳定版本（$appId，'
+                    'ABI=${abi ?? "未知"}, API=${sdk ?? "未知"}）',
+              );
+            }
+            final bestDownload = _findDownloadForVersion(
+              detail.downloads,
+              selected,
+            );
+            if (bestDownload == null) {
+              return ChannelResult.failure(
+                from: ChannelType.fdroid,
+                error:
+                    '未找到 $appId 推荐版本 ${selected.versionName}'
+                    '（${selected.versionCode}）的可下载安装包',
+              );
+            }
             return ChannelResult.success(
               data: AppUpdateCheckResult(
                 appId: appId,
                 packageName: detail.packageName,
                 name: detail.name,
                 icon: detail.icon,
-                latestVersion: detail.version,
+                latestVersion: selected.versionName.isNotEmpty
+                    ? selected.versionName
+                    : detail.version,
                 latestDownload: bestDownload,
                 detail: detail,
               ),
@@ -738,8 +828,11 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       // 解析 metadata
       final metadata = jsonDecode(metadataJson) as Map<String, dynamic>;
 
-      // 解析 versions
-      final versions = jsonDecode(versionsJson) as Map<String, dynamic>;
+      // 解析 versions（保留原始形态供 extra 透传）
+      final decodedVersions = jsonDecode(versionsJson);
+      final versions = decodedVersions is Map
+          ? Map<String, dynamic>.from(decodedVersions)
+          : <String, dynamic>{};
 
       // 提取基本信息
       final name = appData['name'] as String? ?? appId;
@@ -754,60 +847,91 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       final iconKey = appData['icon'] as String? ?? '$appId.png';
       String iconUrl = _constructIconUrl(iconKey, appId, sourceId: sourceId);
 
-      // 解析 versions 构建下载列表
-      final downloads = <DownloadInfo>[];
-      final versionEntries = versions.entries.toList();
-
-      // 按 added 时间戳排序（最新的在前）
+      // 解析版本条目并按 versionCode 排序（versionCode 优先于 added）
+      final versionEntries = _parseVersionEntries(versionsJson);
       versionEntries.sort((a, b) {
-        final aTime = a.value['added'] as int? ?? 0;
-        final bTime = b.value['added'] as int? ?? 0;
-        return bTime.compareTo(aTime);
+        final byCode = b.version.versionCode.compareTo(a.version.versionCode);
+        if (byCode != 0) return byCode;
+        // 同 versionCode 仅作展示排序兜底：added 新的在前
+        return _asInt(a.raw['added']).compareTo(_asInt(b.raw['added'])) * -1;
       });
 
+      // 按当前设备 ABI/SDK + 稳定通道语义选推荐版本
+      final selection = await _selectRecommendedVersion(
+        versionEntries,
+        metadataJson,
+        appData,
+      );
+      final recommended = selection;
+      final recommendedCode = recommended?.versionCode;
+
+      // 构造下载列表：保留全部版本（供 UI/用户选择），推荐版本置顶
+      final downloads = <DownloadInfo>[];
       for (final entry in versionEntries) {
-        final versionData = entry.value as Map<String, dynamic>?;
-        if (versionData == null) continue;
-
-        final file = versionData['file'] as Map<String, dynamic>?;
-        if (file == null) continue;
-
-        final fileName = file['name'] as String?;
-        if (fileName == null) continue;
-
-        final manifest = versionData['manifest'] as Map<String, dynamic>?;
-        final versionName = manifest?['versionName'] as String?;
-        final versionCode = manifest?['versionCode'] as int?;
-        final size = file['size'] as int?;
-        final hash = file['sha256'] as String?;
+        final version = entry.version;
+        final rawDataMap = entry.raw;
+        final fileName = version.apkName;
+        if (fileName.isEmpty) continue;
 
         // 构造下载 URL：模块出口已绝对化（幂等透传），旧格式相对路径按所属源拼接
         final downloadUrl = _absoluteRepoAsset(fileName, sourceId);
 
-        final platform = _extractArch(fileName);
-        downloads.add(DownloadInfo(
-          url: downloadUrl,
-          name: fileName,
-          size: size,
-          version: versionName,
-          versionCode: versionCode,
-          hash: hash,
-          hashType: 'sha256',
-          // 功能数据（hash/hashType/versionCode/platform 等）保留为顶层字段
-          platform: platform,
-          // extra 仅承载展示标签（带 Material 图标名）
-          extra: {
-            if (size != null)
-              DownloadItemExtra.size:
-                  DownloadTag(text: formatFileSize(size), iconName: 'sd_card'),
-            if (platform != null && platform.isNotEmpty)
-              DownloadItemExtra.platform:
-                  DownloadTag(text: platform, iconName: 'phone_android'),
-            if (versionName != null && versionName.isNotEmpty)
-              DownloadItemExtra.version:
-                  DownloadTag(text: versionName, iconName: 'label'),
-          },
-        ));
+        // platform 优先 manifest.nativecode，空时再按文件名 fallback
+        final platform = _platformLabel(version, fileName);
+        final versionCode = version.versionCode > 0
+            ? version.versionCode
+            : null;
+        final versionName = version.versionName.isNotEmpty
+            ? version.versionName
+            : null;
+        final size = version.size > 0 ? version.size : null;
+        final hash = version.sha256.isNotEmpty ? version.sha256 : null;
+        // 版本签名指纹：manifest.signer 优先，其次顶层 signer（宽松解析）
+        final signer = _extractSigner(rawDataMap);
+
+        downloads.add(
+          DownloadInfo(
+            url: downloadUrl,
+            name: fileName,
+            size: size,
+            version: versionName,
+            versionCode: versionCode,
+            hash: hash,
+            hashType: 'sha256',
+            expectedSha256: hash,
+            expectedSignerSha256: signer,
+            // 功能数据（hash/hashType/versionCode/platform 等）保留为顶层字段
+            platform: platform,
+            // extra 仅承载展示标签（带 Material 图标名）
+            extra: {
+              if (size != null)
+                DownloadItemExtra.size: DownloadTag(
+                  text: formatFileSize(size),
+                  iconName: 'sd_card',
+                ),
+              if (platform != null && platform.isNotEmpty)
+                DownloadItemExtra.platform: DownloadTag(
+                  text: platform,
+                  iconName: 'phone_android',
+                ),
+              if (versionName != null && versionName.isNotEmpty)
+                DownloadItemExtra.version: DownloadTag(
+                  text: versionName,
+                  iconName: 'label',
+                ),
+            },
+          ),
+        );
+      }
+
+      // 推荐版本置顶，其余保持 versionCode 降序
+      if (recommendedCode != null) {
+        downloads.sort((a, b) {
+          final aRec = a.versionCode == recommendedCode;
+          final bRec = b.versionCode == recommendedCode;
+          if (aRec != bRec) return aRec ? -1 : 1;
+          return (b.versionCode ?? 0).compareTo(a.versionCode ?? 0);
+        });
       }
 
       // 解析截图：统一走 FdroidAppMeta（兼容 LocalizedFile / 多语言 / 顶层列表等形态），
@@ -821,21 +945,24 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
       String description = summary;
       final descriptionData = metadata['description'] as Map<String, dynamic>?;
       if (descriptionData != null) {
-        description = descriptionData['en-US'] as String? ??
-                      descriptionData.values.firstOrNull as String? ??
-                      summary;
+        description =
+            descriptionData['en-US'] as String? ??
+            descriptionData.values.firstOrNull as String? ??
+            summary;
       }
 
       // 提取多语言 name 和 summary
       final nameData = metadata['name'] as Map<String, dynamic>?;
-      final localizedName = nameData?['en-US'] as String? ??
-                          nameData?.values.firstOrNull as String? ??
-                          name;
+      final localizedName =
+          nameData?['en-US'] as String? ??
+          nameData?.values.firstOrNull as String? ??
+          name;
 
       final summaryData = metadata['summary'] as Map<String, dynamic>?;
-      final localizedSummary = summaryData?['en-US'] as String? ??
-                              summaryData?.values.firstOrNull as String? ??
-                              summary;
+      final localizedSummary =
+          summaryData?['en-US'] as String? ??
+          summaryData?.values.firstOrNull as String? ??
+          summary;
 
       appLog.info('FdroidChannel: ========== 构建详情信息完成 ==========');
       debugPrint('FdroidChannel: name = $localizedName');
@@ -850,7 +977,10 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
         'description': description,
         'readme': description,
         'summary': localizedSummary,
-        'version': downloads.firstOrNull?.version,
+        'version': (recommended != null && recommended.versionName.isNotEmpty)
+            ? recommended.versionName
+            : downloads.firstOrNull?.version,
+        'recommendedVersionCode': recommended?.versionCode,
         'developer': authorName ?? '',
         'packageName': appId,
         'projectUrl': sourceCode,
@@ -879,149 +1009,148 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
 
   /// 从网络 API 获取详情（降级方案）
   ///
-  /// [sourceId] 已知时按**该记录所属源**取索引/资源（镜像优先），未知才退回当前源。
+  /// 仅**官方源**（repoUrl host 为 f-droid.org）允许调用 f-droid.org API 兜底；
+  /// 第三方/私有源本地索引未命中时明确失败，绝不请求官方 API 或裸拉未校验索引。
+  /// [sourceId] 已知时按**该记录所属源**定位（identityMatches 兼容历史标识）。
   Future<ChannelResult<IDetailInfo>> _fetchDetailFromApi(
     String appId, {
     String? sourceId,
   }) async {
-    final base = _assetBaseFor(sourceId);
-
-    // 获取单个包的详细信息
-    final packageResponse = await _dio.get(
-      '$_apiBaseUrl/v1/packages/$appId',
-    );
-
-    if (packageResponse.statusCode != 200) {
-      throw Exception('Failed to fetch package: ${packageResponse.statusCode}');
+    final source = _resolveSourceForNetwork(sourceId);
+    if (source == null) {
+      return ChannelResult.failure(
+        from: ChannelType.fdroid,
+        error: '无法确定 $appId 所属的仓库源，请先同步对应仓库索引后重试',
+      );
+    }
+    if (!_isOfficialFdroidSource(source)) {
+      return ChannelResult.failure(
+        from: ChannelType.fdroid,
+        error: '未在源「${source.name}」的本地索引中找到 $appId，请先同步该仓库索引',
+      );
     }
 
-    final packageData = packageResponse.data;
-    final packageName = packageData['packageName'] as String?;
-    if (packageName == null) {
-      throw Exception('Invalid response: missing packageName');
-    }
-
-    // 完整仓库索引也在**该记录所属源**上取（镜像优先），与详情/图标同址
-    final indexResponse = await _dio.get('$base/index-v1.json');
-    final indexData = indexResponse.data as Map<String, dynamic>;
-    final appsMap = indexData['apps'] as Map<String, dynamic>?;
-    final appData = appsMap?[appId] as Map<String, dynamic>?;
-
-    if (appData == null) {
-      throw Exception('App not found in index');
-    }
-
-    // 解析应用信息
-    final name = appData['name'] as String? ?? appId;
-    final summary = appData['summary'] as String? ?? '';
-    final iconKey = appData['icon'] as String? ?? '$appId.png';
-    final iconUrl = _constructIconUrl(iconKey, appId, sourceId: sourceId);
-    final sourceCode = appData['sourceCode'] as String?;
-    final license = appData['license'] as String?;
-    final category = appData['categories'] as List?;
-    final categories = category?.map((e) => e.toString()).toList();
-
-    // 获取所有可用的包版本
-    final packagesMap = appData['packages'] as Map<String, dynamic>?;
-    final packagesList = packagesMap?.values.toList() ?? [];
-
-    // 按版本号排序（最新的在前）
-    packagesList.sort((a, b) {
-      final aVersion = (a['versionCode'] as int?) ?? 0;
-      final bVersion = (b['versionCode'] as int?) ?? 0;
-      return bVersion.compareTo(aVersion);
-    });
-
-    // 构建下载信息列表
-    final downloads = <DownloadInfo>[];
-    for (final pkg in packagesList) {
-      if (pkg is Map) {
-        final apkName = pkg['apkName'] as String?;
-        final versionCode = pkg['versionCode'] as int?;
-        final versionName = pkg['versionName'] as String?;
-        final size = pkg['size'] as int?;
-        final hash = pkg['hash'] as String?;
-        final hashType = pkg['hashType'] as String?;
-
-        if (apkName != null) {
-          final platform = _extractArch(apkName);
-          downloads.add(DownloadInfo(
-            url: _absoluteRepoAsset(apkName, sourceId),
-            name: apkName,
-            size: size,
-            version: versionName,
-            versionCode: versionCode,
-            hash: hash,
-            hashType: hashType,
-            // 功能数据保留顶层；extra 仅承载展示标签
-            platform: platform,
-            extra: {
-              if (size != null)
-                DownloadItemExtra.size:
-                    DownloadTag(text: formatFileSize(size), iconName: 'sd_card'),
-              if (platform != null && platform.isNotEmpty)
-                DownloadItemExtra.platform:
-                    DownloadTag(text: platform, iconName: 'phone_android'),
-              if (versionName != null && versionName.isNotEmpty)
-                DownloadItemExtra.version:
-                    DownloadTag(text: versionName, iconName: 'label'),
-            },
-          ));
-        }
+    try {
+      // 官方源最后兜底：只请求官方 packages API，不再拉取 index-v1.json 拼装数据
+      final packageResponse = await _dio.get('$_apiBaseUrl/v1/packages/$appId');
+      if (packageResponse.statusCode != 200) {
+        return ChannelResult.failure(
+          from: ChannelType.fdroid,
+          error: '官方 API 获取 $appId 详情失败: HTTP ${packageResponse.statusCode}',
+        );
       }
+      final raw = packageResponse.data;
+      if (raw is! Map) {
+        return ChannelResult.failure(
+          from: ChannelType.fdroid,
+          error: '官方 API 返回的 $appId 详情格式无效',
+        );
+      }
+      final packageData = Map<String, dynamic>.from(raw);
+      final packageName = packageData['packageName']?.toString();
+      if (packageName == null || packageName.isEmpty) {
+        return ChannelResult.failure(
+          from: ChannelType.fdroid,
+          error: 'Invalid response: missing packageName',
+        );
+      }
+
+      final effectiveSourceId = source.id;
+      final name = packageData['name']?.toString() ?? appId;
+      final summary =
+          (packageData['summary'] ?? packageData['description'] ?? '')
+              .toString();
+      final description = packageData['description']?.toString() ?? summary;
+      final iconKey = packageData['icon']?.toString() ?? '';
+      final iconUrl = _constructIconUrl(
+        iconKey,
+        packageName,
+        sourceId: effectiveSourceId,
+      );
+      final categoriesRaw = packageData['categories'];
+      final categories = categoriesRaw is List
+          ? categoriesRaw.map((e) => e.toString()).toList()
+          : <String>[];
+
+      // 官方 API 仅提供应用级基本信息：不伪造下载包，下载/版本走本地索引路径
+      final rawData = <String, dynamic>{
+        'appId': appId,
+        'name': name,
+        'icon': iconUrl,
+        'description': description,
+        'readme': description,
+        'summary': summary,
+        'version': packageData['suggestedVersionCode']?.toString(),
+        'developer': (packageData['authorName'] ?? packageData['author'] ?? '')
+            .toString(),
+        'packageName': packageName,
+        'projectUrl': packageData['sourceCode']?.toString(),
+        'webSite': (packageData['website'] ?? packageData['webSite'])
+            ?.toString(),
+        'license': packageData['license']?.toString(),
+        'categories': categories,
+        'downloads': <DownloadInfo>[],
+        'screenshots': <ScreenshotInfo>[],
+        'metadata': packageData,
+        'packageData': packageData,
+      };
+
+      final detailData = FdroidChannelDetailProxy(rawData);
+      return ChannelResult.success(
+        data: detailData,
+        from: ChannelType.fdroid,
+        fromCache: false,
+      );
+    } catch (e) {
+      appLog.error('FdroidChannel: 官方 API 兜底获取详情失败 - $e');
+      final status = e is DioException ? e.response?.statusCode : null;
+      return ChannelResult.failure(
+        from: ChannelType.fdroid,
+        error: status != null
+            ? '从官方 API 获取 $appId 详情失败: HTTP $status'
+            : '从官方 API 获取 $appId 详情失败: $e',
+      );
     }
+  }
 
-    // 获取截图（如果有）——按所属源绝对化
-    final screenshotsData = appData['screenshots'] as Map?;
-    final screenshots = <ScreenshotInfo>[];
-    if (screenshotsData != null) {
-      screenshotsData.forEach((locale, shots) {
-        if (shots is List) {
-          for (final shot in shots) {
-            if (shot is String) {
-              screenshots.add(ScreenshotInfo(url: _absoluteRepoAsset(shot, sourceId)));
-            } else if (shot is Map && shot['url'] is String) {
-              screenshots.add(ScreenshotInfo(
-                url: _absoluteRepoAsset(shot['url'] as String, sourceId),
-                description: shot['description']?.toString(),
-              ));
-            }
-          }
-        }
-      });
+  /// 解析网络兜底时对应的仓库源。
+  ///
+  /// - 显式 [sourceId]：在已配置 sources 中按 [FdroidRustRepoManager.identityMatches]
+  ///   匹配；匹配不到返回 null（绝不猜源）；
+  /// - 未传 [sourceId]：使用当前源；当前源为空时仅回退到官方源（若已配置）。
+  FdroidSource? _resolveSourceForNetwork(String? sourceId) {
+    final service = _repoService;
+    if (service == null) return null;
+    if (sourceId != null && sourceId.trim().isNotEmpty) {
+      // 现用存储身份优先（源 id），再委托 sourceUrlForIdentity 兼容历史标识
+      for (final s in service.sources) {
+        if (s.id == sourceId) return s;
+      }
+      final matchedUrl = FdroidRustRepoManager.sourceUrlForIdentity(
+        service.sources,
+        sourceId,
+      );
+      if (matchedUrl == null) return null;
+      for (final s in service.sources) {
+        if (s.repoUrl.trim() == matchedUrl) return s;
+      }
+      return null;
     }
+    final current = service.currentSource;
+    if (current != null) return current;
+    for (final s in service.sources) {
+      if (s.id == 'official' && _isOfficialFdroidSource(s)) return s;
+    }
+    return null;
+  }
 
-    appLog.info('FdroidChannel: ========== 构建详情信息完成 ==========');
-    debugPrint('FdroidChannel: name = $name');
-    debugPrint('FdroidChannel: downloads 数量 = ${downloads.length}');
-
-    // 构建原始数据 Map
-    final rawData = <String, dynamic>{
-      'appId': appId,
-      'name': name,
-      'icon': iconUrl,
-      'description': summary,
-      'readme': summary,
-      'version': packageData['suggestedVersionCode']?.toString(),
-      'developer': appData['authorName'] ?? '',
-      'packageName': appId,
-      'projectUrl': sourceCode,
-      'license': license,
-      'categories': categories ?? [],
-      'downloads': downloads,
-      'screenshots': screenshots,
-      'metadata': appData,
-      'packageData': packageData,
-    };
-
-    // 使用代理类包装原始数据
-    final detailData = FdroidChannelDetailProxy(rawData);
-
-    return ChannelResult.success(
-      data: detailData,
-      from: ChannelType.fdroid,
-      fromCache: false,
-    );
+  /// 是否官方 F-Droid 源：必须由 repoUrl host 判定（不能只看 source.id）
+  static bool _isOfficialFdroidSource(FdroidSource? source) {
+    if (source == null) return false;
+    final uri = Uri.tryParse(source.repoUrl.trim());
+    final host = uri?.host.toLowerCase() ?? '';
+    if (host.isEmpty) return false;
+    return host == 'f-droid.org' || host.endsWith('.f-droid.org');
   }
 
   /// 构造图标 URL（与 [_absoluteIconUrl] 同一套规则：所属源 + 镜像优先 + 路径归一）
@@ -1100,10 +1229,7 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
     Function(int current, int total)? onProgress,
   }) async {
     // F-Droid 是远程仓库，不需要本地更新
-    return ChannelResult.success(
-      data: true,
-      from: ChannelType.fdroid,
-    );
+    return ChannelResult.success(data: true, from: ChannelType.fdroid);
   }
 
   @override
@@ -1146,6 +1272,167 @@ class FdroidChannel extends IChannel with AppUpdateCheckMixin {
     if (lower.contains('_universal')) return 'universal';
     return null;
   }
+
+  int _asInt(Object? v) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    if (v is String) return int.tryParse(v.trim()) ?? 0;
+    return 0;
+  }
+
+  int? _asPositiveIntOrNull(Object? v) {
+    final n = _asInt(v);
+    return n > 0 ? n : null;
+  }
+
+  /// 解析 versions JSON 的原始条目（保留原 Map 供 added/signer 等字段使用）
+  List<_FdroidVersionEntry> _parseVersionEntries(String versionsJson) {
+    try {
+      final decoded = jsonDecode(versionsJson);
+      final out = <_FdroidVersionEntry>[];
+      void add(Object? raw, {int? fallbackCode}) {
+        if (raw is! Map) return;
+        final rawMap = Map<String, dynamic>.from(raw);
+        final file = rawMap['file'];
+        if (file is! Map) return;
+        if (file['name'] == null) return;
+        final version = FdroidAppVersion.fromJson(
+          rawMap,
+          fallbackCode: fallbackCode,
+        );
+        if (version == null || version.apkName.isEmpty) return;
+        out.add(_FdroidVersionEntry(version: version, raw: rawMap));
+      }
+
+      if (decoded is Map) {
+        decoded.forEach(
+          (k, raw) => add(raw, fallbackCode: int.tryParse(k.toString())),
+        );
+      } else if (decoded is List) {
+        for (final raw in decoded) {
+          add(raw);
+        }
+      }
+      return out;
+    } catch (e) {
+      appLog.error('FdroidChannel: 解析版本列表失败 - $e');
+      return const [];
+    }
+  }
+
+  Future<String?> _currentDeviceAbi() async {
+    if (_deviceAbiOverride != null) return _deviceAbiOverride;
+    return PlatformArch.detectAbi();
+  }
+
+  Future<int?> _currentDeviceSdk() async {
+    if (_deviceSdkOverride != null) return _deviceSdkOverride;
+    if (kIsWeb) return null;
+    if (defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final info = await DeviceInfoPlugin().androidInfo;
+      return info.version.sdkInt;
+    } catch (e) {
+      debugPrint('FdroidChannel: 获取设备 API level 失败 - $e');
+      return null;
+    }
+  }
+
+  /// 基于设备 ABI/SDK + 稳定通道语义选出推荐版本
+  Future<FdroidAppVersion?> _selectRecommendedVersion(
+    List<_FdroidVersionEntry> entries,
+    String metadataJson,
+    Map<String, dynamic> appData,
+  ) async {
+    if (entries.isEmpty) return null;
+    final abi = await _currentDeviceAbi();
+    final sdk = await _currentDeviceSdk();
+    final selection = FdroidVersionSelector.select(
+      versions: [for (final e in entries) e.version],
+      metadata: metadataJson,
+      suggestedVersionCode: _asPositiveIntOrNull(
+        appData['suggestedVersionCode'],
+      ),
+      deviceAbi: abi,
+      deviceSdk: sdk,
+    );
+    return selection.recommended;
+  }
+
+  /// platform 展示：优先 manifest.nativecode，空时再按文件名 fallback
+  String? _platformLabel(FdroidAppVersion version, String fileName) {
+    final native = version.nativecode
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (native.isNotEmpty) return native.join('/');
+    return _extractArch(fileName);
+  }
+
+  /// 宽松提取版本签名者指纹：manifest.signer 优先，其次顶层 signer
+  String? _extractSigner(Map<String, dynamic> versionData) {
+    Object? raw;
+    final manifest = versionData['manifest'];
+    if (manifest is Map) raw = manifest['signer'];
+    raw ??= versionData['signer'];
+    return _looseString(raw);
+  }
+
+  String? _looseString(Object? value) {
+    if (value == null) return null;
+    if (value is String) {
+      final s = value.trim();
+      return s.isEmpty ? null : s;
+    }
+    if (value is num || value is bool) return value.toString();
+    if (value is List) {
+      for (final e in value) {
+        final s = _looseString(e);
+        if (s != null) return s;
+      }
+      return null;
+    }
+    if (value is Map) {
+      for (final key in const [
+        'sha256',
+        'fingerprint',
+        'value',
+        'signer',
+        'name',
+      ]) {
+        if (!value.containsKey(key)) continue;
+        final s = _looseString(value[key]);
+        if (s != null) return s;
+      }
+      for (final e in value.values) {
+        final s = _looseString(e);
+        if (s != null) return s;
+      }
+    }
+    return null;
+  }
+
+  DownloadInfo? _findDownloadForVersion(
+    List<DownloadInfo> downloads,
+    FdroidAppVersion version,
+  ) {
+    for (final d in downloads) {
+      if (d.versionCode == version.versionCode && d.name == version.apkName) {
+        return d;
+      }
+    }
+    for (final d in downloads) {
+      if (d.versionCode == version.versionCode) return d;
+    }
+    return null;
+  }
+}
+
+class _FdroidVersionEntry {
+  const _FdroidVersionEntry({required this.version, required this.raw});
+
+  final FdroidAppVersion version;
+  final Map<String, dynamic> raw;
 }
 
 /// F-Droid 搜索组件
@@ -1170,7 +1457,7 @@ class _FdroidSearchWidgetState extends State<_FdroidSearchWidget> {
   List<AppSummary> _searchResults = [];
   bool _isSearching = false;
   String? _errorMessage;
-  Set<String> _addedApps = {};  // 已添加的应用包名
+  Set<String> _addedApps = {}; // 已添加的应用包名
 
   @override
   void initState() {
@@ -1319,18 +1606,14 @@ class _FdroidSearchWidgetState extends State<_FdroidSearchWidget> {
           ),
 
         // 搜索状态
-        Expanded(
-          child: _buildSearchResults(),
-        ),
+        Expanded(child: _buildSearchResults()),
       ],
     );
   }
 
   Widget _buildSearchResults() {
     if (_isSearching) {
-      return const Center(
-        child: AppLoading(size: AppLoadingSize.medium),
-      );
+      return const Center(child: AppLoading(size: AppLoadingSize.medium));
     }
 
     if (_errorMessage != null) {
@@ -1374,26 +1657,22 @@ class _FdroidSearchWidgetState extends State<_FdroidSearchWidget> {
 
         return ListTile(
           leading: CircleAvatar(
-            backgroundImage: NetworkImage(
-              () {
-                // app.icon 现在已经是完整URL（由 searchApps 构造）
-                // 如果为空字符串，使用默认
-                final icon = app.icon.isEmpty
-                    ? widget.channel._absoluteIconUrl('', appId: app.appId)
-                    : app.icon;
-                return icon;
-              }(),
-            ),
+            backgroundImage: NetworkImage(() {
+              // app.icon 现在已经是完整URL（由 searchApps 构造）
+              // 如果为空字符串，使用默认
+              final icon = app.icon.isEmpty
+                  ? widget.channel._absoluteIconUrl('', appId: app.appId)
+                  : app.icon;
+              return icon;
+            }()),
           ),
           title: Text(app.name),
-          subtitle: Text(
-            app.des,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
+          subtitle: Text(app.des, maxLines: 2, overflow: TextOverflow.ellipsis),
           trailing: IconButton(
             icon: Icon(
-              isAdded ? TablerIcons.circle_check_filled : TablerIcons.circle_plus_filled,
+              isAdded
+                  ? TablerIcons.circle_check_filled
+                  : TablerIcons.circle_plus_filled,
               color: isAdded ? Colors.green : Colors.grey,
             ),
             onPressed: isAdded ? null : () => _addApp(app),
