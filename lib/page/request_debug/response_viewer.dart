@@ -1,10 +1,12 @@
 /// 「请求调试」响应查看器（plan todo 32）。
 ///
 /// 消费 [DebugResponse]（todo 26）展示一次发送的结果：
-/// - 头部（单行）：左侧状态码 / 耗时 / 大小 / 已截断，右侧 `格式化 / 原始` 切换、
-///   `复制` 与 `⋮` 更多菜单（内含 `保存响应体` / `保存为改写响应`）；
+/// - 头部（紧凑单行）：左侧状态码 / 耗时 / 大小 / 已截断，右侧 `复制` 与
+///   `⋮` 更多菜单（内含 `保存响应体` / `保存为改写响应`）；
 /// - 分段：`头 / Body / Cookie`（复用 [AppSegmentedButton]）；
-/// - Body：按 `Content-Type` 渲染 JSON / XML / HTML / 文本，非文本走安全占位；
+/// - Body 工具区：`格式化 / 原始` 切换与 `全屏查看`；
+/// - Body：按 `Content-Type` 渲染 JSON / XML / HTML / 文本，非文本走安全占位，
+///   JSON 高亮 / 折叠树虚拟化逐行渲染并缓存派生结果；
 /// - Cookie：名称 / 值 / 域 / 过期 表格；
 /// - 大 Body **分块**渲染（首屏只建首个分块的文本，超出经「展开更多」续载），
 ///   避免一次性布局几十万字符而卡死 UI。
@@ -74,7 +76,8 @@ class ResponseViewer extends StatefulWidget {
   /// `保存为改写响应` 的落地回调；返回门面结果（失败已在 UI 提示）。
   final Future<CaptureRulesResult<DebugRewriteRule>> Function(
     DebugRewriteRule rule,
-  )? onSaveAsRewrite;
+  )?
+  onSaveAsRewrite;
 
   /// 「保存响应体」的文件保存接缝（测试注入；为空时走 [FilePicker]）。
   final DebugSaveFile? saveFile;
@@ -107,7 +110,20 @@ class _ResponseViewerState extends State<ResponseViewer> {
   /// 已二次确认揭开的 `Set-Cookie` 头值（键见 [_headerRevealKey]），仅逐条生效。
   final Set<String> _revealedHeaders = <String>{};
 
+  /// 响应派生结果缓存：仅在换响应 / 切格式时重算，避免 build 内重复解析。
+  String? _contentType;
+  late ResponseBodyKind _bodyKind;
+  String _displayText = '';
+  AppCodeLanguage? _language;
+  List<ResponseCookieRow> _cookieRows = const <ResponseCookieRow>[];
+
   DebugResponse get _response => widget.response;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildResponseDerived();
+  }
 
   @override
   void didUpdateWidget(ResponseViewer oldWidget) {
@@ -119,7 +135,30 @@ class _ResponseViewerState extends State<ResponseViewer> {
       _format = ResponseBodyFormat.formatted;
       _revealedCookies.clear();
       _revealedHeaders.clear();
+      _rebuildResponseDerived();
     }
+  }
+
+  /// 重算随响应 / 格式变化的派生结果。
+  void _rebuildResponseDerived() {
+    _contentType = _deriveContentType();
+    _bodyKind = _deriveBodyKind();
+    _language = switch (_bodyKind) {
+      ResponseBodyKind.json => AppCodeLanguage.json,
+      ResponseBodyKind.xml || ResponseBodyKind.html => AppCodeLanguage.xml,
+      ResponseBodyKind.text || ResponseBodyKind.binary => null,
+    };
+    _cookieRows = _deriveCookieRows();
+    _refreshDisplayText();
+  }
+
+  /// 仅刷新展示文本（切换 格式化 / 原始 时调用）。
+  void _refreshDisplayText() {
+    _displayText = _displayResponseBodyText(
+      rawText: _response.bodyText,
+      bodyKind: _bodyKind,
+      format: _format,
+    );
   }
 
   String _cookieRevealKey(ResponseCookieRow row, int index) =>
@@ -154,15 +193,15 @@ class _ResponseViewerState extends State<ResponseViewer> {
 
   /// 揭开敏感值前的二次确认（Cookie 值 / Set-Cookie 头共用）。
   Future<bool?> _showRevealConfirm() => AppDialogs.showConfirmSheet(
-        title: '显示 Cookie 值',
-        message: 'Cookie 可能包含登录态，确认仅在本人设备查看？',
-        confirmText: '显示',
-      );
+    title: '显示 Cookie 值',
+    message: 'Cookie 可能包含登录态，确认仅在本人设备查看？',
+    confirmText: '显示',
+  );
 
   // ==================== 纯逻辑（可单测） ====================
 
   /// 取 `Content-Type` 头的首个值（大小写不敏感）。
-  String? get _contentType {
+  String? _deriveContentType() {
     for (final entry in _response.headers.entries) {
       if (entry.key.toLowerCase() == 'content-type') {
         return entry.value.isEmpty ? null : entry.value.first;
@@ -172,7 +211,7 @@ class _ResponseViewerState extends State<ResponseViewer> {
   }
 
   /// Body 的语义类型：`Content-Type` 优先，其次按内容猜（含 NUL 即二进制）。
-  ResponseBodyKind get _bodyKind {
+  ResponseBodyKind _deriveBodyKind() {
     final kind = classifyContentType(_contentType);
     if (kind != null) return kind;
     final text = _response.bodyText;
@@ -184,15 +223,8 @@ class _ResponseViewerState extends State<ResponseViewer> {
         : ResponseBodyKind.text;
   }
 
-  /// 按开关 / 类型得到用于展示与复制的 Body 文本。
-  String get _displayText => _displayResponseBodyText(
-        rawText: _response.bodyText,
-        bodyKind: _bodyKind,
-        format: _format,
-      );
-
   /// Cookie 行的展示模型（含从 `Set-Cookie` 还原的过期信息）。
-  List<ResponseCookieRow> get _cookieRows {
+  List<ResponseCookieRow> _deriveCookieRows() {
     final setCookie = <String>[];
     for (final entry in _response.headers.entries) {
       if (entry.key.toLowerCase() == 'set-cookie') {
@@ -242,7 +274,8 @@ class _ResponseViewerState extends State<ResponseViewer> {
     }
     final confirmed = await AppDialogs.showConfirmSheet(
       title: '保存为改写响应？',
-      message: '将把当前响应保存为**全局**改写规则：命中精确 URL 的请求会被此响应替换。'
+      message:
+          '将把当前响应保存为**全局**改写规则：命中精确 URL 的请求会被此响应替换。'
           '规则仅作用于 h1/h2 请求，WebSocket 帧不支持改写。',
       confirmText: '保存',
     );
@@ -321,24 +354,6 @@ class _ResponseViewerState extends State<ResponseViewer> {
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
-          AppPillToggle<ResponseBodyFormat>(
-            value: _format,
-            segments: const <AppSegment<ResponseBodyFormat>>[
-              AppSegment(
-                value: ResponseBodyFormat.formatted,
-                label: '格式化',
-                key: Key('response-format-formatted'),
-              ),
-              AppSegment(
-                value: ResponseBodyFormat.raw,
-                label: '原始',
-                key: Key('response-format-raw'),
-              ),
-            ],
-            onChanged: (value) => setState(() {
-              _format = value;
-            }),
-          ),
           IconButton(
             key: const Key('response-copy'),
             tooltip: '复制',
@@ -581,35 +596,89 @@ class _ResponseViewerState extends State<ResponseViewer> {
 
   Widget _buildBody(BuildContext context) {
     // 二进制保留安全占位；文本统一使用 re_editor 只读代码视图。
+    final Widget body;
     if (_bodyKind == ResponseBodyKind.binary) {
-      return _ResponseBodyPane(
+      body = ResponseBodyPane(
         key: const ValueKey<String>('response-body-pane'),
         rawText: _response.bodyText,
         bodyKind: _bodyKind,
         format: _format,
         sizeBytes: _response.sizeBytes,
         keyPrefix: 'response-body',
-        onFullscreen: _openFullScreenBody,
         onCopy: _copyBody,
+        onSave: _saveBody,
+      );
+    } else {
+      body = _ResponseBodyCodeView(
+        key: const ValueKey<String>('response-body-code-view'),
+        text: _displayText,
+        language: _language,
+        keyPrefix: 'response-body',
+        verticalScrollController: widget.bodyScrollController,
       );
     }
-    return _ResponseBodyCodeView(
-      key: const ValueKey<String>('response-body-code-view'),
-      rawText: _response.bodyText,
-      bodyKind: _bodyKind,
-      format: _format,
-      keyPrefix: 'response-body',
-      onFullscreen: _openFullScreenBody,
-      verticalScrollController: widget.bodyScrollController,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildBodyToolbar(context),
+        Expanded(child: body),
+      ],
     );
   }
 
-  /// 响应体高亮语言：JSON / XML / HTML；纯文本不做高亮。
-  AppCodeLanguage? get _responseLanguage => switch (_bodyKind) {
-        ResponseBodyKind.json => AppCodeLanguage.json,
-        ResponseBodyKind.xml || ResponseBodyKind.html => AppCodeLanguage.xml,
-        ResponseBodyKind.text || ResponseBodyKind.binary => null,
-      };
+  /// Body 工具区：格式化 / 原始切换与全屏查看。
+  Widget _buildBodyToolbar(BuildContext context) {
+    return Padding(
+      padding: AppSpacing.onlyHorizontalLG,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 380;
+          return Row(
+            children: [
+              AppPillToggle<ResponseBodyFormat>(
+                value: _format,
+                segments: const <AppSegment<ResponseBodyFormat>>[
+                  AppSegment(
+                    value: ResponseBodyFormat.formatted,
+                    label: '格式化',
+                    key: Key('response-format-formatted'),
+                  ),
+                  AppSegment(
+                    value: ResponseBodyFormat.raw,
+                    label: '原始',
+                    key: Key('response-format-raw'),
+                  ),
+                ],
+                onChanged: _setFormat,
+              ),
+              const Spacer(),
+              TextButton.icon(
+                key: const Key('response-body-fullscreen'),
+                onPressed: _openFullScreenBody,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(
+                  Icons.open_in_full,
+                  size: AppTypography.iconSM,
+                ),
+                label: Text(compact ? '全屏' : '全屏查看'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _setFormat(ResponseBodyFormat value) {
+    if (value == _format) return;
+    setState(() {
+      _format = value;
+      _refreshDisplayText();
+    });
+  }
 
   /// 全屏查看响应体：文本统一进入 [CodeEditorPage] 只读模式。
   ///
@@ -625,6 +694,7 @@ class _ResponseViewerState extends State<ResponseViewer> {
             format: _format,
             sizeBytes: _response.sizeBytes,
             onCopy: _copyBody,
+            onSave: _saveBody,
           ),
         ),
       );
@@ -637,7 +707,7 @@ class _ResponseViewerState extends State<ResponseViewer> {
         builder: (_) => CodeEditorPage(
           source: CodeDocumentSource.text(_displayText, title: '响应体'),
           readOnly: true,
-          language: _responseLanguage,
+          language: _language,
           showLineNumbers: true,
         ),
       ),
@@ -736,9 +806,7 @@ class _ResponseViewerState extends State<ResponseViewer> {
           IconButton(
             key: Key('response-cookie-reveal-${row.cookie.name}-$index'),
             tooltip: revealed ? '隐藏' : '显示',
-            icon: Icon(
-              revealed ? TablerIcons.eye_off : TablerIcons.eye,
-            ),
+            icon: Icon(revealed ? TablerIcons.eye_off : TablerIcons.eye),
             visualDensity: VisualDensity.compact,
             iconSize: AppTypography.iconSM,
             padding: EdgeInsets.zero,
@@ -752,70 +820,37 @@ class _ResponseViewerState extends State<ResponseViewer> {
 }
 
 /// 行内响应体代码视图：re_editor 只读 + 行号 + 语法高亮。
+///
+/// 展示文本与高亮语言由 [ResponseViewer] 缓存后传入，不在每次 build 重新
+/// 反序列化 / 美化。
 class _ResponseBodyCodeView extends StatelessWidget {
   const _ResponseBodyCodeView({
     super.key,
-    required this.rawText,
-    required this.bodyKind,
-    required this.format,
+    required this.text,
+    required this.language,
     required this.keyPrefix,
-    this.onFullscreen,
     this.verticalScrollController,
   });
 
-  final String rawText;
-  final ResponseBodyKind bodyKind;
-  final ResponseBodyFormat format;
+  final String text;
+  final AppCodeLanguage? language;
   final String keyPrefix;
-  final VoidCallback? onFullscreen;
   final ScrollController? verticalScrollController;
-
-  AppCodeLanguage? get _language => switch (bodyKind) {
-        ResponseBodyKind.json => AppCodeLanguage.json,
-        ResponseBodyKind.xml || ResponseBodyKind.html => AppCodeLanguage.xml,
-        ResponseBodyKind.text || ResponseBodyKind.binary => null,
-      };
 
   @override
   Widget build(BuildContext context) {
-    final text = _displayResponseBodyText(
-      rawText: rawText,
-      bodyKind: bodyKind,
-      format: format,
-    );
     if (text.isEmpty) {
       return _buildEmptyState(context, '响应体为空');
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (onFullscreen != null)
-          Padding(
-            padding: AppSpacing.onlyHorizontalLG,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                key: Key('$keyPrefix-fullscreen'),
-                onPressed: onFullscreen,
-                icon:
-                    const Icon(Icons.open_in_full, size: AppTypography.iconSM),
-                label: const Text('全屏查看'),
-              ),
-            ),
-          ),
-        Expanded(
-          child: AppCodeView(
-            key: Key('$keyPrefix-code'),
-            text: text,
-            language: _language,
-            readOnly: true,
-            showLineNumbers: true,
-            wordWrap: false,
-            verticalScrollController: verticalScrollController,
-            padding: AppSpacing.allMD,
-          ),
-        ),
-      ],
+    return AppCodeView(
+      key: Key('$keyPrefix-code'),
+      text: text,
+      language: language,
+      readOnly: true,
+      showLineNumbers: true,
+      wordWrap: false,
+      verticalScrollController: verticalScrollController,
+      padding: AppSpacing.allMD,
     );
   }
 }
@@ -825,8 +860,8 @@ class _ResponseBodyCodeView extends StatelessWidget {
 /// 自持分块可见字符数、完整文本搜索状态与 JSON 折叠状态。[showSearch] 决定是否
 /// 渲染搜索条（仅全屏为真）；[onFullscreen] 非空时渲染「全屏查看」按钮。
 /// 搜索命中项基于**完整** bodyText 定位，命中位于当前分块外时仍会展开可见范围。
-class _ResponseBodyPane extends StatefulWidget {
-  const _ResponseBodyPane({
+class ResponseBodyPane extends StatefulWidget {
+  const ResponseBodyPane({
     super.key,
     required this.rawText,
     required this.bodyKind,
@@ -834,11 +869,11 @@ class _ResponseBodyPane extends StatefulWidget {
     required this.sizeBytes,
     required this.keyPrefix,
     this.showSearch = false,
-    // `原始` 分段已移除，恒为 false；保留该参数以免改动 _ResponseBodyPane 本体。
-    // ignore: unused_element_parameter
+    // `原始` 分段已移除，恒为 false；保留该参数以免改动 ResponseBodyPane 本体。
     this.forceRaw = false,
     this.onFullscreen,
     this.onCopy,
+    this.onSave,
     this.scale = 1.0,
   });
 
@@ -863,14 +898,17 @@ class _ResponseBodyPane extends StatefulWidget {
   /// 非空时二进制占位卡片可点击并触发复制（base64 原始字节）。
   final Future<void> Function()? onCopy;
 
+  /// 非空时二进制占位卡片提供「保存」入口（逐字节保存原始字节）。
+  final Future<void> Function()? onSave;
+
   /// 正文内容缩放系数（仅全屏页可 != 1.0；行内 Body / Raw 固定 1.0）。
   final double scale;
 
   @override
-  State<_ResponseBodyPane> createState() => _ResponseBodyPaneState();
+  State<ResponseBodyPane> createState() => _ResponseBodyPaneState();
 }
 
-class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
+class _ResponseBodyPaneState extends State<ResponseBodyPane> {
   /// 当前已展开的字符数（分块续载）。
   int _visibleChars = ResponseViewer.chunkChars;
 
@@ -883,14 +921,32 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
   /// 已折叠的 JSON 容器区间 id（== 开括号所在行号）。
   final Set<int> _collapsed = <int>{};
 
+  /// 派生结果缓存：仅在 rawText / bodyKind / format / forceRaw 变化时重算。
+  String _displayText = '';
+  String _searchSourceText = '';
+  String? _prettyJson;
+  List<String> _jsonLines = const <String>[];
+  List<JsonFoldRegion> _foldRegions = const <JsonFoldRegion>[];
+  Map<int, JsonFoldRegion> _regionById = const <int, JsonFoldRegion>{};
+  bool _jsonTreeActive = false;
+  bool _jsonTreeEligible = false;
+  int _maxLineVisualUnits = 0;
+
   @override
-  void didUpdateWidget(_ResponseBodyPane oldWidget) {
+  void initState() {
+    super.initState();
+    _rebuildDerived();
+  }
+
+  @override
+  void didUpdateWidget(ResponseBodyPane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 文本 / 类型 / 格式变化（换响应、切格式化）→ 重置分块 / 搜索 / 折叠。
+    // 文本 / 类型 / 格式变化（换响应、切格式化）→ 重算派生并重置分块 / 搜索 / 折叠。
     if (oldWidget.rawText != widget.rawText ||
         oldWidget.bodyKind != widget.bodyKind ||
         oldWidget.format != widget.format ||
         oldWidget.forceRaw != widget.forceRaw) {
+      _rebuildDerived();
       _visibleChars = ResponseViewer.chunkChars;
       _clearSearch();
       _collapsed.clear();
@@ -905,29 +961,54 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
 
   // ==================== 纯逻辑（可单测） ====================
 
-  /// 按开关 / 类型得到用于展示的 Body 文本。
-  String get _displayText => _displayResponseBodyText(
-        rawText: widget.rawText,
-        bodyKind: widget.bodyKind,
-        format: widget.format,
-        forceRaw: widget.forceRaw,
-      );
+  /// 重算展示文本 / 搜索源 / JSON 美化与折叠区间等派生结果。
+  void _rebuildDerived() {
+    _displayText = _displayResponseBodyText(
+      rawText: widget.rawText,
+      bodyKind: widget.bodyKind,
+      format: widget.format,
+      forceRaw: widget.forceRaw,
+    );
+    _searchSourceText = _searchResponseBodySource(
+      rawText: widget.rawText,
+      bodyKind: widget.bodyKind,
+      format: widget.format,
+      forceRaw: widget.forceRaw,
+    );
+    _jsonTreeEligible =
+        !widget.forceRaw &&
+        widget.bodyKind == ResponseBodyKind.json &&
+        widget.format == ResponseBodyFormat.formatted &&
+        widget.rawText.length <= ResponseViewer.maxJsonHighlightChars;
+    _prettyJson = _jsonTreeEligible ? tryPrettyJson(widget.rawText) : null;
+    _jsonTreeActive = _prettyJson != null;
+    if (_jsonTreeActive) {
+      _jsonLines = _prettyJson!.split('\n');
+      _foldRegions = jsonFoldRegions(_jsonLines);
+      _regionById = <int, JsonFoldRegion>{
+        for (final region in _foldRegions) region.id: region,
+      };
+      _maxLineVisualUnits = _measureMaxLineVisualUnits(_jsonLines);
+    } else {
+      _jsonLines = const <String>[];
+      _foldRegions = const <JsonFoldRegion>[];
+      _regionById = const <int, JsonFoldRegion>{};
+      _maxLineVisualUnits = 0;
+    }
+  }
 
-  /// 搜索所依据的完整文本（JSON / XML 走完整美化文本，其余走原始 bodyText）。
-  String get _searchSourceText => _searchResponseBodySource(
-        rawText: widget.rawText,
-        bodyKind: widget.bodyKind,
-        format: widget.format,
-        forceRaw: widget.forceRaw,
-      );
-
-  /// JSON 高亮 / 折叠树是否启用（小体量、合法、格式化态的 JSON）。
-  bool get _jsonTreeActive =>
-      !widget.forceRaw &&
-      widget.bodyKind == ResponseBodyKind.json &&
-      widget.format == ResponseBodyFormat.formatted &&
-      widget.rawText.length <= ResponseViewer.maxJsonHighlightChars &&
-      tryPrettyJson(widget.rawText) != null;
+  /// 估算每行最大显示宽度（等宽字符计 1，宽字符计 2），供横向滚动宽度使用。
+  int _measureMaxLineVisualUnits(List<String> lines) {
+    var maxUnits = 0;
+    for (final line in lines) {
+      var units = 0;
+      for (final rune in line.runes) {
+        units += rune >= 0x2E80 ? 2 : 1;
+      }
+      if (units > maxUnits) maxUnits = units;
+    }
+    return maxUnits;
+  }
 
   // ==================== 缩放（字号 / 行高同一来源） ====================
 
@@ -947,9 +1028,9 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
 
   /// 缩放后的代码样式：JSON 内容 / token / gutter 行号 / 纯文本共用。
   TextStyle get _scaledCodeStyle => AppTypography.code.copyWith(
-        fontSize: _contentFontSize,
-        height: AppTypography.code.height ?? AppTypography.heightNormal,
-      );
+    fontSize: _contentFontSize,
+    height: AppTypography.code.height ?? AppTypography.heightNormal,
+  );
 
   /// 清空搜索状态（切换格式 / 换文本时调用）。
   void _clearSearch() {
@@ -1023,18 +1104,14 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
       return _buildEmptyState(context, '响应体为空');
     }
     // JSON 高亮 / 折叠树仅在小体量下启用；超限或非法 JSON 退回分块纯文本。
-    final canHighlight = !widget.forceRaw &&
-        widget.bodyKind == ResponseBodyKind.json &&
-        widget.format == ResponseBodyFormat.formatted &&
-        widget.rawText.length <= ResponseViewer.maxJsonHighlightChars;
     if (_jsonTreeActive) {
-      return _buildJsonTree(context, tryPrettyJson(widget.rawText)!);
+      return _buildJsonTree(context);
     }
     return _buildChunkedText(
       context,
       text,
       keyPrefix: widget.keyPrefix,
-      note: canHighlight ? 'JSON 解析失败，已按原文展示' : null,
+      note: _jsonTreeEligible ? 'JSON 解析失败，已按原文展示' : null,
     );
   }
 
@@ -1105,8 +1182,9 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
   Widget _buildPlainText(BuildContext context, String shown, Key key) {
     final scheme = Theme.of(context).colorScheme;
     final query = _searchQuery;
-    final index =
-        _searchOffset == null || query.isEmpty ? -1 : shown.indexOf(query);
+    final index = _searchOffset == null || query.isEmpty
+        ? -1
+        : shown.indexOf(query);
     if (index < 0) {
       return SelectableText(shown, key: key, style: _scaledCodeStyle);
     }
@@ -1180,21 +1258,21 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
     );
   }
 
-  /// JSON 高亮 / 折叠树：行号 gutter + 无换行横向滚动 + 可折叠容器 + 搜索高亮。
-  Widget _buildJsonTree(BuildContext context, String pretty) {
+  /// JSON 高亮 / 折叠树：虚拟化逐行渲染（行号 gutter + 内容同一行），
+  /// 外层仅做横向滚动；保留折叠 / 搜索高亮 / 缩放行号对齐行为。
+  Widget _buildJsonTree(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final lines = pretty.split('\n');
-    final regions = jsonFoldRegions(lines);
-    final regionById = <int, JsonFoldRegion>{
-      for (final region in regions) region.id: region,
-    };
+    final lines = _jsonLines;
+    final regionById = _regionById;
     final hidden = List<bool>.filled(lines.length, false);
     for (final id in _collapsed) {
       final region = regionById[id];
       if (region == null) continue;
-      for (var i = region.openLine + 1;
-          i <= region.closeLine && i < lines.length;
-          i++) {
+      for (
+        var i = region.openLine + 1;
+        i <= region.closeLine && i < lines.length;
+        i++
+      ) {
         hidden[i] = true;
       }
     }
@@ -1203,114 +1281,140 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
         if (!hidden[i]) i,
     ];
 
-    final spans = <InlineSpan>[];
-    for (var v = 0; v < visibleLines.length; v++) {
-      final i = visibleLines[v];
-      final highlight =
-          _searchQuery.isNotEmpty && lines[i].contains(_searchQuery);
-      spans.addAll(_jsonLineSpans(lines[i], highlight, scheme));
-      if (v < visibleLines.length - 1) {
-        spans.add(const TextSpan(text: '\n'));
-      }
-    }
+    final lineHeight = _gutterLineHeight;
+    // 行号框宽度随缩放同因子放大，避免放大后多位数行号被裁切 / 压到折叠图标槽。
+    final numberWidth =
+        (AppSpacing.xs + '${lines.length}'.length * AppTypography.sizeXS) *
+        widget.scale;
+    final gutterWidth = AppTypography.iconMD + AppSpacing.xs + numberWidth;
+    const padding = AppSpacing.allMD;
+    final searchQuery = _searchQuery;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Container(
-                key: Key('${widget.keyPrefix}-tree'),
-                padding: AppSpacing.allMD,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildJsonGutter(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final charWidth = _measureCodeCharWidth(context);
+        final textWidth =
+            _maxLineVisualUnits * charWidth * 1.04 + AppSpacing.sm;
+        final neededWidth =
+            padding.horizontal + gutterWidth + AppSpacing.md + textWidth;
+        final finiteMaxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : neededWidth;
+        final width = neededWidth < finiteMaxWidth
+            ? finiteMaxWidth
+            : neededWidth;
+        final height = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : null;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: width,
+            height: height,
+            child: Container(
+              key: Key('${widget.keyPrefix}-tree'),
+              padding: padding,
+              child: SizedBox.expand(
+                key: Key('${widget.keyPrefix}-gutter'),
+                child: ListView.builder(
+                  key: Key('${widget.keyPrefix}-json'),
+                  primary: false,
+                  padding: EdgeInsets.zero,
+                  itemExtent: lineHeight,
+                  itemCount: visibleLines.length,
+                  itemBuilder: (context, index) {
+                    final lineIndex = visibleLines[index];
+                    final line = lines[lineIndex];
+                    final highlight =
+                        searchQuery.isNotEmpty && line.contains(searchQuery);
+                    return _buildJsonLine(
                       context,
-                      lines.length,
-                      visibleLines,
-                      regionById,
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                    Text.rich(
-                      TextSpan(children: spans),
-                      key: Key('${widget.keyPrefix}-json'),
-                      style: _scaledCodeStyle.copyWith(color: scheme.onSurface),
-                      softWrap: false,
-                    ),
-                  ],
+                      scheme: scheme,
+                      line: line,
+                      lineIndex: lineIndex,
+                      numberWidth: numberWidth,
+                      region: regionById[lineIndex],
+                      highlight: highlight,
+                    );
+                  },
                 ),
               ),
             ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 虚拟化列表中的单行：行号 / 折叠开关与 JSON token 同行渲染。
+  Widget _buildJsonLine(
+    BuildContext context, {
+    required ColorScheme scheme,
+    required String line,
+    required int lineIndex,
+    required double numberWidth,
+    required JsonFoldRegion? region,
+    required bool highlight,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: AppTypography.iconMD,
+          child: region != null
+              ? GestureDetector(
+                  key: Key('${widget.keyPrefix}-collapse-$lineIndex'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() {
+                    if (!_collapsed.remove(lineIndex)) {
+                      _collapsed.add(lineIndex);
+                    }
+                  }),
+                  child: Icon(
+                    _collapsed.contains(lineIndex)
+                        ? TablerIcons.chevron_right
+                        : TablerIcons.chevron_down,
+                    size: AppTypography.iconSM,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                )
+              : null,
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        SizedBox(
+          key: Key('${widget.keyPrefix}-num-$lineIndex'),
+          width: numberWidth,
+          child: Text(
+            '${lineIndex + 1}',
+            textAlign: TextAlign.right,
+            softWrap: false,
+            style: _scaledCodeStyle.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Text.rich(
+            TextSpan(children: _jsonLineSpans(line, highlight, scheme)),
+            style: _scaledCodeStyle.copyWith(color: scheme.onSurface),
+            softWrap: false,
+            maxLines: 1,
           ),
         ),
       ],
     );
   }
 
-  /// 行号 + 折叠开关列；与文本行等高等宽，横向滚动时随文本一起移动。
-  Widget _buildJsonGutter(
-    BuildContext context,
-    int lineCount,
-    List<int> visibleLines,
-    Map<int, JsonFoldRegion> regionById,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final lineHeight = _gutterLineHeight;
-    // 行号框宽度随缩放同因子放大，避免放大后多位数行号被裁切 / 压到折叠图标槽。
-    final numberWidth =
-        (AppSpacing.xs + '$lineCount'.length * AppTypography.sizeXS) *
-            widget.scale;
-    return Column(
-      key: Key('${widget.keyPrefix}-gutter'),
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        for (final i in visibleLines)
-          SizedBox(
-            height: lineHeight,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                SizedBox(
-                  width: AppTypography.iconMD,
-                  child: regionById.containsKey(i)
-                      ? GestureDetector(
-                          key: Key('${widget.keyPrefix}-collapse-$i'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(() {
-                            if (!_collapsed.remove(i)) _collapsed.add(i);
-                          }),
-                          child: Icon(
-                            _collapsed.contains(i)
-                                ? TablerIcons.chevron_right
-                                : TablerIcons.chevron_down,
-                            size: AppTypography.iconSM,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                SizedBox(
-                  key: Key('${widget.keyPrefix}-num-$i'),
-                  width: numberWidth,
-                  child: Text(
-                    '${i + 1}',
-                    textAlign: TextAlign.right,
-                    softWrap: false,
-                    style: _scaledCodeStyle.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
+  /// 测量等宽代码字符宽度（仅按当前缩放 / 主题测量一次，不按整棵 JSON 遍历）。
+  double _measureCodeCharWidth(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(text: '0000000000', style: _scaledCodeStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width / 10;
+    painter.dispose();
+    return width;
   }
 
   /// 单行 JSON 的 token spans（搜索命中时整行加底色）。
@@ -1318,14 +1422,13 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
     String line,
     bool highlight,
     ColorScheme scheme,
-  ) =>
-      [
-        for (final token in tokenizeJsonLine(line))
-          TextSpan(
-            text: token.text,
-            style: _jsonTokenStyle(scheme, token.kind, highlight),
-          ),
-      ];
+  ) => [
+    for (final token in tokenizeJsonLine(line))
+      TextSpan(
+        text: token.text,
+        style: _jsonTokenStyle(scheme, token.kind, highlight),
+      ),
+  ];
 
   TextStyle _jsonTokenStyle(
     ColorScheme scheme,
@@ -1335,14 +1438,15 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
     final base = _scaledCodeStyle;
     final style = switch (kind) {
       JsonTokenKind.key => base.copyWith(
-          color: scheme.primary,
-          fontWeight: AppTypography.weightMedium,
-        ),
+        color: scheme.primary,
+        fontWeight: AppTypography.weightMedium,
+      ),
       JsonTokenKind.string => base.copyWith(color: scheme.tertiary),
       JsonTokenKind.number => base.copyWith(color: scheme.secondary),
       JsonTokenKind.keyword => base.copyWith(color: scheme.error),
-      JsonTokenKind.punctuation =>
-        base.copyWith(color: scheme.onSurfaceVariant),
+      JsonTokenKind.punctuation => base.copyWith(
+        color: scheme.onSurfaceVariant,
+      ),
       JsonTokenKind.plain => base.copyWith(color: scheme.onSurface),
     };
     return highlight
@@ -1356,6 +1460,7 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final onCopy = widget.onCopy;
+    final onSave = widget.onSave;
     final content = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1365,20 +1470,54 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '二进制 / 非文本内容',
-                style: theme.textTheme.titleSmall,
-              ),
+              Text('二进制 / 非文本内容', style: theme.textTheme.titleSmall),
               const SizedBox(height: AppSpacing.xs),
               Text(
                 onCopy == null
                     ? '${byteSize(widget.sizeBytes)} · 不显示为文本'
                     : '${byteSize(widget.sizeBytes)} · 不显示为文本'
-                        '（点击复制 base64 原始字节）',
+                          '（点击复制 base64 原始字节）',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
+              if (onCopy != null || onSave != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    if (onCopy != null)
+                      TextButton.icon(
+                        key: Key('${widget.keyPrefix}-binary-copy'),
+                        onPressed: () => onCopy(),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(
+                          TablerIcons.copy,
+                          size: AppTypography.iconSM,
+                        ),
+                        label: const Text('复制 base64'),
+                      ),
+                    if (onSave != null)
+                      TextButton.icon(
+                        key: Key('${widget.keyPrefix}-binary-save'),
+                        onPressed: () => onSave(),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(
+                          TablerIcons.download,
+                          size: AppTypography.iconSM,
+                        ),
+                        label: const Text('保存'),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -1409,7 +1548,7 @@ class _ResponseBodyPaneState extends State<_ResponseBodyPane> {
 ///
 /// 由行内 Body 的「全屏查看」经 `Navigator.push`（`fullscreenDialog: true`,
 /// `rootNavigator: false`）打开；返回后行内 Body 保持不变。AppBar 提供内容
-/// 缩放（[response-fullscreen-zoom-*]），缩放系数经 [_ResponseBodyPane.scale]
+/// 缩放（[response-fullscreen-zoom-*]），缩放系数经 [ResponseBodyPane.scale]
 /// 同因子作用于正文与行号 gutter，保证行号始终对齐。
 class _ResponseBodyFullScreen extends StatefulWidget {
   const _ResponseBodyFullScreen({
@@ -1418,6 +1557,7 @@ class _ResponseBodyFullScreen extends StatefulWidget {
     required this.format,
     required this.sizeBytes,
     this.onCopy,
+    this.onSave,
   });
 
   final String rawText;
@@ -1425,6 +1565,7 @@ class _ResponseBodyFullScreen extends StatefulWidget {
   final ResponseBodyFormat format;
   final int sizeBytes;
   final Future<void> Function()? onCopy;
+  final Future<void> Function()? onSave;
 
   @override
   State<_ResponseBodyFullScreen> createState() =>
@@ -1497,7 +1638,7 @@ class _ResponseBodyFullScreenState extends State<_ResponseBodyFullScreen> {
         ],
       ),
       body: SafeArea(
-        child: _ResponseBodyPane(
+        child: ResponseBodyPane(
           rawText: widget.rawText,
           bodyKind: widget.bodyKind,
           format: widget.format,
@@ -1506,6 +1647,7 @@ class _ResponseBodyFullScreenState extends State<_ResponseBodyFullScreen> {
           showSearch: true,
           scale: _scale,
           onCopy: widget.onCopy,
+          onSave: widget.onSave,
         ),
       ),
     );
@@ -1667,10 +1809,9 @@ List<JsonToken> tokenizeJsonLine(String line) {
         j++;
       }
       final isKey = j < line.length && line[j] == ':';
-      tokens.add(JsonToken(
-        isKey ? JsonTokenKind.key : JsonTokenKind.string,
-        text,
-      ));
+      tokens.add(
+        JsonToken(isKey ? JsonTokenKind.key : JsonTokenKind.string, text),
+      );
       continue;
     }
     if (ch == ' ' || ch == '\t') {
@@ -1755,9 +1896,7 @@ List<JsonFoldRegion> jsonFoldRegions(List<String> lines) {
     if (trimmed.startsWith('}') || trimmed.startsWith(']')) {
       if (stack.isNotEmpty) {
         final open = stack.removeLast();
-        regions.add(
-          JsonFoldRegion(id: open, openLine: open, closeLine: i),
-        );
+        regions.add(JsonFoldRegion(id: open, openLine: open, closeLine: i));
       }
       continue;
     }

@@ -34,8 +34,8 @@ import 'package:gstore/page/perf/perf_profiles_tile.dart';
 typedef PerfProfilesTunablesLoader = Future<TunablesReport> Function();
 
 /// 控制能力探测器（基于已加载的 tunables；测试注入罐头能力图）。
-typedef PerfProfilesCapabilitiesLoader = Future<PerfControlCapabilities?>
-    Function(TunablesReport tunables);
+typedef PerfProfilesCapabilitiesLoader =
+    Future<PerfControlCapabilities?> Function(TunablesReport tunables);
 
 /// 按应用性能档案编辑器页面（可注入 store / service / 加载器，便于测试）。
 class PerfProfilesPage extends StatefulWidget {
@@ -98,9 +98,7 @@ class _PerfProfilesPageState extends State<PerfProfilesPage> {
   }
 
   /// 生产能力探测：以已加载的 tunables 推导候选节点后 fail-closed 探测。
-  Future<PerfControlCapabilities?> _probeCapabilities(
-    TunablesReport tunables,
-  ) {
+  Future<PerfControlCapabilities?> _probeCapabilities(TunablesReport tunables) {
     final probe = PerfCapabilityProbe(shell: PrivilegedShell());
     return probe.probe(tunables);
   }
@@ -151,8 +149,9 @@ class _PerfProfilesPageState extends State<PerfProfilesPage> {
     if (capabilities == null) {
       return '控制能力未探测（Shizuku 不可用或探测失败），快捷模式已禁用。';
     }
-    final anyWritable = PerfControlCategory.values
-        .any(capabilities.isCategoryAvailable);
+    final anyWritable = PerfControlCategory.values.any(
+      capabilities.isCategoryAvailable,
+    );
     if (!anyWritable) {
       return '当前设备无可写控制类别（Shizuku 未授权 / 不适用），快捷模式不可用。';
     }
@@ -529,19 +528,13 @@ class _PerfProfilesPageState extends State<PerfProfilesPage> {
               key: Key('perf_profile_edit_${profile.package}'),
               tooltip: '编辑',
               onPressed: () => _onEdit(profile),
-              icon: const Icon(
-                TablerIcons.edit,
-                size: AppTypography.iconMD,
-              ),
+              icon: const Icon(TablerIcons.edit, size: AppTypography.iconMD),
             ),
             IconButton(
               key: Key('perf_profile_delete_${profile.package}'),
               tooltip: '删除',
               onPressed: () => _onDelete(profile),
-              icon: const Icon(
-                TablerIcons.trash,
-                size: AppTypography.iconMD,
-              ),
+              icon: const Icon(TablerIcons.trash, size: AppTypography.iconMD),
             ),
           ],
         ),
@@ -623,6 +616,7 @@ class _AppPickerSheetState extends State<_AppPickerSheet> {
                 itemBuilder: (context, index) {
                   final app = apps[index];
                   return ListTile(
+                    contentPadding: EdgeInsets.zero,
                     key: Key('perf_profile_picker_item_${app.package}'),
                     dense: true,
                     leading: Icon(
@@ -708,7 +702,8 @@ class _PerfProfileEditorSheetState extends State<_PerfProfileEditorSheet> {
     _enabled = initial.enabled;
     _thermal = initial.thermalEnabled ?? true;
     _mode = initial.mode;
-    for (final cluster in widget.tunables?.cpuClusters ?? const <PerfCpuCluster>[]) {
+    for (final cluster
+        in widget.tunables?.cpuClusters ?? const <PerfCpuCluster>[]) {
       final saved = initial.cpuClusters[cluster.policy];
       _governors[cluster.policy] = saved?.governor;
       _minControllers[cluster.policy] = TextEditingController(
@@ -822,7 +817,9 @@ class _PerfProfileEditorSheetState extends State<_PerfProfileEditorSheet> {
         cpuClusters: clusters,
         gpuLevel: gpuLevel,
         cpuset: _cpuset,
-        thermalEnabled: _thermalAvailable ? _thermal : widget.initial.thermalEnabled,
+        thermalEnabled: _thermalAvailable
+            ? _thermal
+            : widget.initial.thermalEnabled,
         mode: _mode,
       ),
     );
@@ -959,10 +956,9 @@ class _PerfProfileEditorSheetState extends State<_PerfProfileEditorSheet> {
                   child: Text(governor),
                 ),
             ],
-            onChanged:
-                governorEnabled && governors.isNotEmpty
-                    ? (value) => setState(() => _governors[policy] = value)
-                    : null,
+            onChanged: governorEnabled && governors.isNotEmpty
+                ? (value) => setState(() => _governors[policy] = value)
+                : null,
           ),
           const SizedBox(height: AppSpacing.sm),
           Row(
@@ -1040,9 +1036,7 @@ class _PerfProfileEditorSheetState extends State<_PerfProfileEditorSheet> {
       decoration: InputDecoration(
         labelText: '性能模式',
         isDense: true,
-        helperText: enabled
-            ? '进入该应用前台时按此模式应用（受能力门限制）'
-            : _modeDisabledReason,
+        helperText: enabled ? '进入该应用前台时按此模式应用（受能力门限制）' : _modeDisabledReason,
         helperMaxLines: 2,
       ),
       items: [
@@ -1069,7 +1063,11 @@ class _PerfProfileEditorSheetState extends State<_PerfProfileEditorSheet> {
       ? '不可用：控制能力未探测（Shizuku 未授权 / 探测失败）'
       : '不可用：设备无可写控制类别';
 
-  Widget _cpusetBlock(BuildContext context, ThemeData theme, TunablesReport tunables) {
+  Widget _cpusetBlock(
+    BuildContext context,
+    ThemeData theme,
+    TunablesReport tunables,
+  ) {
     final available = _cpusetAvailable;
     final names = tunables.cpusets.map((c) => c.name).toList();
     return DropdownButtonFormField<String>(

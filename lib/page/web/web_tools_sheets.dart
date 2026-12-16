@@ -26,7 +26,6 @@ Future<void> showWebSourceSheet(
     subtitle: url,
     icon: const Icon(TablerIcons.code),
     scrollable: false,
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
     actions: [
       TextButton.icon(
         onPressed: () async {
@@ -64,31 +63,26 @@ Future<void> showWebInfoSheet(
   final scheme = Theme.of(context).colorScheme;
   final text = Theme.of(context).textTheme;
   Widget row(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 64,
-              child: Text(
-                label,
-                style: text.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            Expanded(
-              child: SelectableText(value, style: text.bodySmall),
-            ),
-          ],
+    padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 64,
+          child: Text(
+            label,
+            style: text.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+          ),
         ),
-      );
+        Expanded(child: SelectableText(value, style: text.bodySmall)),
+      ],
+    ),
+  );
 
   return AppSheet.show<void>(
     context: context,
     title: '页面信息',
     icon: const Icon(TablerIcons.info_circle),
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
     content: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -130,10 +124,10 @@ class _PermissionRecordRow extends StatelessWidget {
   final SitePermissionRecord record;
 
   IconData get _icon => switch (record.kind) {
-        SitePermissionKind.camera => TablerIcons.camera,
-        SitePermissionKind.microphone => TablerIcons.microphone,
-        SitePermissionKind.geolocation => TablerIcons.map_pin,
-      };
+    SitePermissionKind.camera => TablerIcons.camera,
+    SitePermissionKind.microphone => TablerIcons.microphone,
+    SitePermissionKind.geolocation => TablerIcons.map_pin,
+  };
 
   String _time(int millis) {
     if (millis <= 0) return '-';
@@ -148,18 +142,15 @@ class _PermissionRecordRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final allowed = record.decision == SitePermissionDecision.allow;
-    final countLabel =
-        record.requestCount > 1 ? ' · 共 ${record.requestCount} 次' : '';
+    final countLabel = record.requestCount > 1
+        ? ' · 共 ${record.requestCount} 次'
+        : '';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            _icon,
-            size: 18,
-            color: allowed ? scheme.primary : scheme.error,
-          ),
+          Icon(_icon, size: 18, color: allowed ? scheme.primary : scheme.error),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -204,7 +195,6 @@ Future<void> showWebResourcesSheet(
     title: '资源嗅探',
     subtitle: urls.isEmpty ? null : '共 ${urls.length} 个地址',
     icon: const Icon(TablerIcons.photo_search),
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
     content: _ResourcesBody(urls: urls, onOpen: onOpen),
   );
 }
@@ -220,9 +210,9 @@ class _ResourceItem {
   String get host => uri.host;
 
   List<String> get _segments => [
-        for (final segment in uri.pathSegments)
-          if (segment.isNotEmpty) segment
-      ];
+    for (final segment in uri.pathSegments)
+      if (segment.isNotEmpty) segment,
+  ];
 
   /// 文件名（解码后）；没有路径时退回域名。
   String get fileName {
@@ -268,18 +258,18 @@ class _ResourceItem {
   }
 
   String get kindLabel => switch (kind) {
-        _ResourceKind.image => '图片',
-        _ResourceKind.video => '视频',
-        _ResourceKind.audio => '音频',
-        _ResourceKind.file => '文件',
-      };
+    _ResourceKind.image => '图片',
+    _ResourceKind.video => '视频',
+    _ResourceKind.audio => '音频',
+    _ResourceKind.file => '文件',
+  };
 
   IconData get icon => switch (kind) {
-        _ResourceKind.image => TablerIcons.photo,
-        _ResourceKind.video => TablerIcons.video,
-        _ResourceKind.audio => TablerIcons.music,
-        _ResourceKind.file => TablerIcons.file,
-      };
+    _ResourceKind.image => TablerIcons.photo,
+    _ResourceKind.video => TablerIcons.video,
+    _ResourceKind.audio => TablerIcons.music,
+    _ResourceKind.file => TablerIcons.file,
+  };
 }
 
 class _ResourcesBody extends StatefulWidget {
@@ -308,9 +298,7 @@ class _ResourcesBodyState extends State<_ResourcesBody> {
         child: Text(
           '当前页面没有可识别的资源',
           textAlign: TextAlign.center,
-          style: textTheme.bodyMedium?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
+          style: textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
         ),
       );
     }
@@ -323,7 +311,7 @@ class _ResourcesBodyState extends State<_ResourcesBody> {
         ? _items
         : [
             for (final item in _items)
-              if (item.kind == _filter) item
+              if (item.kind == _filter) item,
           ];
 
     return Column(
@@ -384,11 +372,11 @@ class _ResourcesBodyState extends State<_ResourcesBody> {
   }
 
   String _kindName(_ResourceKind kind) => switch (kind) {
-        _ResourceKind.image => '图片',
-        _ResourceKind.video => '视频',
-        _ResourceKind.audio => '音频',
-        _ResourceKind.file => '文件',
-      };
+    _ResourceKind.image => '图片',
+    _ResourceKind.video => '视频',
+    _ResourceKind.audio => '音频',
+    _ResourceKind.file => '文件',
+  };
 }
 
 /// 当前页面的二维码（扫码在手机上打开/分享）。
@@ -417,7 +405,6 @@ class _WebQrSheet extends StatelessWidget {
       title: '二维码',
       subtitle: title.isEmpty ? null : title,
       icon: const Icon(TablerIcons.qrcode),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),

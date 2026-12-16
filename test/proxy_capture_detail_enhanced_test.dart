@@ -189,6 +189,12 @@ void main() {
 
     await tester.enterText(find.byKey(const Key('body_search_resp')), 'alpha');
     await tester.pump();
+    expect(
+      find.byKey(const Key('body_search_hit_resp')),
+      findsNothing,
+      reason: '搜索防抖期间不应立即触发全量扫描',
+    );
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('body_search_hit_resp')), findsOneWidget);
     expect(find.textContaining('命中 2'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -294,8 +300,9 @@ void main() {
     expect(find.text('请求列表不可用'), findsOneWidget);
 
     // 一次实时脏信号触发 `_poll`（第二次 requestsGet 成功）→ 必须恢复列表。
+    // 事件防抖合并 200ms，需跨过防抖窗口再让拉取完成。
     events.add(const ProxyRequestEvent(seq: 1, count: 1, tsMs: 0));
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.pump();
     await tester.pump();
 

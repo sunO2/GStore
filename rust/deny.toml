@@ -226,8 +226,8 @@ unknown-registry = "deny"
 # Git dependencies must be vetted and pinned, so any unknown git source fails.
 unknown-git = "deny"
 # reason: gstore_mod_proxy vendors meow-rs pinned to an EXACT rev
-#         0e718f587442caaac00b221efc91c84907aeb0e0 (no release tags exist at
-#         that rev; see rust/gstore_mod_proxy/SPIKE.md).  This is the only git
-#         source in the tree.
+#         dfc021b3678d1c042c78fc3f88493f56b6efa769 (v0.31.3; see
+#         rust/gstore_mod_proxy/SPIKE.md).  This is the only git source in the
+#         tree.
 # review: 2027-01-31 (or when meow-rs publishes a tagged release).
 allow-git = ["https://github.com/meow-rs/meow-rs.git"]

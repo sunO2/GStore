@@ -37,6 +37,7 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async {
     calls.add(<String, Object?>{

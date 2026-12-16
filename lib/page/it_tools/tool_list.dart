@@ -57,11 +57,13 @@ List<ItToolGroup> parseItToolsToolGroups(Object? raw) {
       final name = tool['name'];
       if (path is! String || path.isEmpty || name is! String) continue;
       final description = tool['description'];
-      tools.add(ItToolItem(
-        path: path,
-        name: name,
-        description: description is String ? description : '',
-      ));
+      tools.add(
+        ItToolItem(
+          path: path,
+          name: name,
+          description: description is String ? description : '',
+        ),
+      );
     }
     if (tools.isNotEmpty) {
       groups.add(ItToolGroup(category: category, tools: tools));
@@ -132,9 +134,11 @@ class _ItToolListSheetState extends State<ItToolListSheet> {
     final result = <ItToolGroup>[];
     for (final group in widget.groups) {
       final tools = group.tools
-          .where((t) =>
-              t.name.toLowerCase().contains(q) ||
-              t.path.toLowerCase().contains(q))
+          .where(
+            (t) =>
+                t.name.toLowerCase().contains(q) ||
+                t.path.toLowerCase().contains(q),
+          )
           .toList();
       if (tools.isNotEmpty) {
         result.add(ItToolGroup(category: group.category, tools: tools));
@@ -161,20 +165,24 @@ class _ItToolListSheetState extends State<ItToolListSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: AppSpacing.onlyHorizontalLG.add(AppSpacing.onlyBottomSM),
+            padding: AppSpacing.onlyBottomSM,
             child: TextField(
               controller: _queryCtrl,
               onChanged: (v) => setState(() => _query = v.trim()),
               decoration: InputDecoration(
                 isDense: true,
                 hintText: '搜索工具名',
-                prefixIcon:
-                    const Icon(TablerIcons.search, size: AppTypography.iconSM),
+                prefixIcon: const Icon(
+                  TablerIcons.search,
+                  size: AppTypography.iconSM,
+                ),
                 suffixIcon: _query.isEmpty
                     ? null
                     : IconButton(
-                        icon: const Icon(TablerIcons.x,
-                            size: AppTypography.iconSM),
+                        icon: const Icon(
+                          TablerIcons.x,
+                          size: AppTypography.iconSM,
+                        ),
                         onPressed: () {
                           _queryCtrl.clear();
                           setState(() => _query = '');
@@ -185,25 +193,25 @@ class _ItToolListSheetState extends State<ItToolListSheet> {
           ),
           if (groups.isEmpty)
             Padding(
-              padding: AppSpacing.allLG,
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
               child: Text(
                 '没有匹配的工具',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             )
           else
             for (final group in groups) ...[
               Padding(
-                padding: AppSpacing.onlyHorizontalLG,
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                 child: Text(
                   group.category,
                   style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: AppTypography.weightMedium,
-                      ),
+                    color: theme.colorScheme.primary,
+                    fontWeight: AppTypography.weightMedium,
+                  ),
                 ),
               ),
               const SizedBox(height: AppSpacing.xs),
@@ -214,6 +222,7 @@ class _ItToolListSheetState extends State<ItToolListSheet> {
                 Material(
                   color: Colors.transparent,
                   child: ListTile(
+                    contentPadding: EdgeInsets.zero,
                     key: tool.path == widget.currentPath
                         ? _currentItemKey
                         : null,

@@ -40,6 +40,8 @@ class ProxyMethods {
   static const String logGet = 'log.get';
   static const String logSetLevel = 'log.set_level';
   static const String logClear = 'log.clear';
+  static const String logbookGet = 'logbook.get';
+  static const String logbookClear = 'logbook.clear';
   static const String rulesGet = 'rules.get';
   static const String rulesReload = 'rules.reload';
   static const String configGenerate = 'config.generate';
@@ -59,7 +61,9 @@ class ProxyMethods {
   static const String nodeSelect = 'node.select';
   static const String nodeDelayTest = 'node.delay_test';
   static const String nodeList = 'node.list';
+  static const String nodeProbe = 'node.probe';
   static const String connList = 'conn.list';
+  static const String connDetail = 'conn.detail';
   static const String connClose = 'conn.close';
   static const String connCloseAll = 'conn.close_all';
   static const String statsDomainGet = 'stats.domain.get';
@@ -67,6 +71,8 @@ class ProxyMethods {
   static const String statsTrafficGet = 'stats.traffic.get';
   static const String statsGet = 'stats.get';
   static const String statsReset = 'stats.reset';
+  static const String statsLedgerGet = 'stats.ledger.get';
+  static const String statsLedgerClear = 'stats.ledger.clear';
   static const String requestsGet = 'requests.get';
   static const String requestsReset = 'requests.reset';
   static const String requestsExport = 'requests.export';
@@ -129,6 +135,8 @@ class ProxyMethods {
     logGet,
     logSetLevel,
     logClear,
+    logbookGet,
+    logbookClear,
     rulesGet,
     rulesReload,
     configGenerate,
@@ -148,7 +156,9 @@ class ProxyMethods {
     nodeSelect,
     nodeDelayTest,
     nodeList,
+    nodeProbe,
     connList,
+    connDetail,
     connClose,
     connCloseAll,
     statsDomainGet,
@@ -156,6 +166,8 @@ class ProxyMethods {
     statsTrafficGet,
     statsGet,
     statsReset,
+    statsLedgerGet,
+    statsLedgerClear,
     requestsGet,
     requestsReset,
     requestsExport,
@@ -539,6 +551,7 @@ class DnsStats {
     this.cacheEntries = 0,
     this.fakeIpActive = false,
     this.fakeIpRange,
+    this.bootstrapFallback = false,
   });
 
   factory DnsStats.fromJson(Map<String, dynamic> json) => DnsStats(
@@ -547,6 +560,7 @@ class DnsStats {
         cacheEntries: _int(json['cacheEntries']),
         fakeIpActive: _bool(json['fakeIpActive']),
         fakeIpRange: json['fakeIpRange']?.toString(),
+        bootstrapFallback: _bool(json['bootstrapFallback']),
       );
 
   final int queries;
@@ -554,6 +568,7 @@ class DnsStats {
   final int cacheEntries;
   final bool fakeIpActive;
   final String? fakeIpRange;
+  final bool bootstrapFallback;
 }
 
 /// 一条 DNS 查询记录（同 `proxy.dns` 事件载荷）。
@@ -1456,6 +1471,7 @@ class ImportedProfile {
     this.nodes = const <ProxyNode>[],
     this.groups = const <ProxyGroup>[],
     this.hasProxyGroups = true,
+    this.ipv6,
     this.userinfo,
     this.source,
     this.warnings = const <String>[],
@@ -1470,6 +1486,7 @@ class ImportedProfile {
         hasProxyGroups: json['hasProxyGroups'] == null
             ? true
             : _bool(json['hasProxyGroups']),
+        ipv6: json['ipv6'] is bool ? json['ipv6'] as bool : null,
         userinfo: json['userinfo'] == null
             ? null
             : SubscriptionUserinfo.fromJson(_map(json['userinfo'])),
@@ -1485,6 +1502,9 @@ class ImportedProfile {
   final List<ProxyNode> nodes;
   final List<ProxyGroup> groups;
   final bool hasProxyGroups;
+
+  /// Top-level Clash `ipv6` flag captured at import; null = unspecified.
+  final bool? ipv6;
   final SubscriptionUserinfo? userinfo;
   final ProfileSource? source;
   final List<String> warnings;
@@ -1496,6 +1516,7 @@ class ImportedProfile {
         'nodes': <Map<String, dynamic>>[for (final n in nodes) n.toJson()],
         'groups': <Map<String, dynamic>>[for (final g in groups) g.toJson()],
         'hasProxyGroups': hasProxyGroups,
+        if (ipv6 != null) 'ipv6': ipv6,
         if (userinfo != null) 'userinfo': userinfo!.toJson(),
         if (source != null) 'source': source!.toJson(),
         if (warnings.isNotEmpty) 'warnings': warnings,
@@ -2093,6 +2114,215 @@ class ConnCloseAllResult {
 
   final bool ok;
   final int closed;
+}
+
+/// Offline IP attribution (`conn.detail` `ipInfo`).
+class ProxyIpInfo {
+  const ProxyIpInfo({this.country, this.asn, this.org});
+
+  factory ProxyIpInfo.fromJson(Map<String, dynamic> json) => ProxyIpInfo(
+        country: _strOrNull(json['country']),
+        asn: _intOrNull(json['asn']),
+        org: _strOrNull(json['org']),
+      );
+
+  final String? country;
+  final int? asn;
+  final String? org;
+
+  String get label {
+    final parts = <String>[
+      if (country != null) country!,
+      if (org != null) org!,
+      if (asn != null) 'AS$asn',
+    ];
+    return parts.join(' · ');
+  }
+}
+
+/// `conn.detail` response.
+class ConnDetailResult {
+  const ConnDetailResult({
+    required this.connection,
+    this.closed = false,
+    this.end,
+    this.notes = const <String>[],
+    this.ipInfo,
+  });
+
+  factory ConnDetailResult.fromJson(Map<String, dynamic> json) =>
+      ConnDetailResult(
+        connection: ConnInfo.fromJson(_map(json['connection'])),
+        closed: _bool(json['closed']),
+        end: _strOrNull(json['end']),
+        notes: _strList(json['notes']),
+        ipInfo: json['ipInfo'] is Map
+            ? ProxyIpInfo.fromJson(_map(json['ipInfo']))
+            : null,
+      );
+
+  final ConnInfo connection;
+  final bool closed;
+  final String? end;
+  final List<String> notes;
+  final ProxyIpInfo? ipInfo;
+}
+
+/// `node.probe` response.
+class NodeProbeResult {
+  const NodeProbeResult({
+    required this.node,
+    required this.kind,
+    required this.ok,
+    this.code,
+    this.error,
+    this.result = const <String, dynamic>{},
+  });
+
+  factory NodeProbeResult.fromJson(Map<String, dynamic> json) =>
+      NodeProbeResult(
+        node: _str(json['node']),
+        kind: _str(json['kind']),
+        ok: _bool(json['ok']),
+        code: _strOrNull(json['code']),
+        error: _strOrNull(json['error']),
+        result: _map(json['result']),
+      );
+
+  final String node;
+  final String kind;
+  final bool ok;
+  final String? code;
+  final String? error;
+  final Map<String, dynamic> result;
+}
+
+/// One persistent logbook entry (`logbook.get`).
+class LogbookEntry {
+  const LogbookEntry({
+    this.id = 0,
+    this.rev = 0,
+    this.time = '',
+    this.last,
+    this.count = 1,
+    this.kind = '',
+    this.level = 'info',
+    this.subject = '',
+    this.message = '',
+    this.fields = const <String, dynamic>{},
+  });
+
+  factory LogbookEntry.fromJson(Map<String, dynamic> json) => LogbookEntry(
+        id: _int(json['id']),
+        rev: _int(json['rev']),
+        time: _str(json['time']),
+        last: _strOrNull(json['last']),
+        count: _int(json['count']),
+        kind: _str(json['kind']),
+        level: _str(json['level']),
+        subject: _str(json['subject']),
+        message: _str(json['message']),
+        fields: _map(json['fields']),
+      );
+
+  final int id;
+  final int rev;
+  final String time;
+  final String? last;
+  final int count;
+  final String kind;
+  final String level;
+  final String subject;
+  final String message;
+  final Map<String, dynamic> fields;
+}
+
+/// `logbook.get` response.
+class LogbookPage {
+  const LogbookPage({
+    this.enabled = false,
+    this.entries = const <LogbookEntry>[],
+    this.rev = 0,
+    this.more = false,
+  });
+
+  factory LogbookPage.fromJson(Map<String, dynamic> json) => LogbookPage(
+        enabled: _bool(json['enabled']),
+        entries:
+            _mapList(json['entries']).map(LogbookEntry.fromJson).toList(),
+        rev: _int(json['rev']),
+        more: _bool(json['more']),
+      );
+
+  final bool enabled;
+  final List<LogbookEntry> entries;
+  final int rev;
+  final bool more;
+}
+
+/// One grouped row of the persistent traffic ledger (`stats.ledger.get`).
+class LedgerRow {
+  const LedgerRow({
+    required this.name,
+    this.upload = 0,
+    this.download = 0,
+    this.requests = 0,
+    this.viaUpload = 0,
+    this.viaDownload = 0,
+    this.viaRequests = 0,
+  });
+
+  factory LedgerRow.fromJson(Map<String, dynamic> json) => LedgerRow(
+        name: _str(json['name']),
+        upload: _int(json['upload']),
+        download: _int(json['download']),
+        requests: _int(json['requests']),
+        viaUpload: _int(json['viaUpload']),
+        viaDownload: _int(json['viaDownload']),
+        viaRequests: _int(json['viaRequests']),
+      );
+
+  final String name;
+  final int upload;
+  final int download;
+  final int requests;
+  final int viaUpload;
+  final int viaDownload;
+  final int viaRequests;
+}
+
+/// `stats.ledger.get` response (`LedgerReport`).
+class LedgerReport {
+  const LedgerReport({
+    this.enabled = false,
+    this.from = '',
+    this.to = '',
+    this.by = 'host',
+    this.upload = 0,
+    this.download = 0,
+    this.requests = 0,
+    this.rows = const <LedgerRow>[],
+  });
+
+  factory LedgerReport.fromJson(Map<String, dynamic> json) => LedgerReport(
+        enabled: _bool(json['enabled']),
+        from: _str(json['from']),
+        to: _str(json['to']),
+        by: _str(json['by']),
+        upload: _int(json['upload']),
+        download: _int(json['download']),
+        requests: _int(json['requests']),
+        rows: _mapList(json['rows']).map(LedgerRow.fromJson).toList(),
+      );
+
+  final bool enabled;
+  final String from;
+  final String to;
+  final String by;
+  final int upload;
+  final int download;
+  final int requests;
+  final List<LedgerRow> rows;
 }
 
 // ==================== stats.* ====================
@@ -3796,6 +4026,8 @@ final Map<String, ProxyJsonDecoder<Object>> proxyResponseDecoders =
   ProxyMethods.logGet: LogPage.fromJson,
   ProxyMethods.logSetLevel: LogSetLevelResult.fromJson,
   ProxyMethods.logClear: OkResult.fromJson,
+  ProxyMethods.logbookGet: LogbookPage.fromJson,
+  ProxyMethods.logbookClear: OkResult.fromJson,
   ProxyMethods.rulesGet: RulesSnapshot.fromJson,
   ProxyMethods.rulesReload: RulesSnapshot.fromJson,
   ProxyMethods.configGenerate: GeneratedConfig.fromJson,
@@ -3815,7 +4047,9 @@ final Map<String, ProxyJsonDecoder<Object>> proxyResponseDecoders =
   ProxyMethods.nodeSelect: NodeSelectResult.fromJson,
   ProxyMethods.nodeDelayTest: DelayTestResult.fromJson,
   ProxyMethods.nodeList: NodeListResult.fromJson,
+  ProxyMethods.nodeProbe: NodeProbeResult.fromJson,
   ProxyMethods.connList: ConnPage.fromJson,
+  ProxyMethods.connDetail: ConnDetailResult.fromJson,
   ProxyMethods.connClose: ConnCloseResult.fromJson,
   ProxyMethods.connCloseAll: ConnCloseAllResult.fromJson,
   ProxyMethods.statsDomainGet: DomainPage.fromJson,
@@ -3823,6 +4057,8 @@ final Map<String, ProxyJsonDecoder<Object>> proxyResponseDecoders =
   ProxyMethods.statsTrafficGet: TrafficSnapshot.fromJson,
   ProxyMethods.statsGet: DomainPage.fromJson,
   ProxyMethods.statsReset: StatsResetResult.fromJson,
+  ProxyMethods.statsLedgerGet: LedgerReport.fromJson,
+  ProxyMethods.statsLedgerClear: OkResult.fromJson,
   ProxyMethods.requestsGet: RequestPage.fromJson,
   ProxyMethods.requestsReset: RequestsResetResult.fromJson,
   ProxyMethods.requestsExport: RequestExportResult.fromJson,
@@ -3883,6 +4119,7 @@ class CoreStartRequest {
     this.mtu,
     this.dns,
     this.rules,
+    this.timezoneOffsetSeconds,
   });
 
   final String mode;
@@ -3892,6 +4129,9 @@ class CoreStartRequest {
   final Map<String, dynamic>? dns;
   final List<String>? rules;
 
+  /// Device UTC offset in seconds (for the persistent traffic ledger).
+  final int? timezoneOffsetSeconds;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'mode': mode,
         if (profileId != null) 'profileId': profileId,
@@ -3899,6 +4139,8 @@ class CoreStartRequest {
         if (mtu != null) 'mtu': mtu,
         if (dns != null) 'dns': dns,
         if (rules != null) 'rules': rules,
+        if (timezoneOffsetSeconds != null)
+          'timezoneOffsetSeconds': timezoneOffsetSeconds,
       };
 }
 
@@ -3967,6 +4209,7 @@ class GenerateRequest {
     this.mtu,
     this.dns,
     this.rules,
+    this.timezoneOffsetSeconds,
   });
 
   final String? profileId;
@@ -3974,6 +4217,7 @@ class GenerateRequest {
   final int? mtu;
   final Map<String, dynamic>? dns;
   final List<String>? rules;
+  final int? timezoneOffsetSeconds;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         if (profileId != null) 'profileId': profileId,
@@ -3981,6 +4225,8 @@ class GenerateRequest {
         if (mtu != null) 'mtu': mtu,
         if (dns != null) 'dns': dns,
         if (rules != null) 'rules': rules,
+        if (timezoneOffsetSeconds != null)
+          'timezoneOffsetSeconds': timezoneOffsetSeconds,
       };
 }
 
@@ -4128,6 +4374,89 @@ class ConnListRequest {
       };
 }
 
+/// `conn.detail` 请求。
+class ConnDetailRequest {
+  const ConnDetailRequest(this.id);
+
+  final String id;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{'id': id};
+}
+
+/// `node.probe` 请求。
+class NodeProbeRequest {
+  const NodeProbeRequest({required this.node, required this.kind, this.arg});
+
+  final String node;
+  final String kind;
+  final String? arg;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'node': node,
+        'kind': kind,
+        if (arg != null) 'arg': arg,
+      };
+}
+
+/// `logbook.get` 请求。
+class LogbookGetRequest {
+  const LogbookGetRequest({
+    this.limit,
+    this.before,
+    this.since,
+    this.level,
+    this.kind,
+    this.subject,
+  });
+
+  final int? limit;
+  final int? before;
+  final int? since;
+  final String? level;
+  final String? kind;
+  final String? subject;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        if (limit != null) 'limit': limit,
+        if (before != null) 'before': before,
+        if (since != null) 'since': since,
+        if (level != null) 'level': level,
+        if (kind != null) 'kind': kind,
+        if (subject != null) 'subject': subject,
+      };
+}
+
+/// `stats.ledger.get` 请求。
+class StatsLedgerGetRequest {
+  const StatsLedgerGetRequest({
+    this.from,
+    this.to,
+    this.by,
+    this.host,
+    this.app,
+    this.policy,
+    this.interface,
+  });
+
+  final String? from;
+  final String? to;
+  final String? by;
+  final String? host;
+  final String? app;
+  final String? policy;
+  final String? interface;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        if (from != null) 'from': from,
+        if (to != null) 'to': to,
+        if (by != null) 'by': by,
+        if (host != null) 'host': host,
+        if (app != null) 'app': app,
+        if (policy != null) 'policy': policy,
+        if (interface != null) 'interface': interface,
+      };
+}
+
 /// `conn.close` 请求。
 class ConnCloseRequest {
   const ConnCloseRequest(this.id);
@@ -4240,6 +4569,7 @@ final Map<String, Map<String, dynamic> Function()> proxyRequestEncoders =
   ProxyMethods.dnsSet: () => const DnsConfig().toJson(),
   ProxyMethods.logGet: () => const LogGetRequest().toJson(),
   ProxyMethods.logSetLevel: () => const LogSetLevelRequest('info').toJson(),
+  ProxyMethods.logbookGet: () => const LogbookGetRequest().toJson(),
   ProxyMethods.rulesReload: () => const RulesReloadRequest().toJson(),
   ProxyMethods.configGenerate: () => const GenerateRequest().toJson(),
   ProxyMethods.configApply: () => const GenerateRequest().toJson(),
@@ -4265,12 +4595,16 @@ final Map<String, Map<String, dynamic> Function()> proxyRequestEncoders =
   ProxyMethods.nodeSelect: () =>
       const NodeSelectRequest(group: 'G', node: 'A').toJson(),
   ProxyMethods.nodeDelayTest: () => const NodeDelayTestRequest().toJson(),
+  ProxyMethods.nodeProbe: () =>
+      const NodeProbeRequest(node: 'A', kind: 'http-get').toJson(),
   ProxyMethods.connList: () => const ConnListRequest().toJson(),
+  ProxyMethods.connDetail: () => const ConnDetailRequest('c1').toJson(),
   ProxyMethods.connClose: () => const ConnCloseRequest('c1').toJson(),
   ProxyMethods.statsDomainGet: () => const StatsDomainGetRequest().toJson(),
   // `stats.get` 是 `stats.domain.get` 的别名，共用同一请求形状（`API.md` §2.9）。
   ProxyMethods.statsGet: () => const StatsDomainGetRequest().toJson(),
   ProxyMethods.statsTrafficGet: () => const StatsTrafficGetRequest().toJson(),
+  ProxyMethods.statsLedgerGet: () => const StatsLedgerGetRequest().toJson(),
   ProxyMethods.requestsGet: () => const RequestGetRequest().toJson(),
   ProxyMethods.requestsExport: () => const RequestExportRequest().toJson(),
   ProxyMethods.clashApiStart: () => const ClashApiStartRequest().toJson(),

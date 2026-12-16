@@ -6,9 +6,10 @@
 # subscription content.
 #
 # Shape (mirrors a Clash/mihomo provider document without copying any real one):
-#   * 16 `type: vless` nodes — all xtls-rprx-vision + tls + servername +
-#     client-fingerprint; exactly 4 use `network: ws` (+ ws-opts), exactly 4
-#     carry fabricated `reality-opts`.
+#   * 16 `type: vless` nodes — all tls + servername + client-fingerprint;
+#     12 TCP nodes use xtls-rprx-vision, exactly 4 use `network: ws` (+ ws-opts,
+#     without vision since Vision only works over raw TCP), exactly 4 carry
+#     fabricated-but-decodable (32-byte base64url) `reality-opts` keys.
 #   * 8 importable `type: hysteria2` nodes — password/sni/skip-cert-verify;
 #     some with `obfs: salamander` + `obfs-password`; some with `up`/`down`.
 #     One of them (`hy2-hop-port`) exercises the port-hopping edge with a
@@ -36,16 +37,16 @@ proxies:
   - {name: "vless-08", type: vless, server: node08.example.com, port: 2053, uuid: "11111111-1111-1111-1111-000000000008", flow: xtls-rprx-vision, tls: true, servername: edge.example.com, client-fingerprint: chrome, network: tcp}
 
   # -------- VLESS over REALITY (vless-09 .. vless-12) — fabricated keys --------
-  - {name: "vless-09", type: vless, server: node09.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000009", flow: xtls-rprx-vision, tls: true, servername: www.example.com, client-fingerprint: chrome, network: tcp, reality-opts: {public-key: "FAKEPUBLICKEY0000000000000000000000000000000", short-id: "a1b2c3d4"}}
-  - {name: "vless-10", type: vless, server: node10.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000010", flow: xtls-rprx-vision, tls: true, servername: cdn.example.com, client-fingerprint: chrome, network: tcp, reality-opts: {public-key: "FAKEPUBLICKEY1111111111111111111111111111111", short-id: "b2c3d4e5"}}
-  - {name: "vless-11", type: vless, server: node11.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000011", flow: xtls-rprx-vision, tls: true, servername: www.example.com, client-fingerprint: firefox, network: tcp, reality-opts: {public-key: "FAKEPUBLICKEY2222222222222222222222222222222", short-id: "c3d4e5f6"}}
-  - {name: "vless-12", type: vless, server: node12.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000012", flow: xtls-rprx-vision, tls: true, servername: edge.example.com, client-fingerprint: safari, network: tcp, reality-opts: {public-key: "FAKEPUBLICKEY3333333333333333333333333333333", short-id: "d4e5f6a7"}}
+  - {name: "vless-09", type: vless, server: node09.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000009", flow: xtls-rprx-vision, tls: true, servername: www.example.com, client-fingerprint: chrome, network: tcp, reality-opts: {public-key: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE", short-id: "a1b2c3d4"}}
+  - {name: "vless-10", type: vless, server: node10.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000010", flow: xtls-rprx-vision, tls: true, servername: cdn.example.com, client-fingerprint: chrome, network: tcp, reality-opts: {public-key: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI", short-id: "b2c3d4e5"}}
+  - {name: "vless-11", type: vless, server: node11.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000011", flow: xtls-rprx-vision, tls: true, servername: www.example.com, client-fingerprint: firefox, network: tcp, reality-opts: {public-key: "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM", short-id: "c3d4e5f6"}}
+  - {name: "vless-12", type: vless, server: node12.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000012", flow: xtls-rprx-vision, tls: true, servername: edge.example.com, client-fingerprint: safari, network: tcp, reality-opts: {public-key: "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ", short-id: "d4e5f6a7"}}
 
   # -------- VLESS over WebSocket (vless-13 .. vless-16) --------
-  - {name: "vless-13", type: vless, server: node13.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000013", flow: xtls-rprx-vision, tls: true, servername: ws13.example.com, client-fingerprint: chrome, network: ws, ws-opts: {path: /ws13, headers: {Host: ws13.example.com}}}
-  - {name: "vless-14", type: vless, server: node14.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000014", flow: xtls-rprx-vision, tls: true, servername: ws14.example.com, client-fingerprint: firefox, network: ws, ws-opts: {path: /ws14, headers: {Host: ws14.example.com}}}
-  - {name: "vless-15", type: vless, server: node15.example.com, port: 8443, uuid: "11111111-1111-1111-1111-000000000015", flow: xtls-rprx-vision, tls: true, servername: ws15.example.com, client-fingerprint: safari, network: ws, ws-opts: {path: /ws15, headers: {Host: ws15.example.com}}}
-  - {name: "vless-16", type: vless, server: node16.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000016", flow: xtls-rprx-vision, tls: true, servername: ws16.example.com, client-fingerprint: chrome, network: ws, ws-opts: {path: /ws16, headers: {Host: ws16.example.com}}}
+  - {name: "vless-13", type: vless, server: node13.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000013", tls: true, servername: ws13.example.com, client-fingerprint: chrome, network: ws, ws-opts: {path: /ws13, headers: {Host: ws13.example.com}}}
+  - {name: "vless-14", type: vless, server: node14.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000014", tls: true, servername: ws14.example.com, client-fingerprint: firefox, network: ws, ws-opts: {path: /ws14, headers: {Host: ws14.example.com}}}
+  - {name: "vless-15", type: vless, server: node15.example.com, port: 8443, uuid: "11111111-1111-1111-1111-000000000015", tls: true, servername: ws15.example.com, client-fingerprint: safari, network: ws, ws-opts: {path: /ws15, headers: {Host: ws15.example.com}}}
+  - {name: "vless-16", type: vless, server: node16.example.com, port: 443, uuid: "11111111-1111-1111-1111-000000000016", tls: true, servername: ws16.example.com, client-fingerprint: chrome, network: ws, ws-opts: {path: /ws16, headers: {Host: ws16.example.com}}}
 
   # -------- Hysteria2 (hy2-01 .. hy2-07) --------
   - {name: "hy2-01", type: hysteria2, server: hy201.example.com, port: 443, password: "fake-hy2-pass-01", sni: hy201.example.com, skip-cert-verify: true}

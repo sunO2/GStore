@@ -135,12 +135,6 @@ fn synthetic_fixture_imports_24_nodes_and_three_groups() {
 
     // VLESS transport shape.
     for node in &vless {
-        assert_eq!(
-            node.flow.as_deref(),
-            Some("xtls-rprx-vision"),
-            "{} flow",
-            node.name
-        );
         assert!(node.tls, "{} must set tls", node.name);
         assert!(node.sni.is_some(), "{} needs servername/sni", node.name);
         assert!(
@@ -148,6 +142,12 @@ fn synthetic_fixture_imports_24_nodes_and_three_groups() {
             "{} needs client-fingerprint",
             node.name
         );
+        let expected_flow = if node.network.as_deref() == Some("ws") {
+            None // Vision only works over raw TCP; ws nodes carry no flow.
+        } else {
+            Some("xtls-rprx-vision")
+        };
+        assert_eq!(node.flow.as_deref(), expected_flow, "{} flow", node.name);
     }
     let ws: Vec<&&ProxyNode> = vless
         .iter()
@@ -369,7 +369,7 @@ fn synthetic_fixture_node_select_reports_active() {
 
     let mut map: HashMap<SmolStr, Arc<dyn Proxy>> = HashMap::new();
     map.insert(SmolStr::from(select.name.as_str()), Arc::clone(&group));
-    tunnel.update_proxies(map);
+    crate::test_install_proxies(&tunnel, map);
 
     let chosen = select.members[1].clone();
     let payload =

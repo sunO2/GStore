@@ -25,16 +25,27 @@ abstract class ProxyConnectionsFacade {
   Future<ConnCloseAllResult> connCloseAll();
 }
 
+/// Optional detail capability (`conn.detail`). Kept separate so existing
+/// fake facades implementing only list/close remain source-compatible.
+abstract class ProxyConnectionsDetailFacade {
+  /// `conn.detail`: notes, closed/end and offline IP attribution.
+  Future<ConnDetailResult> connDetail(String id);
+}
+
 /// 生产适配器：[ProxyModule] → [ProxyConnectionsFacade] 的薄转发。
-class ProxyModuleConnectionsFacade implements ProxyConnectionsFacade {
+class ProxyModuleConnectionsFacade
+    implements ProxyConnectionsFacade, ProxyConnectionsDetailFacade {
   ProxyModuleConnectionsFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
   @override
   Future<ConnPage> connList(ConnListRequest request) =>
       _module.connList(request);
+
+  @override
+  Future<ConnDetailResult> connDetail(String id) => _module.connDetail(id);
 
   @override
   Future<ConnCloseResult> connClose(String id) => _module.connClose(id);

@@ -143,6 +143,20 @@ void main() {
       }
     });
 
+    test('ipv6=false 时过滤 IPv6 地址与路由，仅保留 IPv4', () {
+      final payload = jsonDecode(
+        const ProxySettingsConfig().toVpnConfigJson(ipv6: false),
+      ) as Map<String, dynamic>;
+      expect(payload['addresses'], <String>['10.10.0.2/32']);
+      expect(payload['routes'], <String>['0.0.0.0/0']);
+      for (final cidr in <String>[
+        ...(payload['addresses'] as List).cast<String>(),
+        ...(payload['routes'] as List).cast<String>(),
+      ]) {
+        expect(cidr.contains(':'), isFalse, reason: '不应含 IPv6: $cidr');
+      }
+    });
+
     test('读配置失败回退 {}（Kotlin 默认已合法，不再触发 F2）', () async {
       final json = await loadProxyVpnConfigJson(store: _ThrowingStore());
       expect(json, '{}');

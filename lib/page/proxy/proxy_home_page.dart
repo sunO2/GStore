@@ -15,9 +15,11 @@ import 'proxy_connections_page.dart';
 import 'proxy_engine_settings_store.dart';
 import 'proxy_geo_provisioner.dart';
 import 'proxy_home_facade.dart';
+import 'proxy_home_traffic_card.dart';
 import 'proxy_requests_page.dart';
 import 'proxy_nodes_facade.dart';
 import 'proxy_nodes_page.dart';
+import 'proxy_page_visibility.dart';
 import 'proxy_profiles_page.dart';
 import 'proxy_routing_mode_store.dart';
 import 'proxy_run_mode_store.dart';
@@ -143,7 +145,8 @@ class ProxyHomePage extends StatefulWidget {
   State<ProxyHomePage> createState() => _ProxyHomePageState();
 }
 
-class _ProxyHomePageState extends State<ProxyHomePage> {
+class _ProxyHomePageState extends State<ProxyHomePage>
+    with ProxyPageVisibilityMixin<ProxyHomePage> {
   late final ProxyHomeFacade _facade;
   late final ProxyVpnConsent _vpnConsent;
   late final ProxyActiveProfileStore _profileStore;
@@ -191,6 +194,15 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   /// 事件追加一个样本；断开 / 清空时重置。
   final ProxyTrafficBuffer _traffic = ProxyTrafficBuffer();
 
+  /// 实时流量局部刷新数据源：`proxy.stats` 只更新本 [ValueNotifier]，避免
+  /// 每秒整页重建（流量卡 / 活动连接数单独监听）。
+  final ValueNotifier<ProxyHomeTrafficData> _trafficData =
+      ValueNotifier<ProxyHomeTrafficData>(const ProxyHomeTrafficData());
+
+  /// 当前节点（outbound）局部刷新数据源：统计事件首次带回 outbound 时只刷新
+  /// 状态卡「当前节点」一行，不触发整页重建。
+  final ValueNotifier<String?> _outboundNotifier = ValueNotifier<String?>(null);
+
   /// 域名聚合的已淘汰计数（仅 `stats.traffic.get` 快照携带，事件不携带）。
   int _statsEvicted = 0;
 
@@ -230,6 +242,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   /// `HTTP+HTTPS（CA 未安装）`。绝不谎报。
   bool? _captureCaInstalled;
 
+  /// CA 安装探测序号：丢弃过期的异步探测结果。
+  int _caProbeSeq = 0;
+
   /// 抓包总开关下发中（防抖；期间开关禁用）。
   bool _captureBusy = false;
 
@@ -245,6 +260,23 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   /// `proxy.config.applied` 的非阻塞反馈（`null` = 无）。
   String? _configAppliedNotice;
 
+  /// 瞬时通知横幅自动过期计时器（页面销毁 / 新通知 / 刷新时取消）。
+  Timer? _subscriptionNoticeTimer;
+  Timer? _configAppliedNoticeTimer;
+
+  /// 瞬时通知横幅默认展示时长。
+  static const Duration _noticeDuration = Duration(seconds: 6);
+
+  /// 节点列表刷新节流 / 防重入 / 序号保护。
+  bool _nodeRefreshInFlight = false;
+  int _nodeRefreshSeq = 0;
+  Timer? _nodeRefreshCooldown;
+
+  /// 页内弹层（运行模式选择 / CA 门控确认）退出时抑制可见性恢复刷新：
+  /// 这些弹层关闭后的状态由对应动作本身更新，避免静默刷新覆盖刚写入的
+  /// 持久化选择或刚展示的错误横幅。
+  int _overlaySuppression = 0;
+
   @override
   void initState() {
     super.initState();
@@ -253,12 +285,12 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     _profileStore =
         widget.profileStore ?? const ConfigStoreProxyActiveProfileStore();
     _nodeStore = widget.nodeStore ?? const ConfigStoreProxyActiveNodeStore();
-    _runModeStore =
-        widget.runModeStore ?? const ConfigStoreProxyRunModeStore();
+    _runModeStore = widget.runModeStore ?? const ConfigStoreProxyRunModeStore();
     _routingStore =
         widget.routingModeStore ?? const ConfigStoreProxyRoutingModeStore();
     _engineStore =
-        widget.engineSettingsStore ?? const ConfigStoreProxyEngineSettingsStore();
+        widget.engineSettingsStore ??
+        const ConfigStoreProxyEngineSettingsStore();
     _geoFactory =
         widget.geoProvisionerFactory ?? ProxyGeoProvisionerFactory.instance;
     _caService = widget.caService ?? MethodChannelProxyCaService();
@@ -268,7 +300,8 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       engineSettingsStore: _engineStore,
       routingModeStore: _routingStore,
       captureScopeGate: HomeFacadeCaptureScopeGate(_facade),
-      splitTunnelFacade: widget.splitTunnelFacade ?? ProxyModuleSettingsFacade(),
+      splitTunnelFacade:
+          widget.splitTunnelFacade ?? ProxyModuleSettingsFacade(),
     );
     _eventSub = _facade.events.listen(_onEvent, onError: _onEventError);
     // 延后到首帧之后再启动加载：路由转场的前几帧不承载 `_load` 的发起与随之而来
@@ -281,41 +314,97 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   @override
   void dispose() {
     _eventSub?.cancel();
+    _nodeRefreshSeq++;
+    _nodeRefreshCooldown?.cancel();
+    _nodeRefreshCooldown = null;
+    _subscriptionNoticeTimer?.cancel();
+    _subscriptionNoticeTimer = null;
+    _configAppliedNoticeTimer?.cancel();
+    _configAppliedNoticeTimer = null;
     // 页面销毁：取消 geo 后台轮询，避免销毁后仍有定时轮询。
     _geoProvisioner?.cancelWaitReady();
+    _trafficData.dispose();
+    _outboundNotifier.dispose();
     super.dispose();
+  }
+
+  @override
+  void onPageVisibilityChanged(bool visible) {
+    if (!visible) return;
+    if (_overlaySuppression > 0) return;
+    if (_loading) return;
+    // 回到前台 / 路由重新可见：静默刷新，避免后台漏掉的状态/统计过期。
+    unawaited(_load(silent: true));
+  }
+
+  /// 打开页内模态弹层时抑制可见性恢复刷新（弹层关闭后再释放抑制）。
+  Future<T> _runWithOverlaySuppression<T>(Future<T> Function() action) async {
+    _overlaySuppression++;
+    try {
+      return await action();
+    } finally {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_overlaySuppression > 0) _overlaySuppression--;
+      });
+    }
   }
 
   // ==================== 加载 / 事件 ====================
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _loadError = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    _invalidateNodeRefresh();
+    if (silent) {
+      final hasTransient =
+          _subscriptionNotice != null ||
+          _configAppliedNotice != null ||
+          _actionError != null;
+      if (hasTransient) {
+        _clearTransientTimers();
+        setState(() {
+          _subscriptionNotice = null;
+          _subscriptionNoticeIsError = false;
+          _configAppliedNotice = null;
+          _actionError = null;
+        });
+      } else {
+        _clearTransientTimers();
+      }
+    } else {
+      _clearTransientTimers();
+      setState(() {
+        _loading = true;
+        _loadError = null;
+        _subscriptionNotice = null;
+        _subscriptionNoticeIsError = false;
+        _configAppliedNotice = null;
+        _actionError = null;
+      });
+    }
     try {
       // 首屏并行加载：以下读取彼此独立，用一次 `Future.wait` 并发发起，避免逐个
       // `await` 造成约 16 次串行往返（time-to-content = 各往返之和）。
       // `ping` / `version` 仍**不**包 `_safe`：它们负责把模块错误上抛给下方
       // `ProxyModuleException` / `catch` 分支；`Future.wait` 默认会等全部完成后再
       // 抛出首个错误，因此错误路径语义不变（best-effort 读取返回 null）。
-      final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
-        _facade.ping(),
-        _facade.version(),
-        // 只读展示数据，失败不影响主状态（best-effort）。
-        _safe(() => _facade.profileList()),
-        _safe(() => _facade.statsTrafficGet(topDomains: 3)),
-        _safe(() => _facade.lanStatus()),
-        _safe(() => _facade.nodeList()),
-        _safe(() => _facade.loadShaperConfig()),
-        // 抓包门控配置（best-effort）：`null` = 模块未提供 `capture.*` → 区块禁用。
-        _safe(() => _facade.captureConfigGet()),
-        _safe<ProxyActiveNode?>(() => _nodeStore.read()),
-        // 用户选择的运行模式（与引擎上报的当前模式分离）。
-        _safe<ProxyMode?>(() => _runModeStore.read()),
-        // 用户选择的路由模式（新隧道默认 rule，连接后重放）。
-        _safe<ProxyRoutingMode?>(() => _routingStore.read()),
-      ]);
+      final List<Object?> results = await Future.wait<Object?>(
+        <Future<Object?>>[
+          _facade.ping(),
+          _facade.version(),
+          // 只读展示数据，失败不影响主状态（best-effort）。
+          _safe(() => _facade.profileList()),
+          _safe(() => _facade.statsTrafficGet(topDomains: 3)),
+          _safe(() => _facade.lanStatus()),
+          _safe(() => _facade.nodeList()),
+          _safe(() => _facade.loadShaperConfig()),
+          // 抓包门控配置（best-effort）：`null` = 模块未提供 `capture.*` → 区块禁用。
+          _safe(() => _facade.captureConfigGet()),
+          _safe<ProxyActiveNode?>(() => _nodeStore.read()),
+          // 用户选择的运行模式（与引擎上报的当前模式分离）。
+          _safe<ProxyMode?>(() => _runModeStore.read()),
+          // 用户选择的路由模式（新隧道默认 rule，连接后重放）。
+          _safe<ProxyRoutingMode?>(() => _routingStore.read()),
+        ],
+      );
       final ProxyPingResult ping = results[0] as ProxyPingResult;
       final ProxyVersionInfo version = results[1] as ProxyVersionInfo;
       final ProfileList? profiles = results[2] as ProfileList?;
@@ -332,8 +421,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       // 与 VPN 分流不一致（漂移）→ 自动关闭抓包。非 null 即发生了自动关闭，需把
       // 展示配置同步为关闭并提示用户。
       final captureDrift = await _controller.reconcileCaptureAppScope();
-      final captureCa =
-          capture == null ? null : await _safe(() => _facade.captureCaGet());
+      final captureCa = capture == null
+          ? null
+          : await _safe(() => _facade.captureCaGet());
 
       // 解析「当前订阅」（依赖 `profiles`）：优先沿用持久化 id；失效时若只剩 1 个
       // 订阅则自动选中并持久化，否则清除。选中 id 连接时经 `core.start.profileId` 生效。
@@ -358,6 +448,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
             : capture?.copyWith(enabled: false);
         _captureCaGenerated = captureCa?.generated ?? false;
         _captureCaInfo = captureCa;
+        _captureCaInstalled = null;
         _selectedProfileId = selected?.id;
         _profileName = selected?.name;
         _profileNodeCount = selected?.nodeCount;
@@ -383,7 +474,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
         }
         if (nodeList != null) _nodeList = nodeList;
         _loading = false;
+        _loadError = null;
       });
+      _publishTrafficData();
       // 安装状态探测（best-effort，不阻塞主状态）：把摘要从「已生成」细化到
       // 「是否已安装」；失败 / 平台不支持时保持未知，绝不谎报为未安装。
       unawaited(_probeCaptureCaInstalled());
@@ -393,20 +486,43 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       if (_isRunning) await _syncRoutingMode();
       await _recoverEngineIfServiceRunning();
       // 规则模式：页面初始化即 best-effort 触发 geo provisioning（后台下载）。
-      unawaited(_prepareGeoIfRule());
+      if (!silent || _geoStatus != _GeoStatus.ready) {
+        unawaited(_prepareGeoIfRule());
+      }
     } on ProxyModuleException catch (error) {
-      if (!mounted) return;
+      if (!mounted || silent) return;
       setState(() {
         _loadError = error.message;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || silent) return;
       setState(() {
-        _loadError = '调试模块加载失败：$error';
+        _loadError = '代理模块加载失败：$error';
         _loading = false;
       });
     }
+  }
+
+  void _clearTransientTimers() {
+    _subscriptionNoticeTimer?.cancel();
+    _subscriptionNoticeTimer = null;
+    _configAppliedNoticeTimer?.cancel();
+    _configAppliedNoticeTimer = null;
+  }
+
+  void _publishTrafficData() {
+    _trafficData.value = ProxyHomeTrafficData(
+      stats: _stats,
+      evicted: _statsEvicted,
+    );
+  }
+
+  void _invalidateNodeRefresh() {
+    _nodeRefreshSeq++;
+    _nodeRefreshInFlight = false;
+    _nodeRefreshCooldown?.cancel();
+    _nodeRefreshCooldown = null;
   }
 
   /// 探测系统证书存储是否已安装当前根 CA（best-effort）。
@@ -414,13 +530,14 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   /// 仅在 CA 已生成时探测；通道不可用（平台不支持）或探测失败时保持
   /// `null`（未知），标签回退到 `HTTP+HTTPS`，**不**谎报为「未安装」。
   Future<void> _probeCaptureCaInstalled() async {
+    final seq = ++_caProbeSeq;
     final info = _captureCaInfo;
     if (info == null || !info.generated) return;
     try {
       final installed = await _caService.systemCaInstalled(
         pem: info.pem.isEmpty ? null : info.pem,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _caProbeSeq) return;
       setState(() => _captureCaInstalled = installed);
     } on ProxyCaException {
       // 平台不支持检测 / 探测失败：保持未知。
@@ -455,8 +572,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   Future<ProfileSummary?> _resolveSelectedProfile(
     List<ProfileSummary> profiles,
   ) async {
-    final String? persistedId =
-        await _safe<String?>(() => _profileStore.read());
+    final String? persistedId = await _safe<String?>(
+      () => _profileStore.read(),
+    );
     final Set<String> ids = <String>{for (final p in profiles) p.id};
     if (persistedId != null && ids.contains(persistedId)) {
       for (final profile in profiles) {
@@ -489,8 +607,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   /// 从节点页返回后重新读取选中节点（用户可能改选）；best-effort，失败降级为
   /// 保持旧值（绝不崩溃）。
   Future<void> _reloadActiveNode() async {
-    final ProxyActiveNode? activeNode =
-        await _safe<ProxyActiveNode?>(() => _nodeStore.read());
+    final ProxyActiveNode? activeNode = await _safe<ProxyActiveNode?>(
+      () => _nodeStore.read(),
+    );
     if (!mounted) return;
     setState(() => _activeNode = activeNode);
   }
@@ -498,6 +617,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   /// always-on / 进程死亡恢复：前台服务在跑但 Rust 引擎已停（进程被系统重启后
   /// 引擎状态丢失）时，重新 `core.start` 把数据面拉起来。失败走错误横幅，不崩溃。
   Future<void> _recoverEngineIfServiceRunning() async {
+    // 仅当引擎未运行、而平台前台服务仍在跑（always-on / 进程被重启）时恢复；
+    // 引擎已 running 时绝不重复 `core.start`。
+    if (_isRunning) return;
     try {
       if (!await _vpnConsent.isRunning()) return;
       final settings = await _readEngineSettings();
@@ -506,6 +628,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
           profileId: _selectedProfileId,
           stack: settings.stack,
           mtu: settings.mtu,
+          timezoneOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
         ),
       );
       if (!mounted) return;
@@ -645,8 +768,10 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     } on ProxyModuleException catch (error) {
       if (!mounted) return;
       setState(() {
-        _actionError =
-            ProxyStateError(code: error.code, message: error.message);
+        _actionError = ProxyStateError(
+          code: error.code,
+          message: error.message,
+        );
       });
       AppDialogs.showError(error.message);
     } catch (error) {
@@ -715,13 +840,44 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   void _applyTopDomains(List<DomainStat> topDomains) {
     if (topDomains.isEmpty) return;
     final outbound = topDomains.first.outbound;
-    if (outbound.isNotEmpty) _currentOutbound = outbound;
+    if (outbound.isNotEmpty) _setCurrentOutbound(outbound);
+  }
+
+  void _setCurrentOutbound(String? value) {
+    if (_currentOutbound == value) return;
+    _currentOutbound = value;
+    _outboundNotifier.value = value;
   }
 
   void _onEvent(ProxyEvent event) {
-    if (!mounted) return;
+    if (!mounted || !isPageVisible) return;
+    // 不关心的事件直接忽略：不 setState、不触发任何刷新（事件可能非常高频）。
+    switch (event) {
+      case ProxyRequestEvent():
+      case ProxyConnEvent():
+      case ProxyDnsEvent():
+      case ProxyTunReleasedEvent():
+      case ProxyCaptureBreakpointEvent():
+        return;
+      case ProxyStatsEvent():
+        // 实时统计只驱动局部刷新（流量卡 / 活动连接数 / 当前节点行），绝不整页
+        // setState；节点列表刷新走 >= 5s 节流 + in-flight 保护。
+        _stats = event;
+        _traffic.add(upBps: event.upBps, downBps: event.downBps);
+        _applyTopDomains(event.topDomains);
+        _publishTrafficData();
+        if (_isRunning) unawaited(_refreshNodeList());
+        return;
+      default:
+        break;
+    }
     var refreshNodes = false;
+    var forceRefreshNodes = false;
     var refreshProfiles = false;
+    var subscriptionNoticeChanged = false;
+    var configNoticeChanged = false;
+    var clearNodeRefresh = false;
+    var trafficChanged = false;
     setState(() {
       switch (event) {
         case ProxyStateEvent():
@@ -729,58 +885,65 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
           _mode = event.mode;
           if (event.state == ProxyConnState.running) {
             refreshNodes = true;
+            forceRefreshNodes = true;
           } else if (event.state == ProxyConnState.stopped) {
             _nodeList = null;
             _traffic.clear();
             _statsEvicted = 0;
+            clearNodeRefresh = true;
+            trafficChanged = true;
           }
           _actionError = event.error;
           _stateReason = event.reason;
         case ProxyModeEvent():
           // 引擎上报的当前模式不覆盖用户的持久化选择（_targetMode 不变）。
           _mode = event.mode;
-        case ProxyStatsEvent():
-          _stats = event;
-          _traffic.add(upBps: event.upBps, downBps: event.downBps);
-          _applyTopDomains(event.topDomains);
-          if (_isRunning) refreshNodes = true;
         case ProxyConfigAppliedEvent():
           _configAppliedNotice = event.template.isEmpty
               ? '配置已应用'
               : '配置已应用（${event.template}）';
+          configNoticeChanged = true;
         case ProxyNodeDelayEvent():
           _nodeDelay = event;
         case ProxySubscriptionUpdatedEvent():
           _subscriptionNotice = '订阅已更新 · ${event.nodeCount} 个节点';
           _subscriptionNoticeIsError = false;
+          subscriptionNoticeChanged = true;
         case ProxySubscriptionProgressEvent():
           switch (event.state) {
             case ProxySubscriptionProgressState.started:
               _subscriptionNotice = '正在刷新订阅…';
               _subscriptionNoticeIsError = false;
+              subscriptionNoticeChanged = true;
             case ProxySubscriptionProgressState.succeeded:
               _subscriptionNotice = '订阅刷新完成';
               _subscriptionNoticeIsError = false;
+              subscriptionNoticeChanged = true;
             case ProxySubscriptionProgressState.failed:
               _subscriptionNotice = '订阅刷新失败';
               _subscriptionNoticeIsError = true;
+              subscriptionNoticeChanged = true;
             case ProxySubscriptionProgressState.unknown:
               break;
           }
         case ProxySubscriptionFailedEvent():
           final message = event.error?.message ?? '';
-          _subscriptionNotice =
-              message.isEmpty ? '订阅刷新失败' : '订阅刷新失败：$message';
+          _subscriptionNotice = message.isEmpty ? '订阅刷新失败' : '订阅刷新失败：$message';
           _subscriptionNoticeIsError = true;
+          subscriptionNoticeChanged = true;
         case ProxySubscriptionAddedEvent():
-          _subscriptionNotice =
-              event.name.isEmpty ? '已添加订阅' : '已添加订阅：${event.name}';
+          _subscriptionNotice = event.name.isEmpty
+              ? '已添加订阅'
+              : '已添加订阅：${event.name}';
           _subscriptionNoticeIsError = false;
+          subscriptionNoticeChanged = true;
           refreshProfiles = true;
         case ProxySubscriptionRemovedEvent():
           _subscriptionNotice = '订阅已移除';
           _subscriptionNoticeIsError = false;
+          subscriptionNoticeChanged = true;
           refreshProfiles = true;
+        case ProxyStatsEvent():
         case ProxyConnEvent():
         case ProxyDnsEvent():
         case ProxyTunReleasedEvent():
@@ -789,19 +952,81 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
           break;
       }
     });
-    if (refreshNodes) _refreshNodeList();
+    if (trafficChanged) _publishTrafficData();
+    if (clearNodeRefresh) _invalidateNodeRefresh();
+    if (subscriptionNoticeChanged) _restartSubscriptionNoticeTimer();
+    if (configNoticeChanged) _restartConfigAppliedNoticeTimer();
+    if (refreshNodes) {
+      unawaited(_refreshNodeList(force: forceRefreshNodes));
+    }
     if (refreshProfiles) unawaited(_reloadSelectedProfile());
   }
 
-  /// 与 stats 同节奏刷新实时选中节点：best-effort，失败保持旧值（不崩溃）。
-  Future<void> _refreshNodeList() async {
-    final live = await _safe(() => _facade.nodeList());
-    if (!mounted || live == null) return;
-    setState(() => _nodeList = live);
+  void _restartSubscriptionNoticeTimer() {
+    _subscriptionNoticeTimer?.cancel();
+    _subscriptionNoticeTimer = Timer(_noticeDuration, () {
+      _subscriptionNoticeTimer = null;
+      if (!mounted) return;
+      setState(() {
+        _subscriptionNotice = null;
+        _subscriptionNoticeIsError = false;
+      });
+    });
+  }
+
+  void _restartConfigAppliedNoticeTimer() {
+    _configAppliedNoticeTimer?.cancel();
+    _configAppliedNoticeTimer = Timer(_noticeDuration, () {
+      _configAppliedNoticeTimer = null;
+      if (!mounted) return;
+      setState(() => _configAppliedNotice = null);
+    });
+  }
+
+  void _dismissSubscriptionNotice() {
+    _subscriptionNoticeTimer?.cancel();
+    _subscriptionNoticeTimer = null;
+    if (!mounted) return;
+    setState(() {
+      _subscriptionNotice = null;
+      _subscriptionNoticeIsError = false;
+    });
+  }
+
+  void _dismissConfigAppliedNotice() {
+    _configAppliedNoticeTimer?.cancel();
+    _configAppliedNoticeTimer = null;
+    if (!mounted) return;
+    setState(() => _configAppliedNotice = null);
+  }
+
+  /// 与 stats 同节奏刷新实时选中节点：>= 5s 节流 + in-flight guard + 序号防过期。
+  Future<void> _refreshNodeList({bool force = false}) async {
+    if (!mounted || !isPageVisible) return;
+    if (_nodeRefreshInFlight) return;
+    if (!force && _nodeRefreshCooldown != null) return;
+    _nodeRefreshInFlight = true;
+    final seq = ++_nodeRefreshSeq;
+    try {
+      final live = await _safe(() => _facade.nodeList());
+      if (!mounted || seq != _nodeRefreshSeq || !isPageVisible) return;
+      if (live == null) return;
+      setState(() => _nodeList = live);
+    } finally {
+      if (seq == _nodeRefreshSeq) {
+        _nodeRefreshInFlight = false;
+        if (mounted) {
+          _nodeRefreshCooldown?.cancel();
+          _nodeRefreshCooldown = Timer(const Duration(seconds: 5), () {
+            _nodeRefreshCooldown = null;
+          });
+        }
+      }
+    }
   }
 
   void _onEventError(Object error) {
-    if (!mounted) return;
+    if (!mounted || !isPageVisible) return;
     setState(
       () => _actionError = ProxyStateError(
         code: 'PROXY_EVENT_STREAM',
@@ -819,8 +1044,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       _busy = true;
       _actionError = null;
       _stateReason = null;
-      _connState =
-          connecting ? ProxyConnState.starting : ProxyConnState.stopping;
+      _connState = connecting
+          ? ProxyConnState.starting
+          : ProxyConnState.stopping;
     });
     try {
       if (connecting) {
@@ -860,16 +1086,19 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
           _stats = null;
           _statsEvicted = 0;
           _traffic.clear();
-          _currentOutbound = null;
+          _setCurrentOutbound(null);
           _nodeList = null;
           _configWarnings = const <ProxyConfigWarning>[];
         });
+        _publishTrafficData();
       }
     } on ProxyModuleException catch (error) {
       if (!mounted) return;
       setState(() {
-        _actionError =
-            ProxyStateError(code: error.code, message: error.message);
+        _actionError = ProxyStateError(
+          code: error.code,
+          message: error.message,
+        );
         if (connecting) _connState = ProxyConnState.stopped;
       });
       AppDialogs.showError(error.message);
@@ -901,34 +1130,33 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
 
   Future<void> _openModePicker() async {
     if (_busy) return;
-    final result = await AppSheet.show<ProxyMode>(
-      context: context,
-      title: '运行模式',
-      // 统一弹层左右内边距（与 AppDialogs 的语义化弹层一致），避免行贴边。
-      contentPadding: AppSpacing.onlyHorizontalXL,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _modeOption(
-            mode: ProxyMode.vpn,
-            key: const Key('proxy-mode-option-vpn'),
-            icon: TablerIcons.shield,
-            title: 'VPN 模式（全设备）',
-            subtitle: '手机全部流量经由隧道，并共享给其它设备（当 LAN 已启用）',
-          ),
-          _modeOption(
-            mode: ProxyMode.lanProxy,
-            key: const Key('proxy-mode-option-lanProxy'),
-            icon: TablerIcons.network,
-            title: '局域网共享（仅共享给其它设备）',
-            subtitle: '手机自身流量不经过隧道，仅向局域网提供入站',
-          ),
-        ],
+    final result = await _runWithOverlaySuppression(
+      () => AppSheet.show<ProxyMode>(
+        context: context,
+        title: '运行模式',
+        // 统一弹层左右内边距（与 AppDialogs 的语义化弹层一致），避免行贴边。
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _modeOption(
+              mode: ProxyMode.vpn,
+              key: const Key('proxy-mode-option-vpn'),
+              icon: TablerIcons.shield,
+              title: 'VPN 模式（全设备）',
+              subtitle: '手机全部流量经由隧道，并共享给其它设备（当 LAN 已启用）',
+            ),
+            _modeOption(
+              mode: ProxyMode.lanProxy,
+              key: const Key('proxy-mode-option-lanProxy'),
+              icon: TablerIcons.network,
+              title: '局域网共享（仅共享给其它设备）',
+              subtitle: '手机自身流量不经过隧道，仅向局域网提供入站',
+            ),
+          ],
+        ),
       ),
     );
     if (result == null) return;
-    // 用户的模式选择立即持久化：断开 / 重连 / 重入页面后恢复该选择。
-    await _safe(() => _runModeStore.write(result));
     await _requestMode(result);
   }
 
@@ -972,31 +1200,41 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
               ),
             ),
             if (selected)
-              Icon(TablerIcons.check,
-                  size: AppTypography.iconMD, color: scheme.primary),
+              Icon(
+                TablerIcons.check,
+                size: AppTypography.iconMD,
+                color: scheme.primary,
+              ),
           ],
         ),
       ),
     );
   }
 
-  /// 用户选择了一个模式：未运行时只记录目标（由「连接」启动）；运行中则实时切换。
+  /// 用户选择了一个模式：未运行时只记录目标并持久化（由「连接」启动）；
+  /// 运行中则实时切换，**仅切换成功后**才写持久化存储（失败保持旧存储值）。
   Future<void> _requestMode(ProxyMode target) async {
-    if (target == _targetMode && (!_isRunning || target == _mode)) return;
     if (!_isRunning) {
-      setState(() => _targetMode = target);
+      if (_targetMode != target) setState(() => _targetMode = target);
+      await _safe(() => _runModeStore.write(target));
       return;
     }
     if (target == _mode) {
-      setState(() => _targetMode = target);
+      final current = _selectableMode(_mode);
+      if (_targetMode != current) setState(() => _targetMode = current);
+      await _safe(() => _runModeStore.write(current));
       return;
     }
-    await _switchMode(target);
+    final applied = await _switchMode(target);
+    if (applied == null) return;
+    await _safe(() => _runModeStore.write(applied));
   }
 
   /// 实时切换模式。模式状态机在 Rust：这里只负责平台前置/后置动作
   /// （VPN 需先 `establish`；离开 VPN 后停掉前台服务）与结构化错误展示。
-  Future<void> _switchMode(ProxyMode target) async {
+  ///
+  /// 成功返回实际生效的可选模式；失败返回 `null`（调用方据此不写持久化）。
+  Future<ProxyMode?> _switchMode(ProxyMode target) async {
     setState(() {
       _busy = true;
       _actionError = null;
@@ -1022,23 +1260,28 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
         // lanProxy 不持有 VpnService：停掉前台服务，避免残留 VPN。
         await _vpnConsent.stop();
       }
-      if (!mounted) return;
+      final nextMode = result.mode == ProxyMode.unknown ? target : result.mode;
+      if (!mounted) return _selectableMode(nextMode);
       setState(() {
         _connState = ProxyConnState.running;
-        _mode = result.mode;
-        _targetMode = _selectableMode(result.mode);
+        _mode = nextMode;
+        _targetMode = _selectableMode(nextMode);
       });
+      return _selectableMode(nextMode);
     } on ProxyModuleException catch (error) {
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() {
-        _actionError =
-            ProxyStateError(code: error.code, message: error.message);
+        _actionError = ProxyStateError(
+          code: error.code,
+          message: error.message,
+        );
         _connState = ProxyConnState.running;
         _targetMode = _selectableMode(_mode);
       });
       AppDialogs.showError(error.message);
+      return null;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() {
         _actionError = ProxyStateError(
           code: 'PROXY_ACTION_FAILED',
@@ -1048,6 +1291,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
         _targetMode = _selectableMode(_mode);
       });
       AppDialogs.showError('$error');
+      return null;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1074,7 +1318,46 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       ),
     );
     if (!mounted) return;
-    await _load();
+    await _refreshSettingsData();
+  }
+
+  /// 从设置页返回后的静默定向刷新：只刷新弱网模拟 / LAN / 抓包配置与 CA /
+  /// 引擎状态，不进入整页 loading，也不因瞬时失败把已加载页面变成不可用。
+  Future<void> _refreshSettingsData() async {
+    try {
+      final List<Object?> results = await Future.wait<Object?>(
+        <Future<Object?>>[
+          _safe(() => _facade.ping()),
+          _safe(() => _facade.loadShaperConfig()),
+          _safe(() => _facade.lanStatus()),
+          _safe(() => _facade.captureConfigGet()),
+          _safe(() => _facade.captureCaGet()),
+        ],
+      );
+      if (!mounted) return;
+      final ProxyPingResult? ping = results[0] as ProxyPingResult?;
+      final ProxyShaperSnapshot? shaper = results[1] as ProxyShaperSnapshot?;
+      final ProxyLanStatus? lan = results[2] as ProxyLanStatus?;
+      final CaptureConfig? config = results[3] as CaptureConfig?;
+      final CaptureCaInfo? ca = results[4] as CaptureCaInfo?;
+      setState(() {
+        if (ping != null) {
+          _connState = ping.state ?? _connState;
+          _mode = ping.mode ?? _mode;
+        }
+        if (shaper != null) _shaper = shaper;
+        if (lan != null) _lanStatus = lan;
+        if (config != null) _captureConfig = config;
+        if (ca != null) {
+          _captureCaInfo = ca;
+          _captureCaGenerated = ca.generated;
+          if (!ca.generated) _captureCaInstalled = null;
+        }
+      });
+      await _probeCaptureCaInstalled();
+    } catch (error) {
+      debugPrint('ProxyHomePage 设置返回静默刷新失败: $error');
+    }
   }
 
   /// 「订阅」入口：打开订阅 / 配置管理页。
@@ -1147,12 +1430,12 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       _connState == ProxyConnState.stopping;
 
   String get _statusText => switch (_connState) {
-        ProxyConnState.stopped => '未连接',
-        ProxyConnState.starting => '正在连接…',
-        ProxyConnState.running => '已连接',
-        ProxyConnState.stopping => '正在断开…',
-        ProxyConnState.unknown => '状态未知',
-      };
+    ProxyConnState.stopped => '未连接',
+    ProxyConnState.starting => '正在连接…',
+    ProxyConnState.running => '已连接',
+    ProxyConnState.stopping => '正在断开…',
+    ProxyConnState.unknown => '状态未知',
+  };
 
   String get _toggleLabel {
     if (_connState == ProxyConnState.starting) return '连接中…';
@@ -1162,17 +1445,17 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   }
 
   String get _modeText => switch (_mode) {
-        ProxyMode.off => '关闭',
-        ProxyMode.vpn => 'VPN',
-        ProxyMode.lanProxy => '局域网共享',
-        ProxyMode.unknown => '未知',
-      };
+    ProxyMode.off => '关闭',
+    ProxyMode.vpn => 'VPN',
+    ProxyMode.lanProxy => '局域网共享',
+    ProxyMode.unknown => '未知',
+  };
 
   String get _profileText {
     final name = _profileName;
     if (name == null || name.isEmpty) return '未选择';
     final count = _profileNodeCount;
-    return count == null ? name : '$name（$count 个端子）';
+    return count == null ? name : '$name（$count 个节点）';
   }
 
   String get _nodeText {
@@ -1207,7 +1490,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
           ? active.node
           : '${active.group} · ${active.node}';
     }
-    return '未选择端子';
+    return '未选择节点';
   }
 
   @override
@@ -1226,56 +1509,68 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     if (loadError != null) {
       return _buildUnavailable(context, loadError);
     }
-    return ListView(
-      padding: AppSpacing.allLG,
-      children: [
-        _buildStatusCard(context),
-        const SizedBox(height: AppSpacing.lg),
-        _buildEntryCards(
-          context,
-          subscriptionSubtitle: _subscriptionCardSubtitle,
-          nodesSubtitle: _nodesCardSubtitle,
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        _buildCaptureCard(context),
-        const SizedBox(height: AppSpacing.lg),
-        _buildTrafficCard(context),
-        const SizedBox(height: AppSpacing.lg),
-        _buildQuickEntries(context),
-        if (_subscriptionNotice != null) ...[
+    return RefreshIndicator(
+      key: const Key('proxy-home-refresh'),
+      onRefresh: () => _load(silent: true),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: AppSpacing.allLG,
+        children: [
+          _buildStatusCard(context),
           const SizedBox(height: AppSpacing.lg),
-          _buildNoticeBanner(
+          _buildEntryCards(
             context,
-            key: const Key('proxy-subscription-notice'),
-            text: _subscriptionNotice!,
-            error: _subscriptionNoticeIsError,
+            subscriptionSubtitle: _subscriptionCardSubtitle,
+            nodesSubtitle: _nodesCardSubtitle,
           ),
-        ],
-        if (_configAppliedNotice != null) ...[
           const SizedBox(height: AppSpacing.lg),
-          _buildNoticeBanner(
-            context,
-            key: const Key('proxy-config-applied-notice'),
-            text: _configAppliedNotice!,
-            error: false,
+          _buildCaptureCard(context),
+          const SizedBox(height: AppSpacing.lg),
+          ProxyHomeTrafficCard(data: _trafficData, buffer: _traffic),
+          const SizedBox(height: AppSpacing.lg),
+          _buildQuickEntries(context),
+          if (_subscriptionNotice != null) ...[
+            const SizedBox(height: AppSpacing.lg),
+            _buildNoticeBanner(
+              context,
+              key: const Key('proxy-subscription-notice'),
+              text: _subscriptionNotice!,
+              error: _subscriptionNoticeIsError,
+              onDismiss: _dismissSubscriptionNotice,
+              dismissKey: const Key('proxy-subscription-notice-dismiss'),
+            ),
+          ],
+          if (_configAppliedNotice != null) ...[
+            const SizedBox(height: AppSpacing.lg),
+            _buildNoticeBanner(
+              context,
+              key: const Key('proxy-config-applied-notice'),
+              text: _configAppliedNotice!,
+              error: false,
+              onDismiss: _dismissConfigAppliedNotice,
+              dismissKey: const Key('proxy-config-applied-notice-dismiss'),
+            ),
+          ],
+          if (_geoStatus == _GeoStatus.preparing ||
+              _geoStatus == _GeoStatus.failed) ...[
+            const SizedBox(height: AppSpacing.lg),
+            _buildGeoStatusBanner(context),
+          ],
+          if (_nodeDelay != null) ...[
+            const SizedBox(height: AppSpacing.lg),
+            _buildDelayCard(context, _nodeDelay!),
+          ],
+          const SizedBox(height: AppSpacing.lg),
+          ProxySiteProbeCard(
+            key: const ValueKey<String>('proxy-site-probe-card-state'),
+            probe: widget.siteProbe,
           ),
+          if (_version != null) ...[
+            const SizedBox(height: AppSpacing.lg),
+            _buildVersionCard(context, _version!),
+          ],
         ],
-        if (_geoStatus == _GeoStatus.preparing ||
-            _geoStatus == _GeoStatus.failed) ...[
-          const SizedBox(height: AppSpacing.lg),
-          _buildGeoStatusBanner(context),
-        ],
-        if (_nodeDelay != null) ...[
-          const SizedBox(height: AppSpacing.lg),
-          _buildDelayCard(context, _nodeDelay!),
-        ],
-        const SizedBox(height: AppSpacing.lg),
-        ProxySiteProbeCard(probe: widget.siteProbe),
-        if (_version != null) ...[
-          const SizedBox(height: AppSpacing.lg),
-          _buildVersionCard(context, _version!),
-        ],
-      ],
+      ),
     );
   }
 
@@ -1298,7 +1593,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
                   color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: AppSpacing.md),
-                Text('调试模块不可用', style: theme.textTheme.titleMedium),
+                Text('代理模块不可用', style: theme.textTheme.titleMedium),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   message,
@@ -1320,10 +1615,12 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   String get _modeOptionLabel =>
       _targetMode == ProxyMode.lanProxy ? '局域网共享（仅共享给其它设备）' : 'VPN 模式（全设备）';
 
-  /// 入口区：**两行 × 每行两张独立 [Card]**。
+  /// 入口区：始终 **2×2 宫格**（两行 × 每行两张等高独立 [Card]）。
   ///
-  /// 第 1 行 订阅 / 节点选择；第 2 行 代理模式 / 代理设置。代理设置**始终**
-  /// 渲染（不依赖运行模式）；LAN 未启用警告渲染在两行之下。
+  /// 第 1 行 网络组 / 节点选择；第 2 行 网络模式 / 调试设置。代理设置**始终**
+  /// 渲染（不依赖运行模式）；LAN 未启用警告渲染在两行之下。窄屏 / 大字号也保持
+  /// 宫格布局，通过卡片内自动换行与等高行避免挤压；每行仅 4 张简单卡片，
+  /// `IntrinsicHeight` 仅做一次等高测量（实时流量卡已独立局部刷新，不参与重建）。
   ///
   /// [subscriptionSubtitle] / [nodesSubtitle] 由调用方传入（当前选中订阅名 /
   /// 当前选中节点），避免入口卡再自行解析状态。
@@ -1332,66 +1629,56 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     required String subscriptionSubtitle,
     required String nodesSubtitle,
   }) {
+    final List<Widget> cards = <Widget>[
+      _buildEntryCard(
+        context,
+        key: const Key('proxy-subscribe-tile'),
+        icon: TablerIcons.rss,
+        title: '网络组',
+        subtitle: subscriptionSubtitle,
+        onTap: _openProfiles,
+      ),
+      _buildEntryCard(
+        context,
+        key: const Key('proxy-nodes-tile'),
+        icon: TablerIcons.sitemap,
+        title: '节点选择',
+        subtitle: nodesSubtitle,
+        onTap: _openNodes,
+      ),
+      _buildEntryCard(
+        context,
+        key: const Key('proxy-mode-tile'),
+        icon: TablerIcons.adjustments,
+        title: '网络模式',
+        subtitle: _modeOptionLabel,
+        onTap: _busy ? null : _openModePicker,
+      ),
+      _buildEntryCard(
+        context,
+        key: const Key('proxy-settings-tile'),
+        icon: TablerIcons.network,
+        title: '调试设置',
+        subtitle: '局域网监听与入站端口',
+        onTap: _openLanSettings,
+      ),
+    ];
+    Widget row(Widget left, Widget right) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: left),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(child: right),
+        ],
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: _buildEntryCard(
-                  context,
-                  key: const Key('proxy-subscribe-tile'),
-                  icon: TablerIcons.rss,
-                  title: '网络组',
-                  subtitle: subscriptionSubtitle,
-                  onTap: _openProfiles,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: _buildEntryCard(
-                  context,
-                  key: const Key('proxy-nodes-tile'),
-                  icon: TablerIcons.sitemap,
-                  title: '网络选择',
-                  subtitle: nodesSubtitle,
-                  onTap: _openNodes,
-                ),
-              ),
-            ],
-          ),
-        ),
+        row(cards[0], cards[1]),
         const SizedBox(height: AppSpacing.sm),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: _buildEntryCard(
-                  context,
-                  key: const Key('proxy-mode-tile'),
-                  icon: TablerIcons.adjustments,
-                  title: '网络模式',
-                  subtitle: _modeOptionLabel,
-                  onTap: _busy ? null : _openModePicker,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: _buildEntryCard(
-                  context,
-                  key: const Key('proxy-settings-tile'),
-                  icon: TablerIcons.network,
-                  title: '调试设置',
-                  subtitle: '局域网监听与入站端口',
-                  onTap: _openLanSettings,
-                ),
-              ),
-            ],
-          ),
-        ),
+        row(cards[2], cards[3]),
         if (_lanProxyNeedsWarning) ...[
           const SizedBox(height: AppSpacing.sm),
           _buildLanWarning(context),
@@ -1436,8 +1723,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            '当前「局域网监听 (LAN)」处于关闭状态，切换到局域网共享会返回 '
-            'PROXY_NO_INBOUND。请先在设置中开启它。',
+            '当前「局域网监听 (LAN)」处于关闭状态，切换到局域网共享前请先在设置中开启它。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onTertiaryContainer,
             ),
@@ -1458,8 +1744,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     );
   }
 
-  /// 单张入口 [Card]：图标 + 标题 + 说明，卡内 [InkWell] 水波纹与主题令牌
-  /// （圆角 / 间距 / 字号全部走设计系统）。每张卡彼此独立（2×2 布局）。
+  /// 单张入口 [Card]：柔和图标底座 + 标题 + 两行说明 + 右侧 chevron 进入提示，
+  /// 卡内 [InkWell] 水波纹与主题令牌（圆角 / 间距 / 字号全部走设计系统）。
+  /// 不可点击（如连接进行中）时降低图标/标题强调度并去掉进入箭头。
   Widget _buildEntryCard(
     BuildContext context, {
     required Key key,
@@ -1470,31 +1757,75 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        key: key,
-        onTap: onTap,
-        borderRadius: AppRadius.allLG,
-        child: Padding(
-          padding: AppSpacing.allMD,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: AppTypography.iconMD, color: scheme.primary),
-              const SizedBox(height: AppSpacing.sm),
-              Text(title, style: theme.textTheme.bodyLarge),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                subtitle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+    final enabled = onTap != null;
+    return Semantics(
+      button: true,
+      label: enabled ? '$title，$subtitle' : '$title，$subtitle，暂不可用',
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: AppRadius.allLG,
+          child: Padding(
+            padding: AppSpacing.allMD,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: enabled
+                            ? scheme.primaryContainer
+                            : scheme.surfaceContainerHighest,
+                        borderRadius: AppRadius.allMD,
+                      ),
+                      child: Icon(
+                        icon,
+                        size: AppTypography.iconMD,
+                        color: enabled
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (enabled)
+                      Icon(
+                        TablerIcons.chevron_right,
+                        size: AppTypography.iconSM,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: AppTypography.weightSemiBold,
+                    color: enabled ? scheme.onSurface : scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: true,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1578,8 +1909,8 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     final statusColor = _isRunning
         ? scheme.primary
         : _isTransitioning
-            ? scheme.tertiary
-            : scheme.onSurfaceVariant;
+        ? scheme.tertiary
+        : scheme.onSurfaceVariant;
 
     return Card(
       margin: EdgeInsets.zero,
@@ -1591,9 +1922,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
             Row(
               children: [
                 Icon(
-                  _isRunning
-                      ? TablerIcons.shield
-                      : TablerIcons.shield_off,
+                  _isRunning ? TablerIcons.shield : TablerIcons.shield_off,
                   size: AppTypography.iconXL,
                   color: statusColor,
                 ),
@@ -1616,7 +1945,11 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
             const SizedBox(height: AppSpacing.md),
             _infoRow(theme, '模式', _modeText),
             _infoRow(theme, '当前配置', _profileText),
-            _infoRow(theme, '网络端子', _nodeText),
+            ValueListenableBuilder<String?>(
+              valueListenable: _outboundNotifier,
+              builder: (context, outbound, _) =>
+                  _infoRow(theme, '当前节点', _nodeText),
+            ),
             if (_isRunning) ...[
               const SizedBox(height: AppSpacing.md),
               _buildRoutingModeSwitch(context),
@@ -1683,13 +2016,17 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     required Key key,
     required String text,
     required bool error,
+    VoidCallback? onDismiss,
+    Key? dismissKey,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final containerColor =
-        error ? scheme.errorContainer : scheme.secondaryContainer;
-    final contentColor =
-        error ? scheme.onErrorContainer : scheme.onSecondaryContainer;
+    final containerColor = error
+        ? scheme.errorContainer
+        : scheme.secondaryContainer;
+    final contentColor = error
+        ? scheme.onErrorContainer
+        : scheme.onSecondaryContainer;
     return Container(
       key: key,
       width: double.infinity,
@@ -1712,6 +2049,18 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
               style: theme.textTheme.bodySmall?.copyWith(color: contentColor),
             ),
           ),
+          if (onDismiss != null)
+            IconButton(
+              key: dismissKey,
+              onPressed: onDismiss,
+              tooltip: '关闭',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                TablerIcons.x,
+                size: AppTypography.iconSM,
+                color: contentColor,
+              ),
+            ),
         ],
       ),
     );
@@ -1721,10 +2070,12 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final failed = _geoStatus == _GeoStatus.failed;
-    final containerColor =
-        failed ? scheme.errorContainer : scheme.tertiaryContainer;
-    final contentColor =
-        failed ? scheme.onErrorContainer : scheme.onTertiaryContainer;
+    final containerColor = failed
+        ? scheme.errorContainer
+        : scheme.tertiaryContainer;
+    final contentColor = failed
+        ? scheme.onErrorContainer
+        : scheme.onTertiaryContainer;
     return Container(
       key: const Key('proxy-geo-status-banner'),
       width: double.infinity,
@@ -1766,8 +2117,8 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
           Text(
             failed
                 ? ((_geoError != null && _geoError!.isNotEmpty)
-                    ? '原因：$_geoError'
-                    : '规则模式依赖的 geo 数据下载失败，可重试。')
+                      ? '原因：$_geoError'
+                      : '规则模式依赖的 geo 数据下载失败，可重试。')
                 : '后台下载中，不影响当前连接；完成后 CN 直连规则自动生效。',
             key: failed && _geoError != null && _geoError!.isNotEmpty
                 ? const Key('proxy-geo-error')
@@ -1787,6 +2138,32 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
         ],
       ),
     );
+  }
+
+  /// 把错误码映射为用户可读中文主文案（原始 code 仅作为小字技术详情展示）。
+  String _errorTitle(ProxyStateError error) {
+    switch (error.code) {
+      case 'PROXY_NO_INBOUND':
+        return '局域网共享需要先启用局域网监听';
+      case 'PROXY_VPN_CONSENT_DENIED':
+        return '未获得 VPN 授权';
+      case 'PROXY_TUN_FD_INVALID':
+        return '虚拟网卡初始化失败';
+      case 'PROXY_ENGINE_STOP_FAILED':
+        return '停止代理引擎失败';
+      case 'PROXY_ENGINE_START_FAILED':
+        return '代理引擎启动失败';
+      case 'PROXY_ENGINE_RECOVER_FAILED':
+        return '代理引擎恢复失败';
+      case 'PROXY_EVENT_STREAM':
+        return '事件订阅中断';
+      case 'PROXY_ROUTING_FAILED':
+        return '路由模式切换失败';
+      case 'PROXY_ACTION_FAILED':
+        return '操作失败';
+      default:
+        return '代理引擎错误';
+    }
   }
 
   Widget _buildErrorBanner(BuildContext context, ProxyStateError error) {
@@ -1813,7 +2190,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
               const SizedBox(width: AppSpacing.xs),
               Expanded(
                 child: Text(
-                  error.code.isEmpty ? '调试引擎错误' : error.code,
+                  _errorTitle(error),
+                  key: const Key('proxy-error-title'),
+                  softWrap: true,
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: scheme.onErrorContainer,
                     fontWeight: AppTypography.weightMedium,
@@ -1826,7 +2205,19 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
             const SizedBox(height: AppSpacing.xs),
             Text(
               error.message,
+              softWrap: true,
               style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onErrorContainer,
+              ),
+            ),
+          ],
+          if (error.code.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              '技术详情：${error.code}',
+              key: const Key('proxy-error-code'),
+              softWrap: true,
+              style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onErrorContainer,
               ),
             ),
@@ -1884,196 +2275,6 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     );
   }
 
-  // ==================== 流量卡 ====================
-
-  Widget _buildTrafficCard(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final stats = _stats;
-    final uploadBytes = stats?.uploadBytes ?? 0;
-    final downloadBytes = stats?.downloadBytes ?? 0;
-    final upBps = stats?.upBps ?? 0;
-    final downBps = stats?.downBps ?? 0;
-    final activeConns = stats?.activeConns ?? 0;
-    final capacity = stats?.capacity ?? 0;
-    final evicted = _statsEvicted;
-    final domainCount = stats?.domainCount ?? 0;
-    final flowCount = stats?.flowCount ?? 0;
-    final topDomains = stats?.topDomains ?? const <DomainStat>[];
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: AppSpacing.allLG,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  TablerIcons.arrows_up_down,
-                  size: AppTypography.iconMD,
-                  color: scheme.primary,
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Text('实时流量', style: theme.textTheme.titleSmall),
-                const Spacer(),
-                Text(
-                  '最近 60 秒',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            // 60 秒双序列平滑折线（下 = primary，上 = tertiary）。
-            ProxyTrafficChart(buffer: _traffic),
-            const SizedBox(height: AppSpacing.sm),
-            _trafficMetricRow(
-              theme,
-              '实时速率',
-              <Widget>[
-                _speedValue(
-                  '↑ ${byteSize(upBps)}/s',
-                  color: scheme.tertiary,
-                  key: const Key('proxy-upload-speed'),
-                ),
-                _speedValue(
-                  '↓ ${byteSize(downBps)}/s',
-                  color: scheme.primary,
-                  key: const Key('proxy-download-speed'),
-                ),
-              ],
-            ),
-            _trafficMetricRow(
-              theme,
-              '累计',
-              <Widget>[
-                _totalValue(
-                  theme,
-                  '↑ ${byteSize(uploadBytes)}',
-                  key: const Key('proxy-upload-total'),
-                ),
-                _totalValue(
-                  theme,
-                  '↓ ${byteSize(downloadBytes)}',
-                  key: const Key('proxy-download-total'),
-                ),
-              ],
-            ),
-            _infoRow(
-              theme,
-              '活动连接',
-              '$activeConns',
-              valueKey: const Key('proxy-active-conns'),
-            ),
-            // 已淘汰计数仅由 `stats.traffic.get` 快照携带（事件不含），有值才显示。
-            if (evicted > 0)
-              _infoRow(
-                theme,
-                '容量/淘汰',
-                '$capacity / $evicted',
-                valueKey: const Key('proxy-capacity-evicted'),
-                subtle: true,
-              ),
-            if (domainCount > 0) _infoRow(theme, '已统计域名', '$domainCount'),
-            if (flowCount > 0)
-              _infoRow(
-                theme,
-                '跟踪连接',
-                '$flowCount',
-                valueKey: const Key('proxy-flow-count'),
-              ),
-            if (topDomains.isNotEmpty) ...[
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                'Top 3 域名',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              for (var i = 0; i < topDomains.length && i < 3; i++)
-                _infoRow(
-                  theme,
-                  '${i + 1}',
-                  '${topDomains[i].domain} · '
-                      '${byteSize(topDomains[i].uploadBytes + topDomains[i].downloadBytes)}',
-                  valueKey: i == 0 ? const Key('proxy-top-domain') : null,
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 流量指标行：左侧标签 + 右侧右对齐的一组数值（窄屏由各数值自身省略）。
-  Widget _trafficMetricRow(
-    ThemeData theme,
-    String label,
-    List<Widget> values,
-  ) {
-    return Padding(
-      padding: AppSpacing.onlyVerticalXS,
-      child: Row(
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                for (var i = 0; i < values.length; i++) ...[
-                  if (i > 0) const SizedBox(width: AppSpacing.md),
-                  Flexible(child: values[i]),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 实时速率数值：`AppTypography.number` 强调，颜色取主题令牌。
-  Widget _speedValue(
-    String text, {
-    required Color color,
-    required Key key,
-  }) {
-    return Text(
-      text,
-      key: key,
-      textAlign: TextAlign.right,
-      overflow: TextOverflow.ellipsis,
-      style: AppTypography.number.copyWith(color: color),
-    );
-  }
-
-  /// 累计流量数值：常规 body 强调（**无** `/s`）。
-  Widget _totalValue(
-    ThemeData theme,
-    String text, {
-    required Key key,
-  }) {
-    return Text(
-      text,
-      key: key,
-      textAlign: TextAlign.right,
-      overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium?.copyWith(
-        fontWeight: AppTypography.weightMedium,
-      ),
-    );
-  }
-
-
   // ==================== 抓包区块 ====================
 
   /// 抓包状态摘要：模块不可用 / 已关闭 / 仅 HTTP / HTTP+HTTPS。
@@ -2090,6 +2291,14 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
     if (_captureCaInstalled == false) return 'HTTP+HTTPS（CA 未安装）';
     return 'HTTP+HTTPS';
   }
+
+  bool _hasAllowlistEntries(List<String> entries) =>
+      entries.any((entry) => entry.trim().isNotEmpty);
+
+  bool _isCaptureWhitelistEmpty(CaptureConfig config) =>
+      config.enabled &&
+      !_hasAllowlistEntries(config.domainAllowlist) &&
+      !_hasAllowlistEntries(config.appAllowlist);
 
   Widget _buildCaptureCard(BuildContext context) {
     final theme = Theme.of(context);
@@ -2109,9 +2318,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
               key: const Key('proxy-capture-status'),
             ),
             value: config?.enabled ?? false,
-            onChanged: (unavailable || _captureBusy)
-                ? null
-                : _onToggleCapture,
+            onChanged: (unavailable || _captureBusy) ? null : _onToggleCapture,
           ),
           if (unavailable)
             Padding(
@@ -2130,7 +2337,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
-                      '当前调试模块未提供抓包能力（capture.*），请更新模块后再试。',
+                      '当前代理模块未提供抓包能力（capture.*），请更新模块后再试。',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.error,
                       ),
@@ -2166,6 +2373,40 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
                 ],
               ),
             ),
+          if (config != null &&
+              config.enabled &&
+              _isCaptureWhitelistEmpty(config))
+            Padding(
+              key: const Key('proxy-capture-whitelist-empty'),
+              padding: AppSpacing.onlyHorizontalLG.copyWith(
+                bottom: AppSpacing.md,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    TablerIcons.alert_triangle,
+                    size: AppTypography.iconSM,
+                    color: scheme.error,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      '未配置白名单，当前不会抓取',
+                      key: const Key('proxy-capture-whitelist-empty-text'),
+                      softWrap: true,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('proxy-capture-whitelist-settings'),
+                    onPressed: _openCaptureSettings,
+                    child: const Text('去配置'),
+                  ),
+                ],
+              ),
+            ),
           const Divider(height: 1),
           ListTile(
             key: const Key('proxy-capture-settings-entry'),
@@ -2184,43 +2425,52 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   Future<void> _onToggleCapture(bool value) async {
     final config = _captureConfig;
     if (config == null || _captureBusy) return;
-    if (!value) {
-      await _applyCaptureEnabled(false);
-      return;
+    // 在任何 await（尤其是 CA 门控弹层）之前立即上锁，防连点触发双门控。
+    setState(() => _captureBusy = true);
+    try {
+      if (!value) {
+        await _applyCaptureEnabled(false);
+        return;
+      }
+      // 首次开启前实时复核（不信任加载期缓存，避免 CA 被重置后仍放行）。
+      // 门控逻辑与文案集中在校验通过的 [ensureCaptureCaGate]，供首页 / 设置页 /
+      // 列表页复用：无 CA 时经「继续开启」可放行（仅明文 HTTP 会被抓取），
+      // 「去设置」则引导到证书管理。
+      final gate = await _runWithOverlaySuppression(
+        () => ensureCaptureCaGate(
+          captureCaGet: () => _facade.captureCaGet(),
+          onOpenCaptureSettings: _openCaptureSettings,
+        ),
+      );
+      if (!mounted || !gate.allowed) return;
+      // 如实回填 CA 状态：无 CA 时保持 false，`_captureStatusLabel` 因而显示
+      // 「仅 HTTP」，绝不谎报 `HTTP+HTTPS`。
+      _captureCaGenerated = gate.caGenerated;
+      await _applyCaptureEnabled(true);
+    } finally {
+      if (mounted) {
+        setState(() => _captureBusy = false);
+      } else {
+        _captureBusy = false;
+      }
     }
-    // 首次开启前实时复核（不信任加载期缓存，避免 CA 被重置后仍放行）。
-    // 门控逻辑与文案集中在校验通过的 [ensureCaptureCaGate]，供首页 / 设置页 /
-    // 列表页复用：无 CA 时经「继续开启」可放行（仅明文 HTTP 会被抓取），
-    // 「去设置」则引导到证书管理。
-    final gate = await ensureCaptureCaGate(
-      captureCaGet: () => _facade.captureCaGet(),
-      onOpenCaptureSettings: _openCaptureSettings,
-    );
-    if (!mounted || !gate.allowed) return;
-    // 如实回填 CA 状态：无 CA 时保持 false，`_captureStatusLabel` 因而显示
-    // 「仅 HTTP」，绝不谎报 `HTTP+HTTPS`。
-    _captureCaGenerated = gate.caGenerated;
-    await _applyCaptureEnabled(true);
   }
 
   /// 下发 `capture.config.set`（仅改 `enabled`，其余字段原样保留）。
   ///
   /// 失败**不乐观翻转**：状态只在成功响应后更新；异常走统一 `showError`。
+  /// 忙碌锁由调用方 [_onToggleCapture] 管理。
   Future<void> _applyCaptureEnabled(bool enabled) async {
     final config = _captureConfig;
     if (config == null) return;
-    setState(() => _captureBusy = true);
     try {
-      final next =
-          await _facade.captureConfigSet(config.copyWith(enabled: enabled));
+      final next = await _facade.captureConfigSet(
+        config.copyWith(enabled: enabled),
+      );
       if (!mounted) return;
-      setState(() {
-        _captureConfig = next;
-        _captureBusy = false;
-      });
+      setState(() => _captureConfig = next);
     } catch (error) {
       if (!mounted) return;
-      setState(() => _captureBusy = false);
       AppDialogs.showError('抓包开关下发失败：$error');
     }
   }
@@ -2228,18 +2478,41 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   /// 「抓包设置 ›」：优先经注入缝跳转（测试可注入计数回调）；否则生产兜底打开
   /// [ProxyCaptureSettingsPage]（与 [_openRequests] / [_openStats] 同构）。
   ///
-  /// 「尚未接入」提示已删除：宿主从不注入接缝，该提示在生产必然误报。
-  void _openCaptureSettings() {
+  /// 返回后定向刷新 `capture.config.get` + `capture.ca.get` 并重新探测 CA 安装
+  /// 状态，保证首页抓包开关 / 摘要 / 白名单空态与设置页同步。
+  Future<void> _openCaptureSettings() async {
     final callback = widget.onOpenCaptureSettings;
     if (callback != null) {
       callback();
-      return;
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const ProxyCaptureSettingsPage(),
+        ),
+      );
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const ProxyCaptureSettingsPage(),
-      ),
-    );
+    if (!mounted) return;
+    await _refreshCaptureState();
+  }
+
+  /// 定向刷新抓包配置 + CA 信息 + 安装状态探测（best-effort，保留旧值不闪屏）。
+  Future<void> _refreshCaptureState() async {
+    final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
+      _safe(() => _facade.captureConfigGet()),
+      _safe(() => _facade.captureCaGet()),
+    ]);
+    if (!mounted) return;
+    final CaptureConfig? config = results[0] as CaptureConfig?;
+    final CaptureCaInfo? ca = results[1] as CaptureCaInfo?;
+    setState(() {
+      if (config != null) _captureConfig = config;
+      if (ca != null) {
+        _captureCaInfo = ca;
+        _captureCaGenerated = ca.generated;
+        if (!ca.generated) _captureCaInstalled = null;
+      }
+    });
+    await _probeCaptureCaInstalled();
   }
 
   // ==================== 快捷入口 ====================
@@ -2269,7 +2542,11 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
             key: const Key('proxy-connections-tile'),
             leading: const Icon(TablerIcons.plug_connected),
             title: const Text('活动连接'),
-            subtitle: Text('${_stats?.activeConns ?? 0} 个活动连接'),
+            subtitle: ValueListenableBuilder<ProxyHomeTrafficData>(
+              valueListenable: _trafficData,
+              builder: (context, data, _) =>
+                  Text('${data.stats?.activeConns ?? 0} 个活动连接'),
+            ),
             trailing: const Icon(TablerIcons.chevron_right),
             onTap: _openConnections,
           ),
@@ -2284,9 +2561,9 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       callback();
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ProxyRequestsPage()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const ProxyRequestsPage()));
   }
 
   void _openStats() {
@@ -2295,9 +2572,8 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
       callback();
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ProxyStatsPage()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const ProxyStatsPage()));
   }
 
   void _openConnections() {
@@ -2316,6 +2592,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   Widget _buildDelayCard(BuildContext context, ProxyNodeDelayEvent delay) {
     final theme = Theme.of(context);
     return Card(
+      key: const Key('proxy-node-delay-card'),
       margin: EdgeInsets.zero,
       child: ListTile(
         leading: const Icon(TablerIcons.gauge),
@@ -2336,6 +2613,7 @@ class _ProxyHomePageState extends State<ProxyHomePage> {
   Widget _buildVersionCard(BuildContext context, ProxyVersionInfo version) {
     final theme = Theme.of(context);
     return Card(
+      key: const Key('proxy-version-card'),
       margin: EdgeInsets.zero,
       child: Padding(
         padding: AppSpacing.allLG,

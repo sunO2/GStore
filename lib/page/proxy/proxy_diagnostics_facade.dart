@@ -51,10 +51,17 @@ abstract class ProxyDiagnosticsFacade {
   Future<GeneratedConfig> configApply(GenerateRequest request);
 }
 
+/// Optional persistent logbook capability (`logbook.*`).
+abstract class ProxyLogbookFacade {
+  Future<LogbookPage> logbookGet([LogbookGetRequest request]);
+  Future<OkResult> logbookClear();
+}
+
 /// 生产适配器：[ProxyModule] → [ProxyDiagnosticsFacade] 的薄转发。
-class ProxyModuleDiagnosticsFacade implements ProxyDiagnosticsFacade {
+class ProxyModuleDiagnosticsFacade
+    implements ProxyDiagnosticsFacade, ProxyLogbookFacade {
   ProxyModuleDiagnosticsFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -77,6 +84,14 @@ class ProxyModuleDiagnosticsFacade implements ProxyDiagnosticsFacade {
 
   @override
   Future<OkResult> logClear() => _module.logClear();
+
+  @override
+  Future<LogbookPage> logbookGet([
+    LogbookGetRequest request = const LogbookGetRequest(),
+  ]) => _module.logbookGet(request);
+
+  @override
+  Future<OkResult> logbookClear() => _module.logbookClear();
 
   @override
   Future<RulesSnapshot> rulesGet() => _module.rulesGet();

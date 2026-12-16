@@ -204,6 +204,7 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
         Material(
           type: MaterialType.transparency,
           child: ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(TablerIcons.file_download),
             title: const Text('下载日志'),
             subtitle: Text(hasFilter
@@ -216,6 +217,7 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
         Material(
           type: MaterialType.transparency,
           child: ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(TablerIcons.filter),
             title: const Text('target 过滤'),
             subtitle: Text(
@@ -311,68 +313,64 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
       context: context,
       title: 'target 过滤',
       children: [
-        Padding(
-          // children 无水平 padding（标题才带），内容整体补左右边距避免贴边
-          padding: AppSpacing.onlyHorizontalLG,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('输入关键字，仅显示内容匹配的日志（不区分大小写）。'),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(
-                initialValue: input,
-                autofocus: true,
-                textInputAction: TextInputAction.search,
-                onChanged: (value) => input = value,
-                onFieldSubmitted: (value) => AppDialogs.popSheet<String?>(
-                  value.trim(),
-                  context: context,
-                ),
-                decoration: InputDecoration(
-                  labelText: '过滤内容',
-                  hintText: '如 RUST- / repo / error',
-                  prefixIcon: const Icon(TablerIcons.search),
-                  filled: true,
-                  fillColor: scheme.surfaceContainerHighest,
-                  border: capsuleBorder,
-                  enabledBorder: capsuleBorder,
-                  focusedBorder: capsuleBorder,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.lg,
-                    vertical: AppSpacing.md,
-                  ),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('输入关键字，仅显示内容匹配的日志（不区分大小写）。'),
+            const SizedBox(height: AppSpacing.md),
+            TextFormField(
+              initialValue: input,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              onChanged: (value) => input = value,
+              onFieldSubmitted: (value) => AppDialogs.popSheet<String?>(
+                value.trim(),
+                context: context,
+              ),
+              decoration: InputDecoration(
+                labelText: '过滤内容',
+                hintText: '如 RUST- / repo / error',
+                prefixIcon: const Icon(TablerIcons.search),
+                filled: true,
+                fillColor: scheme.surfaceContainerHighest,
+                border: capsuleBorder,
+                enabledBorder: capsuleBorder,
+                focusedBorder: capsuleBorder,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.md,
                 ),
               ),
-              const SizedBox(height: AppSpacing.md),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    // 取消：返回 null，不改变现有过滤
-                    onPressed: () =>
-                        AppDialogs.popSheet<String?>(null, context: context),
-                    child: const Text('取消'),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  // 取消：返回 null，不改变现有过滤
+                  onPressed: () =>
+                      AppDialogs.popSheet<String?>(null, context: context),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                TextButton(
+                  // 清除过滤：返回空串
+                  onPressed: () =>
+                      AppDialogs.popSheet<String?>('', context: context),
+                  child: const Text('清除'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                FilledButton(
+                  onPressed: () => AppDialogs.popSheet<String?>(
+                    input.trim(),
+                    context: context,
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  TextButton(
-                    // 清除过滤：返回空串
-                    onPressed: () =>
-                        AppDialogs.popSheet<String?>('', context: context),
-                    child: const Text('清除'),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  FilledButton(
-                    onPressed: () => AppDialogs.popSheet<String?>(
-                      input.trim(),
-                      context: context,
-                    ),
-                    child: const Text('应用'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+                  child: const Text('应用'),
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     );

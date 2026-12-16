@@ -200,16 +200,23 @@ pub(crate) fn start(
                 let state = meow_api::routes::AppState {
                     tunnel,
                     secret: Some(secret_for_thread),
-                    config_path: String::new(),
+                    config_path: None,
                     raw_config: Default::default(),
+                    disk_baseline: Default::default(),
                     log_tx,
                     proxy_providers: Default::default(),
+                    provider_dialer_registry: Default::default(),
                     rule_providers: Default::default(),
+                    rule_provider_refresh: Default::default(),
+                    proxy_provider_refresh: Default::default(),
                     listeners: Vec::new(),
                     external_ui: None,
-                    config_mutation_lock: tokio::sync::Mutex::new(()),
                     traffic_feed: Default::default(),
                     dns_server: Default::default(),
+                    ui_storage: Default::default(),
+                    cors: Default::default(),
+                    listener_gate: None,
+                    ntp_reconcile: None,
                 };
                 let app = meow_api::routes::create_router(std::sync::Arc::new(state));
 

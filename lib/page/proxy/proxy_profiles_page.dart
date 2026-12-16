@@ -13,6 +13,10 @@ import 'package:gstore/core/rust/proxy/ProxyModule.dart';
 import 'package:gstore/core/utils/unit.dart';
 import 'package:gstore/page/proxy/proxy_active_profile_store.dart';
 import 'package:gstore/page/proxy/proxy_profiles_facade.dart';
+import 'package:gstore/page/proxy/proxy_page_visibility.dart';
+
+/// 事件驱动列表刷新防抖窗口：进度结束 / 增删改事件的批量风暴合并。
+const Duration _kProfileReloadDebounce = Duration(milliseconds: 200);
 
 /// 选择本地订阅文件并返回（文件名 + 文本内容；null = 取消 / 失败）。
 typedef ProfileFilePick = Future<({String name, String text})?> Function();
@@ -80,7 +84,8 @@ class ProxyProfilesPage extends StatefulWidget {
   State<ProxyProfilesPage> createState() => _ProxyProfilesPageState();
 }
 
-class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
+class _ProxyProfilesPageState extends State<ProxyProfilesPage>
+    with ProxyPageVisibilityMixin<ProxyProfilesPage> {
   late final ProxyProfilesFacade _facade;
   late final ProfileFilePick _filePicker;
   late final ProfileClipboardRead _clipboardReader;
@@ -88,6 +93,9 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
   late final ProfileSaveFile _saveFile;
 
   StreamSubscription<ProxyEvent>? _eventSub;
+  Timer? _reloadTimer;
+  bool _reloadPending = false;
+  bool _deferredUiUpdate = false;
 
   bool _loading = true;
   bool _importing = false;
@@ -121,8 +129,53 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
 
   @override
   void dispose() {
+    _reloadTimer?.cancel();
     _eventSub?.cancel();
     super.dispose();
+  }
+
+  @override
+  void onPageVisibilityChanged(bool visible) {
+    if (!mounted) return;
+    if (!visible) {
+      if (_reloadTimer != null) {
+        _reloadTimer!.cancel();
+        _reloadTimer = null;
+        _reloadPending = true;
+      }
+      return;
+    }
+    final bool needsUiUpdate = _deferredUiUpdate;
+    _deferredUiUpdate = false;
+    if (needsUiUpdate) setState(() {});
+    if (_reloadPending) {
+      _reloadPending = false;
+      _reloadTimer?.cancel();
+      _reloadTimer = null;
+      _load();
+    }
+  }
+
+  /// 合并事件驱动的列表刷新：可见时防抖 200ms 后 [_load]，不可见时挂起，
+  /// 恢复可见后补一次；仍由 [_loadToken] 丢弃过期响应。
+  void _scheduleReload() {
+    if (!mounted) return;
+    if (!isPageVisible) {
+      _reloadPending = true;
+      _reloadTimer?.cancel();
+      _reloadTimer = null;
+      return;
+    }
+    _reloadTimer?.cancel();
+    _reloadTimer = Timer(_kProfileReloadDebounce, () {
+      _reloadTimer = null;
+      if (!mounted) return;
+      if (!isPageVisible) {
+        _reloadPending = true;
+        return;
+      }
+      _load();
+    });
   }
 
   // ==================== 数据加载 ====================
@@ -201,26 +254,40 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
 
   void _onEvent(ProxyEvent event) {
     if (!mounted) return;
+    final bool visible = isPageVisible;
     switch (event) {
       case ProxySubscriptionProgressEvent():
-        setState(() {
-          if (event.state == ProxySubscriptionProgressState.started) {
+        final bool started =
+            event.state == ProxySubscriptionProgressState.started;
+        void apply() {
+          if (started) {
             _refreshingIds.add(event.profileId);
           } else {
             _refreshingIds.remove(event.profileId);
           }
-        });
-        if (event.state != ProxySubscriptionProgressState.started) {
-          _load();
         }
+
+        if (visible) {
+          setState(apply);
+        } else {
+          apply();
+          _deferredUiUpdate = true;
+        }
+        if (!started) _scheduleReload();
       case ProxySubscriptionAddedEvent():
       case ProxySubscriptionRemovedEvent():
       case ProxySubscriptionUpdatedEvent():
-        _load();
+        _scheduleReload();
       case ProxySubscriptionFailedEvent():
-        setState(() => _refreshingIds.remove(event.profileId));
+        void removeRefreshing() => _refreshingIds.remove(event.profileId);
+        if (visible) {
+          setState(removeRefreshing);
+        } else {
+          removeRefreshing();
+          _deferredUiUpdate = true;
+        }
         final message = event.error?.message ?? '';
-        if (message.isNotEmpty) {
+        if (message.isNotEmpty && visible) {
           AppDialogs.showError(message);
         }
       case ProxyStateEvent():
@@ -272,7 +339,7 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
       await _facade.profileCreate(ProfileCreateRequest(profile: imported));
       if (!mounted) return;
       final name = imported.name.isEmpty ? '网络组' : imported.name;
-      AppDialogs.showSuccess('已导入「$name」，共 ${imported.nodeCount} 个端子');
+      AppDialogs.showSuccess('已导入「$name」，共 ${imported.nodeCount} 个节点');
       await _load();
     } on ProxyModuleException catch (error) {
       await _showErrorSheet('导入失败', error.message);
@@ -361,9 +428,8 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
                         ),
                         Text(
                           _skipReasonLabel(skip.reason),
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -424,27 +490,24 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
             icon: TablerIcons.pencil,
             title: '重命名',
             subtitle: '修改网络组的显示名称',
-            onTap: () => AppDialogs.popSheet<_ProfileAction>(
-              _ProfileAction.rename,
-            ),
+            onTap: () =>
+                AppDialogs.popSheet<_ProfileAction>(_ProfileAction.rename),
           ),
           _MenuOption(
             key: const Key('profile_menu_export'),
             icon: TablerIcons.file_download,
             title: '导出 Clash',
             subtitle: '生成并另存该网络组的 Clash 配置',
-            onTap: () => AppDialogs.popSheet<_ProfileAction>(
-              _ProfileAction.export,
-            ),
+            onTap: () =>
+                AppDialogs.popSheet<_ProfileAction>(_ProfileAction.export),
           ),
           _MenuOption(
             key: const Key('profile_menu_schedule'),
             icon: TablerIcons.clock,
             title: '自动更新间隔',
             subtitle: '设置或关闭该网络组的定时更新',
-            onTap: () => AppDialogs.popSheet<_ProfileAction>(
-              _ProfileAction.schedule,
-            ),
+            onTap: () =>
+                AppDialogs.popSheet<_ProfileAction>(_ProfileAction.schedule),
           ),
         ],
       ),
@@ -543,9 +606,7 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
       await _facade.profileSetSchedule(profile.id, intervalMs);
       if (!mounted) return;
       AppDialogs.showSuccess(
-        intervalMs == 0
-            ? '已关闭自动更新'
-            : '自动更新间隔已设为 ${_intervalLabel(intervalMs)}',
+        intervalMs == 0 ? '已关闭自动更新' : '自动更新间隔已设为 ${_intervalLabel(intervalMs)}',
       );
       await _load();
     } on ProxyModuleException catch (error) {
@@ -723,10 +784,7 @@ class _ProxyProfilesPageState extends State<ProxyProfilesPage> {
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
-            FilledButton(
-              onPressed: _load,
-              child: const Text('重试'),
-            ),
+            FilledButton(onPressed: _load, child: const Text('重试')),
           ],
         ),
       ),
@@ -876,7 +934,9 @@ class _ProfileCard extends StatelessWidget {
                   ColoredAliIcon(
                     icon: TablerIcons.link,
                     size: AppTypography.iconXL,
-                    color: selected ? scheme.onPrimaryContainer : scheme.primary,
+                    color: selected
+                        ? scheme.onPrimaryContainer
+                        : scheme.primary,
                   ),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
@@ -933,12 +993,10 @@ class _ProfileCard extends StatelessWidget {
                 spacing: AppSpacing.sm,
                 runSpacing: AppSpacing.xs,
                 children: [
-                  _Tag(text: '端子 ${profile.nodeCount}'),
+                  _Tag(text: '节点 ${profile.nodeCount}'),
                   if (profile.groupCount > 0)
                     _Tag(text: '分组 ${profile.groupCount}'),
-                  _Tag(
-                    text: profile.format.isEmpty ? '未知格式' : profile.format,
-                  ),
+                  _Tag(text: profile.format.isEmpty ? '未知格式' : profile.format),
                 ],
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -1068,18 +1126,18 @@ class _ImportSheetState extends State<_ImportSheet> {
   }
 
   String get _label => switch (_mode) {
-        ProxyImportMode.url => '网络组 URL',
-        ProxyImportMode.text => '网络组内容',
-        ProxyImportMode.link => '分享链接',
-        ProxyImportMode.file => '本地文件',
-      };
+    ProxyImportMode.url => '网络组 URL',
+    ProxyImportMode.text => '网络组内容',
+    ProxyImportMode.link => '分享链接',
+    ProxyImportMode.file => '本地文件',
+  };
 
   String get _hint => switch (_mode) {
-        ProxyImportMode.url => 'https://example.com/sub',
-        ProxyImportMode.text => '粘贴 Clash / base64 / 端子列表内容',
-        ProxyImportMode.link => 'ss:// / vmess:// / trojan:// …',
-        ProxyImportMode.file => '',
-      };
+    ProxyImportMode.url => 'https://example.com/sub',
+    ProxyImportMode.text => '粘贴 Clash / base64 / 节点列表内容',
+    ProxyImportMode.link => 'ss:// / vmess:// / trojan:// …',
+    ProxyImportMode.file => '',
+  };
 
   void _selectMode(ProxyImportMode mode) {
     setState(() {
@@ -1117,7 +1175,6 @@ class _ImportSheetState extends State<_ImportSheet> {
     return AppSheetScaffold(
       title: '导入网络组',
       subtitle: '解析与存储全部在 Rust 模块内完成，应用内不解析网络组',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1167,9 +1224,9 @@ class _ImportSheetState extends State<_ImportSheet> {
           ),
           const Divider(height: 1),
           InkWell(
-            onTap: () => Navigator.of(context).pop(
-              const _ImportRequest(ProxyImportMode.file, ''),
-            ),
+            onTap: () =>
+                Navigator.of(context)
+                    .pop(const _ImportRequest(ProxyImportMode.file, '')),
             borderRadius: AppRadius.allMD,
             child: Padding(
               padding: AppSpacing.onlyVerticalSM,
@@ -1211,10 +1268,7 @@ class _ImportSheetState extends State<_ImportSheet> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('导入'),
-        ),
+        FilledButton(onPressed: _submit, child: const Text('导入')),
       ],
     );
   }
@@ -1313,18 +1367,17 @@ String _intervalLabel(int ms) {
 
 /// `refresh_all.skipped[].reason` 的中文说明。
 String _skipReasonLabel(String reason) => switch (reason) {
-      'not_refreshable' => '来源不可刷新',
-      'backoff' => '失败退避中，稍后重试',
-      'interval' => '未到自动更新间隔',
-      'limit' => '超出本次批量上限',
-      'error' => '上次刷新出错',
-      _ => reason.isEmpty ? '未知原因' : reason,
-    };
+  'not_refreshable' => '来源不可刷新',
+  'backoff' => '失败退避中，稍后重试',
+  'interval' => '未到自动更新间隔',
+  'limit' => '超出本次批量上限',
+  'error' => '上次刷新出错',
+  _ => reason.isEmpty ? '未知原因' : reason,
+};
 
 /// 导出文件名安全化：去掉路径分隔符 / 控制字符，空名回退 `clash-config`。
 String _safeFileName(String name) {
-  final cleaned =
-      name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_').trim();
+  final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_').trim();
   return cleaned.isEmpty ? 'clash-config' : cleaned;
 }
 
@@ -1361,7 +1414,8 @@ class _MenuOption extends StatelessWidget {
       onTap: onTap,
       borderRadius: AppRadius.allMD,
       child: Padding(
-        padding: AppSpacing.allMD,
+        // 左右内边距由弹层内容卡片统一提供，此处只给舒适的行高。
+        padding: AppSpacing.onlyVerticalMD,
         child: Row(
           children: [
             ColoredAliIcon(
@@ -1403,8 +1457,9 @@ class _RenameSheet extends StatefulWidget {
 }
 
 class _RenameSheetState extends State<_RenameSheet> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initialName);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
 
   @override
   void dispose() {
@@ -1440,12 +1495,8 @@ class _RenameSheetState extends State<_RenameSheet> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('保存'),
-        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
       ],
     );
   }
 }
-

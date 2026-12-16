@@ -24,8 +24,10 @@ class ProgressLogSheet extends StatefulWidget {
   final String title;
 
   /// 任务闭包：通过 [onLog] 输出进度；抛异常即视为失败
-  final Future<void> Function(void Function(String message, {bool isError}) onLog)
-      task;
+  final Future<void> Function(
+    void Function(String message, {bool isError}) onLog,
+  )
+  task;
 
   final IconData icon;
 
@@ -99,11 +101,17 @@ class _ProgressLogSheetState extends State<ProgressLogSheet> {
   Widget _buildStatusIcon() {
     if (_running) return const AppLoading(size: AppLoadingSize.small);
     if (_success) {
-      return const Icon(TablerIcons.circle_check_filled,
-          color: AppColors.success, size: 24);
+      return const Icon(
+        TablerIcons.circle_check_filled,
+        color: AppColors.success,
+        size: 24,
+      );
     }
-    return const Icon(TablerIcons.alert_circle_filled,
-        color: AppColors.error, size: 24);
+    return const Icon(
+      TablerIcons.alert_circle_filled,
+      color: AppColors.error,
+      size: 24,
+    );
   }
 
   @override
@@ -115,7 +123,9 @@ class _ProgressLogSheetState extends State<ProgressLogSheet> {
       width: double.infinity,
       padding: AppSpacing.allMD,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.55,
+        ),
         borderRadius: AppRadius.allLG,
         border: Border.all(
           color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
@@ -150,12 +160,6 @@ class _ProgressLogSheetState extends State<ProgressLogSheet> {
       content: content,
       // 内容自带固定高度滚动区，避免嵌套滚动
       scrollable: false,
-      contentPadding: const EdgeInsets.fromLTRB(
-        AppSpacing.xl,
-        0,
-        AppSpacing.xl,
-        0,
-      ),
       actions: _buildActions(),
     );
   }
@@ -163,22 +167,11 @@ class _ProgressLogSheetState extends State<ProgressLogSheet> {
   List<Widget> _buildActions() {
     if (_running) return const <Widget>[];
     if (_success) {
-      return [
-        FilledButton(
-          onPressed: _close,
-          child: const Text('完成'),
-        ),
-      ];
+      return [FilledButton(onPressed: _close, child: const Text('完成'))];
     }
     return [
-      TextButton(
-        onPressed: _close,
-        child: const Text('关闭'),
-      ),
-      FilledButton(
-        onPressed: _retry,
-        child: const Text('重试'),
-      ),
+      TextButton(onPressed: _close, child: const Text('关闭')),
+      FilledButton(onPressed: _retry, child: const Text('重试')),
     ];
   }
 }

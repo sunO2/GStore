@@ -24,8 +24,8 @@ Dart 侧只做展示与触发。
 - **Kotlin 只负责 TUN 生命周期**：请求/建立 `VpnService` 隧道、持有
   `ParcelFileDescriptor`、前台服务存活、拆除时释放 fd。**不读取 TUN 数据**。
 - **Dart 只负责触发与展示**：`ProxyVpnTrigger` 拉起授权/服务；页面消费信封与事件。
-- 内核底座是 **meow-rs**，以 pinned rev `0e718f587442caaac00b221efc91c84907aeb0e0`
-  以库形式消费，**不 fork**（见 `SPIKE.md` §8 的 HARD GATE 结论）。
+- 内核底座是 **meow-rs**，以 pinned rev `dfc021b3678d1c042c78fc3f88493f56b6efa769`
+  （v0.31.3）以库形式消费，**不 fork**（见 `SPIKE.md` §8 的 HARD GATE 结论）。
 
 ## 2. 总体架构
 
@@ -148,7 +148,8 @@ Kotlin（TUN 生命周期）                                                │
 | 订阅与配置 | `profile.*`、`config.generate/apply`、`profile.export_clash` | §2.4–§2.5 |
 | 路由/选择 | `node.*`、`rules.*` | §2.6、§2.11 |
 | DNS | `dns.get/set/clear_cache/flush_cache` | §2.7 |
-| 诊断/可观测 | `log.*`、`stats.*`、`conn.*`、`diagnostics.clash_api.*` | §2.8–§2.10、§2.13 |
+| 诊断/可观测 | `log.*`、`logbook.*`、`stats.*`（含 `stats.ledger.*`）、`conn.*`（含 `conn.detail`）、`diagnostics.clash_api.*` | §2.8–§2.10、§2.13 |
+| 节点探针 | `node.probe`（http-get / udp-latency / nat / download / upload） | §2.6 |
 | 请求采集/导出 | `requests.get`、`requests.reset`、`requests.export`（每请求时间线：游标分页、筛选、CSV/JSON 导出） | §2.14 |
 | 抓包与改写 | `capture.config.*`、`capture.ca.*`、`captures.*`、`capture.rules.*`（MITM 抓包时间线、CA 生命周期、HTTP 改写规则） | §2.16–§2.19 |
 | 事件（模块→宿主） | `proxy.state`、`proxy.mode`、`proxy.stats`、`proxy.conn`、`proxy.dns`、`proxy.request`、`proxy.subscription.*`、`proxy.tun.released`、`proxy.config.applied` 等 | §3 |
@@ -227,7 +228,8 @@ Body / 头 / WS 帧。
 - **非 root 抓不到任意 App**：MITM 依赖设备信任我们的 CA。无 root 只能引导安装**用户
   证书**；Android 7+ 默认不信任用户证书的应用（大量第三方 App）无法被解密。**不绕过
   证书固定（pinning）**。
-- **UDP / QUIC 不抓**：只处理 TCP；HTTP/3（QUIC/UDP）流量不终止、不记录。
+- **UDP / QUIC 不抓**：抓包解密只处理 TCP；HTTP/3（QUIC/UDP）流量不终止、不记录。
+  普通 UDP 流量仍可正常转发，并在活动连接列表中显示/可断开（见 `API.md` §2.10）。
 - **WS 只抓帧、不支持改写**：WebSocket 帧可捕获展示，但 `capture.rules.*` **不改写** WS 帧。
 
 ### 5.2 抓包 App 范围：`appScope` 的两条强制路径与 UID 归因限制
@@ -289,7 +291,7 @@ TUN 的流本就已经是选定 App**。门控因此**完全不做 UID 解析**�
 6. **被排除的 App、GStore 自身、非 TCP、`UDP:443`/QUIC 从不进入抓包。** TUN `allow` 模式下
    只有 `addAllowedApplication` 的 App 进入隧道，GStore 自身默认不在清单内；`full` 模式下
    GStore 自身的出站 socket 另经 `protect_fd` → `VpnService.protect` 放行以防路由环路。
-   MITM 只处理 TCP，HTTP/3（QUIC/UDP）不终止、不记录。
+   MITM 只处理 TCP，HTTP/3（QUIC/UDP）不终止、不记录（普通 UDP 流仍会出现在活动连接中并可断开）。
 7. **固定证书 / 不信任用户 CA 的 App 不会被解密。** TLS 终止会失败并**干净回落**（标记
    `mitmFailed`），不抓也不崩溃；非 root 设备无法抓取任意 App，也**不绕过 pinning**。
 8. **`appScope=routing` 的漂移信任风险。** 路径 A 是「信任 TUN 已被按应用限定」，而门控读不到
@@ -297,6 +299,22 @@ TUN 的流本就已经是选定 App**。门控因此**完全不做 UID 解析**�
    `appAllowlist` 不一致，可能把解密范围放大到非预期 App。缓解是 Dart 启动/always-on 的
    `reconcileCaptureAppScope()` 对账并自动关闭抓包；这是**尽力而为**的用户态缓解，不是内核
    强制，不能当作安全边界。
+
+### 5.3 高价值增强（meow-rs 0.31）
+
+- **网络切换**：Kotlin 网络回调带上 interface 标签（去重）→ host 广播
+  `vpn.network_changed` → proxy 调 `flush_for_outbound_interface_change` 清理
+  stale adapter pool / TCP / UDP / DNS 连接并更新 traffic-ledger 接口。
+- **DNS**：`dns.set` 复用同范围 fake-IP Pool、恢复 reverse cache 与 mapping ring；
+  bootstrap 失败回退内置明文 DNS 池；`ensure_engine` 不降级为空 resolver。
+- **持久可观测**：`meow-common` 启用 `logbook` + `traffic-ledger`（`<data_dir>/logbook`
+  7 天、`<data_dir>/traffic` 62 天）；`connection-notes` 默认开启，`conn.detail` 返回
+  连接追踪与离线 MaxMind `ipInfo`；`core.start`/`config.apply` 接收
+  `timezoneOffsetSeconds`。
+- **IPv6 联动**：profile 顶层 `ipv6` 经 canonical 模型传入生成配置 `ipv6:`，Dart
+  VPN 配置在 `ipv6:false` 时过滤 IPv6 TUN 地址与路由。
+- **lwIP 并发**：当前 `meow-lwip@dfc021b` 为纯 channel 单 owner core（无旧全局
+  `LWIP_MUTEX`），已含 `tcp_close` / `TF_RXCLOSED` FIN_WAIT_2 reap 修复，无需旧 fork patch。
 
 ## 6. 运行模式（off / vpn / lanProxy）
 

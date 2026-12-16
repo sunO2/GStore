@@ -24,6 +24,7 @@ import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/rust/proxy/ProxyContract.dart';
 import 'package:gstore/core/rust/proxy/ProxyModule.dart';
 import 'package:gstore/page/proxy/proxy_capture_bridge.dart';
+import 'package:gstore/page/proxy/proxy_capture_ca_gate.dart';
 import 'package:gstore/page/proxy/proxy_capture_detail_page.dart';
 import 'package:gstore/page/proxy/proxy_requests_facade.dart';
 import 'package:gstore/page/proxy/proxy_requests_page.dart';
@@ -74,6 +75,9 @@ class _FakeRequestsFacade implements ProxyRequestsFacade {
   bool resetFail;
   bool capturesResetFail;
 
+  /// 可选异步钩子：用于模拟在途请求（in-flight / 乱序）。
+  Future<RequestPage> Function(RequestGetRequest request)? onGet;
+
   int getCalls = 0;
   int capturesCalls = 0;
   int configGetCalls = 0;
@@ -94,6 +98,8 @@ class _FakeRequestsFacade implements ProxyRequestsFacade {
     if (fail) {
       throw const ProxyModuleException(code: 'TEST_FAIL', message: 'boom');
     }
+    final handler = onGet;
+    if (handler != null) return handler(request);
     return page;
   }
 
@@ -164,6 +170,24 @@ class _FakeRequestsFacade implements ProxyRequestsFacade {
       throw const ProxyModuleException(code: 'EXPORT_FAIL', message: '导出后端失败');
     }
     return exportResult;
+  }
+}
+
+/// 带 CA 门控的假门面（同时实现 [ProxyCaptureCaGate]）：可阻塞门控/统计调用。
+class _GateRequestsFacade extends _FakeRequestsFacade
+    implements ProxyCaptureCaGate {
+  _GateRequestsFacade({super.page, super.captureConfig});
+
+  Completer<CaptureCaInfo>? caCompleter;
+  CaptureCaInfo caInfo = const CaptureCaInfo(generated: true);
+  int caCalls = 0;
+
+  @override
+  Future<CaptureCaInfo> captureCaGet() async {
+    caCalls++;
+    final completer = caCompleter;
+    if (completer != null) return completer.future;
+    return caInfo;
   }
 }
 
@@ -373,6 +397,7 @@ void main() {
     expect(find.text('共 0 条'), findsOneWidget);
     expect(find.byKey(const Key('requests_search')), findsOneWidget);
     expect(find.byKey(const Key('requests_analysis_toggle')), findsOneWidget);
+    expect(find.text('代理引擎尚未采集到请求。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -683,13 +708,13 @@ void main() {
     expect(find.text('other.org'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('requests_search')), 'org');
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
     expect(find.text('other.org'), findsOneWidget);
     expect(find.text('example.com'), findsNothing);
 
     // 清空恢复。
     await tester.enterText(find.byKey(const Key('requests_search')), '');
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
     expect(find.text('example.com'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -917,7 +942,7 @@ void main() {
     expect(fake.getCalls, 1, reason: '首屏一次拉取');
 
     controller.add(const ProxyRequestEvent(seq: 1, count: 3, tsMs: 10));
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
     expect(fake.getCalls, 2);
 
     controller.add(
@@ -929,11 +954,11 @@ void main() {
         downBps: 0,
       ),
     );
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
     expect(fake.getCalls, 2);
 
     controller.add(const ProxyRequestEvent(seq: 2, count: 1, tsMs: 20));
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
     expect(fake.getCalls, 3);
 
     await tester.pumpWidget(const SizedBox());
@@ -1583,6 +1608,342 @@ void main() {
       beforeGet,
       reason: '删除失败未 pop，不得触发列表刷新',
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  // ==================== T2 性能 / 正确性 ====================
+
+  testWidgets('搜索防抖：连续输入停顿后才过滤，期间不丢结果且不触发后端拉取',
+      (tester) async {
+    _useLargeViewport(tester);
+    final fake = _FakeRequestsFacade(
+      page: RequestPage(
+        records: <RequestRecord>[
+          _record(recordId: 1, domain: 'example.com'),
+          _record(recordId: 2, domain: 'other.org'),
+        ],
+        firstCursor: 1,
+        nextCursor: 2,
+        retained: 2,
+      ),
+    );
+    await tester.pumpWidget(
+      _host(ProxyRequestsPage(facade: fake, initialLive: false)),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(fake.getCalls, 1);
+
+    final search = find.byKey(const Key('requests_search'));
+    await tester.enterText(search, 'o');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(search, 'or');
+    await tester.pump(const Duration(milliseconds: 100));
+    // 连续输入尚未停顿到防抖时长：仍显示旧投影。
+    expect(find.text('example.com'), findsOneWidget);
+    expect(find.text('other.org'), findsOneWidget);
+    await tester.enterText(search, 'org');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('example.com'), findsOneWidget);
+    expect(find.text('other.org'), findsOneWidget);
+
+    // 停顿超过防抖时长：只应用最后查询，且本地过滤不增加 requests.get。
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('other.org'), findsOneWidget);
+    expect(find.text('example.com'), findsNothing);
+    expect(fake.getCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('事件合并：在途拉取期间的新事件结束后尾随补拉一次', (tester) async {
+    _useLargeViewport(tester);
+    final fake = _FakeRequestsFacade();
+    final controller = StreamController<ProxyEvent>.broadcast();
+    addTearDown(controller.close);
+    final gate = Completer<RequestPage>();
+    var call = 0;
+    fake.onGet = (request) {
+      call++;
+      if (call == 1) {
+        return Future<RequestPage>.value(
+          RequestPage(
+            records: <RequestRecord>[
+              _record(recordId: 1, domain: 'initial.test'),
+            ],
+            firstCursor: 1,
+            nextCursor: 1,
+            retained: 1,
+          ),
+        );
+      }
+      if (call == 2) return gate.future;
+      return Future<RequestPage>.value(
+        RequestPage(
+          records: <RequestRecord>[
+            _record(recordId: 2, domain: 'trailing.test'),
+          ],
+          firstCursor: 1,
+          nextCursor: 2,
+          retained: 2,
+        ),
+      );
+    };
+    await tester.pumpWidget(
+      _host(
+        ProxyRequestsPage(
+          facade: fake,
+          events: controller.stream,
+          initialLive: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(fake.getCalls, 1);
+    expect(find.text('initial.test'), findsOneWidget);
+
+    controller.add(const ProxyRequestEvent(seq: 1, count: 1, tsMs: 10));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(fake.getCalls, 2, reason: '事件防抖后开始第 2 次拉取（阻塞在途）');
+    controller.add(const ProxyRequestEvent(seq: 2, count: 1, tsMs: 20));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(fake.getCalls, 2, reason: '在途期间不得并发第二轮拉取');
+
+    gate.complete(
+      RequestPage(
+        records: <RequestRecord>[
+          _record(recordId: 1, domain: 'initial.test'),
+        ],
+        firstCursor: 1,
+        nextCursor: 1,
+        retained: 1,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(fake.getCalls, 3, reason: '在途结束后必须尾随补拉一次');
+    expect(find.text('trailing.test'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('筛选变化触发的 silent reload 不被在途拉取丢弃，旧响应不覆盖新结果',
+      (tester) async {
+    _useLargeViewport(tester);
+    final fake = _FakeRequestsFacade();
+    final controller = StreamController<ProxyEvent>.broadcast();
+    addTearDown(controller.close);
+    final blocked = Completer<RequestPage>();
+    var call = 0;
+    fake.onGet = (request) {
+      call++;
+      if (call == 1) {
+        return Future<RequestPage>.value(
+          RequestPage(
+            records: <RequestRecord>[
+              _record(recordId: 1, domain: 'initial.test'),
+            ],
+            firstCursor: 1,
+            nextCursor: 1,
+            retained: 1,
+          ),
+        );
+      }
+      if (call == 2) return blocked.future;
+      return Future<RequestPage>.value(
+        RequestPage(
+          records: <RequestRecord>[
+            _record(
+              recordId: 50,
+              domain: 'fresh.test',
+              network: request.filter?.network ?? 'tcp',
+            ),
+          ],
+          firstCursor: 50,
+          nextCursor: 50,
+          retained: 1,
+        ),
+      );
+    };
+    await tester.pumpWidget(
+      _host(
+        ProxyRequestsPage(
+          facade: fake,
+          events: controller.stream,
+          initialLive: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(fake.getCalls, 1);
+
+    // 触发增量拉取并阻塞在途。
+    controller.add(const ProxyRequestEvent(seq: 1, count: 1, tsMs: 10));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(call, 2);
+
+    // 在途期间切换筛选：silent reload 必须排队，不能被静默丢弃。
+    await tester.tap(find.byKey(const Key('requests_filter_open')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('requests_filter_network_tcp')));
+    await tester.pump();
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(fake.getCalls, 2, reason: '旧请求在途时不并发');
+
+    // 旧响应返回：必须被丢弃，随后以新筛选补拉。
+    blocked.complete(
+      RequestPage(
+        records: <RequestRecord>[
+          _record(recordId: 99, domain: 'stale.test'),
+        ],
+        firstCursor: 99,
+        nextCursor: 99,
+        retained: 1,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(call, greaterThanOrEqualTo(3));
+    expect(fake.lastGet!.filter?.network, 'tcp');
+    expect(find.text('fresh.test'), findsOneWidget);
+    expect(find.text('stale.test'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('可见性：被覆盖/后台暂停事件与兜底轮询，恢复静默补一次', (tester) async {
+    _useLargeViewport(tester);
+    final fake = _FakeRequestsFacade(page: _samplePage());
+    final controller = StreamController<ProxyEvent>.broadcast();
+    addTearDown(controller.close);
+    await tester.pumpWidget(
+      _host(
+        ProxyRequestsPage(
+          facade: fake,
+          events: controller.stream,
+          initialLive: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(fake.getCalls, 1);
+
+    Navigator.of(tester.element(find.byType(ProxyRequestsPage))).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('cover-route')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.add(const ProxyRequestEvent(seq: 1, count: 1, tsMs: 10));
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pump(const Duration(seconds: 3));
+    expect(fake.getCalls, 1, reason: '路由被覆盖时暂停事件与兜底轮询');
+
+    Navigator.of(tester.element(find.text('cover-route'))).pop();
+    await tester.pumpAndSettle();
+    final afterRouteResume = fake.getCalls;
+    expect(afterRouteResume, greaterThan(1), reason: '恢复可见应静默补拉');
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    controller.add(const ProxyRequestEvent(seq: 2, count: 1, tsMs: 20));
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pump(const Duration(seconds: 3));
+    expect(fake.getCalls, afterRouteResume, reason: '后台暂停事件与兜底轮询');
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(fake.getCalls, greaterThan(afterRouteResume), reason: '回前台静默补拉一次');
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('抓包设置返回后刷新 capture.config.get 并同步开关', (tester) async {
+    _useLargeViewport(tester);
+    final fake = _GateRequestsFacade(
+      page: _samplePage(),
+      captureConfig: _configOff,
+    )..caInfo = const CaptureCaInfo(generated: false);
+    await tester.pumpWidget(
+      _host(
+        ProxyRequestsPage(
+          facade: fake,
+          initialLive: false,
+          captureSettingsBuilder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                key: const Key('fake_settings_close'),
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('close-settings'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(fake.configGetCalls, 1);
+
+    await tester.tap(find.byKey(const Key('requests_capture_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.text(kCaptureNeedsCaTitle), findsOneWidget);
+    await tester.tap(find.text(kCaptureNeedsCaCancelText));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fake_settings_close')), findsOneWidget);
+
+    // 模拟用户在设置页打开了抓包并保存。
+    fake.captureConfig = const CaptureConfig(enabled: true);
+    await tester.tap(find.byKey(const Key('fake_settings_close')));
+    await tester.pumpAndSettle();
+    expect(fake.configGetCalls, 2, reason: '返回后必须重新读取 capture.config.get');
+    expect(find.text('抓包中'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('抓包开关 CA 门控期间 busy 防连点', (tester) async {
+    _useLargeViewport(tester);
+    final fake = _GateRequestsFacade(
+      page: _samplePage(),
+      captureConfig: _configOff,
+    );
+    final gate = Completer<CaptureCaInfo>();
+    fake.caCompleter = gate;
+    await tester.pumpWidget(
+      _host(ProxyRequestsPage(facade: fake, initialLive: false)),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('requests_capture_toggle')));
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const Key('requests_capture_toggle')),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(fake.caCalls, 1, reason: 'CA 门控期间连点只触发一次');
+    expect(fake.configSetCalls, 0);
+
+    gate.complete(const CaptureCaInfo(generated: true));
+    await tester.pumpAndSettle();
+    expect(fake.caCalls, 1);
+    expect(fake.configSetCalls, 1);
+    expect(fake.lastConfigSet!.enabled, isTrue);
     expect(tester.takeException(), isNull);
   });
 }

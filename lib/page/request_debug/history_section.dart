@@ -20,12 +20,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
 import 'package:gstore/core/design/app_dialogs.dart';
+import 'package:gstore/core/design/app_loading.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_sheet.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/request_debug/request_debug.dart';
 
+import 'request_editor_helpers.dart';
 import 'request_editor_page.dart';
 import 'response_diff_view.dart';
 import 'search_sort_bar.dart';
@@ -60,13 +62,15 @@ DebugHistoryEntry appendDebugHistory(
   required DebugResponse response,
   int? tsMs,
 }) {
-  return facade.store.addHistory(DebugHistoryEntry(
-    id: generateDebugId('hist'),
-    tsMs: tsMs ?? DateTime.now().millisecondsSinceEpoch,
-    request: request,
-    responseSummary: summarizeDebugResponse(response),
-    responseSnapshot: response.toHistorySnapshot(),
-  ));
+  return facade.store.addHistory(
+    DebugHistoryEntry(
+      id: generateDebugId('hist'),
+      tsMs: tsMs ?? DateTime.now().millisecondsSinceEpoch,
+      request: request,
+      responseSummary: summarizeDebugResponse(response),
+      responseSnapshot: response.toHistorySnapshot(),
+    ),
+  );
 }
 
 // ==================== 分区组件 ====================
@@ -94,6 +98,9 @@ class _RequestDebugHistorySectionState
   /// 排序顺序（默认原序 = 最新在前）。
   DebugSortOrder _sort = DebugSortOrder.original;
 
+  /// 正在重发中的历史条目 id 集合（逐条防重 + loading 态）。
+  final Set<String> _resending = <String>{};
+
   @override
   void dispose() {
     _searchCtrl.dispose();
@@ -102,43 +109,146 @@ class _RequestDebugHistorySectionState
 
   // ==================== 动作 ====================
 
-  /// 重发：经门面真正再次发送（环境替换），并追加一条新历史。
+  /// 重发：完整还原请求（环境变量 / 认证 / Cookie / bodyKind / 网络选项），
+  /// 经门面真正再次发送并追加一条新历史。
   Future<void> _resend(DebugHistoryEntry entry) async {
-    final request = entry.request;
-    final env = _facade.store.activeEnvironment;
-    String resolve(String text) =>
-        env == null ? text : _facade.resolveEnvIn(text, env).text;
+    if (_resending.contains(entry.id)) return;
+    setState(() => _resending.add(entry.id));
+    try {
+      final request = entry.request;
+      final effectiveVars = _facade.store.effectiveVarsForRequest(request);
+      String resolve(String text) =>
+          _facade.resolveEnv(text, effectiveVars).text;
 
-    final headers = request.headers
-        .map((h) => DebugHeader(
+      final headers = request.headers
+          .map(
+            (h) => DebugHeader(
               name: h.name,
               value: resolve(h.value),
               enabled: h.enabled,
-            ))
-        .toList();
-    final query = request.query
-        .map((q) => DebugQueryParam(
+            ),
+          )
+          .toList();
+      final query = request.query
+          .map(
+            (q) => DebugQueryParam(
               name: q.name,
               value: resolve(q.value),
               enabled: q.enabled,
-            ))
-        .toList();
+            ),
+          )
+          .toList();
 
-    final response = await _facade.send(
-      method: request.method,
-      url: resolve(request.url),
-      headers: headers,
-      query: query,
-      body: resolve(request.body),
-    );
-    if (!mounted) return;
-    appendDebugHistory(_facade, request: request, response: response);
-    final ok = await _persist();
-    if (!mounted || !ok) return;
-    if (response.error != null) {
-      AppDialogs.showError('重发失败：${response.error}');
-    } else {
-      AppDialogs.showSuccess('已重发');
+      // 认证真正生效：请求自身鉴权优先，其次最近集合级鉴权，最后全局。
+      final applied = applyAuth(
+        auth: _facade.store.effectiveAuthForRequest(request),
+        headers: headers,
+        query: query,
+      );
+
+      // 显式 Cookie 并入 `Cookie` 头（与既有 Cookie 头合并，显式优先）。
+      final cookieHeader = requestEditorCookieHeader(request.cookies);
+      var sendHeaders = cookieHeader.isEmpty
+          ? applied.headers
+          : withRequestEditorCookieHeader(applied.headers, cookieHeader);
+
+      // 按 bodyKind 编码为线缆字节；`none` 保持旧 body 路径。
+      final bodyText = resolve(request.body);
+      final explicitContentType = requestEditorExplicitContentType(sendHeaders);
+      final encoded = await _encodeHistoryBody(
+        request,
+        bodyText,
+        explicitContentType: explicitContentType,
+      );
+      if (encoded != null &&
+          encoded.contentType != null &&
+          explicitContentType == null) {
+        sendHeaders = <DebugHeader>[
+          ...sendHeaders,
+          DebugHeader(name: 'Content-Type', value: encoded.contentType!),
+        ];
+      }
+
+      final response = await _facade.send(
+        method: request.method,
+        url: resolve(request.url),
+        headers: sendHeaders,
+        query: applied.query,
+        body: bodyText,
+        bodyBytes: encoded?.bytes,
+        followRedirects: request.followRedirects ?? true,
+        timeout: request.timeoutMs == null
+            ? null
+            : Duration(milliseconds: request.timeoutMs!),
+        useCookies: request.useCookieJar ?? true,
+        skipTlsVerify: request.skipTlsVerify ?? false,
+        httpDns: request.httpDns,
+      );
+      if (!mounted) return;
+      appendDebugHistory(_facade, request: request, response: response);
+      final ok = await _persist();
+      if (!mounted || !ok) return;
+      if (response.error != null) {
+        AppDialogs.showError('重发失败：${response.error}');
+      } else {
+        AppDialogs.showSuccess('已重发');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      AppDialogs.showError('请求体编码失败：$error');
+    } finally {
+      if (mounted) {
+        setState(() => _resending.remove(entry.id));
+      } else {
+        _resending.remove(entry.id);
+      }
+    }
+  }
+
+  /// 按 `request.bodyKind` 把请求体编码为线缆字节；`none` 返回 `null`（旧路径）。
+  Future<BodyEncodeResult?> _encodeHistoryBody(
+    DebugRequest request,
+    String text, {
+    required String? explicitContentType,
+  }) async {
+    switch (request.bodyKind) {
+      case DebugBodyKind.none:
+        return null;
+      case DebugBodyKind.json:
+      case DebugBodyKind.text:
+      case DebugBodyKind.formUrlEncoded:
+        return encodeBody(
+          BodyEncodeInput(
+            kind: request.bodyKind,
+            text: text,
+            contentType: explicitContentType,
+          ),
+        );
+      case DebugBodyKind.multipart:
+        final parts = request.multipartFields.isNotEmpty
+            ? await resolveMultipartFields(request.multipartFields)
+            : parseMultipartText(text);
+        return encodeBody(
+          BodyEncodeInput(
+            kind: DebugBodyKind.multipart,
+            parts: parts,
+            contentType: explicitContentType,
+            boundary: multipartBoundaryOf(explicitContentType),
+          ),
+        );
+      case DebugBodyKind.binary:
+        final bytes = await resolveBinaryBytes(
+          text,
+          request.binarySource,
+          filePath: request.binaryFilePath,
+        );
+        return encodeBody(
+          BodyEncodeInput(
+            kind: DebugBodyKind.binary,
+            binaryBytes: bytes,
+            contentType: explicitContentType,
+          ),
+        );
     }
   }
 
@@ -157,7 +267,6 @@ class _RequestDebugHistorySectionState
       builder: (sheetContext) => AppSheetScaffold(
         title: '保存到集合',
         subtitle: '选择目标集合',
-        contentPadding: AppSpacing.onlyHorizontalXL,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -166,6 +275,7 @@ class _RequestDebugHistorySectionState
               Material(
                 type: MaterialType.transparency,
                 child: ListTile(
+                  contentPadding: EdgeInsets.zero,
                   key: Key('request-debug-history-save-target-${c.id}'),
                   leading: const Icon(TablerIcons.folder),
                   title: Text(c.name),
@@ -236,10 +346,12 @@ class _RequestDebugHistorySectionState
         .where((entry) => entry.responseSnapshot != null)
         .toList();
     final hasTwo = withSnapshot.length >= 2;
-    final DebugResponseSnapshot? before =
-        hasTwo ? withSnapshot[1].responseSnapshot : null;
-    final DebugResponseSnapshot? after =
-        hasTwo ? withSnapshot[0].responseSnapshot : null;
+    final DebugResponseSnapshot? before = hasTwo
+        ? withSnapshot[1].responseSnapshot
+        : null;
+    final DebugResponseSnapshot? after = hasTwo
+        ? withSnapshot[0].responseSnapshot
+        : null;
     await AppSheet.showCustom<void>(
       context: context,
       builder: (sheetContext) => AppSheetScaffold(
@@ -287,13 +399,13 @@ class _RequestDebugHistorySectionState
           child: store.history.isEmpty
               ? _buildEmpty(context)
               : displayed.isEmpty
-                  ? _buildSearchEmpty(context)
-                  : ListView.builder(
-                      padding: AppSpacing.onlyVerticalSM,
-                      itemCount: displayed.length,
-                      itemBuilder: (context, index) =>
-                          _buildEntry(context, displayed[index]),
-                    ),
+              ? _buildSearchEmpty(context)
+              : ListView.builder(
+                  padding: AppSpacing.onlyVerticalSM,
+                  itemCount: displayed.length,
+                  itemBuilder: (context, index) =>
+                      _buildEntry(context, displayed[index]),
+                ),
         ),
       ],
     );
@@ -314,9 +426,7 @@ class _RequestDebugHistorySectionState
           ),
           child: Row(
             children: [
-              Expanded(
-                child: Text('发送历史', style: theme.textTheme.titleMedium),
-              ),
+              Expanded(child: Text('发送历史', style: theme.textTheme.titleMedium)),
               Text(
                 '${store.history.length}/${store.historyLimit}',
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -354,20 +464,25 @@ class _RequestDebugHistorySectionState
 
   Widget _buildEntry(BuildContext context, DebugHistoryEntry entry) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final summary = entry.responseSummary;
     final statusCode = summary.statusCode;
     final isError = summary.error != null;
-    final isOk = !isError &&
-        statusCode != null &&
-        statusCode >= 200 &&
-        statusCode < 300;
-    final statusColor = isError
-        ? theme.colorScheme.error
+    final isOk =
+        !isError && statusCode != null && statusCode >= 200 && statusCode < 300;
+    final badgeBackground = isError
+        ? scheme.errorContainer
         : isOk
-            ? theme.colorScheme.primary
-            : theme.colorScheme.onSurfaceVariant;
-    final statusText = summary.error ??
-        '${statusCode ?? '-'} · ${summary.durationMs}ms';
+        ? scheme.primaryContainer
+        : scheme.surfaceContainerHighest;
+    final badgeForeground = isError
+        ? scheme.onErrorContainer
+        : isOk
+        ? scheme.onPrimaryContainer
+        : scheme.onSurfaceVariant;
+    final statusText =
+        summary.error ?? '${statusCode ?? '-'} · ${summary.durationMs}ms';
+    final busy = _resending.contains(entry.id);
 
     return ListTile(
       key: Key('request-debug-history-${entry.id}'),
@@ -380,55 +495,74 @@ class _RequestDebugHistorySectionState
       subtitle: Row(
         children: [
           Flexible(
-            child: Text(
-              statusText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  theme.textTheme.bodySmall?.copyWith(color: statusColor),
+            child: Container(
+              key: Key('request-debug-history-status-${entry.id}'),
+              padding: AppSpacing.horizontalSM_verticalXS,
+              decoration: BoxDecoration(
+                color: badgeBackground,
+                borderRadius: AppRadius.allSM,
+              ),
+              child: Text(
+                statusText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: badgeForeground,
+                  fontWeight: AppTypography.weightMedium,
+                ),
+              ),
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
           Text(
             _formatTime(entry.tsMs),
             style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+              color: scheme.onSurfaceVariant,
             ),
           ),
         ],
       ),
-      onTap: () => _openEditor(entry),
-      trailing: PopupMenuButton<String>(
-        key: Key('request-debug-history-menu-${entry.id}'),
-        icon: const Icon(TablerIcons.dots),
-        onSelected: (value) {
-          switch (value) {
-            case 'resend':
-              _resend(entry);
-            case 'save':
-              _saveToCollection(entry);
-            case 'delete':
-              _delete(entry);
-          }
-        },
-        itemBuilder: (_) => [
-          PopupMenuItem<String>(
-            key: Key('request-debug-history-resend-${entry.id}'),
-            value: 'resend',
-            child: const Text('重发'),
-          ),
-          PopupMenuItem<String>(
-            key: Key('request-debug-history-save-${entry.id}'),
-            value: 'save',
-            child: const Text('保存到集合'),
-          ),
-          PopupMenuItem<String>(
-            key: Key('request-debug-history-delete-${entry.id}'),
-            value: 'delete',
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      onTap: busy ? null : () => _openEditor(entry),
+      trailing: busy
+          ? SizedBox(
+              key: Key('request-debug-history-resending-${entry.id}'),
+              width: AppSpacing.massive,
+              height: AppSpacing.massive,
+              child: const Center(
+                child: AppLoading(size: AppLoadingSize.small),
+              ),
+            )
+          : PopupMenuButton<String>(
+              key: Key('request-debug-history-menu-${entry.id}'),
+              icon: const Icon(TablerIcons.dots),
+              onSelected: (value) {
+                switch (value) {
+                  case 'resend':
+                    _resend(entry);
+                  case 'save':
+                    _saveToCollection(entry);
+                  case 'delete':
+                    _delete(entry);
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem<String>(
+                  key: Key('request-debug-history-resend-${entry.id}'),
+                  value: 'resend',
+                  child: const Text('重发'),
+                ),
+                PopupMenuItem<String>(
+                  key: Key('request-debug-history-save-${entry.id}'),
+                  value: 'save',
+                  child: const Text('保存到集合'),
+                ),
+                PopupMenuItem<String>(
+                  key: Key('request-debug-history-delete-${entry.id}'),
+                  value: 'delete',
+                  child: const Text('删除'),
+                ),
+              ],
+            ),
     );
   }
 

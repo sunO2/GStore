@@ -780,6 +780,11 @@ class RequestDebugStore {
         followRedirects: src.followRedirects,
         useCookieJar: src.useCookieJar,
         skipTlsVerify: src.skipTlsVerify,
+        httpDns: src.httpDns?.copyWith(
+          entries: src.httpDns!.entries
+              .map((e) => e.copyWith())
+              .toList(),
+        ),
       );
 
   /// 复制请求：新 id、默认名称加 [suffix] 后缀，插入原请求之后（同一集合）。

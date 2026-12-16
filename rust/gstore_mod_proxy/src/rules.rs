@@ -161,6 +161,15 @@ impl ProviderSlot {
         let status = self.status.lock().unwrap_or_else(|e| e.into_inner());
         serde_json::to_value(&*status).unwrap_or(serde_json::Value::Null)
     }
+
+    /// Clone the current live set under a short read lock so callers can run
+    /// matching outside the guard and never block a concurrent provider swap.
+    fn current_set(&self) -> Arc<dyn RuleSet> {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 impl RuleSet for ProviderSlot {
@@ -169,39 +178,27 @@ impl RuleSet for ProviderSlot {
     }
 
     fn matches(&self, metadata: &Metadata, helper: &RuleMatchHelper) -> bool {
-        self.inner
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .matches(metadata, helper)
+        self.current_set().matches(metadata, helper)
     }
 
     fn len(&self) -> usize {
-        self.inner.read().unwrap_or_else(|e| e.into_inner()).len()
+        self.current_set().len()
     }
 
     fn should_resolve_ip(&self) -> bool {
-        self.inner
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .should_resolve_ip()
+        self.current_set().should_resolve_ip()
     }
 
     fn should_find_process(&self) -> bool {
-        self.inner
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .should_find_process()
+        self.current_set().should_find_process()
     }
 
     fn is_empty(&self) -> bool {
-        self.inner.read().unwrap_or_else(|e| e.into_inner()).is_empty()
+        self.current_set().is_empty()
     }
 
     fn matches_domain(&self, domain: &str) -> bool {
-        self.inner
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .matches_domain(domain)
+        self.current_set().matches_domain(domain)
     }
 }
 
@@ -214,6 +211,9 @@ struct GeoNeeds {
 
 struct RulesState {
     revision: u64,
+    /// Bumped whenever an input consumed by [`compile_inputs`] changes, so a
+    /// lock-free compile can detect a concurrent state update before publishing.
+    input_seq: u64,
     data_dir: String,
     raw_rules: Vec<String>,
     slots: Vec<Arc<ProviderSlot>>,
@@ -232,6 +232,7 @@ impl Default for RulesState {
     fn default() -> Self {
         Self {
             revision: 0,
+            input_seq: 0,
             data_dir: String::new(),
             raw_rules: Vec::new(),
             slots: Vec::new(),
@@ -440,6 +441,7 @@ pub(crate) fn reload(
         st.geo_needs = needs;
         st.assets = assets;
         st.revision += 1;
+        st.input_seq += 1;
     }
 
     recompute_and_apply();
@@ -482,14 +484,28 @@ fn parse_raw_config(yaml: &str) -> Result<meow_config::raw::RawConfig, String> {
 }
 
 fn recompute_and_apply() {
-    let compiled = {
+    let compiled = loop {
+        // Snapshot compile inputs under a short lock, compile outside it, then
+        // take the lock only to publish. If inputs changed while compiling,
+        // retry so stale results can never overwrite newer state.
+        let (raw_rules, provider_map, parser_ctx, input_seq) = {
+            let st = state().lock().unwrap_or_else(|e| e.into_inner());
+            (
+                st.raw_rules.clone(),
+                st.provider_map.clone(),
+                st.parser_ctx.clone(),
+                st.input_seq,
+            )
+        };
+        let compiled = compile_inputs(&raw_rules, &provider_map, &parser_ctx);
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-        let compiled = compile(&st);
-        st.entries = compiled.entries;
-        st.errors = compiled.errors;
-        st.warnings = compiled.warnings;
-        st.final_target = compiled.final_target;
-        compiled.rules
+        if st.input_seq == input_seq {
+            st.entries = compiled.entries;
+            st.errors = compiled.errors;
+            st.warnings = compiled.warnings;
+            st.final_target = compiled.final_target;
+            break compiled.rules;
+        }
     };
     if let Some(tunnel) = active_tunnel() {
         tunnel.update_rules(compiled);
@@ -497,6 +513,14 @@ fn recompute_and_apply() {
 }
 
 fn compile(st: &RulesState) -> CompiledRules {
+    compile_inputs(&st.raw_rules, &st.provider_map, &st.parser_ctx)
+}
+
+fn compile_inputs(
+    raw_rules: &[String],
+    provider_map: &HashMap<String, Arc<dyn RuleSet>>,
+    parser_ctx: &ParserContext,
+) -> CompiledRules {
     let sub_rules: meow_config::sub_rules_parser::SubRuleBlocks = HashMap::new();
     let mut out = CompiledRules {
         rules: Vec::new(),
@@ -506,15 +530,15 @@ fn compile(st: &RulesState) -> CompiledRules {
         final_target: String::new(),
     };
 
-    for (i, raw) in st.raw_rules.iter().enumerate() {
+    for (i, raw) in raw_rules.iter().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         match meow_config::rule_parser::parse_one_rule_or_subrule(
             line,
-            &st.provider_map,
-            &st.parser_ctx,
+            provider_map,
+            parser_ctx,
             &sub_rules,
         ) {
             Ok(rule) => {
@@ -621,7 +645,16 @@ fn build_provider_slots(
         }
     }
     let cache = (!provider_cache.is_empty()).then(|| Path::new(provider_cache));
-    let loaded = meow_config::rule_provider::load_providers(&fast, cache, ctx, None);
+    let loaded = match meow_config::rule_provider::load_providers(&fast, cache, ctx, None, false) {
+        Ok(map) => map,
+        Err(e) => {
+            crate::log_message(
+                2,
+                &format!("proxy.rules: rule-provider load failed: {e}"),
+            );
+            HashMap::new()
+        }
+    };
 
     let mut slots = Vec::with_capacity(names.len());
     let mut provider_map: HashMap<String, Arc<dyn RuleSet>> = HashMap::new();
@@ -672,7 +705,17 @@ fn spawn_provider_loads(
             map.insert(slot.name.clone(), cfg.clone());
         }
         let cache = (!provider_cache.is_empty()).then(|| Path::new(provider_cache.as_str()));
-        let loaded = meow_config::rule_provider::load_providers(&map, cache, &ctx, None);
+        let loaded = match meow_config::rule_provider::load_providers(&map, cache, &ctx, None, false)
+        {
+            Ok(map) => map,
+            Err(e) => {
+                crate::log_message(
+                    2,
+                    &format!("proxy.rules: rule-provider load failed: {e}"),
+                );
+                HashMap::new()
+            }
+        };
         for (slot, _) in &deferred {
             match loaded.get(&slot.name) {
                 Some(provider) => {
@@ -973,6 +1016,7 @@ fn spawn_geo_downloads(pending: Vec<PendingDownload>) {
             let needs = st.geo_needs.clone();
             let assets = st.assets.clone();
             st.parser_ctx = load_ctx_from_assets(&assets, &needs);
+            st.input_seq += 1;
             drop(st);
             recompute_and_apply();
         }
@@ -1300,8 +1344,8 @@ rules:
         assert!(rules[matcher].match_metadata(&metadata("random.example", 1234), &helper));
     }
 
-    #[test]
-    fn domain_suffix_fixture_routes_to_expected_outbound() {
+    #[tokio::test]
+    async fn domain_suffix_fixture_routes_to_expected_outbound() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         reset_for_tests();
         let dir = tmp_dir("route");
@@ -1321,16 +1365,19 @@ rules:
             SmolStr::from("PROXY"),
             Arc::new(NamedProxy::new("PROXY")) as Arc<dyn Proxy>,
         );
-        tunnel.update_proxies(proxies);
+        crate::test_install_proxies(&tunnel, proxies);
         tunnel.update_rules(compiled());
 
-        let (outbound, rule, payload) = tunnel
+        let resolved = tunnel
             .inner()
             .resolve_proxy(&metadata("www.fixture.example", 443))
+            .await
             .expect("rule mode always resolves");
-        assert_eq!(outbound.name(), "PROXY");
-        assert_eq!(&*rule, "DOMAIN-SUFFIX");
-        assert_eq!(&*payload, "fixture.example");
+        assert_eq!(resolved.adapter.name(), "PROXY");
+        // meow 0.31 reports ResolvedTarget::rule_name by mihomo's display
+        // name (conn.rs normalizes it back to the wire spelling for conn.list).
+        assert_eq!(&*resolved.rule_name, "DomainSuffix");
+        assert_eq!(&*resolved.rule_payload, "fixture.example");
     }
 
     #[test]
@@ -1619,5 +1666,146 @@ rules:
         assert_eq!(snap["final"], "DIRECT");
         assert!(snap["rules"].as_array().unwrap().is_empty());
         assert!(snap["geo"]["assets"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn provider_slot_matches_live_set_swap_without_rebuild() {
+        let slot = ProviderSlot::new(
+            "swap".to_string(),
+            "inline".to_string(),
+            RuleSetBehavior::Domain,
+            "domain".to_string(),
+            String::new(),
+        );
+        let helper = RuleMatchHelper;
+        assert_eq!(slot.behavior(), RuleSetBehavior::Domain);
+        assert_eq!(slot.len(), 0);
+        assert!(slot.is_empty());
+        assert!(!slot.matches(&metadata("one.example", 443), &helper));
+        assert!(!slot.matches_domain("one.example"));
+        assert!(!slot.should_resolve_ip());
+        assert!(!slot.should_find_process());
+
+        let first: Arc<dyn RuleSet> = Arc::from(meow_rules::build_rule_set(
+            RuleSetBehavior::Domain,
+            &["one.example".to_string()],
+            &ParserContext::empty(),
+        ));
+        slot.install(first, 1, 100);
+        assert_eq!(slot.len(), 1);
+        assert!(!slot.is_empty());
+        assert!(slot.matches(&metadata("one.example", 443), &helper));
+        assert!(slot.matches_domain("one.example"));
+        assert!(!slot.matches(&metadata("two.example", 443), &helper));
+
+        let second: Arc<dyn RuleSet> = Arc::from(meow_rules::build_rule_set(
+            RuleSetBehavior::Domain,
+            &["two.example".to_string(), "three.example".to_string()],
+            &ParserContext::empty(),
+        ));
+        slot.install(second, 2, 200);
+        assert_eq!(slot.len(), 2);
+        assert!(!slot.matches(&metadata("one.example", 443), &helper));
+        assert!(slot.matches(&metadata("two.example", 443), &helper));
+        assert!(slot.matches_domain("three.example"));
+        let status = slot.status_json();
+        assert_eq!(status["status"], "loaded");
+        assert_eq!(status["count"], 2);
+        assert_eq!(status["updatedAtMs"], 200_000);
+    }
+
+    #[test]
+    fn provider_slot_releases_read_lock_before_matching() {
+        use std::sync::{mpsc, Condvar, Mutex as StdMutex};
+
+        struct BlockingRuleSet {
+            entered: mpsc::Sender<()>,
+            release: Arc<(StdMutex<bool>, Condvar)>,
+        }
+
+        impl RuleSet for BlockingRuleSet {
+            fn behavior(&self) -> RuleSetBehavior {
+                RuleSetBehavior::Domain
+            }
+
+            fn matches(&self, _metadata: &Metadata, _helper: &RuleMatchHelper) -> bool {
+                let _ = self.entered.send(());
+                let (lock, cvar) = &*self.release;
+                let mut released = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*released {
+                    released = cvar.wait(released).unwrap_or_else(|e| e.into_inner());
+                }
+                true
+            }
+
+            fn len(&self) -> usize {
+                1
+            }
+
+            fn matches_domain(&self, _domain: &str) -> bool {
+                true
+            }
+        }
+
+        let slot = Arc::new(ProviderSlot::new(
+            "lock".to_string(),
+            "inline".to_string(),
+            RuleSetBehavior::Domain,
+            "domain".to_string(),
+            String::new(),
+        ));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let release = Arc::new((StdMutex::new(false), Condvar::new()));
+        slot.install(
+            Arc::new(BlockingRuleSet {
+                entered: entered_tx,
+                release: Arc::clone(&release),
+            }),
+            1,
+            1,
+        );
+
+        let reader_slot = Arc::clone(&slot);
+        let reader = std::thread::spawn(move || {
+            let helper = RuleMatchHelper;
+            reader_slot.matches(&metadata("blocked.example", 443), &helper)
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("blocking match entered");
+
+        let installer_slot = Arc::clone(&slot);
+        let installer = std::thread::spawn(move || {
+            let next: Arc<dyn RuleSet> = Arc::from(meow_rules::build_rule_set(
+                RuleSetBehavior::Domain,
+                &["fresh.example".to_string()],
+                &ParserContext::empty(),
+            ));
+            installer_slot.install(next, 1, 2);
+            let _ = done_tx.send(());
+        });
+        let installed_without_waiting = done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .is_ok();
+        // Always release the blocked match so a failure never leaves a thread
+        // wedged before the assertion runs.
+        {
+            let (lock, cvar) = &*release;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cvar.notify_all();
+        }
+        assert!(
+            installed_without_waiting,
+            "provider install must not wait for an in-flight match"
+        );
+        installer.join().expect("installer thread");
+        assert!(
+            reader.join().expect("reader thread"),
+            "the in-flight match keeps its snapshot result"
+        );
+        assert_eq!(slot.len(), 1);
+        assert!(slot.matches_domain("fresh.example"));
+        assert!(!slot.matches_domain("blocked.example"));
     }
 }

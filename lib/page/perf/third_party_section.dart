@@ -130,9 +130,11 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
   void initState() {
     super.initState();
     _service = widget.service ?? ThirdPartyPerfService();
-    _intervalStore = widget.intervalStore ?? const SharedPrefsPerfIntervalStore();
+    _intervalStore =
+        widget.intervalStore ?? const SharedPrefsPerfIntervalStore();
     _targetStore = widget.targetStore ?? const SharedPrefsPerfTargetStore();
-    _alertStore = widget.alertStore ?? const SharedPrefsPerfAlertSettingsStore();
+    _alertStore =
+        widget.alertStore ?? const SharedPrefsPerfAlertSettingsStore();
     _alertDispatcher = PerfAlertDispatcher(
       notifier: widget.alertNotifier ?? LocalPerfAlertNotifier(),
     );
@@ -425,9 +427,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
       settings: _alertSettings,
     );
     if (alerts.isEmpty) return;
-    unawaited(
-      _alertDispatcher.dispatch(alerts, settings: _alertSettings),
-    );
+    unawaited(_alertDispatcher.dispatch(alerts, settings: _alertSettings));
   }
 
   /// 更新并持久化告警设置；启用时立即评估一次。
@@ -562,32 +562,36 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
   Widget _statusRow(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final (IconData icon, String title, String subtitle, Color color) =
-        switch (_status) {
+    final (
+      IconData icon,
+      String title,
+      String subtitle,
+      Color color,
+    ) = switch (_status) {
       ShizukuStatus.available => (
-          TablerIcons.shield_filled,
-          'Shizuku 已授权',
-          '可读取任意应用 CPU / 内存 / 帧卡顿',
-          scheme.primary,
-        ),
+        TablerIcons.shield_filled,
+        'Shizuku 已授权',
+        '可读取任意应用 CPU / 内存 / 帧卡顿',
+        scheme.primary,
+      ),
       ShizukuStatus.permissionDenied => (
-          TablerIcons.shield,
-          '需要 Shizuku',
-          '本应用尚未获得 Shizuku 授权',
-          scheme.error,
-        ),
+        TablerIcons.shield,
+        '需要 Shizuku',
+        '本应用尚未获得 Shizuku 授权',
+        scheme.error,
+      ),
       ShizukuStatus.binderUnavailable => (
-          TablerIcons.shield,
-          '需要 Shizuku',
-          'Shizuku 未运行，请先在 Shizuku 应用中启动',
-          scheme.error,
-        ),
+        TablerIcons.shield,
+        '需要 Shizuku',
+        'Shizuku 未运行，请先在 Shizuku 应用中启动',
+        scheme.error,
+      ),
       ShizukuStatus.unknown => (
-          TablerIcons.shield,
-          '正在检查 Shizuku…',
-          '正在检测 Shizuku 服务状态',
-          scheme.onSurfaceVariant,
-        ),
+        TablerIcons.shield,
+        '正在检查 Shizuku…',
+        '正在检测 Shizuku 服务状态',
+        scheme.onSurfaceVariant,
+      ),
     };
     return Container(
       padding: AppSpacing.allMD,
@@ -716,12 +720,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
               color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                '采样间隔',
-                style: theme.textTheme.bodyMedium,
-              ),
-            ),
+            Expanded(child: Text('采样间隔', style: theme.textTheme.bodyMedium)),
           ],
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -774,8 +773,9 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
               Expanded(
                 child: FilledButton.tonalIcon(
                   key: const Key('perf_startup_cold'),
-                  onPressed:
-                      canMeasure ? () => _measureStartup(cold: true) : null,
+                  onPressed: canMeasure
+                      ? () => _measureStartup(cold: true)
+                      : null,
                   icon: _measuringStartup
                       ? const AppLoading(size: AppLoadingSize.small)
                       : const Icon(
@@ -789,8 +789,9 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
               Expanded(
                 child: FilledButton.tonalIcon(
                   key: const Key('perf_startup_warm'),
-                  onPressed:
-                      canMeasure ? () => _measureStartup(cold: false) : null,
+                  onPressed: canMeasure
+                      ? () => _measureStartup(cold: false)
+                      : null,
                   icon: _measuringStartup
                       ? const AppLoading(size: AppLoadingSize.small)
                       : const Icon(
@@ -825,7 +826,9 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
                 _badge(
                   context,
                   result.mode == 'warm' ? '热启动' : '冷启动',
-                  color: result.mode == 'warm' ? scheme.tertiary : scheme.primary,
+                  color: result.mode == 'warm'
+                      ? scheme.tertiary
+                      : scheme.primary,
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
@@ -886,7 +889,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
             value: _alertSettings.notify,
             onChanged: on
                 ? (value) =>
-                    _setAlertSettings(_alertSettings.copyWith(notify: value))
+                      _setAlertSettings(_alertSettings.copyWith(notify: value))
                 : null,
           ),
           _alertSwitchRow(
@@ -897,7 +900,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
             value: _alertSettings.banner,
             onChanged: on
                 ? (value) =>
-                    _setAlertSettings(_alertSettings.copyWith(banner: value))
+                      _setAlertSettings(_alertSettings.copyWith(banner: value))
                 : null,
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -918,8 +921,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
               initial: _alertSettings.cpuPercent,
               unit: '%',
               hint: '总占用超过该百分比时告警',
-              apply: (value) =>
-                  _alertSettings.copyWith(cpuPercent: value),
+              apply: (value) => _alertSettings.copyWith(cpuPercent: value),
             ),
           ),
           _thresholdRow(
@@ -932,8 +934,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
               initial: _alertSettings.temperatureC,
               unit: '°C',
               hint: '最高温度超过该值时告警',
-              apply: (value) =>
-                  _alertSettings.copyWith(temperatureC: value),
+              apply: (value) => _alertSettings.copyWith(temperatureC: value),
             ),
           ),
           _thresholdRow(
@@ -946,8 +947,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
               initial: _alertSettings.jankPercent,
               unit: '%',
               hint: '卡顿帧占比超过该百分比时告警',
-              apply: (value) =>
-                  _alertSettings.copyWith(jankPercent: value),
+              apply: (value) => _alertSettings.copyWith(jankPercent: value),
             ),
           ),
           _thresholdRow(
@@ -1014,12 +1014,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
         child: Row(
           children: [
-            Expanded(
-              child: Text(
-                label,
-                style: theme.textTheme.bodyMedium,
-              ),
-            ),
+            Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
             Text(
               value,
               style: theme.textTheme.bodyMedium?.copyWith(
@@ -1273,13 +1268,21 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
           Row(
             children: [
               Expanded(
-                child: _rateValue(context, '接收', _last?.rxBytesPerSec,
-                    scheme.primary),
+                child: _rateValue(
+                  context,
+                  '接收',
+                  _last?.rxBytesPerSec,
+                  scheme.primary,
+                ),
               ),
               const SizedBox(width: AppSpacing.md),
               Expanded(
-                child: _rateValue(context, '发送', _last?.txBytesPerSec,
-                    scheme.tertiary),
+                child: _rateValue(
+                  context,
+                  '发送',
+                  _last?.txBytesPerSec,
+                  scheme.tertiary,
+                ),
               ),
             ],
           ),
@@ -1288,29 +1291,26 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
             _emptyHint(context, '网络数据不可用（部分系统可能不支持）'),
           ],
           const SizedBox(height: AppSpacing.sm),
-          _adaptiveTiles(
-            context,
-            <Widget Function(double width)>[
-              (width) => _chartTile(
-                    context,
-                    width: width,
-                    label: '接收速率',
-                    value: _rateText(_last?.rxBytesPerSec),
-                    color: scheme.primary,
-                    values: _rxSeries,
-                    minY: 0,
-                  ),
-              (width) => _chartTile(
-                    context,
-                    width: width,
-                    label: '发送速率',
-                    value: _rateText(_last?.txBytesPerSec),
-                    color: scheme.tertiary,
-                    values: _txSeries,
-                    minY: 0,
-                  ),
-            ],
-          ),
+          _adaptiveTiles(context, <Widget Function(double width)>[
+            (width) => _chartTile(
+              context,
+              width: width,
+              label: '接收速率',
+              value: _rateText(_last?.rxBytesPerSec),
+              color: scheme.primary,
+              values: _rxSeries,
+              minY: 0,
+            ),
+            (width) => _chartTile(
+              context,
+              width: width,
+              label: '发送速率',
+              value: _rateText(_last?.txBytesPerSec),
+              color: scheme.tertiary,
+              values: _txSeries,
+              minY: 0,
+            ),
+          ]),
         ],
       ),
     );
@@ -1385,8 +1385,16 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
                 _metric(context, 'PSS', _mbText(smaps.pssKb)),
                 _metric(context, 'RSS', _mbText(smaps.rssKb)),
                 _metric(context, 'Shared', _mbText(smaps.sharedKb)),
-                _metric(context, 'Private Dirty', _mbText(smaps.privateDirtyKb)),
-                _metric(context, 'Private Clean', _mbText(smaps.privateCleanKb)),
+                _metric(
+                  context,
+                  'Private Dirty',
+                  _mbText(smaps.privateDirtyKb),
+                ),
+                _metric(
+                  context,
+                  'Private Clean',
+                  _mbText(smaps.privateCleanKb),
+                ),
               ],
             ),
     );
@@ -1514,8 +1522,11 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
         children: [
           Row(
             children: [
-              _badge(context, entry.kind ?? '—',
-                  color: theme.colorScheme.error),
+              _badge(
+                context,
+                entry.kind ?? '—',
+                color: theme.colorScheme.error,
+              ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
@@ -1674,10 +1685,9 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
       builder: (context, constraints) {
         const double gap = AppSpacing.md;
         const double minTileWidth = 180;
-        final double tileWidth =
-            constraints.maxWidth >= minTileWidth * 2 + gap
-                ? (constraints.maxWidth - gap) / 2
-                : constraints.maxWidth;
+        final double tileWidth = constraints.maxWidth >= minTileWidth * 2 + gap
+            ? (constraints.maxWidth - gap) / 2
+            : constraints.maxWidth;
         return Wrap(
           spacing: gap,
           runSpacing: gap,
@@ -1710,10 +1720,9 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
       builder: (context, constraints) {
         const double gap = AppSpacing.md;
         const double minTileWidth = 180;
-        final double tileWidth =
-            constraints.maxWidth >= minTileWidth * 2 + gap
-                ? (constraints.maxWidth - gap) / 2
-                : constraints.maxWidth;
+        final double tileWidth = constraints.maxWidth >= minTileWidth * 2 + gap
+            ? (constraints.maxWidth - gap) / 2
+            : constraints.maxWidth;
         return Wrap(
           spacing: gap,
           runSpacing: gap,
@@ -1757,9 +1766,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
               context,
               width: tileWidth,
               label: 'FPS',
-              value: _last?.fps == null
-                  ? null
-                  : _last!.fps!.toStringAsFixed(1),
+              value: _last?.fps == null ? null : _last!.fps!.toStringAsFixed(1),
               color: scheme.secondary,
               values: _fpsSeries,
               minY: 0,
@@ -1855,9 +1862,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
 
   /// 保留 [digits] 位小数的数值；`null` → 「不可用」。
   static String _decimalOrUnavailable(double? value, int digits) =>
-      value == null || !value.isFinite
-          ? '不可用'
-          : value.toStringAsFixed(digits);
+      value == null || !value.isFinite ? '不可用' : value.toStringAsFixed(digits);
 
   /// 整数文本；`null` → 「不可用」。
   static String _intOrUnavailable(int? value) =>
@@ -1866,14 +1871,14 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
   /// 毫秒文本（2 位小数）；`null` → 「不可用」。
   static String _msOrUnavailable(double? value) =>
       value == null || !value.isFinite
-          ? '不可用'
-          : '${value.toStringAsFixed(2)} ms';
+      ? '不可用'
+      : '${value.toStringAsFixed(2)} ms';
 
   /// mAh 文本（2 位小数）；`null` → 「不可用」。
   static String _mahOrUnavailable(double? value) =>
       value == null || !value.isFinite
-          ? '不可用'
-          : '${value.toStringAsFixed(2)} mAh';
+      ? '不可用'
+      : '${value.toStringAsFixed(2)} mAh';
 
   /// 唤醒锁时长人类可读；`null` → 「不可用」。
   static String _wakeOrUnavailable(int? ms) =>
@@ -2002,6 +2007,7 @@ class _AppPickerSheetState extends State<_AppPickerSheet> {
                 itemBuilder: (context, index) {
                   final app = apps[index];
                   return ListTile(
+                    contentPadding: EdgeInsets.zero,
                     dense: true,
                     leading: Icon(
                       app.isSystem
@@ -2103,10 +2109,7 @@ class _PerfThresholdSheetState extends State<_PerfThresholdSheet> {
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         textInputAction: TextInputAction.done,
         onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(
-          suffixText: widget.unit,
-          isDense: true,
-        ),
+        decoration: InputDecoration(suffixText: widget.unit, isDense: true),
       ),
       actions: [
         TextButton(

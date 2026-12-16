@@ -325,32 +325,123 @@ class RequestDebugCollectionSectionState
           child: store.collections.isEmpty
               ? _buildEmpty(context)
               : displayed.isEmpty
-                  ? _buildSearchEmpty(context)
-                  : canReorder
-                      ? ReorderableListView(
-                          padding: AppSpacing.onlyVerticalSM,
-                          buildDefaultDragHandles: false,
-                          onReorderItem: (oldIndex, newIndex) {
-                            _facade.store
-                                .reorderCollection(null, oldIndex, newIndex);
-                            _persist();
-                          },
-                          children: [
-                            for (var i = 0; i < roots.length; i++)
-                              _buildFolder(context, roots[i], 0, displayed,
-                                  siblingIndex: i, reorderable: true),
-                          ],
-                        )
-                      : ListView(
-                          padding: AppSpacing.onlyVerticalSM,
-                          children: [
-                            for (final c in roots)
-                              _buildFolder(context, c, 0, displayed),
-                          ],
-                        ),
+              ? _buildSearchEmpty(context)
+              : canReorder && _sorting
+              // 排序模式（可拖拽重排）保留嵌套 ReorderableListView 路径；
+              // 普通浏览态走扁平化懒加载列表。
+              ? ReorderableListView(
+                  padding: AppSpacing.onlyVerticalSM,
+                  buildDefaultDragHandles: false,
+                  onReorderItem: (oldIndex, newIndex) {
+                    _facade.store.reorderCollection(null, oldIndex, newIndex);
+                    _persist();
+                  },
+                  children: [
+                    for (var i = 0; i < roots.length; i++)
+                      _buildFolder(
+                        context,
+                        roots[i],
+                        0,
+                        displayed,
+                        siblingIndex: i,
+                        reorderable: true,
+                      ),
+                  ],
+                )
+              : _buildLazyTree(
+                  context,
+                  roots,
+                  displayed,
+                  reorderable: canReorder,
+                ),
         ),
       ],
     );
+  }
+
+  /// 扁平化当前可见节点：折叠 / 未命中搜索的子树不进入行列表；
+  /// [ListView.builder] 仅构建视口附近的节点。
+  Widget _buildLazyTree(
+    BuildContext context,
+    List<DebugCollection> roots,
+    List<DebugCollection> displayed, {
+    required bool reorderable,
+  }) {
+    final rows = _flattenVisibleRows(roots, displayed);
+    return ListView.builder(
+      padding: AppSpacing.onlyVerticalSM,
+      itemCount: rows.length,
+      itemBuilder: (context, index) =>
+          _buildLazyRow(context, rows[index], reorderable: reorderable),
+    );
+  }
+
+  List<_CollectionRow> _flattenVisibleRows(
+    List<DebugCollection> roots,
+    List<DebugCollection> displayed,
+  ) {
+    final byParent = <String?, List<DebugCollection>>{};
+    for (final c in displayed) {
+      (byParent[c.parentId] ??= <DebugCollection>[]).add(c);
+    }
+    final siblingIndex = <String, int>{};
+    for (final siblings in byParent.values) {
+      for (var i = 0; i < siblings.length; i++) {
+        siblingIndex[siblings[i].id] = i;
+      }
+    }
+
+    final rows = <_CollectionRow>[];
+    void visit(DebugCollection collection, int depth) {
+      rows.add(_FolderRow(collection, depth, siblingIndex[collection.id] ?? 0));
+      if (_collapsed.contains(collection.id)) return;
+      final children = byParent[collection.id] ?? const <DebugCollection>[];
+      for (final child in children) {
+        visit(child, depth + 1);
+      }
+      for (var i = 0; i < collection.requests.length; i++) {
+        rows.add(_RequestRow(collection.requests[i], depth + 1, i));
+      }
+      if (collection.requests.isEmpty && children.isEmpty) {
+        rows.add(_EmptyFolderRow(collection, depth));
+      }
+    }
+
+    for (final root in roots) {
+      visit(root, 0);
+    }
+    return rows;
+  }
+
+  Widget _buildLazyRow(
+    BuildContext context,
+    _CollectionRow row, {
+    required bool reorderable,
+  }) {
+    switch (row) {
+      case _FolderRow(:final collection, :final depth, :final siblingIndex):
+        return KeyedSubtree(
+          key: Key('request-debug-folder-node-${collection.id}'),
+          child: _buildFolderHeader(
+            context,
+            collection,
+            depth,
+            expanded: !_collapsed.contains(collection.id),
+            siblingIndex: siblingIndex,
+            reorderable: reorderable,
+          ),
+        );
+      case _RequestRow(:final request, :final depth, :final index):
+        return _buildRequest(
+          context,
+          request,
+          depth,
+          index: index,
+          reorderable: reorderable,
+        );
+      case _EmptyFolderRow(:final collection, :final depth):
+        return _buildEmptyFolderRow(context, collection, depth);
+    }
   }
 
   Widget _buildHeader(BuildContext context) {
@@ -365,18 +456,14 @@ class RequestDebugCollectionSectionState
     );
   }
 
-  Widget _buildFolder(
+  Widget _buildFolderHeader(
     BuildContext context,
     DebugCollection collection,
-    int depth,
-    List<DebugCollection> collections, {
+    int depth, {
+    required bool expanded,
     int siblingIndex = 0,
     bool reorderable = false,
   }) {
-    final expanded = !_collapsed.contains(collection.id);
-    final children =
-        collections.where((c) => c.parentId == collection.id).toList();
-
     final tile = ListTile(
       key: Key('request-debug-collection-${collection.id}'),
       contentPadding: EdgeInsets.only(
@@ -432,13 +519,15 @@ class RequestDebugCollectionSectionState
             itemBuilder: (_) => [
               PopupMenuItem<String>(
                 key: Key(
-                    'request-debug-collection-new-request-${collection.id}'),
+                  'request-debug-collection-new-request-${collection.id}',
+                ),
                 value: 'request',
                 child: const Text('新建请求'),
               ),
               PopupMenuItem<String>(
-                key:
-                    Key('request-debug-collection-new-folder-${collection.id}'),
+                key: Key(
+                  'request-debug-collection-new-folder-${collection.id}',
+                ),
                 value: 'folder',
                 child: const Text('新建子文件夹'),
               ),
@@ -464,17 +553,58 @@ class RequestDebugCollectionSectionState
     );
 
     // 跨文件夹拖拽移动：把请求拖到本文件夹标题即移入本集合。
-    final folderHeader = reorderable
-        ? DragTarget<DebugRequest>(
-            onWillAcceptWithDetails: (details) =>
-                details.data.collectionId != collection.id,
-            onAcceptWithDetails: (details) {
-              _facade.store.moveRequest(details.data.id, collection.id);
-              _persist();
-            },
-            builder: (context, candidate, rejected) => tile,
-          )
-        : tile;
+    if (!reorderable) return tile;
+    return DragTarget<DebugRequest>(
+      onWillAcceptWithDetails: (details) =>
+          details.data.collectionId != collection.id,
+      onAcceptWithDetails: (details) {
+        _facade.store.moveRequest(details.data.id, collection.id);
+        _persist();
+      },
+      builder: (context, candidate, rejected) => tile,
+    );
+  }
+
+  Widget _buildEmptyFolderRow(
+    BuildContext context,
+    DebugCollection collection,
+    int depth,
+  ) {
+    return Padding(
+      key: Key('request-debug-collection-empty-${collection.id}'),
+      padding: EdgeInsets.only(
+        left: AppSpacing.xxxl + depth * AppSpacing.lg,
+        bottom: AppSpacing.sm,
+      ),
+      child: Text(
+        '暂无请求',
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+
+  /// 排序模式（可拖拽重排）下的递归树节点。
+  Widget _buildFolder(
+    BuildContext context,
+    DebugCollection collection,
+    int depth,
+    List<DebugCollection> collections, {
+    int siblingIndex = 0,
+    bool reorderable = false,
+  }) {
+    final expanded = !_collapsed.contains(collection.id);
+    final children = collections
+        .where((c) => c.parentId == collection.id)
+        .toList();
+    final folderHeader = _buildFolderHeader(
+      context,
+      collection,
+      depth,
+      expanded: expanded,
+      siblingIndex: siblingIndex,
+      reorderable: reorderable,
+    );
 
     return Column(
       key: Key('request-debug-folder-node-${collection.id}'),
@@ -488,14 +618,23 @@ class RequestDebugCollectionSectionState
               physics: const NeverScrollableScrollPhysics(),
               buildDefaultDragHandles: false,
               onReorderItem: (oldIndex, newIndex) {
-                _facade.store
-                    .reorderCollection(collection.id, oldIndex, newIndex);
+                _facade.store.reorderCollection(
+                  collection.id,
+                  oldIndex,
+                  newIndex,
+                );
                 _persist();
               },
               children: [
                 for (var i = 0; i < children.length; i++)
-                  _buildFolder(context, children[i], depth + 1, collections,
-                      siblingIndex: i, reorderable: true),
+                  _buildFolder(
+                    context,
+                    children[i],
+                    depth + 1,
+                    collections,
+                    siblingIndex: i,
+                    reorderable: true,
+                  ),
               ],
             )
           else
@@ -512,27 +651,20 @@ class RequestDebugCollectionSectionState
               },
               children: [
                 for (var i = 0; i < collection.requests.length; i++)
-                  _buildRequest(context, collection.requests[i], depth + 1,
-                      index: i, reorderable: true),
+                  _buildRequest(
+                    context,
+                    collection.requests[i],
+                    depth + 1,
+                    index: i,
+                    reorderable: true,
+                  ),
               ],
             )
           else
             for (final request in collection.requests)
               _buildRequest(context, request, depth + 1),
           if (collection.requests.isEmpty && children.isEmpty)
-            Padding(
-              key: Key('request-debug-collection-empty-${collection.id}'),
-              padding: EdgeInsets.only(
-                left: AppSpacing.xxxl + depth * AppSpacing.lg,
-                bottom: AppSpacing.sm,
-              ),
-              child: Text(
-                '暂无请求',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-              ),
-            ),
+            _buildEmptyFolderRow(context, collection, depth),
         ],
       ],
     );
@@ -595,8 +727,8 @@ class RequestDebugCollectionSectionState
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             )
           : null,
       isThreeLine: false,
@@ -736,4 +868,32 @@ class RequestDebugCollectionSectionState
       ),
     );
   }
+}
+
+/// 集合树懒加载列表的可见行描述。
+sealed class _CollectionRow {
+  const _CollectionRow();
+}
+
+class _FolderRow extends _CollectionRow {
+  const _FolderRow(this.collection, this.depth, this.siblingIndex);
+
+  final DebugCollection collection;
+  final int depth;
+  final int siblingIndex;
+}
+
+class _RequestRow extends _CollectionRow {
+  const _RequestRow(this.request, this.depth, this.index);
+
+  final DebugRequest request;
+  final int depth;
+  final int index;
+}
+
+class _EmptyFolderRow extends _CollectionRow {
+  const _EmptyFolderRow(this.collection, this.depth);
+
+  final DebugCollection collection;
+  final int depth;
 }

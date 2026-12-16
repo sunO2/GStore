@@ -595,6 +595,129 @@ void main() {
     // …但**绝不**渲染配置正文（其中可能含密钥）。
     expect(find.textContaining('super-secret-value'), findsNothing);
     expect(find.textContaining('配置正文已省略'), findsWidgets);
+    // 配置卡文案不再出现字面量 Markdown 星号。
+    expect(find.textContaining('**'), findsNothing);
+    expect(find.textContaining('只展示摘要，绝不渲染正文'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏：日志级别 5 段控件包横向滚动容器且不溢出', (tester) async {
+    final facade = _FakeDiagnosticsFacade();
+    tester.view.physicalSize = const Size(320, 2000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(page(facade));
+    await _flush(tester);
+
+    final selector = find.byKey(const Key('diagnostics_log_level_selector'));
+    expect(selector, findsOneWidget);
+    expect(
+      find.ancestor(
+        of: selector,
+        matching: find.byKey(const Key('diagnostics_log_level_scroll')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<SingleChildScrollView>(
+        find.byKey(const Key('diagnostics_log_level_scroll')),
+      ).scrollDirection,
+      Axis.horizontal,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('日志 / 规则列表首屏限制展示数量，显示更多后展开', (tester) async {
+    final facade = _FakeDiagnosticsFacade()
+      ..logRecords = List<LogRecord>.generate(
+        30,
+        (int i) => LogRecord(
+          cursor: i + 1,
+          tsMs: 1700000000000 + i,
+          level: ProxyLogLevel.info,
+          kind: ProxyLogKind.message,
+          message: 'log-$i',
+        ),
+      )
+      ..rules = RulesSnapshot(
+        rules: List<RuleLine>.generate(
+          30,
+          (int i) => RuleLine(
+            index: i,
+            lineNumber: i + 1,
+            line: 'DOMAIN-SUFFIX,example$i.com,PROXY',
+            type: 'DOMAIN-SUFFIX',
+            value: 'example$i.com',
+            target: 'PROXY',
+          ),
+        ),
+        finalTarget: 'DIRECT',
+        count: 30,
+        revision: 1,
+      );
+    _useLargeViewport(tester);
+    await tester.pumpWidget(page(facade));
+    await _flush(tester);
+
+    // 日志：默认 20 条，第 21 条未渲染。
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_log_record_1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_log_record_20')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_log_record_21')),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('diagnostics_log_show_more')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('diagnostics_log_show_more')));
+    await _flush(tester);
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_log_record_21')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_log_record_30')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('diagnostics_log_show_more')), findsNothing);
+
+    // 滚到规则卡片（日志展开后规则卡片可能落在懒构建窗口外）。
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('diagnostics_rules_show_more')),
+      400,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _flush(tester);
+
+    // 规则：索引从 0 起，默认展示 0..19，第 20 条（第 21 项）未渲染。
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_rule_19')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_rule_20')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const Key('diagnostics_rules_show_more')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('diagnostics_rules_show_more')));
+    await _flush(tester);
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_rule_20')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('diagnostics_rule_29')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('diagnostics_rules_show_more')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

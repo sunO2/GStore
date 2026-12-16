@@ -86,7 +86,9 @@
 | `PROXY_REQUEST_EXPORT_TOO_LARGE` | proxy | 507 | `requests.export` 单个导出的总字节数（CSV + JSON）超过硬上限 `REQUEST_EXPORT_MAX_BYTES`（64 MiB）；**在写任何文件之前**拒绝，绝不留下半写文件（Todo 10） |
 | `PROXY_REQUEST_EXPORT_FILTER_INVALID` | proxy | 422 | `requests.export` 的 `filter` 不是合法的 `RequestFilter` 对象（非对象或字段类型错误，如 `uid` 非数字）（Todo 10） |
 | `PROXY_REQUEST_CURSOR_INVALID` | proxy | 422 | `requests.get` 的 `cursor` 存在但非非负整数（Todo 10） |
-| `PROXY_CONN_NOT_FOUND` | proxy | 404 | `conn.close` 收到本模块从未跟踪过的连接 id（既不在活动表，也不在「最近关闭」墓碑内）（Todo 17） |
+| `PROXY_CONN_NOT_FOUND` | proxy | 404 | `conn.close`/`conn.detail` 收到本模块从未跟踪过的连接 id（既不在活动表，也不在「最近关闭」墓碑内）（Todo 17） |
+| `PROXY_LOGBOOK_QUERY_INVALID` | proxy | 422 | `logbook.get` 的 `level`/查询参数非法（level 仅接受 `info`/`warning`/`error`） |
+| `PROXY_LEDGER_QUERY_INVALID` | proxy | 422 | `stats.ledger.get` 日期非法（非 `YYYY-MM-DD`）、`from > to` 或区间超过 731 天 |
 | `PROXY_CLASH_API_FAILED` | proxy | 500 | `diagnostics.clash_api.start` 无法绑定 `127.0.0.1:<port>` 或无法启动其 runtime/线程（Todo 18） |
 | `PROXY_DATAPLANE_DEAD` | proxy | —（supervisor 事件） | TUN 数据面 worker（reader/egress/ingress）在隧道存活时意外结束或 panic：以结构化 `proxy.state` 的 `error.code` 上报**原始**原因并触发有界退避重启；预算耗尽后置为 `dataplane_failed`（Todo 24） |
 

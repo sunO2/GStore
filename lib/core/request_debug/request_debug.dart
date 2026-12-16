@@ -11,6 +11,7 @@ export 'capture_mapping.dart';
 export 'code_gen.dart';
 export 'curl_codec.dart';
 export 'debug_cookie_jar.dart';
+export 'debug_http_dns.dart';
 export 'debug_models.dart';
 export 'debug_response.dart';
 export 'raw_request.dart';

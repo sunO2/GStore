@@ -375,8 +375,13 @@ struct WsSession {
 /// the disk-bound pending queue.
 pub(crate) struct CaptureStore {
     pub(crate) records: VecDeque<CaptureSummary>,
-    /// `recordId → index within `records``. Rebuilt after an eviction.
+    /// `recordId → absolute ring slot` below. The slot is relative to the ring's
+    /// lifetime base, so evicting the front is O(1) and never reindexes the map:
+    /// `index = slot - ring_base`. Deleting a middle record decrements later
+    /// slots once instead of rebuilding the whole map.
     pub(crate) by_record_id: HashMap<u64, usize>,
+    /// Absolute slot of `records.front()`. Incremented on front eviction.
+    ring_base: usize,
     /// Next `recordId` to assign. Restored from the DB high-water mark on a
     /// restart so numbering never restarts from 0.
     pub(crate) next_record_id: u64,
@@ -390,9 +395,11 @@ pub(crate) struct CaptureStore {
     /// `startedAtMs` of the oldest retained record, or 0 when empty.
     pub(crate) window_start_ms: u64,
     /// Durable timeline, when a data dir was configured. `None` is memory-only.
-    pub(crate) db: Option<Persist>,
+    /// Wrapped in its own mutex so SQLite I/O happens outside the global store
+    /// lock (data-plane pushes never wait on a flush/detail read).
+    pub(crate) db: Option<Arc<Mutex<Persist>>>,
     /// Bounded queue of full records awaiting the next durable flush.
-    pub(crate) pending: VecDeque<CaptureRecord>,
+    pub(crate) pending: VecDeque<Arc<CaptureRecord>>,
     /// Running byte estimate of `pending` (the bodies dominate).
     pub(crate) pending_bytes: usize,
     /// `now_ms` of the last durable flush (0 = never), for the 5s gate.
@@ -411,6 +418,7 @@ impl CaptureStore {
         Self {
             records: VecDeque::with_capacity(CAPTURE_RING_CAP),
             by_record_id: HashMap::new(),
+            ring_base: 0,
             next_record_id: 1,
             next_cursor: 0,
             cap: CAPTURE_RING_CAP,
@@ -427,6 +435,13 @@ impl CaptureStore {
         }
     }
 
+    /// Resolve a `recordId` to its current deque index without rebuilding a map.
+    fn ring_index(&self, record_id: u64) -> Option<usize> {
+        let slot = *self.by_record_id.get(&record_id)?;
+        let idx = slot.checked_sub(self.ring_base)?;
+        (idx < self.records.len()).then_some(idx)
+    }
+
     /// Append `record`, assigning it the next monotonic `record_id` (the value
     /// already in `record.record_id`, minted by the MITM layer for its own
     /// bookkeeping, is ignored — the store is the authority). The full record is
@@ -439,7 +454,7 @@ impl CaptureStore {
         self.next_cursor = id;
         record.record_id = id;
         let summary = summarize(&record);
-        self.by_record_id.insert(id, self.records.len());
+        self.by_record_id.insert(id, self.ring_base + self.records.len());
         self.records.push_back(summary);
         self.enqueue_pending(record);
         while self.records.len() > self.cap {
@@ -447,8 +462,8 @@ impl CaptureStore {
                 break;
             };
             self.by_record_id.remove(&front.record_id);
+            self.ring_base += 1;
             self.evicted += 1;
-            self.reindex();
         }
         self.window_start_ms = self.records.front().map(|r| r.started_at_ms).unwrap_or(0);
         id
@@ -532,6 +547,15 @@ impl CaptureStore {
         if record.resp_body.len() > CAPTURE_BODY_MAX_BYTES {
             record.resp_body.truncate(CAPTURE_BODY_MAX_BYTES);
         }
+        self.enqueue_pending_shared(Arc::new(record));
+    }
+
+    /// Enqueue an already-accounted full record. Used on the initial push and
+    /// when a failed flush re-queues its drained batch without re-cloning bodies.
+    fn enqueue_pending_shared(&mut self, record: Arc<CaptureRecord>) {
+        if self.db.is_none() {
+            return;
+        }
         self.pending_bytes = self.pending_bytes.saturating_add(record_size(&record));
         self.pending.push_back(record);
         while self.pending.len() > CAPTURE_FLUSH_QUEUE_CAP
@@ -545,27 +569,39 @@ impl CaptureStore {
         }
     }
 
-    /// Rebuild `byRecordId` after a deque eviction shifted every index.
-    fn reindex(&mut self) {
-        self.by_record_id.clear();
-        for (i, r) in self.records.iter().enumerate() {
-            self.by_record_id.insert(r.record_id, i);
+    /// Take the pending batch for a durable write, returning the DB handle and
+    /// drained records. Runs under the store lock; the caller performs the
+    /// SQLite transaction **after** releasing it.
+    fn take_flush_batch(
+        &mut self,
+        now: u64,
+        force: bool,
+    ) -> Option<(Arc<Mutex<Persist>>, Vec<Arc<CaptureRecord>>, u64)> {
+        let db = Arc::clone(self.db.as_ref()?);
+        if self.pending.is_empty() {
+            return None;
         }
+        if !force
+            && self.last_persist_ms != 0
+            && now.saturating_sub(self.last_persist_ms) < CAPTURE_PERSIST_INTERVAL_MS
+        {
+            return None;
+        }
+        self.last_persist_ms = now;
+        let batch: Vec<Arc<CaptureRecord>> = self.pending.drain(..).collect();
+        self.pending_bytes = 0;
+        Some((db, batch, now))
     }
 
-    /// The actual durable write: one transaction that upserts the pending full
-    /// records then prunes cap-first, then by the 7-day window. Returns rows
-    /// pruned.
-    fn do_flush(&mut self, now: u64) -> usize {
-        if self.db.is_none() || self.pending.is_empty() {
-            return 0;
-        }
-        let batch: Vec<CaptureRecord> = self.pending.drain(..).collect();
-        self.pending_bytes = 0;
-        let result = match self.db.as_mut() {
-            Some(db) => db.upsert_batch(&batch, now),
-            None => Ok(0),
-        };
+    /// Apply the result of a flush whose SQLite transaction already ran outside
+    /// the store lock. On failure re-queue the batch (bounded by the pending
+    /// caps) so a transient error never loses records or memory bounds.
+    fn complete_flush(
+        &mut self,
+        result: rusqlite::Result<usize>,
+        batch: Vec<Arc<CaptureRecord>>,
+        now: u64,
+    ) -> usize {
         match result {
             Ok(pruned) => {
                 self.lost_records += pruned as u64;
@@ -574,27 +610,30 @@ impl CaptureStore {
             }
             Err(e) => {
                 crate::log_message(2, &format!("proxy.captures: flush failed: {e}"));
-                // Keep the bodies bounded while retrying: re-queue what still fits.
-                for r in batch {
-                    self.enqueue_pending(r);
+                if self.db.is_none() {
+                    return 0;
+                }
+                // Keep the bodies bounded while retrying: put the failed batch
+                // back ahead of anything queued while the flush was in flight,
+                // then enforce both caps oldest-first.
+                let batch_bytes: usize = batch.iter().map(|r| record_size(r)).sum();
+                let mut combined: VecDeque<Arc<CaptureRecord>> = batch.into_iter().collect();
+                combined.append(&mut self.pending);
+                self.pending = combined;
+                self.pending_bytes = self.pending_bytes.saturating_add(batch_bytes);
+                while self.pending.len() > CAPTURE_FLUSH_QUEUE_CAP
+                    || self.pending_bytes > CAPTURE_FLUSH_QUEUE_BYTES
+                {
+                    let Some(front) = self.pending.pop_front() else {
+                        break;
+                    };
+                    self.pending_bytes =
+                        self.pending_bytes.saturating_sub(record_size(&front));
+                    self.dropped += 1;
                 }
                 0
             }
         }
-    }
-
-    /// [`do_flush`](Self::do_flush) behind the 5s interval gate.
-    fn maybe_flush(&mut self, now: u64) -> usize {
-        if self.db.is_none() || self.pending.is_empty() {
-            return 0;
-        }
-        if self.last_persist_ms != 0
-            && now.saturating_sub(self.last_persist_ms) < CAPTURE_PERSIST_INTERVAL_MS
-        {
-            return 0;
-        }
-        self.last_persist_ms = now;
-        self.do_flush(now)
     }
 
     /// Replace the ring with the seeded window rows and restore cursor
@@ -603,6 +642,7 @@ impl CaptureStore {
     fn adopt_seed(&mut self, rows: Vec<CaptureSummary>, db: &Persist) {
         self.records.clear();
         self.by_record_id.clear();
+        self.ring_base = 0;
         for r in rows {
             let id = r.record_id;
             self.by_record_id.insert(id, self.records.len());
@@ -616,13 +656,18 @@ impl CaptureStore {
 
     /// One page ordered `recordId` ascending, `recordId > since`. DB-authoritative
     /// when a durable sink is configured; the ring is the near-term fallback.
+    #[cfg(test)]
     pub(crate) fn snapshot(&self, since: u64, limit: usize, filter: &CaptureFilter) -> CapturePage {
         match &self.db {
-            Some(db) => self.snapshot_from_db(db, since, limit, filter),
+            Some(db) => {
+                let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+                self.snapshot_from_db(&guard, since, limit, filter)
+            }
             None => self.snapshot_from_ring(since, limit, filter),
         }
     }
 
+    #[cfg(test)]
     fn snapshot_from_db(
         &self,
         db: &Persist,
@@ -674,79 +719,99 @@ impl CaptureStore {
     /// (unflushed) queue is checked first so a just-completed exchange is never
     /// a false `PROXY_CAPTURE_NOT_FOUND`; then the durable row; then the ring
     /// summary as the memory-only fallback.
+    #[cfg(test)]
     pub(crate) fn detail(&self, record_id: u64) -> Result<Option<CaptureDetail>, ModuleError> {
         if let Some(full) = self.pending.iter().find(|r| r.record_id == record_id) {
-            return self.guard_body_size(CaptureDetail::from_full(full));
+            return guard_body_size(CaptureDetail::from_full(full));
         }
         if let Some(db) = &self.db {
-            let row = db.load_detail(record_id).map_err(store_failed)?;
+            let row = {
+                let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+                guard.load_detail(record_id).map_err(store_failed)?
+            };
             if let Some(detail) = row {
-                return self.guard_body_size(detail);
+                return guard_body_size(detail);
             }
         }
-        if let Some(idx) = self.by_record_id.get(&record_id) {
-            return Ok(Some(CaptureDetail::from_summary(&self.records[*idx])));
-        }
-        Ok(None)
+        Ok(self.detail_from_ring(record_id))
     }
 
-    fn guard_body_size(&self, d: CaptureDetail) -> Result<Option<CaptureDetail>, ModuleError> {
-        if d.req_body.len() > CAPTURE_BODY_MAX_BYTES || d.resp_body.len() > CAPTURE_BODY_MAX_BYTES {
-            return Err(ModuleError::new(
-                StatusCode::ResourceExhausted,
-                ERR_CAPTURE_BODY_TOO_LARGE,
-                format!(
-                    "capture record {} body exceeds CAPTURE_BODY_MAX_BYTES",
-                    d.record_id
-                ),
-            ));
+    fn detail_from_ring(&self, record_id: u64) -> Option<CaptureDetail> {
+        if let Some(idx) = self.ring_index(record_id) {
+            return Some(CaptureDetail::from_summary(&self.records[idx]));
         }
-        Ok(Some(d))
+        None
     }
 
-    /// Drop every retained record (ring, pending flush and durable table) while
-    /// keeping `recordId`/cursor numbering monotonic. Returns the count cleared.
+    /// Drop every retained record (ring, pending flush, open WS accumulation and
+    /// durable table) while keeping `recordId`/cursor numbering monotonic.
+    /// Returns the count cleared.
     pub(crate) fn clear(&mut self) -> Result<u64, ModuleError> {
         let count = match &self.db {
-            Some(db) => db.count(0).map_err(store_failed)? as u64,
+            Some(db) => db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .count(0)
+                .map_err(store_failed)? as u64,
             None => self.records.len() as u64,
         };
         self.records.clear();
         self.by_record_id.clear();
+        self.ring_base = 0;
         self.pending.clear();
         self.pending_bytes = 0;
         self.window_start_ms = 0;
+        self.ws_sessions.clear();
         if let Some(db) = &self.db {
-            db.clear().map_err(store_failed)?;
+            db.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear()
+                .map_err(store_failed)?;
         }
         Ok(count)
     }
 
-    /// Remove one record from the ring (rebuilding the index), the pending flush
-    /// queue and the durable table. `true` when the record actually existed;
-    /// idempotent — an absent id is a `false` no-op, never an error. A durable
-    /// delete failure is logged and reported `false`, so `captures.get`
+    /// Remove one record from the ring (updating the slot index in one pass), the
+    /// pending flush queue and the durable table. `true` when the record actually
+    /// existed; idempotent — an absent id is a `false` no-op, never an error. A
+    /// durable delete failure is logged and reported `false`, so `captures.get`
     /// (DB-authoritative) can never claim a success it did not persist.
     pub(crate) fn delete(&mut self, record_id: u64) -> bool {
         let db_removed = match &self.db {
-            Some(db) => match db.delete(record_id) {
-                Ok(n) => n > 0,
-                Err(e) => {
-                    crate::log_message(2, &format!("proxy.captures: delete failed: {e}"));
-                    return false;
+            Some(db) => {
+                let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.delete(record_id) {
+                    Ok(n) => n > 0,
+                    Err(e) => {
+                        crate::log_message(2, &format!("proxy.captures: delete failed: {e}"));
+                        return false;
+                    }
                 }
-            },
+            }
             None => false,
         };
-        let ring_removed = self.by_record_id.contains_key(&record_id);
-        if ring_removed {
-            self.records.retain(|r| r.record_id != record_id);
-            self.reindex();
-            self.window_start_ms = self.records.front().map(|r| r.started_at_ms).unwrap_or(0);
-        }
+        let ring_removed = if let Some(slot) = self.by_record_id.remove(&record_id) {
+            let idx = slot.checked_sub(self.ring_base);
+            match idx.filter(|idx| *idx < self.records.len()) {
+                Some(idx) => {
+                    self.records.remove(idx);
+                    for v in self.by_record_id.values_mut() {
+                        if *v > slot {
+                            *v -= 1;
+                        }
+                    }
+                    self.window_start_ms =
+                        self.records.front().map(|r| r.started_at_ms).unwrap_or(0);
+                    true
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
         let pending_before = self.pending.len();
         if pending_before != 0 {
-            let mut kept: VecDeque<CaptureRecord> = VecDeque::with_capacity(pending_before);
+            let mut kept: VecDeque<Arc<CaptureRecord>> = VecDeque::with_capacity(pending_before);
             while let Some(record) = self.pending.pop_front() {
                 if record.record_id == record_id {
                     self.pending_bytes = self.pending_bytes.saturating_sub(record_size(&record));
@@ -759,6 +824,21 @@ impl CaptureStore {
         let pending_removed = self.pending.len() != pending_before;
         db_removed || ring_removed || pending_removed
     }
+}
+
+/// Defensive `captures.detail` body cap (507) shared by the local/global paths.
+fn guard_body_size(d: CaptureDetail) -> Result<Option<CaptureDetail>, ModuleError> {
+    if d.req_body.len() > CAPTURE_BODY_MAX_BYTES || d.resp_body.len() > CAPTURE_BODY_MAX_BYTES {
+        return Err(ModuleError::new(
+            StatusCode::ResourceExhausted,
+            ERR_CAPTURE_BODY_TOO_LARGE,
+            format!(
+                "capture record {} body exceeds CAPTURE_BODY_MAX_BYTES",
+                d.record_id
+            ),
+        ));
+    }
+    Ok(Some(d))
 }
 
 /// A durable capture-store read/write failure (`PROXY_CAPTURE_STORE_FAILED`,
@@ -967,7 +1047,11 @@ impl Persist {
     /// Upsert `records` and prune in one transaction: **cap-first** (keep the
     /// newest `max_rows` by `finished_at_ms`), then delete rows older than the
     /// 7-day window. Returns rows pruned.
-    fn upsert_batch(&mut self, records: &[CaptureRecord], now: u64) -> rusqlite::Result<usize> {
+    fn upsert_batch(
+        &mut self,
+        records: &[Arc<CaptureRecord>],
+        now: u64,
+    ) -> rusqlite::Result<usize> {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
@@ -1006,6 +1090,7 @@ impl Persist {
                    failure_reason=excluded.failure_reason",
             )?;
             for r in records {
+                let r = r.as_ref();
                 let ws_frames = serde_json::to_string(
                     &r.ws_frames
                         .iter()
@@ -1303,8 +1388,36 @@ fn with_store<R>(f: impl FnOnce(&mut CaptureStore) -> R) -> R {
     TEST_STORE.with(|s| f(&mut s.borrow_mut()))
 }
 
+/// Abstraction over the store lock so the lock-releasing DB paths below run
+/// identically against the process-global store and a shared test store.
+trait StoreAccess {
+    fn with<R>(&self, f: impl FnOnce(&mut CaptureStore) -> R) -> R;
+}
+
+struct GlobalStore;
+
+impl StoreAccess for GlobalStore {
+    fn with<R>(&self, f: impl FnOnce(&mut CaptureStore) -> R) -> R {
+        with_store(f)
+    }
+}
+
 /// The configured durable-sink directory (or `None` while memory-only).
 static CONFIGURED_DIR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Install the SQLite-backed sinks for the shipping module, reusing the same
+/// sink `Arc`s so repeated `configure` calls are cheap and safe. Tests exercise
+/// the sinks directly (`install_store_sinks_for_tests`), never through a
+/// process-global side effect.
+#[cfg(not(test))]
+fn install_store_sinks() {
+    static CAPTURE_SINK_INST: OnceLock<Arc<dyn CaptureSink>> = OnceLock::new();
+    static WS_SINK_INST: OnceLock<Arc<dyn WsFrameSink>> = OnceLock::new();
+    let capture = CAPTURE_SINK_INST.get_or_init(|| Arc::new(StoreSink));
+    crate::mitm::set_capture_sink(Arc::clone(capture));
+    let ws = WS_SINK_INST.get_or_init(|| Arc::new(StoreWsSink));
+    crate::mitm::set_ws_frame_sink(Arc::clone(ws));
+}
 
 /// Configure the durable capture sink (`<dir>/proxy_captures.db`), seed the ring
 /// with the window rows and restore `recordId` continuity. An empty/absent
@@ -1314,14 +1427,11 @@ pub(crate) fn configure(data_dir: &str) {
 }
 
 /// [`configure`] with an explicit clock, so restart/retention tests are
-/// deterministic.
+/// deterministic. Repeated calls with the same `data_dir` while the DB is open
+/// are idempotent (no re-open, no re-seed, no lost/flushed pending).
 pub(crate) fn configure_at(data_dir: &str, now: u64) {
-    // Install the SQLite-backed sink for the shipping module (tests exercise
-    // the sink directly, never through a process-global side effect).
     #[cfg(not(test))]
-    crate::mitm::set_capture_sink(Arc::new(StoreSink));
-    #[cfg(not(test))]
-    crate::mitm::set_ws_frame_sink(Arc::new(StoreWsSink));
+    install_store_sinks();
     let dir = data_dir.trim();
     if dir.is_empty() {
         crate::log_message(
@@ -1330,45 +1440,167 @@ pub(crate) fn configure_at(data_dir: &str, now: u64) {
         );
         return;
     }
+    let same_dir = CONFIGURED_DIR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+        == Some(dir);
+    if same_dir && with_store(|st| st.db.is_some()) {
+        return;
+    }
     let path = format!("{}/proxy_captures.db", dir.trim_end_matches('/'));
-    with_store(|st| {
-        st.do_flush(now);
-        match Persist::open(&path) {
-            Ok(persist) => {
-                match persist.seed(now, st.cap) {
-                    Ok(rows) => st.adopt_seed(rows, &persist),
-                    Err(e) => {
-                        crate::log_message(2, &format!("proxy.captures: seed {path} failed: {e}"))
-                    }
+    // Flush the old sink outside the store lock before switching/opening.
+    flush_via(&GlobalStore, now, true);
+    let opened = with_store(|st| match Persist::open(&path) {
+        Ok(persist) => {
+            match persist.seed(now, st.cap) {
+                Ok(rows) => st.adopt_seed(rows, &persist),
+                Err(e) => {
+                    crate::log_message(2, &format!("proxy.captures: seed {path} failed: {e}"))
                 }
-                st.pending.clear();
-                st.pending_bytes = 0;
-                st.last_persist_ms = 0;
-                st.lost_records = 0;
-                st.retention_floor_ms = Some(now.saturating_sub(CAPTURE_RETENTION_MS));
-                st.db = Some(persist);
-                crate::log_message(1, &format!("proxy.captures: persistence enabled at {path}"));
             }
-            Err(e) => crate::log_message(2, &format!("proxy.captures: open {path} failed: {e}")),
+            st.pending.clear();
+            st.pending_bytes = 0;
+            st.last_persist_ms = 0;
+            st.lost_records = 0;
+            st.retention_floor_ms = Some(now.saturating_sub(CAPTURE_RETENTION_MS));
+            st.db = Some(Arc::new(Mutex::new(persist)));
+            crate::log_message(1, &format!("proxy.captures: persistence enabled at {path}"));
+            true
+        }
+        Err(e) => {
+            crate::log_message(2, &format!("proxy.captures: open {path} failed: {e}"));
+            false
         }
     });
-    *CONFIGURED_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_string());
+    if opened {
+        *CONFIGURED_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_string());
+    }
+}
+
+/// Run a durable flush outside the global store lock: drain the pending batch
+/// under the lock, perform the SQLite transaction under the DB mutex only, then
+/// re-acquire the store lock to apply the result/re-queue on failure.
+fn flush_via<S: StoreAccess>(store: &S, now: u64, force: bool) -> usize {
+    let Some((db, batch, now)) = store.with(|st| st.take_flush_batch(now, force)) else {
+        return 0;
+    };
+    let result = {
+        let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
+        guard.upsert_batch(&batch, now)
+    };
+    store.with(|st| st.complete_flush(result, batch, now))
+}
+
+/// Flush the bounded pending queue immediately, ignoring the 5s interval gate.
+/// Returns rows pruned. A no-op without a configured sink or with nothing
+/// pending.
+pub(crate) fn flush_now(now: u64) -> usize {
+    flush_via(&GlobalStore, now, true)
 }
 
 /// Flush the bounded pending queue when the 5s interval has elapsed. Returns
 /// rows pruned. A no-op without a configured sink or with nothing pending.
 pub(crate) fn maybe_persist(now: u64) -> usize {
-    with_store(|st| st.maybe_flush(now))
+    flush_via(&GlobalStore, now, false)
+}
+
+/// One page of the capture timeline over the process-global store. The DB query
+/// runs outside the store lock so a slow SQLite read never blocks captures.
+fn snapshot_via<S: StoreAccess>(
+    store: &S,
+    since: u64,
+    limit: usize,
+    filter: &CaptureFilter,
+) -> CapturePage {
+    let plan = store.with(|st| {
+        st.db.as_ref().map(|db| {
+            (
+                Arc::clone(db),
+                st.retention_floor_ms.unwrap_or(0),
+                st.next_cursor,
+                st.cap,
+                st.dropped,
+                st.evicted,
+            )
+        })
+    });
+    if let Some((db, floor, next_cursor, capacity, dropped, evicted)) = plan {
+        let result = {
+            let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.load_page(since, limit, floor, filter) {
+                Ok(records) => {
+                    let first_cursor = guard.min_record_id(floor).unwrap_or(0);
+                    let retained = guard.count(floor).unwrap_or(0);
+                    Ok(CapturePage {
+                        records,
+                        next_cursor,
+                        first_cursor,
+                        retained,
+                        capacity,
+                        dropped,
+                        evicted,
+                    })
+                }
+                Err(e) => Err(e),
+            }
+        };
+        match result {
+            Ok(page) => return page,
+            Err(e) => {
+                crate::log_message(2, &format!("proxy.captures: read failed: {e}"));
+            }
+        }
+        return store.with(|st| st.snapshot_from_ring(since, limit, filter));
+    }
+    store.with(|st| st.snapshot_from_ring(since, limit, filter))
 }
 
 /// One page of the capture timeline over the process-global store.
 pub(crate) fn snapshot(since: u64, limit: usize, filter: &CaptureFilter) -> CapturePage {
-    with_store(|st| st.snapshot(since, limit, filter))
+    snapshot_via(&GlobalStore, since, limit, filter)
+}
+
+/// One full record by `recordId` over the process-global store. A pending record
+/// is cloned as an `Arc` and a durable row is read after releasing the store
+/// lock, so a large body read never blocks `push_full`.
+fn detail_via<S: StoreAccess>(
+    store: &S,
+    record_id: u64,
+) -> Result<Option<CaptureDetail>, ModuleError> {
+    enum Lookup {
+        Pending(Arc<CaptureRecord>),
+        Db(Arc<Mutex<Persist>>),
+        Ring,
+    }
+    let lookup = store.with(|st| {
+        if let Some(full) = st.pending.iter().find(|r| r.record_id == record_id) {
+            return Lookup::Pending(Arc::clone(full));
+        }
+        match &st.db {
+            Some(db) => Lookup::Db(Arc::clone(db)),
+            None => Lookup::Ring,
+        }
+    });
+    match lookup {
+        Lookup::Pending(full) => guard_body_size(CaptureDetail::from_full(&full)),
+        Lookup::Db(db) => {
+            let row = {
+                let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+                guard.load_detail(record_id).map_err(store_failed)?
+            };
+            if let Some(detail) = row {
+                return guard_body_size(detail);
+            }
+            store.with(|st| Ok(st.detail_from_ring(record_id)))
+        }
+        Lookup::Ring => store.with(|st| Ok(st.detail_from_ring(record_id))),
+    }
 }
 
 /// One full record by `recordId` over the process-global store.
 pub(crate) fn detail(record_id: u64) -> Result<Option<CaptureDetail>, ModuleError> {
-    with_store(|st| st.detail(record_id))
+    detail_via(&GlobalStore, record_id)
 }
 
 /// Delete one record over the process-global store. Bumps the shared dirty
@@ -1429,8 +1661,7 @@ pub(crate) fn get_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
     let cursor = req.cursor.unwrap_or(0);
     let limit = req.limit.unwrap_or(DEFAULT_CAPTURE_LIMIT);
     let page = snapshot(cursor, limit, &req.filter);
-    let data = serde_json::to_value(&page).map_err(|e| ModuleError::internal(e.to_string()))?;
-    crate::ok_data(data)
+    crate::ok_serialized(&page)
 }
 
 /// `captures.detail` arm. An unknown `recordId` is `PROXY_CAPTURE_NOT_FOUND`
@@ -1440,11 +1671,7 @@ pub(crate) fn detail_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
         ModuleError::invalid_arg(format!("captures.detail payload must be a JSON object: {e}"))
     })?;
     match detail(req.record_id)? {
-        Some(d) => {
-            let data =
-                serde_json::to_value(&d).map_err(|e| ModuleError::internal(e.to_string()))?;
-            crate::ok_data(data)
-        }
+        Some(d) => crate::ok_serialized(&d),
         None => Err(ModuleError::new(
             StatusCode::ModuleNotFound,
             ERR_CAPTURE_NOT_FOUND,
@@ -1578,21 +1805,70 @@ struct RuleFile {
     rules: Vec<CaptureRule>,
 }
 
+/// Precompiled URL matcher owned by a published [`RuleEntry`]. Building it once
+/// on publish/load removes all runtime compilation/allocation (and the old
+/// global regex cache mutex) from the dataplane hit path.
+#[derive(Clone)]
+enum CompiledMatcher {
+    Exact,
+    Prefix,
+    /// Precompiled glob pattern tokens (`*`, `?`, or literal chars).
+    Glob(Arc<[char]>),
+    /// `None` when a corrupt loaded rule carries an uncompilable regex; such a
+    /// rule simply never matches.
+    Regex(Option<Arc<regex::Regex>>),
+}
+
+impl CompiledMatcher {
+    fn compile(match_type: &str, pattern: &str) -> Self {
+        match match_type {
+            RULE_MATCH_PREFIX => Self::Prefix,
+            RULE_MATCH_GLOB => Self::Glob(pattern.chars().collect::<Vec<_>>().into()),
+            RULE_MATCH_REGEX => Self::Regex(regex::Regex::new(pattern).ok().map(Arc::new)),
+            // `exact` and any unknown type degrade to exact match.
+            _ => Self::Exact,
+        }
+    }
+
+    fn matches(&self, pattern: &str, url: &str) -> bool {
+        match self {
+            Self::Exact => pattern == url,
+            Self::Prefix => url.starts_with(pattern),
+            Self::Glob(tokens) => glob_tokens_match(tokens, url),
+            Self::Regex(re) => re.as_ref().map(|re| re.is_match(url)).unwrap_or(false),
+        }
+    }
+}
+
 /// One rule in the published table. `hitCount` is an atomic so a dataplane hit
 /// is counted without ever taking the writer mutex; the wire `hitCount` is
 /// materialized on read/persist.
 struct RuleEntry {
     rule: CaptureRule,
+    matcher: CompiledMatcher,
     hits: AtomicU64,
 }
 
 impl RuleEntry {
     fn new(mut rule: CaptureRule, hits: u64) -> Arc<Self> {
         rule.hit_count = 0;
+        let matcher = CompiledMatcher::compile(&rule.match_type, &rule.url);
         Arc::new(Self {
             rule,
+            matcher,
             hits: AtomicU64::new(hits),
         })
+    }
+
+    fn matches(&self, method: &str, url: &str) -> bool {
+        self.rule.enabled
+            && self
+                .rule
+                .method
+                .as_deref()
+                .map(|m| m.eq_ignore_ascii_case(method))
+                .unwrap_or(true)
+            && self.matcher.matches(&self.rule.url, url)
     }
 
     fn materialize(&self) -> CaptureRule {
@@ -1659,7 +1935,7 @@ impl RuleStore {
     /// Match the first enabled rule and count the hit without a writer lock.
     fn match_rule(&self, method: &str, url: &str) -> Option<CaptureRule> {
         let snapshot = self.snapshot();
-        let entry = snapshot.iter().find(|e| rule_matches(&e.rule, method, url))?;
+        let entry = snapshot.iter().find(|e| e.matches(method, url))?;
         entry.hits.fetch_add(1, Ordering::Relaxed);
         Some(entry.materialize())
     }
@@ -2008,79 +2284,96 @@ impl CaptureRuleSource for StoreRuleSource {
 }
 
 /// An *enabled* rule matches its `url` **by `match_type`**, plus the optional
-/// method filter (absent = any method; present = case-insensitive).
+/// method filter (absent = any method; present = case-insensitive). Ad-hoc/test
+/// helper over a plain [`CaptureRule`]; the production hit path (`match_rule`)
+/// uses the precompiled [`RuleEntry`] matcher instead.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn rule_matches(rule: &CaptureRule, method: &str, url: &str) -> bool {
-    rule.enabled
-        && rule
-            .method
-            .as_deref()
-            .map(|m| m.eq_ignore_ascii_case(method))
-            .unwrap_or(true)
-        && url_matches(&rule.match_type, &rule.url, url)
-}
-
-/// Match `url` against a rule pattern by [`CaptureRule::match_type`]. An unknown
-/// type degrades to `exact`, so a corrupt store can never match unexpectedly.
-fn url_matches(match_type: &str, pattern: &str, url: &str) -> bool {
-    match match_type {
-        RULE_MATCH_PREFIX => url.starts_with(pattern),
-        RULE_MATCH_GLOB => glob_matches(pattern, url),
-        RULE_MATCH_REGEX => compiled_regex(pattern)
+    if !rule.enabled {
+        return false;
+    }
+    if let Some(m) = rule.method.as_deref() {
+        if !m.eq_ignore_ascii_case(method) {
+            return false;
+        }
+    }
+    match rule.match_type.as_str() {
+        RULE_MATCH_PREFIX => url.starts_with(&rule.url),
+        RULE_MATCH_GLOB => glob_matches(&rule.url, url),
+        RULE_MATCH_REGEX => regex::Regex::new(&rule.url)
             .map(|re| re.is_match(url))
             .unwrap_or(false),
-        _ => pattern == url,
+        // `exact` and any unknown type degrade to exact, so a corrupt store can
+        // never match unexpectedly.
+        _ => rule.url == url,
     }
 }
 
 /// `*` matches any run (including empty, across `/`); `?` matches exactly one
-/// character. Linear-time two-pointer match, no backtracking allocation.
+/// Unicode scalar. Two-pointer match with no allocation (byte-offset stepping,
+/// preserving UTF-8 character semantics).
+#[cfg_attr(not(test), allow(dead_code))]
 fn glob_matches(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
     let (mut pi, mut ti) = (0usize, 0usize);
     let mut star: Option<usize> = None;
     let mut star_ti = 0usize;
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
+    while ti < text.len() {
+        let tc = text[ti..].chars().next().expect("ti is a char boundary");
+        let pc = pattern[pi..].chars().next();
+        if pi < pattern.len() && (pc == Some('?') || pc == Some(tc)) {
+            pi += pc.map(char::len_utf8).unwrap_or(0);
+            ti += tc.len_utf8();
+        } else if pi < pattern.len() && pc == Some('*') {
             star = Some(pi);
             star_ti = ti;
             pi += 1;
         } else if let Some(sp) = star {
             pi = sp + 1;
-            star_ti += 1;
+            let Some(c) = text[star_ti..].chars().next() else {
+                return false;
+            };
+            star_ti += c.len_utf8();
             ti = star_ti;
         } else {
             return false;
         }
     }
-    while pi < p.len() && p[pi] == '*' {
+    while pi < pattern.len() && pattern[pi..].chars().next() == Some('*') {
         pi += 1;
     }
-    pi == p.len()
+    pi == pattern.len()
 }
 
-/// Compile a rule regex behind a small bounded cache so the dataplane never
-/// recompiles a pattern on every hit. The `regex` crate is linear-time, so a
-/// user-supplied pattern cannot catastrophically backtrack.
-fn compiled_regex(pattern: &str) -> Option<std::sync::Arc<regex::Regex>> {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-    const CACHE_CAP: usize = 256;
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<regex::Regex>>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(hit) = map.get(pattern) {
-        return hit.clone();
+/// Precompiled-token form of [`glob_matches`]: `pattern` is already a char
+/// slice, and `text` is stepped by UTF-8 byte offsets without allocating.
+fn glob_tokens_match(pattern: &[char], text: &str) -> bool {
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < text.len() {
+        let tc = text[ti..].chars().next().expect("ti is a char boundary");
+        if pi < pattern.len() && (pattern[pi] == '?' || pattern[pi] == tc) {
+            pi += 1;
+            ti += tc.len_utf8();
+        } else if pi < pattern.len() && pattern[pi] == '*' {
+            star = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            let Some(c) = text[star_ti..].chars().next() else {
+                return false;
+            };
+            star_ti += c.len_utf8();
+            ti = star_ti;
+        } else {
+            return false;
+        }
     }
-    let compiled = regex::Regex::new(pattern).ok().map(Arc::new);
-    if map.len() >= CACHE_CAP {
-        map.clear();
+    while pi < pattern.len() && pattern[pi] == '*' {
+        pi += 1;
     }
-    map.insert(pattern.to_string(), compiled.clone());
-    compiled
+    pi == pattern.len()
 }
 
 /// Match the first enabled rule, bump its `hitCount`, and return a snapshot.
@@ -2156,15 +2449,15 @@ pub(crate) fn install_store_sinks_for_tests() {
 /// Flush the pending queue immediately (no interval gate). Test seam.
 #[cfg(test)]
 pub(crate) fn flush_for_tests(now: u64) -> usize {
-    with_store(|st| st.do_flush(now))
+    flush_via(&GlobalStore, now, true)
 }
 
 /// Flush pending writes and drop the connection — simulates a process close in
 /// the restart round-trip test.
 #[cfg(test)]
 pub(crate) fn close_for_tests(now: u64) {
+    let _ = flush_via(&GlobalStore, now, true);
     with_store(|st| {
-        st.do_flush(now);
         st.db = None;
     });
 }
@@ -2181,7 +2474,9 @@ pub(crate) fn next_record_id_for_tests() -> u64 {
 
 #[cfg(test)]
 pub(crate) fn db_row_count_for_tests() -> Option<usize> {
-    with_store(|st| st.db.as_ref().and_then(|db| db.count(0).ok()))
+    let db = with_store(|st| st.db.clone())?;
+    let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+    guard.count(0).ok()
 }
 
 #[cfg(test)]
@@ -3402,5 +3697,441 @@ mod tests {
 
         rules_reset_for_tests();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ==================== R2: ring index / persistence / matcher tests ====================
+
+    struct SharedStore(Mutex<CaptureStore>);
+
+    impl StoreAccess for SharedStore {
+        fn with<R>(&self, f: impl FnOnce(&mut CaptureStore) -> R) -> R {
+            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut guard)
+        }
+    }
+
+    /// Full-cap eviction no longer rebuilds the index; small-cap eviction,
+    /// deletion and the ring fallback detail lookup must agree field-by-field.
+    #[test]
+    fn captures_small_cap_eviction_and_delete_keep_index_consistent() {
+        let mut st = CaptureStore::fresh();
+        st.cap = 3;
+        let ids: Vec<u64> = (0..7)
+            .map(|i| st.push_full(fixture(i, 1_000 + i as u64), 1_000 + i as u64))
+            .collect();
+        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(st.records.len(), 3);
+        assert_eq!(st.evicted, 4);
+        assert_eq!(st.window_start_ms, 1_004);
+        for id in [5u64, 6, 7] {
+            assert_eq!(st.detail(id).unwrap().unwrap().record_id, id);
+        }
+        assert!(st.detail(4).unwrap().is_none(), "evicted id has no ring detail");
+
+        assert!(st.delete(6));
+        let page = st.snapshot(0, 10, &CaptureFilter::default());
+        assert_eq!(
+            page.records.iter().map(|r| r.record_id).collect::<Vec<_>>(),
+            vec![5, 7],
+            "middle delete keeps order"
+        );
+        assert!(st.detail(6).unwrap().is_none());
+        assert_eq!(st.detail(5).unwrap().unwrap().record_id, 5);
+        assert_eq!(st.detail(7).unwrap().unwrap().record_id, 7);
+        assert_eq!(st.by_record_id.len(), st.records.len());
+        assert_eq!(st.window_start_ms, 1_004);
+
+        let id8 = st.push_full(fixture(7, 1_007), 1_007);
+        let id9 = st.push_full(fixture(8, 1_008), 1_008);
+        assert_eq!((id8, id9), (8, 9));
+        assert_eq!(st.evicted, 5, "one more front eviction");
+        let page = st.snapshot(0, 10, &CaptureFilter::default());
+        assert_eq!(
+            page.records.iter().map(|r| r.record_id).collect::<Vec<_>>(),
+            vec![7, 8, 9]
+        );
+        assert!(st.detail(5).unwrap().is_none());
+        assert!(st.delete(7), "deleting the front record works");
+        assert_eq!(
+            st.snapshot(0, 10, &CaptureFilter::default())
+                .records
+                .iter()
+                .map(|r| r.record_id)
+                .collect::<Vec<_>>(),
+            vec![8, 9]
+        );
+        assert!(!st.delete(7), "already-deleted id is an idempotent no-op");
+        assert!(!st.delete(999));
+        for (i, rec) in st.records.iter().enumerate() {
+            assert_eq!(st.ring_index(rec.record_id), Some(i));
+        }
+    }
+
+    /// `captures.reset` also drops in-flight WS accumulation so a pre-reset
+    /// session can never emit a record after the clear; a fresh session still
+    /// emits its frames normally.
+    #[test]
+    fn captures_clear_drops_ring_pending_and_open_ws_sessions() {
+        let mut st = CaptureStore::fresh();
+        st.push_full(fixture(0, 1_000), 1_000);
+        let frame = WsFrameRecord {
+            direction: crate::mitm::WsDirection::ClientToServer,
+            opcode: "text",
+            payload_len: 3,
+            preview: b"abc".to_vec(),
+            truncated: false,
+            at_ms: 1_001,
+        };
+        st.ws_open("ws.test", "c1", "GET", "wss://ws.test/x");
+        st.ws_push_frame("ws.test", "c1", &frame);
+        st.ws_open("ws.test", "c2", "GET", "wss://ws.test/y");
+
+        let cleared = st.clear().unwrap();
+        assert_eq!(cleared, 1);
+        assert!(st.ws_sessions.is_empty(), "clear drops in-flight WS sessions");
+        let cursor = st.next_cursor;
+        st.ws_close("ws.test", "c1");
+        assert_eq!(st.next_cursor, cursor, "cleared WS session emits nothing");
+        assert!(st
+            .snapshot(0, 10, &CaptureFilter::default())
+            .records
+            .is_empty());
+
+        st.ws_open("ws.test", "c3", "GET", "wss://ws.test/z");
+        st.ws_push_frame("ws.test", "c3", &frame);
+        st.ws_close("ws.test", "c3");
+        let page = st.snapshot(0, 10, &CaptureFilter::default());
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(page.records[0].protocol, "ws");
+        assert_eq!(page.records[0].ws_frames.len(), 1);
+        assert_eq!(page.records[0].record_id, cursor + 1);
+        assert_eq!(st.next_cursor, cursor + 1);
+    }
+
+    /// Re-running `configure_at` with the same open data dir is idempotent (no
+    /// re-seed/duplicate/loss) and `flush_now` forces the pending queue to disk.
+    #[test]
+    fn captures_configure_idempotent_and_flush_now_persists_pending() {
+        reset_for_tests();
+        let dir = unique_temp_dir("configure-idempotent");
+        let dir_s = dir.to_str().unwrap().to_string();
+        configure_at(&dir_s, 1_000);
+        assert!(db_configured_for_tests());
+        with_store(|st| {
+            st.push_full(fixture(0, 1_000), 1_000);
+            st.push_full(fixture(1, 1_001), 1_001);
+        });
+        assert_eq!(db_row_count_for_tests(), Some(0), "not written yet");
+        assert_eq!(flush_now(2_000), 0, "flush_now writes without pruning");
+        assert_eq!(db_row_count_for_tests(), Some(2));
+        assert!(with_store(|st| st.pending.is_empty()));
+
+        // Same dir + open DB: must be a cheap no-op (no duplicate seed rows).
+        configure_at(&dir_s, 3_000);
+        assert!(db_configured_for_tests());
+        assert_eq!(next_record_id_for_tests(), 3);
+        let page = snapshot(0, 10, &CaptureFilter::default());
+        assert_eq!(
+            page.records.iter().map(|r| r.record_id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "idempotent configure did not duplicate or drop rows"
+        );
+        assert_eq!(page.next_cursor, 2);
+
+        // New push after idempotent configure still lands via flush_now.
+        with_store(|st| st.push_full(fixture(2, 4_000), 4_000));
+        assert_eq!(flush_now(5_000), 0);
+        assert_eq!(db_row_count_for_tests(), Some(3));
+        assert_eq!(flush_now(6_000), 0, "empty pending is a no-op");
+        assert!(with_store(|st| st.pending.is_empty()));
+
+        reset_for_tests();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A failed flush re-queues its drained batch without exceeding the pending
+    /// byte/record caps, even if new records arrived while the flush was in
+    /// flight; overflowing records are dropped and counted.
+    #[test]
+    fn captures_flush_failure_requeues_pending_within_caps() {
+        let dir = unique_temp_dir("flush-failure");
+        let persisted = Persist::open(&format!("{}/proxy_captures.db", dir.display())).unwrap();
+        let mut st = CaptureStore::fresh();
+        st.cap = 8;
+        st.db = Some(Arc::new(Mutex::new(persisted)));
+        st.retention_floor_ms = Some(0);
+        st.db
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .conn
+            .execute_batch("DROP TABLE capture_records;")
+            .unwrap();
+
+        let make = |seq: usize| {
+            let mut r = fixture(seq, 1_000 + seq as u64);
+            r.req_body = vec![b'x'; 40 * 1024];
+            r.resp_body = Vec::new();
+            r
+        };
+        for i in 0..3 {
+            st.push_full(make(i), 1_000);
+        }
+        assert_eq!(st.pending.len(), 3);
+        assert!(st.pending_bytes <= CAPTURE_FLUSH_QUEUE_BYTES);
+
+        let (db, batch, now) = st.take_flush_batch(1_000, true).unwrap();
+        assert!(st.pending.is_empty(), "batch drained while writing");
+        st.push_full(make(3), 1_000);
+        let result = {
+            let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            guard.upsert_batch(&batch, now)
+        };
+        assert!(result.is_err(), "dropped table makes the transaction fail");
+        assert_eq!(st.complete_flush(result, batch, now), 0);
+        assert!(st.pending_bytes <= CAPTURE_FLUSH_QUEUE_BYTES);
+        assert!(st.pending.len() <= CAPTURE_FLUSH_QUEUE_CAP);
+        assert!(!st.pending.is_empty(), "failed batch is retried");
+        assert!(st.dropped > 0, "overflow on requeue is counted");
+
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Capture pushes, forced flushes, snapshots and large-detail reads running
+    /// concurrently on a shared store: the SQLite work stays behind its own
+    /// mutex, never under the store lock, with no panic or data corruption.
+    #[test]
+    fn captures_concurrent_push_flush_and_detail_are_safe() {
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        let dir = unique_temp_dir("concurrent");
+        let persisted = Persist::open(&format!("{}/proxy_captures.db", dir.display())).unwrap();
+        let mut st = CaptureStore::fresh();
+        st.cap = 64;
+        st.db = Some(Arc::new(Mutex::new(persisted)));
+        st.retention_floor_ms = Some(0);
+        let shared = Arc::new(SharedStore(Mutex::new(st)));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let w_shared = Arc::clone(&shared);
+        let w_stop = Arc::clone(&stop);
+        let writer = std::thread::spawn(move || {
+            for i in 0..120u64 {
+                w_shared.with(|st| st.push_full(fixture(i as usize, 1_000 + i), 1_000 + i));
+                if i % 7 == 0 {
+                    let _ = flush_via(&*w_shared, 1_000 + i, true);
+                }
+                if i % 11 == 0 {
+                    let _ = snapshot_via(&*w_shared, 0, 32, &CaptureFilter::default());
+                }
+            }
+            w_stop.store(true, AtomicOrdering::SeqCst);
+        });
+
+        let r_shared = Arc::clone(&shared);
+        let r_stop = Arc::clone(&stop);
+        let reader = std::thread::spawn(move || {
+            let mut probes = 0u64;
+            while !r_stop.load(AtomicOrdering::Relaxed) || probes < 5 {
+                let id = r_shared.with(|st| {
+                    st.pending
+                        .back()
+                        .map(|r| r.record_id)
+                        .or_else(|| st.records.back().map(|r| r.record_id))
+                });
+                if let Some(id) = id {
+                    let detail = detail_via(&*r_shared, id).expect("detail must not error");
+                    assert!(detail.is_some());
+                    probes += 1;
+                }
+                let page = snapshot_via(&*r_shared, 0, 16, &CaptureFilter::default());
+                assert!(page.records.len() <= 16);
+                let mut prev = 0u64;
+                for rec in &page.records {
+                    assert!(rec.record_id > prev, "page is ordered ascending");
+                    prev = rec.record_id;
+                }
+                std::thread::yield_now();
+            }
+            probes
+        });
+
+        writer.join().expect("writer thread must not panic");
+        let probes = reader.join().expect("reader thread must not panic");
+        assert!(probes >= 1);
+        flush_via(&*shared, 2_000, true);
+        let page = snapshot_via(&*shared, 0, 200, &CaptureFilter::default());
+        let ids: Vec<u64> = page.records.iter().map(|r| r.record_id).collect();
+        assert_eq!(ids, (1..=120).collect::<Vec<_>>());
+        let d = detail_via(&*shared, 60).unwrap().unwrap();
+        assert_eq!(d.record_id, 60);
+
+        drop(shared);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `get_arm` / `detail_arm` keep the `{ok:true,data:...}` envelope after the
+    /// single-pass `ok_serialized` switch.
+    #[test]
+    fn captures_get_and_detail_arms_keep_ok_envelope() {
+        reset_for_tests();
+        let id = with_store(|st| st.push_full(fixture(0, 1_000), 1_000));
+        let out = get_arm(b"{}").unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["data"]["records"][0]["recordId"], id);
+        assert_eq!(v["data"]["nextCursor"], id);
+
+        let out = detail_arm(format!(r#"{{"recordId":{id}}}"#).as_bytes()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["data"]["recordId"], id);
+        assert_eq!(v["data"]["host"], "h0.example");
+    }
+
+    /// Glob matching is allocation-free over pattern/text while preserving
+    /// Unicode scalar semantics (`?` = one char, `*` = any run across `/`).
+    #[test]
+    fn capture_rules_glob_matches_unicode_chars_without_alloc() {
+        assert!(glob_matches("https://例.test/?/尾", "https://例.test/中/尾"));
+        assert!(!glob_matches("https://例.test/?/尾", "https://例.test/中文/尾"));
+        assert!(glob_matches("https://例.test/*尾", "https://例.test/a/b/尾"));
+        assert!(glob_matches("https://例.test/🦀*", "https://例.test/🦀abc"));
+        assert!(!glob_matches("https://例.test/🦀?", "https://例.test/🦀"));
+        assert!(glob_matches("*", "任意/路径/😀"));
+        assert!(glob_matches("", ""));
+
+        let tokens: Vec<char> = "https://例.test/?/尾".chars().collect();
+        assert!(glob_tokens_match(&tokens, "https://例.test/中/尾"));
+        assert!(!glob_tokens_match(&tokens, "https://例.test/中文/尾"));
+
+        let _g = rules_test_guard();
+        rules_reset_for_tests();
+        set_rule(
+            r#"{"enabled":true,"url":"https://例.test/*/段?","kind":"local","matchType":"glob"}"#,
+        )
+        .unwrap();
+        assert!(
+            match_enabled_rule("GET", "https://例.test/a/段中").is_some(),
+            "compiled glob matches Unicode"
+        );
+        assert!(
+            match_enabled_rule("GET", "https://例.test/a/段中文").is_none(),
+            "a Unicode char counts as exactly one `?`"
+        );
+        rules_reset_for_tests();
+    }
+
+    /// Disabled/method/first-match semantics plus rule-update matcher replacement
+    /// (exact → regex → prefix → disabled) preserving hitCount.
+    #[test]
+    fn capture_rules_semantics_and_update_replace_matcher() {
+        let _g = rules_test_guard();
+        rules_reset_for_tests();
+        let a = set_rule(
+            r#"{"id":"a","enabled":false,"url":"https://sem.test/x","kind":"local","statusCode":200}"#,
+        )
+        .unwrap();
+        let b = set_rule(
+            r#"{"id":"b","enabled":true,"method":"POST","url":"https://sem.test/x","kind":"local","statusCode":201}"#,
+        )
+        .unwrap();
+        let c = set_rule(
+            r#"{"id":"c","enabled":true,"url":"https://sem.test/x","kind":"local","statusCode":202}"#,
+        )
+        .unwrap();
+
+        let get = match_enabled_rule("GET", "https://sem.test/x").unwrap();
+        assert_eq!(get.id, c.id, "disabled skipped, method-mismatch skipped");
+        assert_eq!(get.status_code, Some(202));
+        let post = match_enabled_rule("post", "https://sem.test/x").unwrap();
+        assert_eq!(post.id, b.id, "first enabled matching rule wins; method is case-insensitive");
+        assert_eq!(post.status_code, Some(201));
+        let hits: HashMap<String, u64> =
+            rules_get().into_iter().map(|r| (r.id, r.hit_count)).collect();
+        assert_eq!(hits[&a.id], 0);
+        assert_eq!(hits[&b.id], 1);
+        assert_eq!(hits[&c.id], 1);
+
+        // c: exact → regex; old URL no longer matches, hitCount preserved.
+        set_rule(
+            r#"{"id":"c","enabled":true,"url":"^https://sem\\.test/re/[0-9]+$","kind":"local","statusCode":203,"matchType":"regex"}"#,
+        )
+        .unwrap();
+        assert!(
+            match_enabled_rule("GET", "https://sem.test/x").is_none(),
+            "old exact matcher must be replaced"
+        );
+        let re_hit = match_enabled_rule("GET", "https://sem.test/re/42").unwrap();
+        assert_eq!(re_hit.id, c.id);
+        assert_eq!(re_hit.status_code, Some(203));
+        assert_eq!(re_hit.hit_count, 2, "hitCount preserved across matcher update");
+
+        // c: regex → prefix; regex no longer matches.
+        set_rule(
+            r#"{"id":"c","enabled":true,"url":"https://sem.test/pre/","kind":"local","statusCode":204,"matchType":"prefix"}"#,
+        )
+        .unwrap();
+        assert!(match_enabled_rule("GET", "https://sem.test/re/42").is_none());
+        let pre_hit = match_enabled_rule("GET", "https://sem.test/pre/deep").unwrap();
+        assert_eq!(pre_hit.status_code, Some(204));
+        assert_eq!(pre_hit.hit_count, 3);
+
+        set_rule(
+            r#"{"id":"c","enabled":false,"url":"https://sem.test/pre/","kind":"local","matchType":"prefix"}"#,
+        )
+        .unwrap();
+        assert!(match_enabled_rule("GET", "https://sem.test/pre/deep").is_none());
+        assert_eq!(
+            rules_get().into_iter().find(|r| r.id == c.id).unwrap().hit_count,
+            3
+        );
+        rules_reset_for_tests();
+    }
+
+    /// A regex rule's `Arc<Regex>` is compiled once in the published entry and
+    /// reused across repeated hits; the store hit path counts every hit and
+    /// ignores misses without recompiling.
+    #[test]
+    fn capture_rules_regex_precompiled_repeated_hits_count() {
+        let _g = rules_test_guard();
+        rules_reset_for_tests();
+        let rule = set_rule(
+            r#"{"enabled":true,"url":"^https://re\\.test/[0-9]+$","kind":"replace","matchType":"regex"}"#,
+        )
+        .unwrap();
+
+        let seed = rule_fixture("precompiled", 1);
+        let entry = RuleEntry::new(
+            CaptureRule {
+                match_type: RULE_MATCH_REGEX.to_string(),
+                url: r"^https://re\.test/[0-9]+$".to_string(),
+                ..seed
+            },
+            0,
+        );
+        let ptr = match &entry.matcher {
+            CompiledMatcher::Regex(Some(re)) => Arc::as_ptr(re),
+            _ => panic!("regex rule must own a compiled matcher"),
+        };
+        for _ in 0..50 {
+            assert!(entry.matches("GET", "https://re.test/123"));
+        }
+        match &entry.matcher {
+            CompiledMatcher::Regex(Some(re)) => {
+                assert_eq!(Arc::as_ptr(re), ptr, "compiled regex Arc is reused");
+            }
+            _ => panic!("regex matcher must stay precompiled"),
+        }
+
+        for _ in 0..25 {
+            let hit = match_enabled_rule("GET", "https://re.test/7").unwrap();
+            assert_eq!(hit.id, rule.id);
+        }
+        assert!(match_enabled_rule("GET", "https://re.test/abc").is_none());
+        let got = rules_get().into_iter().find(|r| r.id == rule.id).unwrap();
+        assert_eq!(got.hit_count, 25);
+        rules_reset_for_tests();
     }
 }

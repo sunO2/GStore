@@ -104,14 +104,17 @@ Future<void> _exportPerfReport(
           children: [
             ListTile(
               key: const Key('perf_export_json'),
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(TablerIcons.braces),
               title: const Text('JSON'),
               subtitle: const Text('结构化完整报告'),
-              onTap: () => Navigator.of(sheetContext).pop(PerfReportFormat.json),
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(PerfReportFormat.json),
             ),
             const Divider(height: 1),
             ListTile(
               key: const Key('perf_export_csv'),
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(TablerIcons.table),
               title: const Text('CSV'),
               subtitle: const Text('扁平指标表格'),
@@ -182,6 +185,7 @@ Future<void> _exportPerfReport(
           children: [
             ListTile(
               key: const Key('perf_export_share'),
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(TablerIcons.share),
               title: const Text('分享'),
               onTap: () => Navigator.of(sheetContext).pop(_ReportAction.share),
@@ -189,6 +193,7 @@ Future<void> _exportPerfReport(
             const Divider(height: 1),
             ListTile(
               key: const Key('perf_export_copy'),
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(TablerIcons.copy),
               title: const Text('复制'),
               onTap: () => Navigator.of(sheetContext).pop(_ReportAction.copy),
@@ -305,8 +310,8 @@ class _AutoExportCardState extends ConsumerState<_AutoExportCard> {
     final status = !settings.enabled
         ? '关闭（默认）'
         : shouldRun
-            ? '运行中 · 每 ${settings.intervalMinutes} 分钟导出'
-            : '已开启 · 需「实时刷新」或「后台采样」运行时生效';
+        ? '运行中 · 每 ${settings.intervalMinutes} 分钟导出'
+        : '已开启 · 需「实时刷新」或「后台采样」运行时生效';
     return Card(
       margin: AppSpacing.allLG,
       child: Column(
@@ -425,6 +430,7 @@ class _AutoExportCardState extends ConsumerState<_AutoExportCard> {
                     'perf_auto_export_format_'
                     '${PerfAutoExportFormat.values[i].value}',
                   ),
+                  contentPadding: EdgeInsets.zero,
                   title: Text(PerfAutoExportFormat.values[i].label),
                   trailing: settings.format == PerfAutoExportFormat.values[i]
                       ? Icon(
@@ -432,8 +438,9 @@ class _AutoExportCardState extends ConsumerState<_AutoExportCard> {
                           color: Theme.of(sheetContext).colorScheme.primary,
                         )
                       : null,
-                  onTap: () => Navigator.of(sheetContext)
-                      .pop(PerfAutoExportFormat.values[i]),
+                  onTap: () =>
+                      Navigator.of(sheetContext)
+                          .pop(PerfAutoExportFormat.values[i]),
                 ),
               ],
             ],
@@ -660,7 +667,9 @@ class _FpsSessionCardState extends ConsumerState<_FpsSessionCard> {
                 key: const Key('perf_fps_record_toggle'),
                 onPressed: _toggle,
                 icon: Icon(
-                  recording ? TablerIcons.player_stop : TablerIcons.player_record,
+                  recording
+                      ? TablerIcons.player_stop
+                      : TablerIcons.player_record,
                   size: AppTypography.iconSM,
                 ),
                 label: Text(recording ? '停止录制' : '开始录制'),
@@ -849,11 +858,7 @@ class _FpsSessionCardState extends ConsumerState<_FpsSessionCard> {
                 '视图尺寸',
                 session.viewSize.isEmpty ? '未记录' : session.viewSize,
               ),
-              perfKv(
-                sheetContext,
-                '平均功耗',
-                _scenePowerText(session.avgPower),
-              ),
+              perfKv(sheetContext, '平均功耗', _scenePowerText(session.avgPower)),
               perfKv(
                 sheetContext,
                 '流畅度',
@@ -876,11 +881,7 @@ class _FpsSessionCardState extends ConsumerState<_FpsSessionCard> {
                 '时长',
                 formatFpsSessionDuration(session.durationMs),
               ),
-              perfKv(
-                sheetContext,
-                '平均帧率',
-                session.avg.toStringAsFixed(1),
-              ),
+              perfKv(sheetContext, '平均帧率', session.avg.toStringAsFixed(1)),
               perfKv(sheetContext, '最低帧率', session.min.toStringAsFixed(1)),
               perfKv(sheetContext, '最高帧率', session.max.toStringAsFixed(1)),
               perfKv(sheetContext, '样本数', '${session.sampleCount}'),
@@ -933,7 +934,10 @@ class _RecentReportsCardState extends ConsumerState<_RecentReportsCard> {
       for (final report in reports) {
         final content = await store.readReport(report.path);
         built.add(
-          _ReportEntry(report, content == null ? 0 : utf8.encode(content).length),
+          _ReportEntry(
+            report,
+            content == null ? 0 : utf8.encode(content).length,
+          ),
         );
       }
       entries = built;
@@ -1087,7 +1091,9 @@ class _RecentReportsCardState extends ConsumerState<_RecentReportsCard> {
   }
 
   Future<void> _delete(SavedPerfReport report) async {
-    final ok = await ref.read(perfReportStoreProvider).deleteReport(report.path);
+    final ok = await ref
+        .read(perfReportStoreProvider)
+        .deleteReport(report.path);
     if (!mounted) return;
     if (ok) {
       AppDialogs.showInfo('已删除报告');
@@ -1128,6 +1134,7 @@ class _RecentReportsCardState extends ConsumerState<_RecentReportsCard> {
             children: [
               ListTile(
                 key: const Key('perf_report_view'),
+                contentPadding: EdgeInsets.zero,
                 leading: const Icon(TablerIcons.eye),
                 title: const Text('查看'),
                 onTap: () =>
@@ -1136,6 +1143,7 @@ class _RecentReportsCardState extends ConsumerState<_RecentReportsCard> {
               const Divider(height: 1),
               ListTile(
                 key: const Key('perf_report_share'),
+                contentPadding: EdgeInsets.zero,
                 leading: const Icon(TablerIcons.share),
                 title: const Text('分享'),
                 onTap: () =>
@@ -1144,6 +1152,7 @@ class _RecentReportsCardState extends ConsumerState<_RecentReportsCard> {
               const Divider(height: 1),
               ListTile(
                 key: const Key('perf_report_copy'),
+                contentPadding: EdgeInsets.zero,
                 leading: const Icon(TablerIcons.copy),
                 title: const Text('复制'),
                 onTap: () =>
@@ -1194,7 +1203,8 @@ class _RecentReportsCardState extends ConsumerState<_RecentReportsCard> {
       context: context,
       builder: (sheetContext) => AppSheetScaffold(
         title: '报告内容',
-        subtitle: '${report.fileName} · ${report.format.extension.toUpperCase()}',
+        subtitle:
+            '${report.fileName} · ${report.format.extension.toUpperCase()}',
         icon: const Icon(TablerIcons.file_description),
         content: Material(
           type: MaterialType.transparency,

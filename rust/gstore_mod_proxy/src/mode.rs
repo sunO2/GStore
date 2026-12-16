@@ -99,8 +99,27 @@ fn persist(data_dir: &str, mode: ProxyMode) {
         mode: mode.as_str().to_string(),
         updated_at_ms: crate::now_ms(),
     };
-    if let Ok(bytes) = serde_json::to_vec(&payload) {
-        let _ = std::fs::write(std::path::Path::new(dir).join(MODE_FILE), bytes);
+    let Ok(bytes) = serde_json::to_vec(&payload) else {
+        return;
+    };
+    let dir_path = std::path::Path::new(dir);
+    let final_path = dir_path.join(MODE_FILE);
+    let tmp_path = dir_path.join(format!("{MODE_FILE}.tmp"));
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(&tmp_path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, &final_path)?;
+        // Best-effort directory fsync so the rename is durable on crash.
+        if let Ok(dir_file) = std::fs::File::open(dir_path) {
+            let _ = dir_file.sync_all();
+        }
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }
 
@@ -211,6 +230,7 @@ pub(crate) fn apply(
         // idempotent and also calls `meow_common::clear_socket_protector()` on
         // Android, so meow never dials with a dead `VpnService.protect`.
         crate::protect::clear();
+        crate::observability::engine_stopped("app");
     }
     // A mode owns its inbounds: close any listener before the new mode binds.
     crate::lan::stop();
@@ -263,6 +283,11 @@ pub(crate) fn apply(
     // The engine is now attached (VPN `start_engine` / LAN `reconcile_result`),
     // so the single engine ticker can start for this instance.
     crate::stats_monitor::start(inst.id);
+    crate::observability::engine_started(match target {
+        ProxyMode::Vpn => "gstore-vpn",
+        ProxyMode::LanProxy => "gstore-lan",
+        ProxyMode::Off => "gstore",
+    });
     record(inst, target);
     crate::emit_mode(inst.id, target, previous);
     crate::emit_state(inst.id, ProxyRunState::Running, target, None);
@@ -334,6 +359,10 @@ mod tests {
         for mode in [ProxyMode::Vpn, ProxyMode::LanProxy, ProxyMode::Off] {
             persist(path, mode);
             assert_eq!(load_last_mode(path), mode, "persisted {mode:?} must round-trip");
+            assert!(
+                !dir.join(format!("{MODE_FILE}.tmp")).exists(),
+                "atomic persist must not leave a temp file behind"
+            );
         }
         // A corrupt file degrades to off instead of panicking.
         std::fs::write(dir.join(MODE_FILE), b"{not json").unwrap();

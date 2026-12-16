@@ -8,12 +8,15 @@
 /// - 上限淘汰：超出 store 历史上限时最旧被淘汰（历史有界）。
 library;
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:gstore/core/design/app_dialogs.dart';
+import 'package:gstore/core/design/app_loading.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/request_debug/debug_cookie_jar.dart';
 import 'package:gstore/core/request_debug/debug_models.dart';
@@ -33,6 +36,9 @@ class _FakeSender implements DebugSender {
     sizeBytes: 2,
   );
 
+  /// 非空时 `send` 挂起等待该 Completer，用于验证进行中状态与防重。
+  Completer<DebugResponse>? pending;
+
   @override
   final DebugCookieJar cookieJar = DebugCookieJar();
 
@@ -48,9 +54,30 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async {
-    calls.add(<String, Object?>{'method': method, 'url': url, 'body': body});
+    calls.add(<String, Object?>{
+      'method': method,
+      'url': url,
+      'body': body,
+      'bodyBytes': bodyBytes,
+      'headers': headers
+          .where((h) => h.enabled && h.name.isNotEmpty)
+          .map((h) => '${h.name}:${h.value}')
+          .toList(),
+      'query': query
+          .where((q) => q.enabled && q.name.isNotEmpty)
+          .map((q) => '${q.name}=${q.value}')
+          .toList(),
+      'followRedirects': followRedirects,
+      'timeoutMs': timeout?.inMilliseconds,
+      'useCookies': useCookies,
+      'skipTlsVerify': skipTlsVerify,
+      'httpDns': httpDns,
+    });
+    final waiter = pending;
+    if (waiter != null) return waiter.future;
     return response;
   }
 
@@ -100,6 +127,42 @@ DebugRequest _request(
   String url = 'https://api.example/users',
 }) =>
     DebugRequest(id: id, name: 'n-$id', method: method, url: url);
+
+/// 触发历史条目重发并返回 sender 收到的唯一调用参数。
+Future<Map<String, Object?>> _resendAndCapture(
+  WidgetTester tester,
+  DebugRequest request,
+) async {
+  final sender = _sender();
+  final facade = _facade(sender: sender);
+  appendDebugHistory(
+    facade,
+    request: request,
+    response: const DebugResponse(statusCode: 200),
+  );
+  await tester.pumpWidget(_host(RequestDebugHistorySection(facade: facade)));
+  await tester.pumpAndSettle();
+  final entry = facade.store.history.single;
+  await tester.tap(find.byKey(Key('request-debug-history-menu-${entry.id}')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(Key('request-debug-history-resend-${entry.id}')));
+  await tester.pumpAndSettle();
+  return sender.calls.single;
+}
+
+/// 触发历史条目重发（使用指定 facade），返回该条目。
+Future<void> _tapResend(
+  WidgetTester tester,
+  RequestDebugFacade facade,
+  DebugHistoryEntry entry,
+) async {
+  await tester.pumpWidget(_host(RequestDebugHistorySection(facade: facade)));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(Key('request-debug-history-menu-${entry.id}')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(Key('request-debug-history-resend-${entry.id}')));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -195,6 +258,47 @@ void main() {
       expect(find.text('暂无历史'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('状态码徽章使用主题容器，错误响应用错误容器高亮', (tester) async {
+      final facade = _facade();
+      appendDebugHistory(
+        facade,
+        request: _request('ok'),
+        response: const DebugResponse(statusCode: 200, durationMs: 12),
+      );
+      appendDebugHistory(
+        facade,
+        request: _request('err'),
+        response: DebugResponse.error('boom', durationMs: 5),
+      );
+
+      await tester.pumpWidget(_host(RequestDebugHistorySection(facade: facade)));
+      await tester.pumpAndSettle();
+
+      final okEntry = facade.store.history.firstWhere(
+        (e) => e.request.id == 'err',
+      );
+      final okBadge = find.byKey(
+        Key('request-debug-history-status-${facade.store.history.last.id}'),
+      );
+      final errorBadge = find.byKey(
+        Key('request-debug-history-status-${okEntry.id}'),
+      );
+      expect(okBadge, findsOneWidget);
+      expect(errorBadge, findsOneWidget);
+      final scheme = Theme.of(tester.element(okBadge)).colorScheme;
+      expect(tester.widget<Container>(okBadge).decoration, isA<BoxDecoration>());
+      expect(
+        (tester.widget<Container>(okBadge).decoration! as BoxDecoration).color,
+        scheme.primaryContainer,
+      );
+      expect(
+        (tester.widget<Container>(errorBadge).decoration! as BoxDecoration).color,
+        scheme.errorContainer,
+      );
+      expect(find.text('boom'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('重发', () {
@@ -233,6 +337,233 @@ void main() {
       // 追加新历史 + 落盘。
       expect(facade.store.history, hasLength(2));
       expect(facade.saveCalls, greaterThanOrEqualTo(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('重发完整还原认证 / Cookie / bodyKind / 网络选项', (tester) async {
+      final sender = _sender();
+      final facade = _facade(sender: sender);
+      final env = facade.store.addEnvironment(
+        name: 'dev',
+        vars: <String, String>{'host': 'api.example', 'v': '42'},
+      );
+      facade.store.setActiveEnvironment(env.id);
+      appendDebugHistory(
+        facade,
+        request: DebugRequest(
+          id: 'r-full',
+          name: 'full',
+          method: 'POST',
+          url: 'https://{{host}}/items',
+          headers: <DebugHeader>[
+            const DebugHeader(name: 'X-Test', value: '{{v}}'),
+            const DebugHeader(name: 'cookie', value: 'existing=1'),
+          ],
+          query: const <DebugQueryParam>[
+            DebugQueryParam(name: 'q', value: '{{v}}'),
+          ],
+          body: '{"n":"{{v}}"}',
+          bodyKind: DebugBodyKind.json,
+          auth: const DebugAuth(type: DebugAuthType.bearer, token: 'tok'),
+          cookies: const <DebugCookie>[
+            DebugCookie(name: 'sid', value: 'abc'),
+          ],
+          timeoutMs: 1500,
+          followRedirects: false,
+          useCookieJar: false,
+          skipTlsVerify: true,
+          httpDns: const DebugHttpDnsConfig(
+            enabled: true,
+            entries: <DebugHttpDnsEntry>[
+              DebugHttpDnsEntry(domain: 'api.example', ipv4: '127.0.0.1'),
+            ],
+          ),
+        ),
+        response: const DebugResponse(statusCode: 200),
+      );
+      await _tapResend(tester, facade, facade.store.history.single);
+
+      final call = sender.calls.single;
+      expect(call['url'], 'https://api.example/items');
+      expect(call['body'], '{"n":"42"}');
+      expect(call['bodyBytes'], utf8.encode('{"n":"42"}'));
+      final headers = (call['headers'] as List).cast<String>();
+      expect(headers, contains('Authorization:Bearer tok'));
+      expect(headers, contains('X-Test:42'));
+      expect(headers, contains('cookie:sid=abc; existing=1'));
+      expect(headers, contains('Content-Type:application/json'));
+      expect((call['query'] as List).cast<String>(), contains('q=42'));
+      expect(call['followRedirects'], isFalse);
+      expect(call['timeoutMs'], 1500);
+      expect(call['useCookies'], isFalse);
+      expect(call['skipTlsVerify'], isTrue);
+      final httpDns = call['httpDns'] as DebugHttpDnsConfig?;
+      expect(httpDns, isNotNull);
+      expect(httpDns!.entries.single.ipv4, '127.0.0.1');
+      // 只追加一条新历史（原条目 + 重发结果）。
+      expect(facade.store.history, hasLength(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('重发应用集合级有效认证（effectiveAuthForRequest）', (tester) async {
+      final sender = _sender();
+      final facade = _facade(sender: sender);
+      final collection = facade.store.addCollection(
+        name: 'Secure',
+        auth: const DebugAuth(
+          type: DebugAuthType.apiKey,
+          apiKeyName: 'X-Key',
+          apiKeyValue: 'k',
+          apiKeyIn: 'query',
+        ),
+      );
+      appendDebugHistory(
+        facade,
+        request: DebugRequest(
+          id: 'r-col',
+          name: 'col',
+          url: 'https://api.example/secure',
+          collectionId: collection.id,
+        ),
+        response: const DebugResponse(statusCode: 200),
+      );
+      await _tapResend(tester, facade, facade.store.history.single);
+
+      final call = sender.calls.single;
+      expect((call['query'] as List).cast<String>(), contains('X-Key=k'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('重发按 bodyKind 编码（form / multipart / binary）', (tester) async {
+      final formCall = await _resendAndCapture(
+        tester,
+        DebugRequest(
+          id: 'r-form',
+          name: 'form',
+          method: 'POST',
+          url: 'https://api.example/form',
+          body: 'a=1&b=hello world',
+          bodyKind: DebugBodyKind.formUrlEncoded,
+        ),
+      );
+      expect(formCall['bodyBytes'], utf8.encode('a=1&b=hello+world'));
+      expect(
+        (formCall['headers'] as List).cast<String>(),
+        contains('Content-Type:application/x-www-form-urlencoded'),
+      );
+
+      final multipartFieldsCall = await _resendAndCapture(
+        tester,
+        DebugRequest(
+          id: 'r-mp-fields',
+          name: 'mp',
+          method: 'POST',
+          url: 'https://api.example/mp',
+          bodyKind: DebugBodyKind.multipart,
+          multipartFields: const <DebugMultipartField>[
+            DebugMultipartField(name: 'field', value: '1'),
+            DebugMultipartField(name: 'skip', value: 'x', enabled: false),
+          ],
+        ),
+      );
+      final mpHeaders = (multipartFieldsCall['headers'] as List).cast<String>();
+      expect(
+        mpHeaders.any((h) =>
+            h.startsWith('Content-Type:multipart/form-data; boundary=')),
+        isTrue,
+      );
+      final mpBody =
+          utf8.decode((multipartFieldsCall['bodyBytes'] as List).cast<int>());
+      expect(mpBody, contains('name="field"'));
+      expect(mpBody, isNot(contains('name="skip"')));
+
+      final multipartTextCall = await _resendAndCapture(
+        tester,
+        DebugRequest(
+          id: 'r-mp-text',
+          name: 'mp-text',
+          method: 'POST',
+          url: 'https://api.example/mp-text',
+          body: 'a=1\nb=two',
+          bodyKind: DebugBodyKind.multipart,
+        ),
+      );
+      final mpTextBody =
+          utf8.decode((multipartTextCall['bodyBytes'] as List).cast<int>());
+      expect(mpTextBody, contains('name="a"'));
+      expect(mpTextBody, contains('two'));
+
+      final binaryCall = await _resendAndCapture(
+        tester,
+        DebugRequest(
+          id: 'r-bin',
+          name: 'bin',
+          method: 'POST',
+          url: 'https://api.example/bin',
+          body: '0a ff',
+          bodyKind: DebugBodyKind.binary,
+          binarySource: DebugBinarySource.hex,
+        ),
+      );
+      expect(binaryCall['bodyBytes'], <int>[10, 255]);
+      expect(
+        (binaryCall['headers'] as List)
+            .cast<String>()
+            .any((h) => h.toLowerCase().startsWith('content-type:')),
+        isFalse,
+        reason: 'binary 不自动补 Content-Type',
+      );
+    });
+
+    testWidgets('重发进行中显示 loading、阻止重复触发，完成后只追加一条历史',
+        (tester) async {
+      final sender = _sender()..pending = Completer<DebugResponse>();
+      final facade = _facade(sender: sender);
+      appendDebugHistory(
+        facade,
+        request: _request('r-busy'),
+        response: const DebugResponse(statusCode: 200),
+      );
+      final entry = facade.store.history.single;
+
+      await tester.pumpWidget(_host(RequestDebugHistorySection(facade: facade)));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(Key('request-debug-history-menu-${entry.id}')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(Key('request-debug-history-resend-${entry.id}')),
+      );
+      await tester.pump();
+
+      expect(
+        find.byKey(Key('request-debug-history-resending-${entry.id}')),
+        findsOneWidget,
+      );
+      expect(find.byType(AppLoading), findsOneWidget);
+      expect(
+        find.byKey(Key('request-debug-history-menu-${entry.id}')),
+        findsNothing,
+        reason: '进行中菜单替换为 loading，防止重复触发',
+      );
+      expect(sender.calls, hasLength(1));
+
+      sender.pending!.complete(
+        const DebugResponse(statusCode: 200, bodyText: 'ok', sizeBytes: 2),
+      );
+      await tester.pumpAndSettle();
+
+      expect(sender.calls, hasLength(1), reason: '重复触发保护');
+      expect(facade.store.history, hasLength(2), reason: '完成后只追加一条历史');
+      expect(
+        find.byKey(Key('request-debug-history-resending-${entry.id}')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(Key('request-debug-history-menu-${entry.id}')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
   });

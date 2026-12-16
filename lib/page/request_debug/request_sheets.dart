@@ -6,7 +6,6 @@ library;
 
 import 'package:flutter/material.dart';
 
-import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_sheet.dart';
 
 /// 弹出单行文本输入弹层，返回确认后的去空白文本（取消 / 关闭返回 `null`）。
@@ -61,8 +60,9 @@ class _NamePromptSheet extends StatefulWidget {
 }
 
 class _NamePromptSheetState extends State<_NamePromptSheet> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initial);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
 
   @override
   void dispose() {
@@ -73,9 +73,8 @@ class _NamePromptSheetState extends State<_NamePromptSheet> {
   void _confirm() {
     final value = _controller.text.trim();
     // 普通命名：空值 = 取消（null）；允许清空的场景（请求重命名）返回 ''。
-    Navigator.of(context).pop(
-      value.isEmpty && !widget.allowEmpty ? null : value,
-    );
+    Navigator.of(context)
+        .pop(value.isEmpty && !widget.allowEmpty ? null : value);
   }
 
   @override
@@ -83,7 +82,6 @@ class _NamePromptSheetState extends State<_NamePromptSheet> {
     return AppSheetScaffold(
       title: widget.title,
       subtitle: widget.subtitle,
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: TextField(
         key: const Key('request-debug-prompt-field'),
         controller: _controller,
@@ -136,7 +134,6 @@ class _CurlImportSheetState extends State<_CurlImportSheet> {
     return AppSheetScaffold(
       title: '导入 cURL',
       subtitle: '粘贴 curl 命令；文件引用等无法解析的选项会被明确忽略',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: TextField(
         key: const Key('request-debug-curl-field'),
         controller: _controller,

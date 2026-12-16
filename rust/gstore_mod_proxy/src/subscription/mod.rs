@@ -95,6 +95,12 @@ fn fetch_failed(message: impl Into<String>) -> ModuleError {
     ModuleError::new(StatusCode::InternalError, ERR_FETCH_FAILED, message)
 }
 
+/// Structured fetch failure returned when a best-effort cancellation aborts an
+/// in-flight subscription request.
+pub(crate) fn fetch_cancelled_error() -> ModuleError {
+    fetch_failed("cancelled: subscription fetch aborted")
+}
+
 fn too_large(message: impl Into<String>) -> ModuleError {
     ModuleError::new(StatusCode::ResourceExhausted, ERR_TOO_LARGE, message)
 }
@@ -123,14 +129,35 @@ fn parse_json<T: for<'de> Deserialize<'de>>(payload: &[u8]) -> Result<T, ModuleE
         .map_err(|e| ModuleError::invalid_arg(format!("payload JSON: {e}")))
 }
 
+#[allow(dead_code)]
 pub(crate) fn import_url(payload: &[u8]) -> Result<ImportedProfile, ModuleError> {
     import_url_policy(payload, false)
 }
 
+/// Instance-scoped `profile.import_url`: registers a [`crate::cancel::CancelToken`]
+/// for the whole fetch (connect/TLS/write/read/redirect) so the host's
+/// best-effort `cancel(instance, requestId)` aborts it with a structured
+/// `PROXY_SUB_FETCH_FAILED` ("cancelled...") error.
+pub(crate) fn import_url_for_instance(
+    instance_id: u64,
+    payload: &[u8],
+) -> Result<ImportedProfile, ModuleError> {
+    import_url_policy_with_instance(instance_id, payload, false)
+}
+
 /// Test seam: `allow_private` disables the SSRF guard so a loopback fixture
 /// server can be imported in `cargo test`. Production always calls
-/// [`import_url`] with the guard on.
+/// [`import_url_for_instance`] with the guard on.
+#[allow(dead_code)]
 pub(crate) fn import_url_policy(
+    payload: &[u8],
+    allow_private: bool,
+) -> Result<ImportedProfile, ModuleError> {
+    import_url_policy_with_instance(0, payload, allow_private)
+}
+
+fn import_url_policy_with_instance(
+    instance_id: u64,
     payload: &[u8],
     allow_private: bool,
 ) -> Result<ImportedProfile, ModuleError> {
@@ -142,7 +169,17 @@ pub(crate) fn import_url_policy(
         max_bytes: MAX_BODY_BYTES,
         user_agents: user_agents(req.user_agent.as_deref()),
     };
-    sub_runtime()?.block_on(fetch::fetch_and_parse(&url, req.name.as_deref(), &opts))
+    let token = crate::cancel::begin(instance_id);
+    let result = sub_runtime()?.block_on(fetch::fetch_and_parse_with_token(
+        &url,
+        req.name.as_deref(),
+        &opts,
+        Some(&token),
+    ));
+    if token.is_cancelled() {
+        return Err(fetch_cancelled_error());
+    }
+    result
 }
 
 pub(crate) fn import_text(payload: &[u8]) -> Result<ImportedProfile, ModuleError> {
@@ -177,6 +214,7 @@ pub(crate) fn import_link(payload: &[u8]) -> Result<ImportedProfile, ModuleError
         nodes: vec![node],
         groups: Vec::new(),
         rules: Vec::new(),
+        ipv6: None,
         warnings: Vec::new(),
     };
     let source = ImportSource {
@@ -256,6 +294,7 @@ fn finalize(
         groups: parsed.groups,
         has_proxy_groups,
         rules: parsed.rules,
+        ipv6: parsed.ipv6,
         userinfo,
         source,
         warnings: parsed.warnings,

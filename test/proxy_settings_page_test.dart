@@ -92,6 +92,9 @@ class _FakeSettingsFacade implements ProxySettingsFacade {
   /// 为真时 [loadSettings] 抛错（验证错误态）。
   bool failSettings = false;
 
+  /// 为真时 [loadEngineInfo] 抛错（验证刷新失败提示）。
+  bool failEngineInfo = false;
+
   @override
   Future<ProxySettingsConfig> loadSettings() async {
     startedLoads.add('settings');
@@ -110,6 +113,7 @@ class _FakeSettingsFacade implements ProxySettingsFacade {
   Future<ProxyEngineInfo> loadEngineInfo() async {
     startedLoads.add('engine');
     await engineGate?.future;
+    if (failEngineInfo) throw StateError('引擎读取失败（测试注入）');
     return engine;
   }
 
@@ -554,6 +558,34 @@ void main() {
       expect(find.text('aarch64'), findsOneWidget);
       expect(find.text('已注入'), findsOneWidget);
       expect(find.text('vpn'), findsWidgets);
+    });
+
+    testWidgets('引擎信息刷新失败：展示错误提示且不崩溃', (tester) async {
+      _useTallSurface(tester);
+      final facade = _FakeSettingsFacade();
+      await tester.pumpWidget(_host(ProxySettingsPage(facade: facade)));
+      await _settleLoad(tester);
+
+      facade.failEngineInfo = true;
+      await tester.tap(find.byKey(const Key('engine_refresh')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('刷新引擎信息失败'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('刷新按钮 tooltip 与行为一致（刷新引擎信息）', (tester) async {
+      _useTallSurface(tester);
+      final facade = _FakeSettingsFacade();
+      await tester.pumpWidget(_host(ProxySettingsPage(facade: facade)));
+      await _settleLoad(tester);
+
+      expect(find.byTooltip('刷新引擎信息'), findsNWidgets(2));
+      expect(find.byTooltip('刷新调试信息'), findsNothing);
+      final cardButton = tester.widget<IconButton>(
+        find.byKey(const Key('engine_refresh')),
+      );
+      expect(cardButton.tooltip, '刷新引擎信息');
     });
 
     testWidgets('引擎参数：加载值回填分段控件与 MTU 输入框', (tester) async {

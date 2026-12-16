@@ -39,10 +39,12 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
     final config = widget.config;
     _enabled = config.enabled;
     _apiKeyController = TextEditingController(text: config.apiKey);
-    _searchQuotaController =
-        TextEditingController(text: config.dailySearchQuota.toString());
-    _fetchQuotaController =
-        TextEditingController(text: config.dailyFetchQuota.toString());
+    _searchQuotaController = TextEditingController(
+      text: config.dailySearchQuota.toString(),
+    );
+    _fetchQuotaController = TextEditingController(
+      text: config.dailyFetchQuota.toString(),
+    );
   }
 
   @override
@@ -58,7 +60,6 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
     final scheme = Theme.of(context).colorScheme;
     return AppSheetScaffold(
       title: '联网检索',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -66,9 +67,7 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
           Text(
             '默认使用 Tavily keyless（无需账号，有限速）。'
             '填入 Tavily API Key 可提升额度（免费 1,000 次/月）。',
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
+            style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -125,9 +124,7 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
           const SizedBox(height: AppSpacing.sm),
           Text(
             '0 = 不限制（不建议）。查询/正文都有 15 分钟缓存。',
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
+            style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -158,8 +155,7 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
     final config = widget.config.copyWith(
       enabled: _enabled,
       apiKey: _apiKeyController.text.trim(),
-      dailySearchQuota:
-          int.tryParse(_searchQuotaController.text.trim()) ?? 50,
+      dailySearchQuota: int.tryParse(_searchQuotaController.text.trim()) ?? 50,
       dailyFetchQuota: int.tryParse(_fetchQuotaController.text.trim()) ?? 30,
     );
     await WebSearchService.instance.updateConfig(config);

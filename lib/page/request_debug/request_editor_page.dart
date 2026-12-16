@@ -39,14 +39,7 @@ import 'request_editor_response_pane.dart';
 import 'request_editor_sheets.dart';
 
 /// 编辑器分段。
-enum RequestEditorSegment {
-  params,
-  headers,
-  body,
-  auth,
-  cookies,
-  response,
-}
+enum RequestEditorSegment { params, headers, body, auth, cookies, response }
 
 /// 全屏请求编辑器页。
 class RequestEditorPage extends StatefulWidget {
@@ -125,11 +118,15 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
   bool _followRedirects = true;
   bool _useCookieJar = true;
   bool _skipTlsVerify = false;
+  DebugHttpDnsConfig? _httpDns;
 
   DebugResponse? _response;
   bool _sending = false;
   DebugCancellationToken? _cancelToken;
   bool _dirty = false;
+
+  /// 发送流程同步重入锁：覆盖编码请求体的异步窗口，避免重复点击触发多次发送。
+  bool _sendInFlight = false;
 
   /// SliverAppBar 顶部栏的展开高度（首帧后按真实内容测量，避免固定高度
   /// 在环境预览/多行名称时裁切或留白）。
@@ -199,12 +196,14 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
     _followRedirects = request?.followRedirects ?? true;
     _useCookieJar = request?.useCookieJar ?? true;
     _skipTlsVerify = request?.skipTlsVerify ?? false;
+    _httpDns = request?.httpDns;
     _authUser = TextEditingController(text: request?.auth?.username ?? '');
     _authPass = TextEditingController(text: request?.auth?.password ?? '');
     _authToken = TextEditingController(text: request?.auth?.token ?? '');
     _authKeyName = TextEditingController(text: request?.auth?.apiKeyName ?? '');
-    _authKeyValue =
-        TextEditingController(text: request?.auth?.apiKeyValue ?? '');
+    _authKeyValue = TextEditingController(
+      text: request?.auth?.apiKeyValue ?? '',
+    );
     for (final controller in <TextEditingController>[
       _name,
       _url,
@@ -247,18 +246,24 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
     super.dispose();
   }
 
-  void _markDirty() => setState(() => _dirty = true);
+  void _markDirty() {
+    if (!mounted || _dirty) return;
+    setState(() => _dirty = true);
+  }
 
-  /// 绑定自适应字段 controller：文本变化（含弹层写回）即标记脏值并重建，
-  /// 使环境预览等派生 UI 同步刷新。
+  /// 绑定自适应字段 controller：文本变化（含弹层写回）即标记脏值。
+  ///
+  /// 仅在 `_dirty` 从 false → true 时触发一次整页 setState；后续连续击键
+  /// 只依赖各自的局部 [ValueListenableBuilder]（标题 / URL 环境预览）刷新。
   void _bindDirty(TextEditingController controller) {
     controller.addListener(_onFieldChanged);
   }
 
   void _onFieldChanged() {
     if (!mounted) return;
-    // 始终 setState：文本变化后需要刷新派生 UI（如 URL 环境预览）。
-    setState(() => _dirty = true);
+    _markDirty();
+    // 顶部内容高度可能随名称换行 / 环境预览变化，仅当高度变化时才会重建。
+    _scheduleTopBarMeasure();
   }
 
   /// 请求体高亮语言：JSON 类型按 JSON；其余类型按纯文本。
@@ -316,8 +321,11 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
     );
   }
 
-  DebugKvRow _newRow(
-      {String name = '', String value = '', bool enabled = true}) {
+  DebugKvRow _newRow({
+    String name = '',
+    String value = '',
+    bool enabled = true,
+  }) {
     final row = DebugKvRow(
       id: generateDebugId('kv'),
       name: name,
@@ -367,7 +375,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
         return AppSheetScaffold(
           key: const Key('request-editor-kv-row-actions'),
           title: label.isEmpty ? '行操作' : label,
-          contentPadding: AppSpacing.onlyHorizontalXL,
           content: Material(
             // 弹层骨架自带背景色 DecoratedBox；给 ListTile 就近一个透明
             // Material 祖先，避免其背景 / 水波纹被遮挡的断言。
@@ -443,11 +450,13 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
   /// 从参数行 compose 出 `DebugQueryParam`（仅非空名字），同步与保存共用。
   List<DebugQueryParam> _currentParams() => _params
       .where((p) => p.nameCtrl.text.trim().isNotEmpty)
-      .map((p) => DebugQueryParam(
-            name: p.nameCtrl.text.trim(),
-            value: p.valueCtrl.text,
-            enabled: p.enabled,
-          ))
+      .map(
+        (p) => DebugQueryParam(
+          name: p.nameCtrl.text.trim(),
+          value: p.valueCtrl.text,
+          enabled: p.enabled,
+        ),
+      )
       .toList();
 
   /// 用 [params] 重建参数行：按稳定 id 复用已有行（同名参数优先复用其行对象，
@@ -534,11 +543,13 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       urlText: _url.text,
       headers: _headers
           .where((h) => h.nameCtrl.text.trim().isNotEmpty)
-          .map((h) => DebugHeader(
-                name: h.nameCtrl.text.trim(),
-                value: h.valueCtrl.text,
-                enabled: h.enabled,
-              ))
+          .map(
+            (h) => DebugHeader(
+              name: h.nameCtrl.text.trim(),
+              value: h.valueCtrl.text,
+              enabled: h.enabled,
+            ),
+          )
           .toList(),
       query: _currentParams(),
       body: _body.text,
@@ -549,16 +560,19 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       auth: _composeAuth(),
       cookies: _cookies
           .where((c) => c.nameCtrl.text.trim().isNotEmpty)
-          .map((c) => DebugCookie(
-                name: c.nameCtrl.text.trim(),
-                value: c.valueCtrl.text,
-              ))
+          .map(
+            (c) => DebugCookie(
+              name: c.nameCtrl.text.trim(),
+              value: c.valueCtrl.text,
+            ),
+          )
           .toList(),
       collectionId: widget.collectionId ?? widget.request?.collectionId,
       timeoutMs: _timeoutMs,
       followRedirects: _followRedirects,
       useCookieJar: _useCookieJar,
       skipTlsVerify: _skipTlsVerify,
+      httpDns: _httpDns,
     );
   }
 
@@ -581,27 +595,32 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
     for (final match in _placeholder.allMatches(text)) {
       if (match.start > last) {
         spans.add(
-            TextSpan(text: text.substring(last, match.start), style: base));
+          TextSpan(text: text.substring(last, match.start), style: base),
+        );
       }
       final name = match.group(1)!.trim();
       final value = env.vars[name];
       if (value != null) {
-        spans.add(TextSpan(
-          text: value,
-          style: base?.copyWith(
-            color: scheme.primary,
-            fontWeight: AppTypography.weightSemiBold,
+        spans.add(
+          TextSpan(
+            text: value,
+            style: base?.copyWith(
+              color: scheme.primary,
+              fontWeight: AppTypography.weightSemiBold,
+            ),
           ),
-        ));
+        );
       } else {
-        spans.add(TextSpan(
-          text: match.group(0),
-          style: base?.copyWith(
-            color: scheme.error,
-            decoration: TextDecoration.underline,
-            decorationColor: scheme.error,
+        spans.add(
+          TextSpan(
+            text: match.group(0),
+            style: base?.copyWith(
+              color: scheme.error,
+              decoration: TextDecoration.underline,
+              decorationColor: scheme.error,
+            ),
           ),
-        ));
+        );
       }
       last = match.end;
     }
@@ -623,7 +642,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       builder: (_) => AppSheetScaffold(
         title: '插入环境变量',
         subtitle: env.name,
-        contentPadding: AppSpacing.onlyHorizontalXL,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -632,6 +650,7 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
               Material(
                 type: MaterialType.transparency,
                 child: ListTile(
+                  contentPadding: EdgeInsets.zero,
                   key: Key('request-editor-insert-var-${entry.key}'),
                   title: Text('{{${entry.key}}}'),
                   subtitle: Text(entry.value),
@@ -793,105 +812,116 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
   // ==================== 动作 ====================
 
   Future<void> _send() async {
-    if (_sending) return;
-    final draft = _composeDraft();
-    // 作用域合并：global → collection（祖先→叶子）→ environment → local。
-    // 仅激活单一环境（无 global / 集合变量 / local）时结果与旧 `activeEnvironment`
-    // 完全一致，单环境语义不回归（todo 20）。
-    final effectiveVars = _facade.store.effectiveVarsForRequest(draft);
-    String resolve(String text) => _facade.resolveEnv(text, effectiveVars).text;
+    if (_sending || _sendInFlight) return;
+    _sendInFlight = true;
+    try {
+      final draft = _composeDraft();
+      // 作用域合并：global → collection（祖先→叶子）→ environment → local。
+      // 仅激活单一环境（无 global / 集合变量 / local）时结果与旧 `activeEnvironment`
+      // 完全一致，单环境语义不回归（todo 20）。
+      final effectiveVars = _facade.store.effectiveVarsForRequest(draft);
+      String resolve(String text) =>
+          _facade.resolveEnv(text, effectiveVars).text;
 
-    final headers = draft.headers
-        .map((h) => DebugHeader(
+      final headers = draft.headers
+          .map(
+            (h) => DebugHeader(
               name: h.name,
               value: resolve(h.value),
               enabled: h.enabled,
-            ))
-        .toList();
-    final query = draft.query
-        .map((q) => DebugQueryParam(
+            ),
+          )
+          .toList();
+      final query = draft.query
+          .map(
+            (q) => DebugQueryParam(
               name: q.name,
               value: resolve(q.value),
               enabled: q.enabled,
-            ))
-        .toList();
+            ),
+          )
+          .toList();
 
-    // 认证真正生效：Basic / Bearer 注入 Authorization 头，APIKey 注入命名头或
-    // 查询参数。请求自身鉴权优先，其次最近集合级鉴权，最后全局（todo 20）。
-    // **不**解析 auth 内的 `{{var}}`（与既有约定一致）。
-    final applied = applyAuth(
-      auth: _facade.store.effectiveAuthForRequest(draft),
-      headers: headers,
-      query: query,
-    );
-
-    // 编辑器显式 Cookie 真正生效：并入 `Cookie` 头；与 jar 的同名去重由
-    // `DebugSender` 在发送时完成（显式条目优先）。
-    final cookieHeader = requestEditorCookieHeader(draft.cookies);
-    var sendHeaders = cookieHeader.isEmpty
-        ? applied.headers
-        : withRequestEditorCookieHeader(applied.headers, cookieHeader);
-
-    // `bodyKind` 真正影响线缆：按类型编码为字节；`none` 走旧 `body` 路径。
-    final bodyText = resolve(draft.body);
-    final explicitContentType = requestEditorExplicitContentType(sendHeaders);
-    BodyEncodeResult? encoded;
-    try {
-      encoded = await _encodeDraftBody(
-        draft,
-        bodyText,
-        explicitContentType: explicitContentType,
+      // 认证真正生效：Basic / Bearer 注入 Authorization 头，APIKey 注入命名头或
+      // 查询参数。请求自身鉴权优先，其次最近集合级鉴权，最后全局（todo 20）。
+      // **不**解析 auth 内的 `{{var}}`（与既有约定一致）。
+      final applied = applyAuth(
+        auth: _facade.store.effectiveAuthForRequest(draft),
+        headers: headers,
+        query: query,
       );
-    } catch (error) {
-      if (!mounted) return;
-      AppDialogs.showError('请求体编码失败：$error');
-      return;
-    }
-    if (encoded != null &&
-        encoded.contentType != null &&
-        explicitContentType == null) {
-      // 未显式设置 Content-Type 时按 bodyKind 自动补上。
-      sendHeaders = <DebugHeader>[
-        ...sendHeaders,
-        DebugHeader(name: 'Content-Type', value: encoded.contentType!),
-      ];
-    }
 
-    setState(() {
-      _sending = true;
-      _segment = RequestEditorSegment.response;
-    });
-    final cancelToken = DebugCancellationToken();
-    _cancelToken = cancelToken;
-    final response = await _facade.send(
-      method: draft.method,
-      url: resolve(draft.url),
-      headers: sendHeaders,
-      query: applied.query,
-      body: bodyText,
-      bodyBytes: encoded?.bytes,
-      followRedirects: _followRedirects,
-      timeout: Duration(milliseconds: _timeoutMs),
-      useCookies: _useCookieJar,
-      skipTlsVerify: _skipTlsVerify,
-      cancelToken: cancelToken,
-    );
-    if (!mounted) return;
-    setState(() {
-      _sending = false;
-      _cancelToken = null;
-      // 取消是结构化第三种结果：回到就绪，绝不落半成品响应 / 历史。
-      if (!response.isCancelled) {
-        _response = response;
+      // 编辑器显式 Cookie 真正生效：并入 `Cookie` 头；与 jar 的同名去重由
+      // `DebugSender` 在发送时完成（显式条目优先）。
+      final cookieHeader = requestEditorCookieHeader(draft.cookies);
+      var sendHeaders = cookieHeader.isEmpty
+          ? applied.headers
+          : withRequestEditorCookieHeader(applied.headers, cookieHeader);
+
+      // `bodyKind` 真正影响线缆：按类型编码为字节；`none` 走旧 `body` 路径。
+      final bodyText = resolve(draft.body);
+      final explicitContentType = requestEditorExplicitContentType(sendHeaders);
+      BodyEncodeResult? encoded;
+      try {
+        encoded = await _encodeDraftBody(
+          draft,
+          bodyText,
+          explicitContentType: explicitContentType,
+        );
+      } catch (error) {
+        if (!mounted) return;
+        AppDialogs.showError('请求体编码失败：$error');
+        return;
       }
-    });
-    // 发送成功（非取消）：写入历史并落盘，快照随条目一起持久化、随上限淘汰。
-    // 取消绝不落历史（保持 T5 语义）。
-    if (response.isCancelled) return;
-    appendDebugHistory(_facade, request: draft, response: response);
-    final saved = await _facade.save();
-    if (!mounted) return;
-    if (!saved) AppDialogs.showError('保存失败，历史未写入磁盘');
+      if (encoded != null &&
+          encoded.contentType != null &&
+          explicitContentType == null) {
+        // 未显式设置 Content-Type 时按 bodyKind 自动补上。
+        sendHeaders = <DebugHeader>[
+          ...sendHeaders,
+          DebugHeader(name: 'Content-Type', value: encoded.contentType!),
+        ];
+      }
+
+      setState(() {
+        _sending = true;
+        _segment = RequestEditorSegment.response;
+      });
+      final cancelToken = DebugCancellationToken();
+      _cancelToken = cancelToken;
+      final response = await _facade.send(
+        method: draft.method,
+        url: resolve(draft.url),
+        headers: sendHeaders,
+        query: applied.query,
+        body: bodyText,
+        bodyBytes: encoded?.bytes,
+        followRedirects: _followRedirects,
+        timeout: Duration(milliseconds: _timeoutMs),
+        useCookies: _useCookieJar,
+        skipTlsVerify: _skipTlsVerify,
+        httpDns: draft.httpDns,
+        cancelToken: cancelToken,
+      );
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _cancelToken = null;
+        // 取消是结构化第三种结果：回到就绪，绝不落半成品响应 / 历史。
+        if (!response.isCancelled) {
+          _response = response;
+        }
+      });
+      // 发送成功（非取消）：写入历史并落盘，快照随条目一起持久化、随上限淘汰。
+      // 取消绝不落历史（保持 T5 语义）。
+      if (response.isCancelled) return;
+      appendDebugHistory(_facade, request: draft, response: response);
+      final saved = await _facade.save();
+      if (!mounted) return;
+      if (!saved) AppDialogs.showError('保存失败，历史未写入磁盘');
+    } finally {
+      _sendInFlight = false;
+    }
   }
 
   /// 取消进行中的请求（幂等：重复调用只生效一次）。
@@ -911,32 +941,38 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       case DebugBodyKind.json:
       case DebugBodyKind.text:
       case DebugBodyKind.formUrlEncoded:
-        return encodeBody(BodyEncodeInput(
-          kind: draft.bodyKind,
-          text: text,
-          contentType: explicitContentType,
-        ));
+        return encodeBody(
+          BodyEncodeInput(
+            kind: draft.bodyKind,
+            text: text,
+            contentType: explicitContentType,
+          ),
+        );
       case DebugBodyKind.multipart:
         final parts = draft.multipartFields.isNotEmpty
             ? await resolveMultipartFields(draft.multipartFields)
             : parseMultipartText(text);
-        return encodeBody(BodyEncodeInput(
-          kind: DebugBodyKind.multipart,
-          parts: parts,
-          contentType: explicitContentType,
-          boundary: multipartBoundaryOf(explicitContentType),
-        ));
+        return encodeBody(
+          BodyEncodeInput(
+            kind: DebugBodyKind.multipart,
+            parts: parts,
+            contentType: explicitContentType,
+            boundary: multipartBoundaryOf(explicitContentType),
+          ),
+        );
       case DebugBodyKind.binary:
         final bytes = await resolveBinaryBytes(
           text,
           draft.binarySource,
           filePath: draft.binaryFilePath,
         );
-        return encodeBody(BodyEncodeInput(
-          kind: DebugBodyKind.binary,
-          binaryBytes: bytes,
-          contentType: explicitContentType,
-        ));
+        return encodeBody(
+          BodyEncodeInput(
+            kind: DebugBodyKind.binary,
+            binaryBytes: bytes,
+            contentType: explicitContentType,
+          ),
+        );
     }
   }
 
@@ -954,6 +990,7 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
           followRedirects: _followRedirects,
           useCookieJar: _useCookieJar,
           skipTlsVerify: _skipTlsVerify,
+          httpDns: _httpDns,
         ),
       ),
     );
@@ -963,6 +1000,7 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       _followRedirects = result.followRedirects;
       _useCookieJar = result.useCookieJar;
       _skipTlsVerify = result.skipTlsVerify;
+      _httpDns = result.httpDns;
       _dirty = true;
     });
   }
@@ -1047,7 +1085,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
       context: context,
       builder: (sheetContext) => AppSheetScaffold(
         title: '导出 cURL',
-        contentPadding: AppSpacing.onlyHorizontalXL,
         content: SelectableText(curl, style: AppTypography.code),
         actions: [
           FilledButton(
@@ -1121,18 +1158,37 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
             icon: const Icon(TablerIcons.arrow_left),
             onPressed: _handleLeave,
           ),
-          title: ValueListenableBuilder<TextEditingValue>(
-            valueListenable: _name,
-            builder: (context, value, _) {
-              final name = value.text.trim();
-              return Text(
-                name.isEmpty ? '接口详情' : name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              );
-            },
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _name,
+                  builder: (context, value, _) {
+                    final name = value.text.trim();
+                    return Text(
+                      name.isEmpty ? '接口详情' : name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    );
+                  },
+                ),
+              ),
+              if (_dirty) ...[
+                const SizedBox(width: AppSpacing.xs),
+                _buildUnsavedBadge(context),
+              ],
+            ],
           ),
-          actions: <Widget>[_buildMethodBadge(context)],
+          actions: <Widget>[
+            IconButton(
+              key: const Key('request-editor-appbar-save'),
+              tooltip: '保存',
+              icon: const Icon(TablerIcons.device_floppy),
+              onPressed: _dirty ? _save : null,
+            ),
+            _buildMethodBadge(context),
+          ],
         ),
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1152,8 +1208,8 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
                       automaticallyImplyLeading: false,
                       elevation: 0,
                       scrolledUnderElevation: 0,
-                      backgroundColor:
-                          Theme.of(context).scaffoldBackgroundColor,
+                      backgroundColor: Theme.of(context)
+                          .scaffoldBackgroundColor,
                       surfaceTintColor: Colors.transparent,
                       expandedHeight: _topBarExtent,
                       flexibleSpace: FlexibleSpaceBar(
@@ -1264,7 +1320,30 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
             ),
           ),
           _buildEnvPreview(context),
+          _buildNetworkOptionsSummary(context),
         ],
+      ),
+    );
+  }
+
+  /// AppBar 标题旁的「未保存」状态徽标。
+  Widget _buildUnsavedBadge(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      key: const Key('request-editor-unsaved'),
+      padding: AppSpacing.horizontalSM_verticalXS,
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer,
+        borderRadius: AppRadius.allCircle,
+      ),
+      child: Text(
+        '未保存',
+        maxLines: 1,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: scheme.onTertiaryContainer,
+          fontWeight: AppTypography.weightSemiBold,
+        ),
       ),
     );
   }
@@ -1294,10 +1373,8 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
         },
         itemBuilder: (_) => methods
             .map(
-              (method) => PopupMenuItem<String>(
-                value: method,
-                child: Text(method),
-              ),
+              (method) =>
+                  PopupMenuItem<String>(value: method, child: Text(method)),
             )
             .toList(),
         child: DecoratedBox(
@@ -1350,47 +1427,150 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
 
   Widget _buildEnvPreview(BuildContext context) {
     final env = _facade.store.activeEnvironment;
-    final text = _url.text;
-    if (env == null || text.isEmpty) return const SizedBox.shrink();
-    final missing = _facade.resolveEnvIn(text, env).missing;
+    if (env == null) return const SizedBox.shrink();
+    // URL 输入只局部刷新环境预览，不再触发整页 setState。
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _url,
+      builder: (context, value, _) {
+        final text = value.text;
+        if (text.isEmpty) return const SizedBox.shrink();
+        final missing = _facade.resolveEnvIn(text, env).missing;
+        return Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.xs),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text.rich(
+                TextSpan(children: _highlightSpans(context, text, env)),
+                key: const Key('request-editor-url-preview'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (missing.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: Wrap(
+                    key: const Key('request-editor-env-missing'),
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final name in missing)
+                        Chip(
+                          key: Key('request-editor-env-missing-$name'),
+                          label: Text(name),
+                          visualDensity: VisualDensity.compact,
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .errorContainer,
+                          labelStyle: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onErrorContainer,
+                              ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 顶部「网络选项摘要」：仅在存在非默认项时展示，窄屏自动换行。
+  ///
+  /// 用主题令牌区分普通项与危险项（跳过 TLS），不引入硬编码颜色 / 字号。
+  Widget _buildNetworkOptionsSummary(BuildContext context) {
+    final chips = <Widget>[];
+    final httpDns = _httpDns;
+    if (httpDns != null && httpDns.isActive) {
+      chips.add(
+        _networkOptionChip(
+          context,
+          key: const Key('request-editor-network-summary-httpdns'),
+          label: 'HTTPDNS ${httpDns.entries.length} 条',
+        ),
+      );
+    }
+    if (_skipTlsVerify) {
+      chips.add(
+        _networkOptionChip(
+          context,
+          key: const Key('request-editor-network-summary-skip-tls'),
+          label: '跳过 TLS',
+          dangerous: true,
+        ),
+      );
+    }
+    if (_timeoutMs != DebugSender.defaultTimeout.inMilliseconds) {
+      chips.add(
+        _networkOptionChip(
+          context,
+          key: const Key('request-editor-network-summary-timeout'),
+          label: '超时 $_timeoutMs ms',
+        ),
+      );
+    }
+    if (!_followRedirects) {
+      chips.add(
+        _networkOptionChip(
+          context,
+          key: const Key('request-editor-network-summary-no-redirect'),
+          label: '不跟随重定向',
+        ),
+      );
+    }
+    if (!_useCookieJar) {
+      chips.add(
+        _networkOptionChip(
+          context,
+          key: const Key('request-editor-network-summary-no-cookie-jar'),
+          label: '不使用 Cookie jar',
+        ),
+      );
+    }
+    if (chips.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.xs),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text.rich(
-            TextSpan(children: _highlightSpans(context, text, env)),
-            key: const Key('request-editor-url-preview'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (missing.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.xs),
-              child: Wrap(
-                key: const Key('request-editor-env-missing'),
-                spacing: AppSpacing.xs,
-                runSpacing: AppSpacing.xs,
-                children: [
-                  for (final name in missing)
-                    Chip(
-                      key: Key('request-editor-env-missing-$name'),
-                      label: Text(name),
-                      visualDensity: VisualDensity.compact,
-                      backgroundColor:
-                          Theme.of(context).colorScheme.errorContainer,
-                      labelStyle: Theme.of(context)
-                          .textTheme
-                          .labelSmall
-                          ?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.onErrorContainer,
-                          ),
-                    ),
-                ],
-              ),
-            ),
-        ],
+      child: Wrap(
+        key: const Key('request-editor-network-summary'),
+        spacing: AppSpacing.xs,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: chips,
+      ),
+    );
+  }
+
+  Widget _networkOptionChip(
+    BuildContext context, {
+    required Key key,
+    required String label,
+    bool dangerous = false,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final background = dangerous
+        ? scheme.errorContainer
+        : scheme.surfaceContainerHighest;
+    final foreground = dangerous ? scheme.error : scheme.onSurfaceVariant;
+    return Container(
+      key: key,
+      padding: AppSpacing.horizontalSM_verticalXS,
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: AppRadius.allSM,
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: foreground,
+          fontWeight: AppTypography.weightMedium,
+        ),
       ),
     );
   }
@@ -1720,10 +1900,10 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
                 minFontSize: 9,
                 maxFontSize: 28,
                 onChanged: (_) {
-                  setState(() {
-                    _dirty = true;
-                    _bodyError = null;
-                  });
+                  if (_bodyError != null) {
+                    setState(() => _bodyError = null);
+                  }
+                  _markDirty();
                 },
               ),
             ),
@@ -1819,8 +1999,8 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
           Text(
             '未使用认证',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
       ],
     );
@@ -1851,8 +2031,9 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
 
   Widget _buildResponse(BuildContext context) {
     final env = _facade.store.activeEnvironment;
-    final url =
-        env == null ? _url.text : _facade.resolveEnvIn(_url.text, env).text;
+    final url = env == null
+        ? _url.text
+        : _facade.resolveEnvIn(_url.text, env).text;
     return RequestEditorResponsePane(
       sending: _sending,
       onCancel: _cancelSend,
@@ -1876,7 +2057,7 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
                 key: const Key('request-editor-send'),
                 onPressed: _sending ? null : _send,
                 icon: const Icon(TablerIcons.send),
-                label: const Text('发送'),
+                label: Text(_sending ? '发送中…' : '发送'),
               ),
             ),
             const SizedBox(width: AppSpacing.sm),

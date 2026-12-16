@@ -545,7 +545,7 @@ pub(crate) fn reconcile_result() -> Result<bool, ModuleError> {
     Ok(true)
 }
 
-/// Wire the stats/requests durable sinks for the LAN path.
+/// Wire the stats/requests/captures durable sinks for the LAN path.
 ///
 /// A LAN configured without a data dir has no directory to persist into, so the
 /// timeline degrades to the in-memory ring; that is an explicit, logged
@@ -554,12 +554,13 @@ fn configure_db(data_dir: &str) {
     if data_dir.trim().is_empty() {
         crate::log_message(
             1,
-            "proxy.lan: no dataDir, stats/requests persistence disabled (in-memory only)",
+            "proxy.lan: no dataDir, stats/requests/captures persistence disabled (in-memory only)",
         );
         return;
     }
     crate::stats::configure(data_dir);
     crate::requests::configure(data_dir);
+    crate::captures::configure(data_dir);
 }
 
 /// Whether a LAN listener is currently bound (Todo 29 consistency check).
@@ -698,6 +699,8 @@ pub(crate) async fn handle_stream(
             auth.as_deref(),
             "lan",
             port,
+            None,
+            None,
         )
         .await;
     } else {
@@ -709,6 +712,7 @@ pub(crate) async fn handle_stream(
             auth.as_deref(),
             "lan",
             port,
+            None,
         )
         .await;
     }
@@ -1285,6 +1289,11 @@ mod tests {
         let status = status_json();
         assert_eq!(status["bound"], true);
         assert_eq!(status["engineOnly"], true, "listener must have built its own engine");
+        assert_eq!(
+            crate::captures::configured_dir_for_tests().as_deref(),
+            dir.to_str(),
+            "LAN configure_db must configure the captures sink too"
+        );
 
         let mut socks = connect(port).await;
         socks.write_all(&[0x05, 0x01, 0x00]).await.unwrap();

@@ -19,6 +19,7 @@
 /// [ProxyModule]，[caService] 默认走 [MethodChannelProxyCaService]）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -38,6 +39,8 @@ import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/rust/proxy/ProxyContract.dart';
 import 'package:gstore/core/rust/proxy/ProxyModule.dart';
 import 'package:gstore/core/service/proxy_ca_service.dart';
+
+import 'proxy_page_visibility.dart';
 
 /// 导出另存的测试接缝：调用系统保存对话框并返回落地路径（取消 → `null`）。
 ///
@@ -63,7 +66,7 @@ abstract class ProxyCaptureCaFacade {
 /// 生产适配器：[ProxyModule] → [ProxyCaptureCaFacade] 的薄转发。
 class ProxyModuleCaptureCaFacade implements ProxyCaptureCaFacade {
   ProxyModuleCaptureCaFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -73,17 +76,17 @@ class ProxyModuleCaptureCaFacade implements ProxyCaptureCaFacade {
 
   @override
   Future<CaptureCaInfo> caGenerate({bool regenerate = false}) => _module.invoke(
-        ProxyMethods.captureCaGenerate,
-        CaptureCaInfo.fromJson,
-        payload: CaptureCaGenerateRequest(regenerate: regenerate).toJson(),
-      );
+    ProxyMethods.captureCaGenerate,
+    CaptureCaInfo.fromJson,
+    payload: CaptureCaGenerateRequest(regenerate: regenerate).toJson(),
+  );
 
   @override
   Future<CaptureCaResetResult> caReset() => _module.invoke(
-        ProxyMethods.captureCaReset,
-        CaptureCaResetResult.fromJson,
-        payload: const <String, dynamic>{},
-      );
+    ProxyMethods.captureCaReset,
+    CaptureCaResetResult.fromJson,
+    payload: const <String, dynamic>{},
+  );
 }
 
 /// 导出格式（PEM 文本 / CRT 二进制）。
@@ -135,7 +138,8 @@ class ProxyCaptureCaPage extends StatefulWidget {
   State<ProxyCaptureCaPage> createState() => _ProxyCaptureCaPageState();
 }
 
-class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
+class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage>
+    with ProxyPageVisibilityMixin<ProxyCaptureCaPage> {
   late final ProxyCaptureCaFacade _facade;
   late final ProxyCaService _caService;
   late final ProxyCaptureCaSaveFile _saveFile;
@@ -149,6 +153,9 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
   /// 系统证书安装 / 信任状态（best-effort；仅已生成时探测）。
   CaptureCaTrustStatus _trust = CaptureCaTrustStatus.unknown;
 
+  /// 信任探测序号：只采纳最新一次探测结果，避免慢响应覆盖新状态。
+  int _trustProbeSeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -158,7 +165,14 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
     _load();
   }
 
+  /// 页面重新可见（后台 / 系统设置返回）时静默重探信任状态，不整页 loading。
+  @override
+  void onPageVisibilityChanged(bool visible) {
+    if (visible) unawaited(_refreshTrust());
+  }
+
   Future<void> _load() async {
+    final probeSeq = ++_trustProbeSeq;
     setState(() {
       _loading = true;
       _loadError = null;
@@ -175,7 +189,7 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
       // 绝不把「无法检测」谎报成「未安装」。
       if (info.generated) {
         final trust = await _probeTrust(info);
-        if (!mounted) return;
+        if (!mounted || probeSeq != _trustProbeSeq) return;
         setState(() => _trust = trust);
       }
     } catch (error) {
@@ -184,6 +198,21 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
         _loadError = '$error';
         _loading = false;
       });
+    }
+  }
+
+  /// 静默重新探测信任状态（不显示整页 loading，不重置当前已展示状态）。
+  ///
+  /// 用户安装 / 系统设置返回后调用；未知 / 不支持仍按契约展示，绝不谎报。
+  Future<void> _refreshTrust() async {
+    if (!mounted || _loading) return;
+    final info = _info;
+    if (!info.generated) return;
+    final probeSeq = ++_trustProbeSeq;
+    final trust = await _probeTrust(info);
+    if (!mounted || probeSeq != _trustProbeSeq) return;
+    if (_trust != trust) {
+      setState(() => _trust = trust);
     }
   }
 
@@ -215,7 +244,8 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
     if (_busy) return;
     final confirmed = await AppDialogs.showConfirmSheet(
       title: '生成抓包证书？',
-      message: '将生成新的根 CA 供 HTTPS 中间人解密使用。请仅在可信设备上使用，'
+      message:
+          '将生成新的根 CA 供 HTTPS 中间人解密使用。请仅在可信设备上使用，'
           '并妥善保管；生成后需导出并安装到设备证书存储。',
       confirmText: '确认生成',
       isDangerous: true,
@@ -242,7 +272,8 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
     if (_busy) return;
     final confirmed = await AppDialogs.showConfirmSheet(
       title: '重置抓包证书？',
-      message: '将删除本地 CA 私钥与证书，并使此前签发的所有临时证书失效。'
+      message:
+          '将删除本地 CA 私钥与证书，并使此前签发的所有临时证书失效。'
           '已安装到系统的证书需到系统设置中手动移除，本操作无法自动回收。',
       confirmText: '确认重置',
       isDangerous: true,
@@ -378,8 +409,8 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
             fingerprint,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -468,24 +499,21 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
   }
 
   /// 结构化安装结果的统一呈现：取消 → 提示；失败 → 错误；已装 / 待确认分列。
+  ///
+  /// 无论结果如何，结束后都静默重探一次系统信任状态（失败 / 取消也不会谎报）。
   void _reportResult(CaInstallResult result, {required String label}) {
     if (result.cancelled) {
       AppDialogs.showInfo('$label已取消');
-      return;
-    }
-    if (!result.ok) {
+    } else if (!result.ok) {
       AppDialogs.showError(result.message ?? '$label失败（${result.code}）');
-      return;
-    }
-    if (result.installed) {
+    } else if (result.installed) {
       AppDialogs.showSuccess('$label完成');
-      return;
-    }
-    if (result.userActionRequired) {
+    } else if (result.userActionRequired) {
       AppDialogs.showInfo(result.message ?? '$label引导已下发，请在系统界面确认');
-      return;
+    } else {
+      AppDialogs.showSuccess('$label已提交');
     }
-    AppDialogs.showSuccess('$label已提交');
+    unawaited(_refreshTrust());
   }
 
   // ==================== 构建 ====================
@@ -541,8 +569,11 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(TablerIcons.alert_triangle,
-                size: AppTypography.iconXXXL, color: scheme.error),
+            Icon(
+              TablerIcons.alert_triangle,
+              size: AppTypography.iconXXXL,
+              color: scheme.error,
+            ),
             const SizedBox(height: AppSpacing.md),
             Text('证书状态加载失败', style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
@@ -557,8 +588,7 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
             FilledButton.tonalIcon(
               key: const Key('capture_ca_retry'),
               onPressed: _load,
-              icon: const Icon(TablerIcons.refresh,
-                  size: AppTypography.iconSM),
+              icon: const Icon(TablerIcons.refresh, size: AppTypography.iconSM),
               label: const Text('重试'),
             ),
           ],
@@ -588,9 +618,11 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
             Expanded(
               child: Text(
                 generated ? '已生成' : '尚未生成',
-                key: Key(generated
-                    ? 'capture_ca_status_generated'
-                    : 'capture_ca_status_empty'),
+                key: Key(
+                  generated
+                      ? 'capture_ca_status_generated'
+                      : 'capture_ca_status_empty',
+                ),
                 style: theme.textTheme.bodyLarge,
               ),
             ),
@@ -624,8 +656,7 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
                 onPressed: _busy || _info.fingerprintSha256.isEmpty
                     ? null
                     : _copyFingerprint,
-                icon: const Icon(TablerIcons.copy,
-                    size: AppTypography.iconSM),
+                icon: const Icon(TablerIcons.copy, size: AppTypography.iconSM),
               ),
             ],
           ),
@@ -637,8 +668,7 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
               onPressed: _busy || _info.fingerprintSha256.isEmpty
                   ? null
                   : _showQr,
-              icon: const Icon(TablerIcons.qrcode,
-                  size: AppTypography.iconSM),
+              icon: const Icon(TablerIcons.qrcode, size: AppTypography.iconSM),
               label: const Text('证书二维码 / 分享'),
             ),
           ),
@@ -726,8 +756,10 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
             FilledButton.tonalIcon(
               key: const Key('capture_ca_generate'),
               onPressed: _busy ? null : _generate,
-              icon: const Icon(TablerIcons.certificate,
-                  size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.certificate,
+                size: AppTypography.iconSM,
+              ),
               label: Text(_info.generated ? '重新生成' : '生成'),
             ),
             OutlinedButton.icon(
@@ -779,8 +811,10 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
           child: FilledButton.tonalIcon(
             key: const Key('capture_ca_export'),
             onPressed: _busy || !_info.generated ? null : _export,
-            icon: const Icon(TablerIcons.file_download,
-                size: AppTypography.iconSM),
+            icon: const Icon(
+              TablerIcons.file_download,
+              size: AppTypography.iconSM,
+            ),
             label: const Text('导出证书'),
           ),
         ),
@@ -816,8 +850,10 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
             FilledButton.tonalIcon(
               key: const Key('capture_ca_install_system'),
               onPressed: _busy || !_info.generated ? null : _installSystem,
-              icon: const Icon(TablerIcons.device_mobile,
-                  size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.device_mobile,
+                size: AppTypography.iconSM,
+              ),
               label: const Text('安装到系统证书 (root)'),
             ),
           ],
@@ -836,21 +872,24 @@ class _ProxyCaptureCaPageState extends State<ProxyCaptureCaPage> {
         const _HintRow(
           key: Key('capture_ca_hint_user'),
           icon: TablerIcons.user,
-          text: '非 root 设备无法写入系统证书存储，只能安装到用户证书；'
+          text:
+              '非 root 设备无法写入系统证书存储，只能安装到用户证书；'
               'Android 11+ 需按引导到系统「安全设置」手动安装。',
         ),
         const SizedBox(height: AppSpacing.sm),
         const _HintRow(
           key: Key('capture_ca_hint_pinned'),
           icon: TablerIcons.pin,
-          text: '启用固定证书（certificate pinning）的 App 不会信任本 CA，'
+          text:
+              '启用固定证书（certificate pinning）的 App 不会信任本 CA，'
               '其 HTTPS 流量无法被抓取，这是预期行为而非故障。',
         ),
         const SizedBox(height: AppSpacing.sm),
         const _HintRow(
           key: Key('capture_ca_hint_verify'),
           icon: TablerIcons.circle_check,
-          text: '「已生成」仅表示本地存在根 CA；是否真正生效取决于证书是否'
+          text:
+              '「已生成」仅表示本地存在根 CA；是否真正生效取决于证书是否'
               '安装并被 App 信任，请以实际抓包结果为准。',
         ),
         const SizedBox(height: AppSpacing.xs),
@@ -878,9 +917,11 @@ class _HintRow extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon,
-            size: AppTypography.iconSM,
-            color: theme.colorScheme.onSurfaceVariant),
+        Icon(
+          icon,
+          size: AppTypography.iconSM,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
         const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: Text(
@@ -919,13 +960,13 @@ class _CaptureCaSectionCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon,
-                    size: AppTypography.iconMD,
-                    color: theme.colorScheme.primary),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(title, style: theme.textTheme.titleSmall),
+                Icon(
+                  icon,
+                  size: AppTypography.iconMD,
+                  color: theme.colorScheme.primary,
                 ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
               ],
             ),
             const SizedBox(height: AppSpacing.md),
@@ -938,6 +979,9 @@ class _CaptureCaSectionCard extends StatelessWidget {
 }
 
 /// 二维码视图：白底衬板保证夜间模式可扫（与下载二维码弹窗同一处理）。
+///
+/// 扫码对比度例外：`AppColors.white` 是刻意保留的固定白色底板，不随主题切换
+/// （夜间模式若用 surface 深色底，扫描器难以识别二维码）。
 class _QrCodeView extends StatelessWidget {
   const _QrCodeView({required this.data});
 

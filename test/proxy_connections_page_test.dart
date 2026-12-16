@@ -11,6 +11,7 @@
 // * 空态渲染；
 // * 错误态（模块不可用 → 显式失败 + 重试恢复）。
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -99,9 +100,17 @@ class _FakeConnectionsFacade implements ProxyConnectionsFacade {
   bool failCloseAll = false;
   ConnPage Function(ConnListRequest request)? onList;
 
+  /// 可选异步钩子：用于模拟阻塞在途请求。
+  Future<ConnPage> Function(ConnListRequest request)? onListAsync;
+
+  /// 关闭成功后的回调（可注入，用于模拟事件流）。
+  void Function()? onCloseHook;
+
   int listCalls = 0;
   int closeCalls = 0;
   int closeAllCalls = 0;
+  int activeListCalls = 0;
+  int maxConcurrentListCalls = 0;
   ConnListRequest? lastList;
   String? lastClosedId;
 
@@ -109,12 +118,22 @@ class _FakeConnectionsFacade implements ProxyConnectionsFacade {
   Future<ConnPage> connList(ConnListRequest request) async {
     listCalls++;
     lastList = request;
-    if (failList) {
-      throw ProxyModuleUnavailableException();
+    activeListCalls++;
+    if (activeListCalls > maxConcurrentListCalls) {
+      maxConcurrentListCalls = activeListCalls;
     }
-    final handler = onList;
-    if (handler != null) return handler(request);
-    return page;
+    try {
+      if (failList) {
+        throw ProxyModuleUnavailableException();
+      }
+      final asyncHandler = onListAsync;
+      if (asyncHandler != null) return await asyncHandler(request);
+      final handler = onList;
+      if (handler != null) return handler(request);
+      return page;
+    } finally {
+      activeListCalls--;
+    }
   }
 
   @override
@@ -124,6 +143,7 @@ class _FakeConnectionsFacade implements ProxyConnectionsFacade {
     if (failClose) {
       throw const ProxyModuleException(code: 'CLOSE_FAIL', message: '断开失败');
     }
+    onCloseHook?.call();
     return ConnCloseResult(
       ok: true,
       id: id,
@@ -322,6 +342,7 @@ void main() {
       find.byKey(const Key('connections_domain_search')),
       'api',
     );
+    await tester.pump(const Duration(milliseconds: 320));
     await _flush(tester);
 
     expect(facade.lastList!.domain, 'api');
@@ -380,6 +401,7 @@ void main() {
     await _flush(tester);
 
     expect(find.text('暂无活动连接'), findsOneWidget);
+    expect(find.text('代理引擎当前没有活动连接。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -405,5 +427,270 @@ void main() {
 
     expect(find.text('recovered.io'), findsOneWidget);
     expect(find.text('活动连接不可用'), findsNothing);
+  });
+
+  // ==================== T2 性能 / 正确性 ====================
+
+  testWidgets('搜索防抖：连续输入停顿后才请求一次 conn.list 且保留旧列表',
+      (tester) async {
+    final facade = _FakeConnectionsFacade(
+      page: ConnPage(
+        connections: <ConnInfo>[_conn('c1', domain: 'example.com')],
+        count: 1,
+        returned: 1,
+        total: 1,
+        hasMore: false,
+      ),
+    );
+    facade.onList = (request) {
+      if (request.domain == 'api') {
+        return ConnPage(
+          connections: <ConnInfo>[_conn('c2', domain: 'api.test.io')],
+          count: 1,
+          returned: 1,
+          total: 1,
+          hasMore: false,
+        );
+      }
+      return facade.page;
+    };
+    await tester.pumpWidget(page(facade));
+    await _flush(tester);
+    expect(facade.listCalls, 1);
+
+    final field = find.byKey(const Key('connections_domain_search'));
+    await tester.enterText(field, 'a');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(field, 'ap');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(field, 'api');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(facade.listCalls, 1, reason: '防抖期间不触发 conn.list');
+    expect(find.text('example.com'), findsOneWidget, reason: '等待期间保留旧列表');
+    expect(find.byKey(const Key('connections_summary')), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await _flush(tester);
+    expect(facade.listCalls, 2, reason: '连续输入合并为一次 conn.list');
+    expect(facade.lastList!.domain, 'api');
+    expect(find.text('api.test.io'), findsOneWidget);
+    expect(find.text('example.com'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('事件合并与防并发：事件风暴只刷新一次，在途事件结束后尾随补拉',
+      (tester) async {
+    final controller = StreamController<ProxyEvent>.broadcast();
+    addTearDown(controller.close);
+    final initial = ConnPage(
+      connections: <ConnInfo>[_conn('c1')],
+      count: 1,
+      returned: 1,
+      total: 1,
+      hasMore: false,
+    );
+    final blocked = Completer<ConnPage>();
+    final facade = _FakeConnectionsFacade();
+    var call = 0;
+    facade.onListAsync = (request) {
+      call++;
+      if (call == 1) return Future<ConnPage>.value(initial);
+      if (call == 2) return blocked.future;
+      return Future<ConnPage>.value(
+        ConnPage(
+          connections: <ConnInfo>[_conn('c3', domain: 'latest.test')],
+          count: 1,
+          returned: 1,
+          total: 1,
+          hasMore: false,
+        ),
+      );
+    };
+    await tester.pumpWidget(
+      _host(
+        ProxyConnectionsPage(
+          facade: facade,
+          events: controller.stream,
+          initialLive: true,
+        ),
+      ),
+    );
+    await _flush(tester);
+    expect(facade.listCalls, 1);
+
+    controller.add(const ProxyConnEvent(action: 'open', id: 'x1'));
+    controller.add(const ProxyConnEvent(action: 'open', id: 'x2'));
+    controller.add(const ProxyConnEvent(action: 'open', id: 'x3'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(facade.listCalls, 1, reason: '事件防抖合并期间不请求');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(facade.listCalls, 2, reason: '事件风暴只合并为一次刷新');
+
+    // 在途期间再来事件：不得并发，结束后尾随补拉一次最新状态。
+    controller.add(const ProxyConnEvent(action: 'close', id: 'x4'));
+    controller.add(const ProxyConnEvent(action: 'close', id: 'x5'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(facade.listCalls, 2, reason: '在途期间不得并发刷新');
+    expect(facade.maxConcurrentListCalls, 1);
+
+    blocked.complete(
+      ConnPage(
+        connections: <ConnInfo>[_conn('c2', domain: 'mid.test')],
+        count: 1,
+        returned: 1,
+        total: 1,
+        hasMore: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(facade.listCalls, 3, reason: '在途结束后尾随补拉一次');
+    expect(facade.maxConcurrentListCalls, 1, reason: '任何时刻只有一个 conn.list 在途');
+    expect(find.text('latest.test'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('可见性：被覆盖/后台暂停事件刷新，恢复静默补一次', (tester) async {
+    final controller = StreamController<ProxyEvent>.broadcast();
+    addTearDown(controller.close);
+    final facade = _FakeConnectionsFacade(
+      page: ConnPage(
+        connections: <ConnInfo>[_conn('c1')],
+        count: 1,
+        returned: 1,
+        total: 1,
+        hasMore: false,
+      ),
+    );
+    await tester.pumpWidget(
+      _host(
+        ProxyConnectionsPage(
+          facade: facade,
+          events: controller.stream,
+          initialLive: true,
+        ),
+      ),
+    );
+    await _flush(tester);
+    expect(facade.listCalls, 1);
+
+    Navigator.of(tester.element(find.byType(ProxyConnectionsPage))).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('cover-conn')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.add(const ProxyConnEvent(action: 'open', id: 'x1'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(facade.listCalls, 1, reason: '路由被覆盖时事件刷新暂停');
+
+    Navigator.of(tester.element(find.text('cover-conn'))).pop();
+    await tester.pumpAndSettle();
+    expect(facade.listCalls, 2, reason: '恢复可见静默补拉一次');
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    controller.add(const ProxyConnEvent(action: 'open', id: 'x2'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(facade.listCalls, 2, reason: '后台暂停事件刷新');
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(facade.listCalls, 3, reason: '回前台静默补拉一次');
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CustomScrollView + SliverList.builder 懒加载，保留摘要/搜索/加载更多',
+      (tester) async {
+    final connections = <ConnInfo>[
+      for (var i = 0; i < 80; i++)
+        _conn('c$i', domain: 'host$i.test', dst: '10.0.0.$i:443'),
+    ];
+    final facade = _FakeConnectionsFacade(
+      page: ConnPage(
+        connections: connections,
+        count: 80,
+        returned: 80,
+        total: 80,
+        hasMore: true,
+      ),
+    );
+    await tester.pumpWidget(page(facade));
+    await _flush(tester);
+
+    expect(find.byType(CustomScrollView), findsOneWidget);
+    expect(find.byType(SliverList), findsOneWidget);
+    expect(find.byKey(const Key('connections_summary')), findsOneWidget);
+    expect(find.byKey(const Key('connections_domain_search')), findsOneWidget);
+    expect(find.byKey(const ValueKey('conn_row_c0')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('conn_row_c79')),
+      findsNothing,
+      reason: '远端连接应懒加载，首屏不构建',
+    );
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('connections_load_more')),
+      500,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('conn_row_c79')), findsOneWidget);
+    expect(find.byKey(const Key('connections_load_more')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('单条断开主动刷新吸收同源事件，不重复刷新', (tester) async {
+    final controller = StreamController<ProxyEvent>.broadcast();
+    addTearDown(controller.close);
+    final facade = _FakeConnectionsFacade(
+      page: ConnPage(
+        connections: <ConnInfo>[_conn('c1')],
+        count: 1,
+        returned: 1,
+        total: 1,
+        hasMore: false,
+      ),
+    );
+    await tester.pumpWidget(
+      _host(
+        ProxyConnectionsPage(
+          facade: facade,
+          events: controller.stream,
+          initialLive: true,
+        ),
+      ),
+    );
+    await _flush(tester);
+    expect(facade.listCalls, 1);
+
+    facade.onCloseHook = () {
+      controller.add(const ProxyConnEvent(action: 'close', id: 'c1'));
+    };
+    await tester.tap(find.byKey(const Key('conn_close_c1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('断开'));
+    await tester.pumpAndSettle();
+    final afterClose = facade.listCalls;
+    expect(afterClose, greaterThan(1));
+
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(facade.listCalls, afterClose, reason: '断开后的同源事件不得再触发重复刷新');
+    expect(facade.closeCalls, 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 }

@@ -69,6 +69,33 @@ Future<void> _pump(WidgetTester tester, DebugResponse response,
   await tester.pumpAndSettle();
 }
 
+/// 直接宿主 [ResponseBodyPane]：用于验证虚拟化 JSON 树 / 折叠 / 搜索 / 缩放。
+Future<void> _pumpPane(
+  WidgetTester tester, {
+  required String rawText,
+  ResponseBodyKind bodyKind = ResponseBodyKind.json,
+  ResponseBodyFormat format = ResponseBodyFormat.formatted,
+  bool showSearch = false,
+  double scale = 1.0,
+  String keyPrefix = 'response-body',
+  int? sizeBytes,
+}) async {
+  await tester.pumpWidget(
+    _host(
+      ResponseBodyPane(
+        rawText: rawText,
+        bodyKind: bodyKind,
+        format: format,
+        sizeBytes: sizeBytes ?? rawText.length,
+        keyPrefix: keyPrefix,
+        showSearch: showSearch,
+        scale: scale,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 /// 行内 Body → 点「全屏查看」进入全屏响应体页。
 Future<void> _openFullscreen(
     WidgetTester tester, DebugResponse response) async {
@@ -847,6 +874,49 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('Body 始终使用 re_editor，无额外自由复制模式入口', (tester) async {
+      await _pump(
+        tester,
+        _response(
+          headers: const <String, List<String>>{
+            'content-type': <String>['text/plain'],
+          },
+          body: 'line one\nline two',
+        ),
+      );
+      expect(find.byKey(const Key('response-free-copy')), findsNothing);
+      expect(find.byKey(const Key('response-free-select-bar')), findsNothing);
+      expect(find.byKey(const Key('response-body-code')), findsOneWidget);
+      expect(find.byType(CodeEditor), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('360dp 下 Body 工具区保留格式化/全屏且不溢出', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await _pump(
+        tester,
+        _response(
+          headers: const <String, List<String>>{
+            'content-type': <String>['text/plain'],
+          },
+          body: 'line one\nline two',
+        ),
+      );
+      expect(
+        find.byKey(const Key('response-format-formatted')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('response-body-fullscreen')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('保存为改写响应 → 生成的规则字段精确并经门面结果提示', (tester) async {
       DebugRewriteRule? captured;
       final response = _response(
@@ -907,6 +977,174 @@ void main() {
         expect(rewriteNames.contains(banned), isFalse,
             reason: '$banned 不得出现在改写响应头中');
       }
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('JSON 虚拟化树（ResponseBodyPane）', () {
+    testWidgets('大 JSON 仅构建可视行，滚动后可到达末尾行', (tester) async {
+      final raw = jsonEncode(<String, Object?>{
+        for (var i = 0; i < 160; i++) 'key$i': <String, Object?>{'n': i},
+        'tail': 'END',
+      });
+      final lines = tryPrettyJson(raw)!.split('\n');
+      final lastLine = lines.length - 1;
+
+      await _pumpPane(tester, rawText: raw);
+
+      expect(find.byKey(const Key('response-body-tree')), findsOneWidget);
+      expect(find.byKey(const Key('response-body-gutter')), findsOneWidget);
+      expect(find.byKey(const Key('response-body-json')), findsOneWidget);
+      expect(find.byKey(const Key('response-body-num-0')), findsOneWidget);
+      // 虚拟化：末尾行尚未构建（旧实现会一次性构建全部行）。
+      expect(
+        find.byKey(Key('response-body-num-$lastLine')),
+        findsNothing,
+      );
+
+      final verticalScrollable = find.descendant(
+        of: find.byKey(const Key('response-body-json')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(Key('response-body-num-$lastLine')),
+        500,
+        scrollable: verticalScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(Key('response-body-num-$lastLine')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('折叠子树隐藏对应行，再次点击可展开', (tester) async {
+      const raw = '{"outer":{"marker":"unique1337"},"tail":1}';
+      final lines = tryPrettyJson(raw)!.split('\n');
+      final markerLine = lines.indexWhere((line) => line.contains('unique1337'));
+      final region = jsonFoldRegions(lines).firstWhere(
+        (r) => r.openLine < markerLine && r.closeLine >= markerLine,
+      );
+
+      await _pumpPane(tester, rawText: raw);
+      expect(find.textContaining('unique1337'), findsOneWidget);
+      expect(
+        find.byKey(Key('response-body-collapse-${region.id}')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(Key('response-body-collapse-${region.id}')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('unique1337'), findsNothing);
+      expect(find.byKey(Key('response-body-num-$markerLine')), findsNothing);
+
+      await tester.tap(
+        find.byKey(Key('response-body-collapse-${region.id}')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('unique1337'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('搜索高亮命中行并区分无匹配', (tester) async {
+      const raw = '{"alpha":"NEEDLE","beta":"other"}';
+      await _pumpPane(tester, rawText: raw, showSearch: true);
+
+      expect(find.byKey(const Key('response-body-search')), findsOneWidget);
+      final input = find.byKey(const Key('response-body-search-input'));
+      expect(input, findsOneWidget);
+
+      await tester.enterText(input, 'NEEDLE');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('response-body-search-status')))
+            .data,
+        '已定位',
+      );
+
+      final tree = find.byKey(const Key('response-body-tree'));
+      final scheme = Theme.of(tester.element(tree)).colorScheme;
+      final highlightColor =
+          scheme.primaryContainer.withValues(alpha: 0.5);
+      var highlighted = false;
+      final texts = find.descendant(of: tree, matching: find.byType(Text));
+      for (final element in texts.evaluate()) {
+        final widget = element.widget as Text;
+        widget.textSpan?.visitChildren((span) {
+          if (span is TextSpan &&
+              span.style?.backgroundColor == highlightColor) {
+            highlighted = true;
+          }
+          return true;
+        });
+      }
+      expect(highlighted, isTrue, reason: '命中行应带有搜索高亮底色');
+
+      await tester.enterText(input, 'NOPE');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('response-body-search-status')))
+            .data,
+        '无匹配',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('格式变化重算派生：原始态退回纯文本，非法 JSON 提示回退', (tester) async {
+      const raw = '{"a":1,"b":2}';
+      await _pumpPane(tester, rawText: raw);
+      expect(find.byKey(const Key('response-body-tree')), findsOneWidget);
+
+      // 同一 pane 实例更新 format → didUpdateWidget 重算派生。
+      await _pumpPane(tester, rawText: raw, format: ResponseBodyFormat.raw);
+      expect(find.byKey(const Key('response-body-tree')), findsNothing);
+      expect(_plainTextOf(tester, 'response-body-text'), raw);
+
+      await _pumpPane(tester, rawText: '{not json}');
+      expect(find.byKey(const Key('response-body-tree')), findsNothing);
+      expect(find.textContaining('JSON 解析失败'), findsOneWidget);
+      expect(_plainTextOf(tester, 'response-body-text'), '{not json}');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('横向滚动容器存在，缩放时行号字号与宽度同步', (tester) async {
+      const raw = '{"a":1,"b":[true,null,"s"],"c":3.5}';
+      await _pumpPane(tester, rawText: raw);
+      final hasHorizontal = tester
+          .widgetList<SingleChildScrollView>(
+            find.byType(SingleChildScrollView),
+          )
+          .any((view) => view.scrollDirection == Axis.horizontal);
+      expect(hasHorizontal, isTrue);
+
+      final num0 = find.byKey(const Key('response-body-num-0'));
+      final font0 = tester
+          .widget<Text>(
+            find.descendant(of: num0, matching: find.byType(Text)),
+          )
+          .style!
+          .fontSize!;
+      final width0 = tester.getSize(num0).width;
+
+      await _pumpPane(tester, rawText: raw, scale: 1.5);
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(of: num0, matching: find.byType(Text)),
+            )
+            .style!
+            .fontSize,
+        closeTo(font0 * 1.5, 0.001),
+      );
+      expect(
+        tester.getSize(num0).width,
+        closeTo(width0 * 1.5, 0.001),
+      );
       expect(tester.takeException(), isNull);
     });
   });

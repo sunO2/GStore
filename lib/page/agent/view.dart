@@ -337,6 +337,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
         children: [
           for (final command in kAgentSlashCommands)
             ListTile(
+              contentPadding: EdgeInsets.zero,
               dense: true,
               leading: Icon(command.icon, size: AppTypography.iconMD),
               title: Row(
@@ -1016,7 +1017,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
             final scheme = Theme.of(context).colorScheme;
             if (sessions.isEmpty) {
               return Padding(
-                padding: AppSpacing.allXL,
+                padding: AppSpacing.onlyVerticalXL,
                 child: Text(
                   '暂无会话，点击"新建"开始对话',
                   style: Theme.of(context).textTheme.bodyMedium
@@ -1032,6 +1033,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
                 final isCurrent = session.id == currentId;
                 final itemScheme = Theme.of(context).colorScheme;
                 return ListTile(
+                  contentPadding: EdgeInsets.zero,
                   dense: true,
                   leading: Icon(
                     isCurrent

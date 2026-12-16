@@ -133,7 +133,7 @@ class LocalProxyStatusNotifier implements ProxyStatusNotifier {
             const AndroidNotificationChannel(
               channelId,
               channelName,
-              description: '网络调试运行状态（速率 / 端子 / 网络组 / 模式）',
+              description: '网络调试运行状态（速率 / 节点 / 网络组 / 模式）',
               importance: Importance.low,
             ),
           );
@@ -494,7 +494,7 @@ class ProxyStatusNotificationService {
       '实时  ↑ ${formatProxySpeed(_upBps)}  ↓ ${formatProxySpeed(_downBps)}',
       '累计  ↑ ${byteSize(_upTotal)}  ↓ ${byteSize(_downTotal)}',
       '网络组  $subscription',
-      '端子  $node',
+      '节点  $node',
     ];
   }
 

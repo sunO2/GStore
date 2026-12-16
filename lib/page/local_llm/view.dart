@@ -123,41 +123,38 @@ class _LocalLlmPageState extends State<LocalLlmPage> {
     final added = await AppDialogs.showBottomSheet<bool>(
       title: '添加模型',
       children: [
-        Padding(
-          padding: AppSpacing.onlyHorizontalLG,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('填写 GGUF 文件的直链地址（下载后保存在应用私有目录）。'),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: nameCtl,
-                decoration: const InputDecoration(labelText: '名称'),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              TextField(
-                controller: urlCtl,
-                maxLines: 2,
-                decoration: const InputDecoration(labelText: 'GGUF 直链 URL'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => AppDialogs.popSheet<bool>(false),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  FilledButton(
-                    onPressed: () => AppDialogs.popSheet<bool>(true),
-                    child: const Text('添加'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('填写 GGUF 文件的直链地址（下载后保存在应用私有目录）。'),
+            const SizedBox(height: AppSpacing.md),
+            TextField(
+              controller: nameCtl,
+              decoration: const InputDecoration(labelText: '名称'),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: urlCtl,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'GGUF 直链 URL'),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => AppDialogs.popSheet<bool>(false),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                FilledButton(
+                  onPressed: () => AppDialogs.popSheet<bool>(true),
+                  child: const Text('添加'),
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     );

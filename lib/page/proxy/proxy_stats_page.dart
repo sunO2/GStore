@@ -16,6 +16,7 @@ import 'package:gstore/core/rust/proxy/ProxyContract.dart';
 import 'package:gstore/core/rust/proxy/ProxyModule.dart';
 import 'package:gstore/core/utils/unit.dart';
 
+import 'proxy_page_visibility.dart';
 import 'proxy_requests_page.dart';
 import 'proxy_stats_facade.dart';
 import 'proxy_stats_helpers.dart';
@@ -63,7 +64,12 @@ const Duration _liveInterval = Duration(seconds: 2);
 ///
 /// 字节等口径由 Rust 计算，Dart 仅用 [byteSize] 格式化单值。
 class ProxyStatsPage extends StatefulWidget {
-  const ProxyStatsPage({super.key, this.facade, this.onDrilldown, this.saveFile});
+  const ProxyStatsPage({
+    super.key,
+    this.facade,
+    this.onDrilldown,
+    this.saveFile,
+  });
 
   /// 统计门面（测试可注入假实现；为空时用生产适配器）。
   final ProxyStatsFacade? facade;
@@ -78,7 +84,8 @@ class ProxyStatsPage extends StatefulWidget {
   State<ProxyStatsPage> createState() => _ProxyStatsPageState();
 }
 
-class _ProxyStatsPageState extends State<ProxyStatsPage> {
+class _ProxyStatsPageState extends State<ProxyStatsPage>
+    with ProxyPageVisibilityMixin<ProxyStatsPage> {
   late final ProxyStatsFacade _facade;
 
   bool _loading = true;
@@ -95,89 +102,158 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
   bool _live = false;
   Timer? _liveTimer;
 
+  LedgerReport? _ledger;
+  String? _ledgerError;
+  bool _ledgerBusy = false;
+
+  /// 请求序号：每次刷新自增；过期慢响应直接丢弃，避免覆盖更新的数据。
+  int _requestSeq = 0;
+
+  /// 是否有刷新在途：用于实时轮询防重入（手动刷新以新序号接替）。
+  bool _refreshing = false;
+
+  /// 本地排序缓存（按 page 引用 / 排序列 / 方向复用，避免一次 build 排序两次）。
+  List<DomainStat>? _sortedCache;
+  DomainPage? _sortedCachePage;
+  ProxyStatSort? _sortedCacheSort;
+  bool? _sortedCacheAsc;
+
   @override
   void initState() {
     super.initState();
     _facade = widget.facade ?? ProxyModuleStatsFacade();
-    _load();
+    unawaited(_reload());
+    unawaited(_loadLedger());
   }
 
   @override
   void dispose() {
     _liveTimer?.cancel();
     _liveTimer = null;
+    _requestSeq++;
+    _refreshing = false;
     super.dispose();
   }
 
-  /// 手动 / 首屏加载：整页 loading，随后并行拉取总览 + 域名。
-  Future<void> _load() async {
+  @override
+  void onPageVisibilityChanged(bool visible) {
+    if (!visible) {
+      _stopLiveTimer();
+      return;
+    }
+    if (!_live) return;
+    _startLiveTimer();
+    unawaited(_reload(skipIfUnchanged: true));
+  }
+
+  /// 刷新总览 + 域名：并行拉取、合并为**一次** `setState`；旧数据在刷新期间保留。
+  ///
+  /// [skipIfUnchanged] 用于实时轮询：关键字段无变化时不重建页面。
+  Future<void> _reload({bool skipIfUnchanged = false}) async {
+    final seq = ++_requestSeq;
+    _refreshing = true;
+    final rangeMs = _rangeMs;
+    final sort = _sort;
+    final trafficFuture = _fetchTraffic();
+    final domainFuture = _fetchDomains(rangeMs: rangeMs, sort: sort);
+    final traffic = await trafficFuture;
+    final domains = await domainFuture;
+    if (!mounted || seq != _requestSeq) return;
+    _refreshing = false;
+    final nextTraffic = traffic.isSuccess ? traffic.value : _traffic;
+    final nextTrafficError = traffic.isSuccess ? null : traffic.error;
+    final nextPage = domains.isSuccess ? domains.value : _page;
+    final nextDomainError = domains.isSuccess ? null : domains.error;
+    final unchanged =
+        skipIfUnchanged &&
+        !_loading &&
+        _trafficError == nextTrafficError &&
+        _domainError == nextDomainError &&
+        _nullableTrafficEqual(_traffic, nextTraffic) &&
+        _nullablePageEqual(_page, nextPage);
+    if (unchanged) return;
     setState(() {
-      _loading = true;
-      _trafficError = null;
-      _domainError = null;
+      if (traffic.isSuccess) {
+        _traffic = traffic.value;
+        _trafficError = null;
+      } else {
+        _trafficError = traffic.error;
+      }
+      if (domains.isSuccess) {
+        _page = domains.value;
+        _domainError = null;
+      } else {
+        _domainError = domains.error;
+      }
+      _loading = false;
     });
-    await _reload();
   }
 
-  /// 拉取总览 + 域名（并行、互不阻塞）；**不**切换整页 loading（供实时刷新）。
-  Future<void> _reload() async {
-    await Future.wait<void>([_loadTraffic(), _loadDomains()]);
-    if (!mounted) return;
-    setState(() => _loading = false);
+  static bool _nullableTrafficEqual(TrafficSnapshot? a, TrafficSnapshot? b) {
+    if (a == null || b == null) return a == null && b == null;
+    return statsTrafficSnapshotEqual(a, b);
   }
 
-  Future<void> _loadTraffic() async {
+  static bool _nullablePageEqual(DomainPage? a, DomainPage? b) {
+    if (a == null || b == null) return a == null && b == null;
+    return statsDomainPageEqual(a, b);
+  }
+
+  Future<_LoadResult<TrafficSnapshot>> _fetchTraffic() async {
     try {
       final traffic = await _facade.statsTrafficGet(
         const StatsTrafficGetRequest(topDomains: _topDomainLimit),
       );
-      if (!mounted) return;
-      setState(() {
-        _traffic = traffic;
-        _trafficError = null;
-      });
+      return _LoadResult.success(traffic);
     } on ProxyModuleException catch (error) {
-      if (!mounted) return;
-      setState(() => _trafficError = error.message);
+      return _LoadResult.failure(error.message);
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _trafficError = '流量总览加载失败：$error');
+      return _LoadResult.failure('流量总览加载失败：$error');
     }
   }
 
-  Future<void> _loadDomains() async {
+  Future<_LoadResult<DomainPage>> _fetchDomains({
+    required int rangeMs,
+    required ProxyStatSort sort,
+  }) async {
     try {
       final page = await _facade.statsDomainGet(
         StatsDomainGetRequest(
-          rangeMs: _rangeMs == 0 ? null : _rangeMs,
-          sort: proxyStatsServerSortFor(_sort),
+          rangeMs: rangeMs == 0 ? null : rangeMs,
+          sort: proxyStatsServerSortFor(sort),
           limit: _domainLimit,
         ),
       );
-      if (!mounted) return;
-      setState(() {
-        _page = page;
-        _domainError = null;
-      });
+      return _LoadResult.success(page);
     } on ProxyModuleException catch (error) {
-      if (!mounted) return;
-      setState(() => _domainError = error.message);
+      return _LoadResult.failure(error.message);
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _domainError = '统计加载失败：$error');
+      return _LoadResult.failure('统计加载失败：$error');
     }
+  }
+
+  void _startLiveTimer() {
+    _liveTimer?.cancel();
+    _liveTimer = null;
+    if (!_live || !isPageVisible) return;
+    _liveTimer = Timer.periodic(_liveInterval, (_) {
+      if (!isPageVisible || _refreshing) return;
+      unawaited(_reload(skipIfUnchanged: true));
+    });
+  }
+
+  void _stopLiveTimer() {
+    _liveTimer?.cancel();
+    _liveTimer = null;
   }
 
   /// 开关实时刷新：打开后每 [_liveInterval] 重拉总览 + 域名。
   void _toggleLive() {
     setState(() => _live = !_live);
-    _liveTimer?.cancel();
-    _liveTimer = null;
     if (_live) {
-      _liveTimer = Timer.periodic(
-        _liveInterval,
-        (_) => unawaited(_reload()),
-      );
+      _startLiveTimer();
+    } else {
+      _stopLiveTimer();
     }
   }
 
@@ -190,23 +266,51 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
         _ascending = false;
       }
     });
-    _load();
+    // 本地排序即时生效；服务端排序仅静默刷新（不切整页 loading）。
+    unawaited(_reload());
   }
 
   void _onRangeSelected(_RangeOption option) {
     if (_rangeMs == option.rangeMs) return;
     setState(() => _rangeMs = option.rangeMs);
-    _load();
+    // 保留旧数据骨架，静默拉取新时间范围。
+    unawaited(_reload());
   }
 
   /// 本地排序：仅比较**单行**字段（不聚合）；`bytes` 信任后端降序，
-  /// 升序时直接反转后端顺序。
+  /// 升序时直接反转后端顺序。结果按 page/列/方向缓存。
   List<DomainStat> get _sortedDomains {
+    if (_sortedCache != null &&
+        identical(_sortedCachePage, _page) &&
+        _sortedCacheSort == _sort &&
+        _sortedCacheAsc == _ascending) {
+      return _sortedCache!;
+    }
     final domains = List<DomainStat>.of(_page?.domains ?? const <DomainStat>[]);
-    if (domains.isEmpty) return domains;
+    if (domains.isNotEmpty) {
+      _sortDomainsInPlace(domains);
+    }
+    _sortedCache = domains;
+    _sortedCachePage = _page;
+    _sortedCacheSort = _sort;
+    _sortedCacheAsc = _ascending;
+    return domains;
+  }
+
+  void _sortDomainsInPlace(List<DomainStat> domains) {
+    if (_sort == ProxyStatSort.bytes) {
+      // bytes 信任后端降序；升序时反转。
+      if (_ascending) {
+        final reversed = domains.reversed.toList();
+        domains
+          ..clear()
+          ..addAll(reversed);
+      }
+      return;
+    }
     switch (_sort) {
       case ProxyStatSort.bytes:
-        return _ascending ? domains.reversed.toList() : domains;
+        break;
       case ProxyStatSort.connections:
         domains.sort((a, b) => a.connections.compareTo(b.connections));
       case ProxyStatSort.upload:
@@ -216,9 +320,9 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
       case ProxyStatSort.lastSeen:
         domains.sort((a, b) => a.lastSeenMs.compareTo(b.lastSeenMs));
       case ProxyStatSort.domain:
-        domains.sort((a, b) => a.domain.toLowerCase().compareTo(
-              b.domain.toLowerCase(),
-            ));
+        domains.sort(
+          (a, b) => a.domain.toLowerCase().compareTo(b.domain.toLowerCase()),
+        );
       case ProxyStatSort.outbound:
         domains.sort((a, b) {
           final byOutbound = a.outbound.compareTo(b.outbound);
@@ -227,7 +331,12 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
         });
     }
     // 本地比较器一律升序；降序在此统一反转（bytes 已信任后端降序并提前返回）。
-    return _ascending ? domains : domains.reversed.toList();
+    if (!_ascending) {
+      final reversed = domains.reversed.toList();
+      domains
+        ..clear()
+        ..addAll(reversed);
+    }
   }
 
   Future<void> _confirmReset() async {
@@ -243,7 +352,7 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
       final result = await _facade.statsDomainReset();
       if (!mounted) return;
       AppDialogs.showSuccess('已重置 ${result.cleared} 条统计');
-      await _load();
+      await _reload();
     } on ProxyModuleException catch (error) {
       AppDialogs.showError(error.message, title: '重置失败');
     } catch (error) {
@@ -267,7 +376,13 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
 
   Future<void> _copyText(String text, String label) async {
     if (text.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: text));
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (error) {
+      if (!mounted) return;
+      AppDialogs.showError('复制失败：$error');
+      return;
+    }
     if (!mounted) return;
     AppDialogs.showSuccess('已复制$label');
   }
@@ -324,7 +439,7 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('域名统计'),
+        title: const Text('流量统计'),
         actions: [
           IconButton(
             key: const Key('stats_export'),
@@ -351,14 +466,171 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
       return const Center(child: AppLoading(size: AppLoadingSize.medium));
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _reload,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(child: _buildTrafficOverview(context)),
           SliverToBoxAdapter(child: _buildControls(context)),
           ..._buildDomainSlivers(context),
+          if (_ledgerFacade != null)
+            SliverToBoxAdapter(child: _buildLedgerCard(context)),
         ],
+      ),
+    );
+  }
+
+  ProxyLedgerFacade? get _ledgerFacade {
+    final facade = _facade;
+    return facade is ProxyLedgerFacade ? facade as ProxyLedgerFacade : null;
+  }
+
+  Future<void> _loadLedger() async {
+    final ledger = _ledgerFacade;
+    if (ledger == null) return;
+    setState(() {
+      _ledgerBusy = true;
+      _ledgerError = null;
+    });
+    try {
+      final report = await ledger.statsLedgerGet(const StatsLedgerGetRequest());
+      if (!mounted) return;
+      setState(() {
+        _ledger = report;
+        _ledgerBusy = false;
+      });
+    } on ProxyModuleException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _ledgerError = e.message;
+        _ledgerBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _ledgerError = '$e';
+        _ledgerBusy = false;
+      });
+    }
+  }
+
+  Future<void> _clearLedger() async {
+    final ledger = _ledgerFacade;
+    if (ledger == null) return;
+    final ok = await AppDialogs.showConfirmSheet(
+      title: '清空流量账本',
+      message: '将清空持久保存的 62 天流量账本（按主机/应用/策略/接口），确定继续吗？',
+      confirmText: '清空',
+      isDangerous: true,
+      icon: const Icon(TablerIcons.trash),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ledger.statsLedgerClear();
+      if (!mounted) return;
+      AppDialogs.showSuccess('流量账本已清空');
+      await _loadLedger();
+    } on ProxyModuleException catch (e) {
+      if (!mounted) return;
+      AppDialogs.showError(e.message, title: '清空失败');
+    } catch (e) {
+      if (!mounted) return;
+      AppDialogs.showError('清空失败：$e');
+    }
+  }
+
+  Widget _buildLedgerCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final report = _ledger;
+    return Padding(
+      padding: AppSpacing.allLG,
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: AppSpacing.allMD,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  ColoredAliIcon(
+                    icon: TablerIcons.history,
+                    size: AppTypography.iconMD,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      '持久流量账本（62 天）',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('stats_ledger_refresh'),
+                    tooltip: '刷新账本',
+                    onPressed: _ledgerBusy ? null : _loadLedger,
+                    icon: const Icon(TablerIcons.refresh),
+                  ),
+                  IconButton(
+                    key: const Key('stats_ledger_clear'),
+                    tooltip: '清空账本',
+                    onPressed: _ledgerBusy ? null : _clearLedger,
+                    icon: Icon(TablerIcons.trash, color: scheme.error),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              if (_ledgerError != null)
+                Text(
+                  _ledgerError!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.error,
+                  ),
+                )
+              else if (_ledgerBusy && report == null)
+                const Center(child: AppLoading(size: AppLoadingSize.small))
+              else if (report == null || report.rows.isEmpty)
+                Text(
+                  '暂无账本数据',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                )
+              else ...[
+                Text(
+                  '${report.from} ~ ${report.to} · 按 ${report.by} · ↑ ${byteSize(report.upload)} · ↓ ${byteSize(report.download)}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                for (final row in report.rows.take(20))
+                  Padding(
+                    padding: AppSpacing.onlyVerticalXS,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            row.name.isEmpty ? '(未知)' : row.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        Text(
+                          '↑ ${byteSize(row.upload)} · ↓ ${byteSize(row.download)}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -403,7 +675,7 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
               ),
               const SizedBox(height: AppSpacing.sm),
               if (error != null)
-                _OverviewError(message: error, onRetry: _loadTraffic)
+                _OverviewError(message: error, onRetry: _reload)
               else if (traffic == null)
                 const Padding(
                   padding: AppSpacing.topBottomSM,
@@ -502,7 +774,7 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
             title: '统计不可用',
             message: error,
             actionLabel: '重试',
-            onAction: _load,
+            onAction: _reload,
           ),
         ),
       ];
@@ -536,6 +808,18 @@ class _ProxyStatsPageState extends State<ProxyStatsPage> {
       ),
     ];
   }
+}
+
+/// 单次拉取结果（成功值或用户可读错误文案）。
+class _LoadResult<T> {
+  const _LoadResult.success(this.value) : error = null;
+
+  const _LoadResult.failure(this.error) : value = null;
+
+  final T? value;
+  final String? error;
+
+  bool get isSuccess => error == null;
 }
 
 /// 总览指标区（后端聚合值，仅展示，不计算）。
@@ -804,14 +1088,26 @@ class _DomainStatCard extends StatelessWidget {
                 spacing: AppSpacing.lg,
                 runSpacing: AppSpacing.xs,
                 children: [
-                  _metric(context, TablerIcons.arrows_up_down, '${stat.connections} 连接'),
-                  _metric(context, TablerIcons.arrow_up, byteSize(stat.uploadBytes)),
+                  _metric(
+                    context,
+                    TablerIcons.arrows_up_down,
+                    '${stat.connections} 连接',
+                  ),
+                  _metric(
+                    context,
+                    TablerIcons.arrow_up,
+                    byteSize(stat.uploadBytes),
+                  ),
                   _metric(
                     context,
                     TablerIcons.arrow_down,
                     byteSize(stat.downloadBytes),
                   ),
-                  _metric(context, TablerIcons.clock, _formatSeen(stat.lastSeenMs)),
+                  _metric(
+                    context,
+                    TablerIcons.clock,
+                    _formatSeen(stat.lastSeenMs),
+                  ),
                 ],
               ),
             ],
@@ -833,7 +1129,10 @@ class _DomainStatCard extends StatelessWidget {
       iconSize: AppTypography.iconSM,
       visualDensity: VisualDensity.compact,
       onPressed: onPressed,
-      icon: Icon(TablerIcons.copy, color: Theme.of(context).colorScheme.primary),
+      icon: Icon(
+        TablerIcons.copy,
+        color: Theme.of(context).colorScheme.primary,
+      ),
     );
   }
 
@@ -851,7 +1150,11 @@ class _DomainStatCard extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: AppTypography.iconXS, color: theme.colorScheme.primary),
+        Icon(
+          icon,
+          size: AppTypography.iconXS,
+          color: theme.colorScheme.primary,
+        ),
         const SizedBox(width: AppSpacing.xs),
         Text(value, style: theme.textTheme.labelMedium),
       ],

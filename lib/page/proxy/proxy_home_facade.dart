@@ -13,6 +13,7 @@ library;
 import 'package:gstore/core/rust/proxy/ProxyContract.dart';
 import 'package:gstore/core/rust/proxy/ProxyModule.dart';
 import 'package:gstore/core/service/proxy_vpn_service.dart';
+import 'package:gstore/page/proxy/proxy_active_profile_store.dart';
 import 'package:gstore/page/proxy/proxy_geo_manifest.dart';
 import 'package:gstore/page/proxy/proxy_geo_provisioner.dart';
 import 'package:gstore/page/proxy/proxy_settings_facade.dart';
@@ -102,7 +103,7 @@ abstract class ProxyHomeFacade implements ProxyFacade, ProxyConnectFacade {
 /// 构造不触碰 FFI；只有调用方法时才经模块自举（首次使用按需安装）。
 class ProxyModuleHomeFacade implements ProxyHomeFacade {
   ProxyModuleHomeFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -126,7 +127,8 @@ class ProxyModuleHomeFacade implements ProxyHomeFacade {
   Future<CoreModeResult> coreGetMode() => _module.coreGetMode();
 
   @override
-  Future<CoreSetModeResult> coreSetMode(String mode) => _module.coreSetMode(mode);
+  Future<CoreSetModeResult> coreSetMode(String mode) =>
+      _module.coreSetMode(mode);
 
   @override
   Future<RoutingModeResult> routingGetMode() => _module.routingGetMode();
@@ -163,14 +165,26 @@ class ProxyModuleHomeFacade implements ProxyHomeFacade {
   Future<CaptureCaInfo> captureCaGet() => _module.captureCaGet();
 
   @override
-  Future<String> vpnConfigJson() => loadProxyVpnConfigJson();
+  Future<String> vpnConfigJson() async {
+    var ipv6 = true;
+    try {
+      final id = await const ConfigStoreProxyActiveProfileStore().read();
+      if (id != null && id.isNotEmpty) {
+        final stored = await _module.profileGet(id);
+        ipv6 = stored.profile.ipv6 ?? true;
+      }
+    } catch (_) {
+      // Best-effort: default to dual-stack when the active profile is unknown.
+    }
+    return loadProxyVpnConfigJson(ipv6: ipv6);
+  }
 }
 
 /// 生产适配器：把 geo provisioning 接缝 [ProxyGeoFacade] 转发到冻结的
 /// [ProxyModule] 单例（与 [ProxyModuleHomeFacade] 同风格，只做转发）。
 class ProxyModuleGeoFacade implements ProxyGeoFacade {
   ProxyModuleGeoFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -198,8 +212,8 @@ class ProxyGeoProvisionerFactory {
   ProxyGeoProvisionerFactory({
     ProxyGeoFacade? facade,
     ProxyGeoChecksumClient? checksumClient,
-  })  : _facade = facade,
-        _checksumClient = checksumClient;
+  }) : _facade = facade,
+       _checksumClient = checksumClient;
 
   final ProxyGeoFacade? _facade;
   final ProxyGeoChecksumClient? _checksumClient;

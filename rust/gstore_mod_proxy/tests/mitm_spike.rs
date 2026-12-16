@@ -297,8 +297,8 @@ fn assert_scenario(scenario: Scenario, cap: &Capture, client_status: u16, client
     assert_eq!(cap.path, "/hello", "parsed path");
     assert_eq!(cap.host, "example.com", "parsed Host header");
     assert_eq!(
-        cap.rule, "DOMAIN-SUFFIX",
-        "rules engine must have selected the DOMAIN-SUFFIX rule, not a DIRECT bypass"
+        cap.rule, "DomainSuffix",
+        "rules engine must have selected the DOMAIN-SUFFIX rule (mihomo display name DomainSuffix), not a DIRECT bypass"
     );
     assert_eq!(cap.payload, "upstream.test", "matched rule payload");
     assert!(
@@ -442,7 +442,13 @@ async fn forward_request(
         ..Default::default()
     };
 
-    let Some((adapter, rule, payload)) = inner.resolve_proxy_lazy(&mut metadata).await else {
+    let Some(meow_tunnel::tunnel::ResolvedTarget {
+        adapter,
+        rule_name: rule,
+        rule_payload: payload,
+        route: _route,
+    }) = inner.resolve_proxy_lazy(&mut metadata).await
+    else {
         return bad_gateway("NO_ROUTE");
     };
     {

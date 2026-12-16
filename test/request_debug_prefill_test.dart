@@ -141,6 +141,37 @@ void main() {
       expect(find.text('新建改写规则'), findsNothing);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('预填规则页：顶部切换紧凑，切换分区后不重复弹出预填编辑器',
+        (tester) async {
+      await tester.pumpWidget(_host(RequestDebugPage(
+        facade: _noIoFacade(),
+        initialSection: RequestDebugSection.rules,
+        rulePrefill: _prefill(),
+      )));
+      await tester.pumpAndSettle();
+
+      expect(find.text('新建改写规则'), findsOneWidget);
+      final shell =
+          find.byKey(const Key('request-debug-section-switch-shell'));
+      expect(shell, findsOneWidget);
+      expect(tester.getSize(shell).height, lessThanOrEqualTo(64));
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('新建改写规则'), findsNothing);
+
+      await tester.tap(
+        find.byKey(const Key('request-debug-segment-collections')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('暂无集合'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('request-debug-segment-rules')));
+      await tester.pumpAndSettle();
+      expect(find.text('新建改写规则'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('app_router extra 透传', () {

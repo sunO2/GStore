@@ -209,10 +209,8 @@ class _ItToolsPageState extends State<ItToolsPage> {
   Future<void> _showToolList() async {
     final picked = await AppSheet.showCustom<String>(
       context: context,
-      builder: (sheetContext) => ItToolListSheet(
-        groups: _toolGroups,
-        currentPath: _currentPath,
-      ),
+      builder: (sheetContext) =>
+          ItToolListSheet(groups: _toolGroups, currentPath: _currentPath),
     );
 
     if (picked == null || !mounted || picked == _currentPath) return;
@@ -221,12 +219,14 @@ class _ItToolsPageState extends State<ItToolsPage> {
 
   /// file:// 入口地址，带上宿主主题与内嵌模式
   Uri _entryUri() {
-    return Uri.file(_entryPath!).replace(queryParameters: {
-      'hostTheme': _primaryHex(),
-      'hostDark': _isDark() ? '1' : '0',
-      // 内嵌模式：隐藏页内导航头，改由本页 AppBar 承担
-      'hostEmbed': '1',
-    });
+    return Uri.file(_entryPath!).replace(
+      queryParameters: {
+        'hostTheme': _primaryHex(),
+        'hostDark': _isDark() ? '1' : '0',
+        // 内嵌模式：隐藏页内导航头，改由本页 AppBar 承担
+        'hostEmbed': '1',
+      },
+    );
   }
 
   Future<void> _pickLocale() async {
@@ -239,6 +239,7 @@ class _ItToolsPageState extends State<ItToolsPage> {
           children: [
             for (final entry in _availableLocales.entries)
               ListTile(
+                contentPadding: EdgeInsets.zero,
                 title: Text(entry.value),
                 trailing: entry.key == _pageLocale
                     ? Icon(
@@ -301,8 +302,8 @@ class _ItToolsPageState extends State<ItToolsPage> {
             Text(
               '正在准备离线资源…',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -406,23 +407,16 @@ class _ItToolsPageState extends State<ItToolsPage> {
           children: [
             Icon(TablerIcons.alert_circle, size: 40, color: scheme.error),
             const SizedBox(height: AppSpacing.md),
-            Text(
-              '离线资源准备失败',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            Text('离线资源准备失败', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
             Text(
               _error ?? '',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: AppSpacing.lg),
-            FilledButton(
-              onPressed: _prepare,
-              child: const Text('重试'),
-            ),
+            FilledButton(onPressed: _prepare, child: const Text('重试')),
           ],
         ),
       ),

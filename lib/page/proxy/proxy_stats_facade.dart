@@ -25,10 +25,16 @@ abstract class ProxyStatsFacade {
   Future<StatsResetResult> statsDomainReset();
 }
 
+/// Optional persistent traffic-ledger capability (`stats.ledger.*`).
+abstract class ProxyLedgerFacade {
+  Future<LedgerReport> statsLedgerGet(StatsLedgerGetRequest request);
+  Future<OkResult> statsLedgerClear();
+}
+
 /// 生产适配器：[ProxyModule] → [ProxyStatsFacade] 的薄转发。
-class ProxyModuleStatsFacade implements ProxyStatsFacade {
+class ProxyModuleStatsFacade implements ProxyStatsFacade, ProxyLedgerFacade {
   ProxyModuleStatsFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -42,4 +48,11 @@ class ProxyModuleStatsFacade implements ProxyStatsFacade {
 
   @override
   Future<StatsResetResult> statsDomainReset() => _module.statsDomainReset();
+
+  @override
+  Future<LedgerReport> statsLedgerGet(StatsLedgerGetRequest request) =>
+      _module.statsLedgerGet(request);
+
+  @override
+  Future<OkResult> statsLedgerClear() => _module.statsLedgerClear();
 }

@@ -18,6 +18,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import 'debug_cookie_jar.dart';
+import 'debug_http_dns.dart';
 import 'debug_models.dart';
 import 'debug_response.dart';
 import 'query_codec.dart';
@@ -94,6 +95,10 @@ class DebugSender {
   /// [cancelToken] 非 `null` 时该请求可被取消：取消会中止底层 socket 并返回
   /// **结构化** [DebugResponse.cancelled]（不是异常、不是 error）。取消只作用于
   /// 本次请求，绝不关闭共享客户端。已取消的 token 会在建立连接前短路。
+  ///
+  /// [httpDns] 启用时仅替换**连接目标 IP**：按域名映射连接指定 IPv4 / IPv6
+  /// （IPv4 失败自动回退 IPv6），请求 URL / `Host` 头 / HTTPS SNI 与证书校验
+  /// 仍按原域名；该请求使用一次性客户端，避免映射连接泄漏到共享连接池。
   Future<DebugResponse> send({
     required String method,
     required String url,
@@ -105,6 +110,7 @@ class DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async {
     final effectiveTimeout = timeout ?? defaultTimeout;
@@ -123,6 +129,8 @@ class DebugSender {
         followRedirects: followRedirects,
         useCookies: useCookies,
         skipTlsVerify: skipTlsVerify,
+        httpDns: httpDns,
+        requestTimeout: effectiveTimeout,
         cancelToken: cancelToken,
       );
       final DebugResponse response;
@@ -175,6 +183,8 @@ class DebugSender {
     required bool followRedirects,
     required bool useCookies,
     required bool skipTlsVerify,
+    DebugHttpDnsConfig? httpDns,
+    required Duration requestTimeout,
     DebugCancellationToken? cancelToken,
   }) async {
     final stopwatch = Stopwatch()..start();
@@ -213,13 +223,31 @@ class DebugSender {
     // 修改共享客户端，也绝不触碰进程级/全局安全设置。
     // cancelToken 非空时同样使用一次性客户端，以便取消时 force-close 其底层
     // socket（绝不关闭共享客户端）。
+    // httpDns 启用时也必须使用一次性客户端：connectionFactory 仅对当前请求
+    // 生效，避免把映射 IP 的连接复用给后续普通请求。
+    final resolver = DebugHttpDnsResolver.fromConfig(httpDns);
+    final usesHttpDns = resolver.isActive;
     http.Client? disposableClient;
     var client = _client;
-    if (skipTlsVerify || cancelToken != null) {
+    if (skipTlsVerify || cancelToken != null || usesHttpDns) {
       final inner = HttpClient();
+      bool Function(X509Certificate)? onBadCertificate;
       if (skipTlsVerify) {
         inner.badCertificateCallback =
             (X509Certificate cert, String host, int port) => true;
+        onBadCertificate = (X509Certificate cert) => true;
+      }
+      if (usesHttpDns) {
+        final attemptTimeout = _httpDnsAttemptTimeout(requestTimeout);
+        inner.connectionFactory = (uri, proxyHost, proxyPort) =>
+            _connectForUri(
+              uri,
+              proxyHost,
+              proxyPort,
+              resolver: resolver,
+              onBadCertificate: onBadCertificate,
+              attemptTimeout: attemptTimeout,
+            );
       }
       disposableClient = IOClient(inner);
       client = disposableClient;
@@ -271,6 +299,156 @@ class DebugSender {
   /// （与既有行为一致，不抛）。
   static Uri _buildUri(String url, List<DebugQueryParam> query) =>
       buildUri(url, query);
+
+  /// HTTPDNS 单次连接尝试上限：避免 IPv4 地址黑洞拖住 IPv6 回退或整请求超时。
+  static const Duration _httpDnsMaxAttemptTimeout = Duration(seconds: 5);
+
+  static Duration _httpDnsAttemptTimeout(Duration requestTimeout) {
+    if (requestTimeout <= Duration.zero) return _httpDnsMaxAttemptTimeout;
+    return requestTimeout < _httpDnsMaxAttemptTimeout
+        ? requestTimeout
+        : _httpDnsMaxAttemptTimeout;
+  }
+
+  static int _effectivePort(Uri uri) {
+    if (uri.port != 0) return uri.port;
+    return uri.scheme == 'https' ? 443 : 80;
+  }
+
+  /// `HttpClient.connectionFactory` 实现：命中映射时连接指定 IP，否则沿用
+  /// 系统解析；HTTPS 通过 `SecureSocket.secure(host: 原域名)` 保留 SNI 与
+  /// 证书校验。
+  static Future<ConnectionTask<Socket>> _connectForUri(
+    Uri uri,
+    String? proxyHost,
+    int? proxyPort, {
+    required DebugHttpDnsResolver resolver,
+    required bool Function(X509Certificate)? onBadCertificate,
+    required Duration attemptTimeout,
+  }) async {
+    if (proxyHost != null) {
+      // 代理路径由 HttpClient 自行建隧道，这里只连代理本身。
+      return Socket.startConnect(proxyHost, proxyPort ?? 80);
+    }
+    final addresses = resolver.addressesForHost(uri.host);
+    final port = _effectivePort(uri);
+    if (addresses == null || addresses.isEmpty) {
+      if (uri.scheme == 'https') {
+        return SecureSocket.startConnect(
+          uri.host,
+          port,
+          onBadCertificate: onBadCertificate,
+        );
+      }
+      return Socket.startConnect(uri.host, port);
+    }
+    return _connectMapped(
+      uri: uri,
+      port: port,
+      addresses: addresses,
+      onBadCertificate: onBadCertificate,
+      attemptTimeout: attemptTimeout,
+    );
+  }
+
+  /// 按序尝试映射地址（IPv4 → IPv6）；前一个失败/超时自动回退下一个。
+  static Future<ConnectionTask<Socket>> _connectMapped({
+    required Uri uri,
+    required int port,
+    required List<InternetAddress> addresses,
+    required bool Function(X509Certificate)? onBadCertificate,
+    required Duration attemptTimeout,
+  }) async {
+    final activeTasks = <ConnectionTask<Socket>>[];
+    Socket? activeSocket;
+    var cancelled = false;
+
+    Future<Socket> run() async {
+      Object? lastError;
+      StackTrace? lastStack;
+      for (final address in addresses) {
+        if (cancelled) {
+          throw const SocketException('HTTPDNS 连接已取消');
+        }
+        final task = await Socket.startConnect(address, port);
+        if (cancelled) {
+          task.cancel();
+          throw const SocketException('HTTPDNS 连接已取消');
+        }
+        activeTasks.add(task);
+        Socket? socket;
+        try {
+          final connected = await task.socket.timeout(attemptTimeout);
+          socket = connected;
+          activeTasks.remove(task);
+          if (cancelled) {
+            connected.destroy();
+            throw const SocketException('HTTPDNS 连接已取消');
+          }
+          if (uri.scheme == 'https') {
+            activeSocket = connected;
+            final secure = await SecureSocket.secure(
+              connected,
+              host: uri.host,
+              onBadCertificate: onBadCertificate,
+            );
+            if (cancelled) {
+              secure.destroy();
+              throw const SocketException('HTTPDNS 连接已取消');
+            }
+            activeSocket = secure;
+            return secure;
+          }
+          activeSocket = connected;
+          return connected;
+        } catch (error, stack) {
+          activeTasks.remove(task);
+          try {
+            task.cancel();
+          } catch (_) {
+            // 已完成的连接任务取消时忽略。
+          }
+          try {
+            socket?.destroy();
+          } catch (_) {
+            // 已关闭的 socket 忽略。
+          }
+          if (cancelled) {
+            throw const SocketException('HTTPDNS 连接已取消');
+          }
+          lastError = error;
+          lastStack = stack;
+        }
+      }
+      if (lastError is TlsException) {
+        Error.throwWithStackTrace(
+          lastError,
+          lastStack ?? StackTrace.current,
+        );
+      }
+      final tried = addresses.map((e) => e.address).join(', ');
+      throw SocketException(
+        'HTTPDNS 映射连接失败：${uri.host} → [$tried]：${lastError ?? '无可用地址'}',
+      );
+    }
+
+    return ConnectionTask.fromSocket(run(), () {
+      cancelled = true;
+      try {
+        activeSocket?.destroy();
+      } catch (_) {
+        // 已关闭的 socket 忽略。
+      }
+      for (final task in List<ConnectionTask<Socket>>.of(activeTasks)) {
+        try {
+          task.cancel();
+        } catch (_) {
+          // 已取消的任务忽略。
+        }
+      }
+      activeTasks.clear();
+    });
+  }
 
   /// 读取响应流，最多 [maxBodyBytes] 字节（超出即停止读取）。
   ///

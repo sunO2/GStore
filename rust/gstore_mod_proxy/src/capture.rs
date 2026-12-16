@@ -490,23 +490,37 @@ pub(crate) fn install_host_uid_resolver(instance_id: u64) {
 
 // ── Matching ─────────────────────────────────────────────────────────────────
 
+/// Trim, strip a `host:port`/`[v6]:port` suffix and a trailing dot, returning a
+/// borrowed slice of `host` (original case). ASCII lowercasing commutes with
+/// slicing, so parsing the raw slice preserves the exact normalization
+/// semantics without allocating.
+fn normalized_slice(host: &str) -> &str {
+    let h = host.trim();
+    let h = if h.starts_with('[') {
+        match h.find(']') {
+            Some(end) => &h[1..end],
+            None => h,
+        }
+    } else if let Some(idx) = h.rfind(':') {
+        let port = &h[idx + 1..];
+        if port.bytes().all(|b| b.is_ascii_digit()) {
+            &h[..idx]
+        } else {
+            h
+        }
+    } else {
+        h
+    };
+    let mut end = h.len();
+    while end > 0 && h.as_bytes()[end - 1] == b'.' {
+        end -= 1;
+    }
+    &h[..end]
+}
+
 /// Lowercase, strip a `host:port`/`[v6]:port` suffix and a trailing dot.
 fn normalize_host(host: &str) -> String {
-    let mut h = host.trim().to_ascii_lowercase();
-    if h.starts_with('[') {
-        if let Some(end) = h.find(']') {
-            h.truncate(end);
-            h.remove(0);
-        }
-    } else if let Some((name, port)) = h.rsplit_once(':') {
-        if port.chars().all(|c| c.is_ascii_digit()) {
-            h = name.to_string();
-        }
-    }
-    while h.ends_with('.') {
-        h.pop();
-    }
-    h
+    normalized_slice(host).to_ascii_lowercase()
 }
 
 /// Does `host` match any allowlist entry?
@@ -524,26 +538,31 @@ pub(crate) fn domain_allowed(host: &str, allowlist: &[String]) -> bool {
         .any(|entry| domain_entry_matches(&host, entry))
 }
 
+/// Match the already-normalized `host` against one raw allowlist entry without
+/// allocating a normalized copy per entry: the entry is sliced in place and
+/// compared ASCII-case-insensitively to the lowered host.
 fn domain_entry_matches(host: &str, raw: &str) -> bool {
-    let entry = normalize_host(raw);
+    let entry = normalized_slice(raw);
     if entry.is_empty() {
         return false;
     }
-    let wildcard = entry.starts_with("*.") || entry.starts_with('.');
-    let base = entry
-        .strip_prefix("*.")
-        .or_else(|| entry.strip_prefix('.'))
-        .unwrap_or(&entry);
+    let (base, wildcard) = if let Some(base) = entry.strip_prefix("*.") {
+        (base, true)
+    } else if let Some(base) = entry.strip_prefix('.') {
+        (base, true)
+    } else {
+        (entry, false)
+    };
     if base.is_empty() {
         return false;
     }
-    let is_subdomain = host.len() > base.len()
-        && host.ends_with(base)
+    let suffix_matches = host.len() > base.len()
+        && host.as_bytes()[host.len() - base.len()..].eq_ignore_ascii_case(base.as_bytes())
         && host.as_bytes()[host.len() - base.len() - 1] == b'.';
     if wildcard {
-        is_subdomain
+        suffix_matches
     } else {
-        host == base || is_subdomain
+        host.eq_ignore_ascii_case(base) || suffix_matches
     }
 }
 
@@ -1015,6 +1034,43 @@ mod mitm_gate_tests {
         assert!(domain_allowed("a.example.com", &[".example.com".into()]));
         assert!(!domain_allowed("example.com", &[".example.com".into()]));
         assert!(!domain_allowed("", &["example.com".into()]));
+    }
+
+    #[test]
+    fn mitm_gate_allowlist_matching_boundaries_without_entry_normalization() {
+        // Mixed-case entries and wildcard/leading-dot prefixes.
+        assert!(domain_allowed(
+            "A.Example.COM",
+            &["*.example.com".into(), ".other.example".into()]
+        ));
+        assert!(domain_allowed("a.example.com:443", &["*.EXAMPLE.COM".into()]));
+        assert!(!domain_allowed("example.com", &[".Example.Com.".into()]));
+        assert!(domain_allowed("SUB.Example.COM.", &["  .example.com:443  ".into()]));
+
+        // Whitespace, ports, trailing dots and blank/invalid entries.
+        assert!(domain_allowed(
+            "  A.Example.COM.:8443  ",
+            &[
+                "".to_string(),
+                "   ".to_string(),
+                ".".to_string(),
+                "*.".to_string(),
+                "  Example.Com.:8443  ".to_string(),
+            ]
+        ));
+        assert!(!domain_allowed("a.example.com", &["".into(), "   ".into(), ".".into(), "*.".into()]));
+
+        // Port only strips when the suffix is all ASCII digits.
+        assert!(domain_allowed(
+            "a.example.com:https",
+            &["a.example.com:https".into()]
+        ));
+
+        // Unicode is compared byte-for-byte after ASCII-only lowercasing.
+        assert!(domain_allowed("例子.测试", &["例子.测试".into()]));
+        assert!(domain_allowed("a.例子.测试", &["*.例子.测试".into()]));
+        assert!(!domain_allowed("Ä.example", &["ä.example".into()]));
+        assert!(!domain_allowed("子.测试", &["例子.测试".into()]));
     }
 
     /// The async app resolver seam is honoured, and its `Unknown` default denies.

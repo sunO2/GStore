@@ -46,9 +46,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('主题设置'),
-      ),
+      appBar: AppBar(title: const Text('主题设置')),
       // theme 模块下线 → 整页未启用占位（不渲染 Obx 功能内容，避免 Get.find 异常）
       body: _moduleOnline ? _buildBody(context) : _buildModuleOffline(context),
     );
@@ -68,16 +66,13 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: AppSpacing.lg),
-            Text(
-              '主题模块未启用',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text('主题模块未启用', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: AppSpacing.md),
             Text(
               '请在「模块管理」中启用主题模块',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
               textAlign: TextAlign.center,
             ),
           ],
@@ -97,9 +92,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
           margin: AppSpacing.allLG,
           padding: AppSpacing.allMD,
           decoration: BoxDecoration(
-            color: Theme.of(context)
-                .colorScheme
-                .primaryContainer
+            color: Theme.of(context).colorScheme.primaryContainer
                 .withValues(alpha: 0.5),
             borderRadius: AppRadius.allMD,
           ),
@@ -175,9 +168,9 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     return Listener(
       // 只记录按下位置（不参与手势竞争），供圆形揭示动画取圆心。
       onPointerDown: (event) {
-                        _lastPointerDown = event.position;
-                        ThemeReveal.instance.precapture();
-                      },
+        _lastPointerDown = event.position;
+        ThemeReveal.instance.precapture();
+      },
       child: Card(
         margin: AppSpacing.allLG,
         child: Column(
@@ -198,7 +191,8 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                   onTap: () {
                     if (mode == theme.mode) return;
                     final size = MediaQuery.sizeOf(context);
-                    final origin = _lastPointerDown ??
+                    final origin =
+                        _lastPointerDown ??
                         Offset(size.width / 2, size.height * 0.35);
                     // 亮度没变化（如深色 → 跟随系统且系统即深色）时不放动画。
                     if (!themeModeChangesBrightness(context, mode)) {
@@ -255,20 +249,21 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
             ListTile(
               leading: const Icon(TablerIcons.palette),
               title: const Text('主色'),
-              subtitle: Text(config.primaryColor != null
-                  ? '#${config.primaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
-                  : '未设置'),
+              subtitle: Text(
+                config.primaryColor != null
+                    ? '#${config.primaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
+                    : '未设置',
+              ),
               trailing: Container(
                 width: 24,
                 height: 24,
                 decoration: BoxDecoration(
-                  color: config.primaryColor ??
+                  color:
+                      config.primaryColor ??
                       Theme.of(context).colorScheme.primary,
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outlineVariant
+                    color: Theme.of(context).colorScheme.outlineVariant
                         .withValues(alpha: 0.3),
                   ),
                 ),
@@ -287,9 +282,11 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
             ListTile(
               leading: const Icon(TablerIcons.palette),
               title: const Text('次要色'),
-              subtitle: Text(config.secondaryColor != null
-                  ? '#${config.secondaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
-                  : '自动生成'),
+              subtitle: Text(
+                config.secondaryColor != null
+                    ? '#${config.secondaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
+                    : '自动生成',
+              ),
               trailing: Container(
                 width: 24,
                 height: 24,
@@ -297,9 +294,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                   color: config.secondaryColor ?? Colors.grey,
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outlineVariant
+                    color: Theme.of(context).colorScheme.outlineVariant
                         .withValues(alpha: 0.3),
                   ),
                 ),
@@ -309,7 +304,8 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                 '次要色',
                 config.secondaryColor ?? Colors.grey,
                 (color) => notifier.setCustomColorTheme(
-                  primaryColor: config.primaryColor ??
+                  primaryColor:
+                      config.primaryColor ??
                       Theme.of(context).colorScheme.primary,
                   secondaryColor: color,
                   tertiaryColor: config.tertiaryColor,
@@ -319,9 +315,11 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
             ListTile(
               leading: const Icon(TablerIcons.brush),
               title: const Text('第三色'),
-              subtitle: Text(config.tertiaryColor != null
-                  ? '#${config.tertiaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
-                  : '自动生成'),
+              subtitle: Text(
+                config.tertiaryColor != null
+                    ? '#${config.tertiaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
+                    : '自动生成',
+              ),
               trailing: Container(
                 width: 24,
                 height: 24,
@@ -329,9 +327,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                   color: config.tertiaryColor ?? Colors.grey,
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outlineVariant
+                    color: Theme.of(context).colorScheme.outlineVariant
                         .withValues(alpha: 0.3),
                   ),
                 ),
@@ -341,7 +337,8 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                 '第三色',
                 config.tertiaryColor ?? Colors.grey,
                 (color) => notifier.setCustomColorTheme(
-                  primaryColor: config.primaryColor ??
+                  primaryColor:
+                      config.primaryColor ??
                       Theme.of(context).colorScheme.primary,
                   secondaryColor: config.secondaryColor,
                   tertiaryColor: color,
@@ -392,10 +389,10 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
             children: [
               if (style != AppFontStyle.default_) const Divider(height: 1),
               ListTile(
-                title: Text(styleName,
-                    style: TextStyle(
-                      fontSize: _getFontScale(style) * 14,
-                    )),
+                title: Text(
+                  styleName,
+                  style: TextStyle(fontSize: _getFontScale(style) * 14),
+                ),
                 subtitle: Text(_getFontStyleDescription(style)),
                 trailing: isSelected
                     ? Icon(
@@ -446,12 +443,11 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                   height: 32,
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius:
-                        BorderRadius.circular(_getRadiusPreview(style)),
+                    borderRadius: BorderRadius.circular(
+                      _getRadiusPreview(style),
+                    ),
                     border: Border.all(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .outline
+                      color: Theme.of(context).colorScheme.outline
                           .withValues(alpha: 0.5),
                     ),
                   ),
@@ -546,7 +542,6 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     AppSheet.show<void>(
       context: context,
       title: '选择$title',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: ColorPicker(
         color: currentColor,
         onColorChanged: onColorSelected,
@@ -716,9 +711,8 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                   children: [
                     Text(
                       '示例卡片',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: AppTypography.weightSemiBold,
-                          ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: AppTypography.weightSemiBold),
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     Text(
@@ -754,9 +748,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
             // Sample navigation bar
             Container(
               decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme
-                    .primary
+                color: Theme.of(context).colorScheme.primary
                     .withAlpha(AppColors.withAlphaLower),
                 borderRadius: AppRadius.allMD,
               ),
@@ -889,10 +881,8 @@ class _ColorPickerState extends State<ColorPicker> {
                   border: Border.all(
                     color: isSelected
                         ? Colors.white
-                        : Theme.of(context)
-                            .colorScheme
-                            .outlineVariant
-                            .withValues(alpha: 0.3),
+                        : Theme.of(context).colorScheme.outlineVariant
+                              .withValues(alpha: 0.3),
                     width: isSelected ? 3 : 1,
                   ),
                 ),
@@ -911,9 +901,7 @@ class _ColorPickerState extends State<ColorPicker> {
             color: _selectedColor,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.3),
             ),
           ),

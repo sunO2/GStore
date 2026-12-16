@@ -54,10 +54,14 @@ DebugRequest buildRequestEditorDraft({
   required bool followRedirects,
   required bool useCookieJar,
   required bool skipTlsVerify,
+  DebugHttpDnsConfig? httpDns,
 }) {
   final parsed = parseUrlQuery(urlText.trim());
-  final url =
-      rebuildUrl(parsed.base, parsed.fragment, const <DebugQueryParam>[]);
+  final url = rebuildUrl(
+    parsed.base,
+    parsed.fragment,
+    const <DebugQueryParam>[],
+  );
   return DebugRequest(
     id: id,
     name: name.trim(),
@@ -68,8 +72,7 @@ DebugRequest buildRequestEditorDraft({
     body: body,
     bodyKind: bodyKind,
     binarySource: binarySource,
-    binaryFilePath:
-        binarySource == DebugBinarySource.file ? body.trim() : null,
+    binaryFilePath: binarySource == DebugBinarySource.file ? body.trim() : null,
     multipartFields: multipartFields,
     overrides: overrides,
     auth: auth,
@@ -79,6 +82,7 @@ DebugRequest buildRequestEditorDraft({
     followRedirects: followRedirects,
     useCookieJar: useCookieJar,
     skipTlsVerify: skipTlsVerify,
+    httpDns: httpDns,
   );
 }
 
@@ -106,12 +110,13 @@ List<DebugHeader> withRequestEditorCookieHeader(
   var replaced = false;
   for (final header in headers) {
     if (!replaced && header.name.toLowerCase() == 'cookie') {
-      final merged = DebugCookieJar.mergeCookieHeader(cookieHeader, header.value);
-      next.add(DebugHeader(
-        name: header.name,
-        value: merged,
-        enabled: header.enabled,
-      ));
+      final merged = DebugCookieJar.mergeCookieHeader(
+        cookieHeader,
+        header.value,
+      );
+      next.add(
+        DebugHeader(name: header.name, value: merged, enabled: header.enabled),
+      );
       replaced = true;
     } else {
       next.add(header);

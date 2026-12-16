@@ -8,7 +8,6 @@ library;
 
 import 'package:flutter/material.dart';
 
-import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/request_debug/request_debug.dart';
 
@@ -24,7 +23,6 @@ class RawRequestView extends StatelessWidget {
     final request = this.request;
     if (request == null) return _empty(context);
     return SingleChildScrollView(
-      padding: AppSpacing.allLG,
       child: SelectableText(
         composeRawRequest(request),
         key: const Key('raw-request-text'),

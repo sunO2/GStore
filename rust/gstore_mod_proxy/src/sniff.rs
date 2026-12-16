@@ -26,7 +26,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use meow_common::sniffer::{sniff_http, sniff_tls, SnifferConfig};
+use meow_common::sniffer::{http::inspect_http, tls::inspect_tls, SniffResult, SnifferConfig};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
 
 /// Largest prefix buffered and replayed. No byte of the client's first flight
@@ -81,9 +81,12 @@ impl Sniffer {
     /// Read the client's first flight and try to extract a hostname.
     ///
     /// Reads are bounded by a **single overall deadline** (`plan.timeout`) and by
-    /// [`MAX_PREFIX`] bytes. The loop stops early once a full TLS record is
-    /// buffered (`buf.len() >= 5 + record_len`) or an HTTP header terminator
-    /// (`\r\n\r\n`) is seen — whichever `plan.proto` selects.
+    /// [`MAX_PREFIX`] bytes. meow 0.31's `inspect_tls` / `inspect_http` return
+    /// [`SniffResult`]: the loop keeps reading while the prefix is incomplete
+    /// (`NeedMore` — e.g. a ClientHello split across TLS records or a partial
+    /// HTTP request) and stops early as soon as a host is found or the bytes
+    /// prove not to match the selected protocol (`NoMatch`), so non-HTTP
+    /// traffic does not wait out the full timeout.
     ///
     /// Returns **all** bytes read together with the sniffed host (`None` when
     /// nothing was parsed), so the caller can replay them via
@@ -106,6 +109,7 @@ impl Sniffer {
         let deadline = Instant::now() + plan.timeout;
         let mut buf: Vec<u8> = Vec::new();
         let mut chunk = [0u8; CHUNK];
+        let mut sniffed: Option<SniffResult> = None;
 
         loop {
             let now = Instant::now();
@@ -122,38 +126,26 @@ impl Sniffer {
                 Ok(Ok(0)) => break,
                 Ok(Ok(n)) => {
                     buf.extend_from_slice(&chunk[..n]);
-                    let complete = match plan.proto {
-                        SniffProto::Tls => tls_record_complete(&buf),
-                        SniffProto::Http => has_http_header_end(&buf),
-                    };
-                    if complete {
+                    let result = inspect(plan.proto, &buf);
+                    if !matches!(result, SniffResult::NeedMore) {
+                        sniffed = Some(result);
                         break;
                     }
                 }
             }
         }
 
-        let host = match plan.proto {
-            SniffProto::Tls => sniff_tls(&buf),
-            SniffProto::Http => sniff_http(&buf),
-        };
-        (buf, host.map(|h| h.to_string()))
+        let result = sniffed.unwrap_or_else(|| inspect(plan.proto, &buf));
+        let host = result.into_host().map(|h| h.to_string());
+        (buf, host)
     }
 }
 
-/// A complete TLS record is buffered once the 5-byte header and the declared
-/// body are both present.
-fn tls_record_complete(buf: &[u8]) -> bool {
-    if buf.len() < 5 {
-        return false;
+fn inspect(proto: SniffProto, buf: &[u8]) -> SniffResult {
+    match proto {
+        SniffProto::Tls => inspect_tls(buf),
+        SniffProto::Http => inspect_http(buf),
     }
-    let record_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
-    buf.len() >= 5 + record_len
-}
-
-/// HTTP request headers end at the first blank line.
-fn has_http_header_end(buf: &[u8]) -> bool {
-    buf.windows(4).any(|w| w == b"\r\n\r\n")
 }
 
 /// An [`AsyncRead`] that yields the prefetched `prefix` first, then delegates to
@@ -232,6 +224,7 @@ mod tests {
         data: Vec<u8>,
         pos: usize,
         reads: Arc<AtomicUsize>,
+        max_per_read: usize,
     }
 
     impl CountingReader {
@@ -240,7 +233,13 @@ mod tests {
                 data,
                 pos: 0,
                 reads,
+                max_per_read: usize::MAX,
             }
+        }
+
+        fn with_max_per_read(mut self, limit: usize) -> Self {
+            self.max_per_read = limit;
+            self
         }
     }
 
@@ -255,7 +254,9 @@ mod tests {
             if me.pos >= me.data.len() {
                 return Poll::Ready(Ok(())); // EOF
             }
-            let n = (me.data.len() - me.pos).min(buf.remaining());
+            let n = (me.data.len() - me.pos)
+                .min(buf.remaining())
+                .min(me.max_per_read);
             let start = me.pos;
             buf.put_slice(&me.data[start..start + n]);
             me.pos += n;
@@ -305,6 +306,21 @@ mod tests {
         record.extend_from_slice(&(record_len as u16).to_be_bytes());
         record.extend_from_slice(&handshake);
         record
+    }
+
+    /// Re-wrap a ClientHello into two TLS records along a mid-handshake split,
+    /// the shape meow 0.31's multi-record `inspect_tls` handles.
+    fn split_tls_hello_across_records(hello: &[u8]) -> Vec<u8> {
+        let body = &hello[5..];
+        let mid = body.len() / 2;
+        let mut out = Vec::new();
+        for part in [&body[..mid], &body[mid..]] {
+            out.push(0x16);
+            out.extend_from_slice(&[0x03, 0x01]);
+            out.extend_from_slice(&(part.len() as u16).to_be_bytes());
+            out.extend_from_slice(part);
+        }
+        out
     }
 
     /// `PrefixedStream` replays the whole prefix before the inner bytes.
@@ -416,5 +432,65 @@ mod tests {
             "silent client took {elapsed:?}, expected <= {:?}",
             timeout + Duration::from_millis(100)
         );
+    }
+
+    /// A ClientHello split across two TLS records and short reads still yields
+    /// the SNI: `inspect_tls` returns NeedMore until the second record arrives.
+    #[tokio::test]
+    async fn sniff_prefix_assembles_multi_record_tls_client_hello() {
+        let hello = build_client_hello("split.example");
+        let wire = split_tls_hello_across_records(&hello);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut stream = CountingReader::new(wire.clone(), Arc::clone(&reads)).with_max_per_read(7);
+        let sniffer = Sniffer::default_enabled();
+        let plan = SniffPlan {
+            proto: SniffProto::Tls,
+            timeout: Duration::from_millis(500),
+        };
+        let (prefix, host) = sniffer.sniff_prefix(&mut stream, Some(plan)).await;
+        assert_eq!(host.as_deref(), Some("split.example"));
+        assert_eq!(prefix, wire, "both records replayed verbatim");
+        assert!(
+            reads.load(Ordering::SeqCst) > 2,
+            "NeedMore must keep reading across records and short reads"
+        );
+    }
+
+    /// A partial HTTP request split over reads keeps reading (NeedMore) until
+    /// the Host header is complete.
+    #[tokio::test]
+    async fn sniff_prefix_assembles_partial_http_request() {
+        let request = b"GET /path HTTP/1.1\r\nHost: chunks.example\r\n\r\n".to_vec();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut stream =
+            CountingReader::new(request.clone(), Arc::clone(&reads)).with_max_per_read(8);
+        let sniffer = Sniffer::default_enabled();
+        let plan = SniffPlan {
+            proto: SniffProto::Http,
+            timeout: Duration::from_millis(500),
+        };
+        let (prefix, host) = sniffer.sniff_prefix(&mut stream, Some(plan)).await;
+        assert_eq!(host.as_deref(), Some("chunks.example"));
+        assert_eq!(prefix, request);
+        assert!(reads.load(Ordering::SeqCst) > 1);
+    }
+
+    /// Non-HTTP bytes return NoMatch on the first read, so the sniffer stops
+    /// immediately instead of waiting for the deadline or draining the stream.
+    #[tokio::test]
+    async fn sniff_prefix_stops_early_on_protocol_no_match() {
+        let data = b"SSH-2.0-OpenSSH_9.0p1\r\nmore-bytes-after".to_vec();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut stream =
+            CountingReader::new(data.clone(), Arc::clone(&reads)).with_max_per_read(4);
+        let sniffer = Sniffer::default_enabled();
+        let plan = SniffPlan {
+            proto: SniffProto::Http,
+            timeout: Duration::from_millis(500),
+        };
+        let (prefix, host) = sniffer.sniff_prefix(&mut stream, Some(plan)).await;
+        assert_eq!(host, None);
+        assert_eq!(prefix, b"SSH-");
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "NoMatch stops the read loop");
     }
 }

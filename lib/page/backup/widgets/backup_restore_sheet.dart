@@ -12,8 +12,8 @@ import 'package:gstore/core/core.dart';
 /// - 阶段3 恢复：转圈 + 日志流（restoreTask onLog），无取消入口；
 ///   成功 ✓ + "完成"（pop 返回 true）；失败 ✗ + "重试"/"关闭"（pop false）
 ///
-/// 配合 showModalBottomSheet isDismissible: false / enableDrag: false 不可中断；
-/// 入场动画复用 showModalBottomSheet 自带的底部滑入过渡。
+/// 配合统一底部弹层 [AppSheet.showCustom]（isDismissible: false /
+/// enableDrag: false 不可中断），弹层主体复用 [AppSheetScaffold] 骨架。
 class BackupRestoreSheet extends StatefulWidget {
   /// 面板标题（如 '从网盘恢复备份'）
   final String title;
@@ -24,7 +24,7 @@ class BackupRestoreSheet extends StatefulWidget {
 
   /// 阶段3：恢复指定备份文件（日志流式输出）
   final Future<void> Function(WebDavFile file, BackupLogCallback onLog)
-      restoreTask;
+  restoreTask;
 
   const BackupRestoreSheet({
     super.key,
@@ -152,12 +152,19 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
       case _RestoreState.preparing || _RestoreState.restoring:
         return const AppLoading(size: AppLoadingSize.small);
       case _RestoreState.restoreSuccess:
-        return const Icon(TablerIcons.circle_check_filled,
-            color: AppColors.success, size: 24);
+        return const Icon(
+          TablerIcons.circle_check_filled,
+          color: AppColors.success,
+          size: 24,
+        );
       case _RestoreState.prepareFailed ||
-            _RestoreState.noBackup ||
-            _RestoreState.restoreFailed:
-        return const Icon(TablerIcons.alert_circle_filled, color: AppColors.error, size: 24);
+          _RestoreState.noBackup ||
+          _RestoreState.restoreFailed:
+        return const Icon(
+          TablerIcons.alert_circle_filled,
+          color: AppColors.error,
+          size: 24,
+        );
       case _RestoreState.selecting:
         return const SizedBox.shrink();
     }
@@ -169,11 +176,11 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
       case _RestoreState.selecting:
         return _buildFileList(theme);
       case _RestoreState.preparing ||
-            _RestoreState.prepareFailed ||
-            _RestoreState.noBackup ||
-            _RestoreState.restoring ||
-            _RestoreState.restoreSuccess ||
-            _RestoreState.restoreFailed:
+          _RestoreState.prepareFailed ||
+          _RestoreState.noBackup ||
+          _RestoreState.restoring ||
+          _RestoreState.restoreSuccess ||
+          _RestoreState.restoreFailed:
         return _buildLogArea(theme);
     }
   }
@@ -230,9 +237,7 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
                 children: [
                   // radio 状态图标：未选中空心（灰）/ 选中实心（主题色）——始终可见
                   Icon(
-                    selected
-                        ? TablerIcons.circle_dot
-                        : TablerIcons.circle,
+                    selected ? TablerIcons.circle_dot : TablerIcons.circle,
                     size: AppTypography.iconMD,
                     color: selected
                         ? theme.colorScheme.primary
@@ -267,7 +272,9 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
                     const SizedBox(width: AppSpacing.sm),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.success.withValues(alpha: 0.15),
                         borderRadius: AppRadius.allSM,
@@ -300,89 +307,47 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
         '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
   }
 
-  /// 操作按钮行（阶段3 恢复中不显示，防中断）
-  Widget _buildActions() {
+  /// 操作按钮列表（阶段3 恢复中不显示，防中断）
+  List<Widget> _buildActions() {
     switch (_state) {
       case _RestoreState.preparing:
-        return SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
+        return [
+          OutlinedButton(
             onPressed: () => _close(false),
             child: const Text('取消'),
           ),
-        );
+        ];
       case _RestoreState.selecting:
-        return Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => _close(false),
-                child: const Text('取消'),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: FilledButton(
-                onPressed: _selected == null ? null : _runRestore,
-                child: const Text('开始恢复'),
-              ),
-            ),
-          ],
-        );
-      case _RestoreState.prepareFailed:
-        return Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _runPrepare,
-                child: const Text('重试'),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: FilledButton(
-                onPressed: () => _close(false),
-                child: const Text('关闭'),
-              ),
-            ),
-          ],
-        );
-      case _RestoreState.noBackup:
-        return SizedBox(
-          width: double.infinity,
-          child: FilledButton(
+        return [
+          OutlinedButton(
             onPressed: () => _close(false),
-            child: const Text('关闭'),
+            child: const Text('取消'),
           ),
-        );
+          FilledButton(
+            onPressed: _selected == null ? null : _runRestore,
+            child: const Text('开始恢复'),
+          ),
+        ];
+      case _RestoreState.prepareFailed:
+        return [
+          OutlinedButton(onPressed: _runPrepare, child: const Text('重试')),
+          FilledButton(onPressed: () => _close(false), child: const Text('关闭')),
+        ];
+      case _RestoreState.noBackup:
+        return [
+          FilledButton(onPressed: () => _close(false), child: const Text('关闭')),
+        ];
       case _RestoreState.restoring:
-        return const SizedBox.shrink();
+        return const [];
       case _RestoreState.restoreSuccess:
-        return SizedBox(
-          width: double.infinity,
-          child: FilledButton(
-            onPressed: () => _close(true),
-            child: const Text('完成'),
-          ),
-        );
+        return [
+          FilledButton(onPressed: () => _close(true), child: const Text('完成')),
+        ];
       case _RestoreState.restoreFailed:
-        return Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _runRestore,
-                child: const Text('重试'),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: FilledButton(
-                onPressed: () => _close(false),
-                child: const Text('关闭'),
-              ),
-            ),
-          ],
-        );
+        return [
+          OutlinedButton(onPressed: _runRestore, child: const Text('重试')),
+          FilledButton(onPressed: () => _close(false), child: const Text('关闭')),
+        ];
     }
   }
 
@@ -390,40 +355,14 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return SafeArea(
-      child: Padding(
-        padding: AppSpacing.allLG,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 标题行 + 状态图标
-            Row(
-              children: [
-                Icon(
-                  TablerIcons.cloud,
-                  color: theme.colorScheme.primary,
-                  size: AppTypography.iconMD,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    widget.title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: AppTypography.weightSemiBold,
-                    ),
-                  ),
-                ),
-                _buildStatusIcon(theme),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            _buildContent(theme),
-            const SizedBox(height: AppSpacing.lg),
-            SizedBox(width: double.infinity, child: _buildActions()),
-          ],
-        ),
-      ),
+    return AppSheetScaffold(
+      title: widget.title,
+      icon: Icon(TablerIcons.cloud, color: theme.colorScheme.primary),
+      headerTrailing: _buildStatusIcon(theme),
+      // 内容区自带滚动列表/固定高度日志区，关闭外层滚动避免嵌套。
+      scrollable: false,
+      content: _buildContent(theme),
+      actions: _buildActions(),
     );
   }
 }

@@ -49,8 +49,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
   Set<String> _allowedCookieDomains = <String>{};
 
   /// 本地推理模块是否可用（APK 内置或已下载）；不可用则不显示入口
-  late final Future<bool> _llmAvailable =
-      RustModuleLoader.instance.isAvailable('llm');
+  late final Future<bool> _llmAvailable = RustModuleLoader.instance.isAvailable(
+    'llm',
+  );
 
   @override
   void initState() {
@@ -67,7 +68,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
     store.addListener(_onStoreChanged);
     final webSearchConfig = await WebSearchConfig.load();
     final service = ModuleManager.instance.get<AgentService>();
-    final fileAccessEnabled = service?.fileAccessEnabled.value ??
+    final fileAccessEnabled =
+        service?.fileAccessEnabled.value ??
         await AgentFileSettings.loadEnabled();
     final cookieMode = await AgentCookieSettings.loadMode();
     final allowedCookieDomains = await AgentCookieSettings.loadAllowedDomains();
@@ -112,9 +114,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
   /// 打开凭证边界审计（只读日志，不涉及 Cookie 值）。
   void _openCookieAudit() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const AgentCookieAuditPage(),
-      ),
+      MaterialPageRoute<void>(builder: (_) => const AgentCookieAuditPage()),
     );
   }
 
@@ -254,10 +254,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
         final tab = _SettingsTab.values[index];
         if (tab != _tab) setState(() => _tab = tab);
       },
-      children: [
-        _buildModelsBody(context),
-        _buildToolsBody(context),
-      ],
+      children: [_buildModelsBody(context), _buildToolsBody(context)],
     );
   }
 
@@ -274,16 +271,13 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: AppSpacing.lg),
-            Text(
-              'Agent 模块未启用',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            Text('Agent 模块未启用', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
             Text(
               '请在模块管理中启用 Agent 助手后配置模型',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -307,9 +301,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
             const SizedBox(height: AppSpacing.sm),
             Text(
               '点击右下角"添加模型"按钮开始配置',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
-                  ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: AppColors.textSecondary),
             ),
           ],
         ),
@@ -324,9 +317,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           padding: AppSpacing.onlyBottomMD,
           child: Text(
             '选择要使用的模型，当前共 ${store.models.length} 个',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColors.textSecondary),
           ),
         ),
 
@@ -349,9 +341,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppRadius.md),
                 side: BorderSide(
-                  color: Theme.of(context)
-                      .colorScheme
-                      .outlineVariant
+                  color: Theme.of(context).colorScheme.outlineVariant
                       .withValues(alpha: 0.5),
                 ),
               ),
@@ -360,8 +350,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 child: ListTile(
                   onTap: () => context.push(AppRoute.localLlm),
                   leading: CircleAvatar(
-                    backgroundColor:
-                        Theme.of(context).colorScheme.primaryContainer,
+                    backgroundColor: Theme.of(context)
+                        .colorScheme
+                        .primaryContainer,
                     child: Icon(
                       TablerIcons.cpu_2,
                       color: Theme.of(context).colorScheme.onPrimaryContainer,
@@ -383,9 +374,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -413,9 +402,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -424,8 +411,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
             child: ListTile(
               onTap: () => context.push(AppRoute.agentTraces),
               leading: CircleAvatar(
-                backgroundColor:
-                    Theme.of(context).colorScheme.tertiaryContainer,
+                backgroundColor: Theme.of(context)
+                    .colorScheme
+                    .tertiaryContainer,
                 child: Icon(
                   TablerIcons.activity,
                   color: Theme.of(context).colorScheme.onTertiaryContainer,
@@ -445,9 +433,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppRadius.md),
               side: BorderSide(
-                color: Theme.of(context)
-                    .colorScheme
-                    .outlineVariant
+                color: Theme.of(context).colorScheme.outlineVariant
                     .withValues(alpha: 0.5),
               ),
             ),
@@ -456,8 +442,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
               child: ListTile(
                 onTap: () => context.push(AppRoute.agentShadowCompare),
                 leading: CircleAvatar(
-                  backgroundColor:
-                      Theme.of(context).colorScheme.secondaryContainer,
+                  backgroundColor: Theme.of(context)
+                      .colorScheme
+                      .secondaryContainer,
                   child: Icon(
                     TablerIcons.scale,
                     color: Theme.of(context).colorScheme.onSecondaryContainer,
@@ -492,9 +479,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           padding: AppSpacing.onlyBottomMD,
           child: Text(
             '管理 AI 可用的外部能力与调试入口。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColors.textSecondary),
           ),
         ),
         // 联网检索（P3-7）
@@ -504,9 +490,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -526,10 +510,10 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 _webSearchConfig == null
                     ? 'Tavily 搜索与网页抓取'
                     : (_webSearchConfig!.enabled
-                        ? (_webSearchConfig!.isKeyless
-                            ? 'Tavily keyless（免费，有限速）'
-                            : 'Tavily API Key 已配置')
-                        : '已关闭'),
+                          ? (_webSearchConfig!.isKeyless
+                                ? 'Tavily keyless（免费，有限速）'
+                                : 'Tavily API Key 已配置')
+                          : '已关闭'),
               ),
               trailing: const Icon(TablerIcons.chevron_right),
             ),
@@ -543,9 +527,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -556,8 +538,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 child: ListTile(
                   onTap: () => context.push(AppRoute.agentWorkspace),
                   leading: CircleAvatar(
-                    backgroundColor:
-                        Theme.of(context).colorScheme.primaryContainer,
+                    backgroundColor: Theme.of(context)
+                        .colorScheme
+                        .primaryContainer,
                     child: Icon(
                       TablerIcons.folder,
                       color: Theme.of(context).colorScheme.onPrimaryContainer,
@@ -596,9 +579,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -611,8 +592,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 ),
               ),
               leading: CircleAvatar(
-                backgroundColor:
-                    Theme.of(context).colorScheme.tertiaryContainer,
+                backgroundColor: Theme.of(context)
+                    .colorScheme
+                    .tertiaryContainer,
                 child: Icon(
                   TablerIcons.world,
                   color: Theme.of(context).colorScheme.onTertiaryContainer,
@@ -632,9 +614,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -642,13 +622,12 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
             type: MaterialType.transparency,
             child: ListTile(
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const A2uiLabPage(),
-                ),
+                MaterialPageRoute<void>(builder: (_) => const A2uiLabPage()),
               ),
               leading: CircleAvatar(
-                backgroundColor:
-                    Theme.of(context).colorScheme.secondaryContainer,
+                backgroundColor: Theme.of(context)
+                    .colorScheme
+                    .secondaryContainer,
                 child: Icon(
                   TablerIcons.flask,
                   color: Theme.of(context).colorScheme.onSecondaryContainer,
@@ -668,9 +647,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -679,8 +656,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
             child: ListTile(
               onTap: () => context.push(AppRoute.agentMcp),
               leading: CircleAvatar(
-                backgroundColor:
-                    Theme.of(context).colorScheme.secondaryContainer,
+                backgroundColor: Theme.of(context)
+                    .colorScheme
+                    .secondaryContainer,
                 child: Icon(
                   TablerIcons.plug_connected,
                   color: Theme.of(context).colorScheme.onSecondaryContainer,
@@ -700,9 +678,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: BorderSide(
-              color: Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
+              color: Theme.of(context).colorScheme.outlineVariant
                   .withValues(alpha: 0.5),
             ),
           ),
@@ -729,7 +705,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                   subtitle: Text(_cookieModeDescription),
                 ),
                 Padding(
-                  padding: AppSpacing.onlyHorizontalXL +
+                  padding:
+                      AppSpacing.onlyHorizontalXL +
                       const EdgeInsets.only(bottom: AppSpacing.md),
                   child: SegmentedButton<AgentCookieMode>(
                     segments: const [
@@ -763,12 +740,12 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                     subtitle: Text(
                       _allowedCookieDomains.isEmpty
                           ? (_cookieMode == AgentCookieMode.allowlist
-                              ? '暂无授权域名：所有站点都会先询问'
-                              : '暂无。跨站请求首次确认后可加入这里')
+                                ? '暂无授权域名：所有站点都会先询问'
+                                : '暂无。跨站请求首次确认后可加入这里')
                           : (_cookieMode == AgentCookieMode.allowlist
-                              ? '${_allowedCookieDomains.length} 个域名可携带登录 Cookie；'
-                                  '其余站点首次会先询问'
-                              : '${_allowedCookieDomains.length} 个域名可跨站携带登录 Cookie'),
+                                ? '${_allowedCookieDomains.length} 个域名可携带登录 Cookie；'
+                                      '其余站点首次会先询问'
+                                : '${_allowedCookieDomains.length} 个域名可跨站携带登录 Cookie'),
                     ),
                     trailing: TextButton.icon(
                       onPressed: _addAllowedCookieDomain,
@@ -779,7 +756,6 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                   for (final domain in (_allowedCookieDomains.toList()..sort()))
                     ListTile(
                       dense: true,
-                      contentPadding: AppSpacing.onlyHorizontalXL,
                       leading: const Icon(TablerIcons.world, size: 20),
                       title: Text(domain),
                       trailing: IconButton(
@@ -790,15 +766,15 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                       ),
                     ),
                   Padding(
-                    padding: AppSpacing.onlyHorizontalXL +
+                    padding:
+                        AppSpacing.onlyHorizontalXL +
                         const EdgeInsets.only(bottom: AppSpacing.md),
                     child: Text(
                       '主助手没有页面上下文时默认不带 Cookie；跨站请求需要授权。'
                       '授权只记录域名，不保存任何 Cookie 值。',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],
@@ -826,9 +802,13 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
   }
 
   Widget _buildModelTile(
-      BuildContext context, AgentModel model, bool isSelected) {
-    final providerLabel =
-        model.provider == AgentLlmProvider.google ? 'Gemini' : 'OpenAI 兼容';
+    BuildContext context,
+    AgentModel model,
+    bool isSelected,
+  ) {
+    final providerLabel = model.provider == AgentLlmProvider.google
+        ? 'Gemini'
+        : 'OpenAI 兼容';
 
     return Card(
       elevation: 0,
@@ -837,10 +817,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
         side: BorderSide(
           color: isSelected
               ? Theme.of(context).colorScheme.primary
-              : Theme.of(context)
-                  .colorScheme
-                  .outlineVariant
-                  .withValues(alpha: 0.5),
+              : Theme.of(context).colorScheme.outlineVariant
+                    .withValues(alpha: 0.5),
           width: isSelected ? 2 : 1,
         ),
       ),
@@ -864,9 +842,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 model.displayName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: AppTypography.weightSemiBold,
-                    ),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: AppTypography.weightSemiBold),
               ),
             ),
             if (isSelected)
@@ -879,8 +856,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 child: Text(
                   '使用中',
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onPrimary,
-                      ),
+                    color: Theme.of(context).colorScheme.onPrimary,
+                  ),
                 ),
               ),
           ],
@@ -899,13 +876,13 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 model.baseUrl,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: AppColors.textSecondary),
               ),
           ],
         ),
-        isThreeLine: model.provider == AgentLlmProvider.openai &&
+        isThreeLine:
+            model.provider == AgentLlmProvider.openai &&
             model.baseUrl.isNotEmpty,
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -940,7 +917,8 @@ class ModelEditSheet extends StatefulWidget {
   final Future<List<String>> Function({
     required String baseUrl,
     required String apiKey,
-  })? fetchModels;
+  })?
+  fetchModels;
 
   const ModelEditSheet({
     super.key,
@@ -1064,7 +1042,6 @@ class ModelEditSheetState extends State<ModelEditSheet> {
   Widget build(BuildContext context) {
     return AppSheetScaffold(
       title: widget.existing == null ? '添加模型' : '编辑模型',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1160,8 +1137,8 @@ class ModelEditSheetState extends State<ModelEditSheet> {
                   ? '常用模型'
                   : '可用模型（接口返回 ${_fetchedModels!.length} 个）',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: AppSpacing.xs),
             Wrap(
@@ -1253,10 +1230,7 @@ class ModelEditSheetState extends State<ModelEditSheet> {
         return;
       }
       setState(() {
-        _catalogCache = {
-          ..._catalogCache,
-          modelCatalogKey(baseUrl): ids,
-        };
+        _catalogCache = {..._catalogCache, modelCatalogKey(baseUrl): ids};
         _applyCatalog();
       });
       // 落库（失败只记日志，不影响本次选择）
@@ -1340,7 +1314,6 @@ class _CookieDomainSheetState extends State<_CookieDomainSheet> {
       title: '添加授权域名',
       subtitle: '只记录域名，不保存任何 Cookie 值',
       icon: const Icon(TablerIcons.world),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: TextField(
         controller: _controller,
         autofocus: true,

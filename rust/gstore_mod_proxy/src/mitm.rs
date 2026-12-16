@@ -1273,10 +1273,26 @@ pub(crate) async fn dial_upstream(
     // clear `dst_ip` BEFORE rule matching, so the selected outbound re-resolves
     // the real address (or reaches the client's proxy by name). Outside fake-IP
     // mode this is a no-op apart from a hostname fill-in.
-    inner.pre_handle_metadata(&mut metadata);
-    let Some((adapter, rule, _payload)) = inner.resolve_proxy_lazy(&mut metadata).await else {
+    if matches!(
+        inner.pre_handle_metadata(&mut metadata),
+        meow_tunnel::tunnel::PreHandleVerdict::Drop
+    ) {
+        return Err(UpstreamError::invalid(
+            "upstream destination is an unmapped fake-IP or non-hostname",
+        ));
+    }
+    let Some(resolved) = inner.resolve_proxy_lazy(&mut metadata).await else {
         return Err(UpstreamError::no_route());
     };
+    // Keep the route generation alive for the whole dial: chained adapters hold
+    // its dialer registry weakly (meow-tunnel ResolvedTarget contract).
+    let meow_tunnel::tunnel::ResolvedTarget {
+        adapter,
+        rule_name,
+        rule_payload: _rule_payload,
+        route: _route,
+    } = resolved;
+    let rule = rule_name;
     crate::log_message(
         2,
         &format!(
@@ -6921,7 +6937,7 @@ mod mitm_upstream_tests {
         for (name, proxy) in proxies {
             map.insert(smol_str::SmolStr::from(name), proxy);
         }
-        tunnel.update_proxies(map);
+        crate::test_install_proxies(&tunnel, map);
         tunnel.inner().clone()
     }
 

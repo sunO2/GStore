@@ -136,8 +136,9 @@ abstract class RequestDebugFacade {
   ///
   /// [bodyBytes] 非 `null` 时按 `bodyKind` 编码后的字节直发；否则走旧 [body]
   /// UTF-8 路径。[followRedirects] / [timeout] / [useCookies] /
-  /// [skipTlsVerify] 为**每请求**网络选项；[skipTlsVerify] 仅对该请求绕过
-  /// TLS 校验，绝不启用全局证书绕过。
+  /// [skipTlsVerify] / [httpDns] 为**每请求**网络选项；[skipTlsVerify] 仅对该
+  /// 请求绕过 TLS 校验，绝不启用全局证书绕过；[httpDns] 仅替换连接目标 IP，
+  /// 保留原域名 `Host` / SNI / 证书校验。
   ///
   /// [cancelToken] 非 `null` 时该请求可取消，取消返回结构化
   /// [DebugResponse.cancelled]。
@@ -152,6 +153,7 @@ abstract class RequestDebugFacade {
     Duration? timeout,
     bool useCookies,
     bool skipTlsVerify,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   });
 
@@ -271,6 +273,7 @@ class DefaultRequestDebugFacade implements RequestDebugFacade {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) =>
       sender.send(
@@ -284,6 +287,7 @@ class DefaultRequestDebugFacade implements RequestDebugFacade {
         timeout: timeout,
         useCookies: useCookies,
         skipTlsVerify: skipTlsVerify,
+        httpDns: httpDns,
         cancelToken: cancelToken,
       );
 

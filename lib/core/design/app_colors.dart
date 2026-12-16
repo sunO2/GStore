@@ -34,36 +34,48 @@ class AppColors {
   // ========== Semantic Text Colors ==========
   /// Primary text - highest emphasis
   static const Color textPrimary = Color(0xFF212121);
+
   /// Secondary text - medium emphasis
   static const Color textSecondary = Color(0xFF757575);
+
   /// Tertiary text - lowest emphasis
   static const Color textTertiary = Color(0xFF9E9E9E);
+
   /// Text on dark backgrounds
   static const Color textOnDark = Color(0xFFFFFFFF);
+
   /// Text on primary color backgrounds
   static const Color textOnPrimary = Color(0xFFFFFFFF);
+
   /// Disabled text
   static const Color textDisabled = Color(0xFFBDBDBD);
 
   // ========== Semantic Background Colors ==========
   /// Main background color
   static const Color background = Color(0xFFFAFAFA);
+
   /// Card/surface background
   static const Color surface = Color(0xFFFFFFFF);
+
   /// Alternative background for contrast
   static const Color backgroundAlt = Color(0xFFF5F5F5);
+
   /// Overlay background
   static const Color overlay = Color(0x80000000);
 
   // ========== Border & Divider Colors ==========
   /// Primary border color
   static const Color borderPrimary = Color(0xFFE0E0E0);
+
   /// Secondary border color
   static const Color borderSecondary = Color(0xFFEEEEEE);
+
   /// Focus border color
   static const Color borderFocus = Color(0xFF2196F3);
+
   /// Error border color
   static const Color borderError = Color(0xFFF44336);
+
   /// Divider color
   static const Color divider = Color(0xFFE0E0E0);
 
@@ -229,10 +241,13 @@ class AppColors {
   // ========== Code Editor Colors ==========
   /// Code editor background - dark theme
   static const Color codeEditorBackground = Color(0xFF1E1E1E);
+
   /// Code editor toolbar background
   static const Color codeEditorToolbar = Color(0xFF2D2D2D);
+
   /// Code editor text - light theme
   static const Color codeEditorText = Color(0xFFD4D4D4);
+
   /// Code editor border
   static const Color codeEditorBorder = Color(0xFF3E3E3E);
 
@@ -312,7 +327,9 @@ class AppColors {
 
   /// Get dynamic background color based on theme
   /// 使用 Theme.of(context).colorScheme.surfaceContainerLowest 替代
-  @Deprecated('Use Theme.of(context).colorScheme.surfaceContainerLowest instead')
+  @Deprecated(
+    'Use Theme.of(context).colorScheme.surfaceContainerLowest instead',
+  )
   static Color getBackground(BuildContext context) {
     return Theme.of(context).colorScheme.surfaceContainerLowest;
   }
@@ -376,21 +393,31 @@ extension ColorSchemeExtensions on ColorScheme {
 
   /// 背景色 - 自动适配亮暗模式
   /// 亮色：surfaceContainerLowest，暗色：surface
-  Color get background => brightness == Brightness.light
-      ? surfaceContainerLowest
-      : surface;
+  Color get background =>
+      brightness == Brightness.light ? surfaceContainerLowest : surface;
 
   /// 卡片色 - 自动适配亮暗模式
   /// 亮色：surface，暗色：surfaceContainerLow
-  Color get card => brightness == Brightness.light
-      ? surface
-      : surfaceContainerLow;
+  Color get card =>
+      brightness == Brightness.light ? surface : surfaceContainerLow;
 
-  /// 对话框色 - 自动适配亮暗模式
-  /// 亮色：surface，暗色：surfaceContainerLow
-  Color get dialogSurface => brightness == Brightness.light
-      ? surface
-      : surfaceContainerLow;
+  /// 弹层 / 对话框外层底色（亮色接近纸白，暗色略高于页面底）。
+  ///
+  /// 用于 [AppSheetScaffold] 外层的标题区、拖拽条区与底部操作区。
+  Color get sheetSurface =>
+      brightness == Brightness.light ? surface : surfaceContainerLow;
+
+  /// 弹层内容卡片 / 对话框内容区底色 - 自动适配亮暗模式。
+  ///
+  /// 亮色：在 M3 `surfaceContainerLow` 上叠加少量主题主色（6%），形成柔和
+  /// 的浅主题色底，和页面背景、内容区分度更明显，同时保持足够文字对比度；
+  /// 暗色：`surfaceContainerHigh` 叠加 5% 主题色，比外层弹层略亮以形成层次。
+  Color get sheetContentSurface => brightness == Brightness.light
+      ? Color.alphaBlend(primary.withValues(alpha: 0.06), surfaceContainerLow)
+      : Color.alphaBlend(primary.withValues(alpha: 0.05), surfaceContainerHigh);
+
+  /// 兼容语义：对话框 / 弹层内容区底色，等同于 [sheetContentSurface]。
+  Color get dialogSurface => sheetContentSurface;
 
   /// 输入框填充色 - 两种模式相同
   Color get inputFill => surfaceContainerHighest;
@@ -444,15 +471,14 @@ extension ColorSchemeExtensions on ColorScheme {
   Color get primaryContainerBadge => primaryContainer.withValues(alpha: 0.5);
 
   /// 次要色容器 - 用于次要强调
-  Color get secondaryContainerBadge => secondaryContainer.withValues(alpha: 0.5);
+  Color get secondaryContainerBadge =>
+      secondaryContainer.withValues(alpha: 0.5);
 
   /// 错误容器 - 用于错误提示背景
   Color get errorContainerBackground => errorContainer.withValues(alpha: 0.5);
 
   /// 成功色 - 使用主色（绿色调时）或 tertiary
-  Color get successColor => brightness == Brightness.light
-      ? primary
-      : primary;
+  Color get successColor => brightness == Brightness.light ? primary : primary;
 
   // ========== Status Colors with Opacity ==========
 

@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/channel/IDetailChannel.dart';
@@ -30,7 +29,8 @@ mixin DetailBrowserMixin {
   void openBrowser(String url) {
     if (!url.startsWith("http://") &&
         !url.startsWith("https://") &&
-        !url.startsWith("file://")) return;
+        !url.startsWith("file://"))
+      return;
     url = _stripProxyPrefix(url);
     try {
       final detail = state.detailInfo;
@@ -74,12 +74,15 @@ mixin DetailBrowserMixin {
         return;
       }
       openBrowser(
-          'https://github.com/${request!.packageName ?? request!.appId}');
+        'https://github.com/${request!.packageName ?? request!.appId}',
+      );
     }
   }
 
   AppSummary _detailToAppInfo(IDetailInfo detail) {
-    final packageName = detail.packageName.isNotEmpty ? detail.packageName : null;
+    final packageName = detail.packageName.isNotEmpty
+        ? detail.packageName
+        : null;
     return AppSummary(
       appId: detail.appId,
       packageName: packageName,
@@ -154,7 +157,8 @@ mixin DetailMetadataMixin {
     }
     final confirmed = await AppDialogs.showDialog(
       title: '完善应用信息',
-      content: '将向 GStore-Repositorys 提交 issue，'
+      content:
+          '将向 GStore-Repositorys 提交 issue，'
           '由 Actions 自动提取 ${repo.owner}/${repo.repo} 最新 release APK 的\n'
           '应用名 / 包名 / 图标 / 版本信息。',
       confirmText: '提交',
@@ -162,14 +166,18 @@ mixin DetailMetadataMixin {
     );
     if (confirmed != true) return;
     try {
-      final url = await MetadataSubmitService.instance
-          .submitAppMetadata(owner: repo.owner, repo: repo.repo);
+      final url = await MetadataSubmitService.instance.submitAppMetadata(
+        owner: repo.owner,
+        repo: repo.repo,
+      );
       if (url == null) {
         AppDialogs.showError('未登录，无法提交');
         return;
       }
-      AppDialogs.showSuccess('已提交，仓库 Actions 将自动处理\n可在 issue 中查看进度',
-          title: '提交成功');
+      AppDialogs.showSuccess(
+        '已提交，仓库 Actions 将自动处理\n可在 issue 中查看进度',
+        title: '提交成功',
+      );
     } catch (e) {
       AppDialogs.showError('提交失败: $e', title: '提交失败');
     }
@@ -199,9 +207,8 @@ mixin DetailVersionPickerMixin {
   }) async {
     final ctx = uiContext;
     if (ctx == null) return;
-    final envs = (options['envs'] as List?)
-            ?.map((e) => e.toString())
-            .toList() ??
+    final envs =
+        (options['envs'] as List?)?.map((e) => e.toString()).toList() ??
         const [];
     final versions = _parseVersionOptions(options);
     final sel = await ChannelVersionPickerSheet.show(
@@ -213,15 +220,18 @@ mixin DetailVersionPickerMixin {
       currentVersion: options['currentVersion']?.toString(),
       onEnvChanged: (env) async {
         final dc = detailChannel;
-        return _parseVersionOptions(
-            await dc?.versionOptions(appId, env: env));
+        return _parseVersionOptions(await dc?.versionOptions(appId, env: env));
       },
       onBuildHistory: ({required version, required env}) async {
         final dc = detailChannel;
         final bh = await dc?.buildHistory(
-            appId: appId, version: version, env: env);
+          appId: appId,
+          version: version,
+          env: env,
+        );
         if (bh == null) return const <BuildOption>[];
-        final builds = ((bh['builds'] as List?)?.map((b) {
+        final builds =
+            ((bh['builds'] as List?)?.map((b) {
               final m = b as Map;
               return BuildOption(
                 num: (m['num'] as num?)?.toInt() ?? 0,
@@ -239,14 +249,16 @@ mixin DetailVersionPickerMixin {
         return builds;
       },
       onBuildSelect: (build, {required version, required env}) {
-        unawaited(_downloadHistoricalBuild(
-            build, version: version, env: env));
+        unawaited(_downloadHistoricalBuild(build, version: version, env: env));
       },
     );
     if (sel == null) return;
     final dc = detailChannel;
     final detail = await dc?.switchVersion(
-        appId: appId, env: sel.env, version: sel.version);
+      appId: appId,
+      env: sel.env,
+      version: sel.version,
+    );
     if (detail != null) {
       await refreshDetail(detailData: detail);
       showSuccess('已切换到 ${sel.version}（${sel.env}）');
@@ -263,30 +275,36 @@ mixin DetailVersionPickerMixin {
   }) async {
     final ctx = uiContext;
     if (ctx == null) return;
-    final parsed = builds.map((b) => BuildOption(
-      num: (b['num'] as num?)?.toInt() ?? 0,
-      publishedAt: b['publishedAt'] != null
-          ? DateTime.tryParse(b['publishedAt'].toString())
-          : null,
-      size: (b['size'] as num?)?.toInt(),
-      changelog: b['changelog']?.toString(),
-      installTimes: (b['installTimes'] as num?)?.toInt(),
-      builtBy: b['builtBy']?.toString(),
-      ipaName: b['ipaName']?.toString(),
-    )).toList();
+    final parsed = builds
+        .map(
+          (b) => BuildOption(
+            num: (b['num'] as num?)?.toInt() ?? 0,
+            publishedAt: b['publishedAt'] != null
+                ? DateTime.tryParse(b['publishedAt'].toString())
+                : null,
+            size: (b['size'] as num?)?.toInt(),
+            changelog: b['changelog']?.toString(),
+            installTimes: (b['installTimes'] as num?)?.toInt(),
+            builtBy: b['builtBy']?.toString(),
+            ipaName: b['ipaName']?.toString(),
+          ),
+        )
+        .toList();
     final sel = await ChannelBuildHistorySheet.show(
-        context: ctx, version: version, env: env, builds: parsed);
+      context: ctx,
+      version: version,
+      env: env,
+      builds: parsed,
+    );
     if (sel == null) return;
     // 选中构建 → 下载
     final dc = detailChannel;
     final detail = await dc?.switchVersion(
-        appId: appId,
-        env: env,
-        version: version,
-        build: {
-          'num': sel.num,
-          if (sel.ipaName != null) 'ipaName': sel.ipaName,
-        });
+      appId: appId,
+      env: env,
+      version: version,
+      build: {'num': sel.num, if (sel.ipaName != null) 'ipaName': sel.ipaName},
+    );
     if (detail == null) {
       showError('该构建暂不可切换');
       return;
@@ -303,104 +321,65 @@ mixin DetailVersionPickerMixin {
   }) async {
     final ctx = uiContext;
     if (ctx == null || uaOptions == null || uaOptions.isEmpty) return null;
-    return showModalBottomSheet<String>(
+    return AppSheet.showCustom<String>(
       context: ctx,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(ctx).colorScheme.dialogSurface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.radiusSheet),
-        ),
-      ),
-      builder: (c) {
-        final colorScheme = Theme.of(c).colorScheme;
-        final textTheme = Theme.of(c).textTheme;
-        final maxHeight = MediaQuery.of(c).size.height * 0.7;
-        return ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // ===== 固定头部：标题 =====
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.xl,
-                  AppSpacing.xl,
-                  AppSpacing.xl,
-                  AppSpacing.sm,
-                ),
-                child: Text(
-                  '切换 UA',
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: AppTypography.weightSemiBold,
-                  ),
-                ),
-              ),
-              // 副标题
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.xl,
-                  0,
-                  AppSpacing.xl,
-                  AppSpacing.sm,
-                ),
-                child: Text(
-                  '选择 User-Agent，确认后下载使用该 UA 请求',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              // ===== UA 选项列表（单选）=====
-              Expanded(
-                child: ListView.builder(
-                  padding: AppSpacing.onlyHorizontalXL,
-                  itemCount: uaOptions.length,
-                  itemBuilder: (context, index) {
-                    final ua = uaOptions[index];
-                    final isSelected =
-                        _uaDisplayName(ua) == _uaDisplayName(current ?? '');
-                    return Column(
-                      children: [
-                        InkWell(
-                          onTap: () => Navigator.of(c).pop(ua),
-                          child: Padding(
-                            padding: AppSpacing.onlyVerticalMD,
-                            child: Row(
-                              children: [
-                                Icon(
-                                  isSelected
-                                      ? TablerIcons.circle_dot
-                                      : TablerIcons.circle,
-                                  size: AppTypography.iconMD,
+      builder: (sheetContext) {
+        final colorScheme = Theme.of(sheetContext).colorScheme;
+        final textTheme = Theme.of(sheetContext).textTheme;
+        return AppSheetScaffold(
+          title: '切换 UA',
+          subtitle: '选择 User-Agent，确认后下载使用该 UA 请求',
+          maxHeightFactor: 0.7,
+          // 列表自带滚动区，关闭外层滚动避免嵌套。
+          scrollable: false,
+          content: Material(
+            type: MaterialType.transparency,
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: uaOptions.length,
+              itemBuilder: (context, index) {
+                final ua = uaOptions[index];
+                final isSelected =
+                    _uaDisplayName(ua) == _uaDisplayName(current ?? '');
+                return Column(
+                  children: [
+                    InkWell(
+                      onTap: () => Navigator.of(sheetContext).pop(ua),
+                      child: Padding(
+                        padding: AppSpacing.onlyVerticalMD,
+                        child: Row(
+                          children: [
+                            Icon(
+                              isSelected
+                                  ? TablerIcons.circle_dot
+                                  : TablerIcons.circle,
+                              size: AppTypography.iconMD,
+                              color: isSelected
+                                  ? colorScheme.primary
+                                  : colorScheme.outlineVariant,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                _uaDisplayName(ua),
+                                style: textTheme.bodyMedium?.copyWith(
+                                  fontWeight: AppTypography.weightMedium,
                                   color: isSelected
                                       ? colorScheme.primary
-                                      : colorScheme.outlineVariant,
+                                      : colorScheme.onSurface,
                                 ),
-                                const SizedBox(width: AppSpacing.sm),
-                                Expanded(
-                                  child: Text(
-                                    _uaDisplayName(ua),
-                                    style: textTheme.bodyMedium?.copyWith(
-                                      fontWeight: AppTypography.weightMedium,
-                                      color: isSelected
-                                          ? colorScheme.primary
-                                          : colorScheme.onSurface,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                        const Divider(height: 1),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                  ],
+                );
+              },
+            ),
           ),
         );
       },
@@ -419,9 +398,8 @@ mixin DetailVersionPickerMixin {
           final m = v as Map;
           return VersionOption(
             version: m['version']?.toString() ?? '',
-            envs: (m['envs'] as List?)
-                    ?.map((e) => e.toString())
-                    .toList() ??
+            envs:
+                (m['envs'] as List?)?.map((e) => e.toString()).toList() ??
                 const [],
             buildCount: (m['buildCount'] as num?)?.toInt() ?? 0,
           );
@@ -439,7 +417,10 @@ mixin DetailVersionPickerMixin {
     final dc = detailChannel;
     if (dc == null) return;
     final detail = await dc.switchVersion(
-        appId: req.appId, env: env, version: version);
+      appId: req.appId,
+      env: env,
+      version: version,
+    );
     if (detail == null) {
       showError('该构建暂不可下载');
       return;

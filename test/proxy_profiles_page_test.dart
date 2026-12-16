@@ -277,7 +277,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('我的机场'), findsOneWidget);
-    expect(find.text('端子 42'), findsOneWidget);
+    expect(find.text('节点 42'), findsOneWidget);
     expect(find.text('分组 2'), findsOneWidget);
     expect(find.text('已用 3.00 KB / 1.00 MB'), findsOneWidget);
     expect(find.textContaining('到期：'), findsOneWidget);
@@ -300,6 +300,7 @@ void main() {
     expect(facade.createCount, 1);
     expect(find.text('新订阅'), findsOneWidget);
     expect(find.text('原有订阅'), findsOneWidget);
+    expect(find.textContaining('共 3 个节点'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

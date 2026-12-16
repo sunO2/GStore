@@ -11,6 +11,7 @@
 /// - UI 明确标注：规则为全局能力、默认关、WS 不支持改写。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -48,6 +49,7 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async =>
       const DebugResponse(statusCode: 200);
@@ -61,12 +63,14 @@ class _FakeRulesPort implements CaptureRulesPort {
   List<DebugRewriteRule> rules = <DebugRewriteRule>[];
   final List<DebugRewriteRule> setCalls = <DebugRewriteRule>[];
   final List<String> removeCalls = <String>[];
+  int getCalls = 0;
   bool throwOnGet = false;
   bool throwOnSet = false;
   String throwMessage = 'port boom';
 
   @override
   Future<List<DebugRewriteRule>> getRules() async {
+    getCalls++;
     if (throwOnGet) throw StateError(throwMessage);
     return List<DebugRewriteRule>.of(rules);
   }
@@ -95,6 +99,17 @@ class _FakeRulesPort implements CaptureRulesPort {
   }
 }
 
+/// 可控阻塞规则端口：用于验证快捷开关保存中的禁用 / loading 反馈。
+class _BlockingRulesPort extends _FakeRulesPort {
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<DebugRewriteRule> setRule(DebugRewriteRule rule) async {
+    await gate.future;
+    return super.setRule(rule);
+  }
+}
+
 /// 测试门面：真实内存 store（不落盘）+ 假 sender / 规则端口；记录 save 调用。
 class _RecordingFacade extends DefaultRequestDebugFacade {
   _RecordingFacade({
@@ -104,6 +119,7 @@ class _RecordingFacade extends DefaultRequestDebugFacade {
   });
 
   int saveCalls = 0;
+  bool saveResult = true;
 
   @override
   Future<void> load() async {}
@@ -111,7 +127,7 @@ class _RecordingFacade extends DefaultRequestDebugFacade {
   @override
   Future<bool> save() async {
     saveCalls++;
-    return true;
+    return saveResult;
   }
 }
 
@@ -739,6 +755,138 @@ void main() {
       expect(find.textContaining('port boom'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('保存 / 开关 / 删除成功后本地更新，不触发全量重新加载', (tester) async {
+      final port = _FakeRulesPort()..rules = <DebugRewriteRule>[_rule('r1')];
+      final facade = _facade(captureRules: port);
+
+      await tester.pumpWidget(_host(RequestDebugRulesSection(facade: facade)));
+      await tester.pumpAndSettle();
+      expect(port.getCalls, 1);
+
+      // 快捷开关：仅本地 upsert，不再 get 全表。
+      await tester.tap(find.byKey(const Key('request-debug-rule-toggle-r1')));
+      await tester.pumpAndSettle();
+      expect(port.getCalls, 1);
+      expect(find.textContaining('已启用'), findsOneWidget);
+
+      // 编辑保存：用返回模型局部覆盖。
+      await tester.tap(find.byKey(const Key('request-debug-rule-r1')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('request-debug-rule-url')),
+        'https://api.example/edited',
+      );
+      await tester.tap(find.byKey(const Key('request-debug-rule-save')));
+      await tester.pumpAndSettle();
+      expect(port.getCalls, 1);
+      expect(find.text('https://api.example/edited'), findsOneWidget);
+
+      // 新建保存：返回模型（含铸造 id）直接追加到本地。
+      await tester.tap(find.byKey(const Key('request-debug-rules-add')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('request-debug-rule-url')),
+        'https://api.example/created',
+      );
+      await tester.tap(find.byKey(const Key('request-debug-rule-save')));
+      await tester.pumpAndSettle();
+      expect(port.getCalls, 1);
+      expect(find.text('https://api.example/created'), findsOneWidget);
+      final createdId = port.rules
+          .firstWhere((r) => r.url == 'https://api.example/created')
+          .id;
+      expect(createdId, isNotEmpty);
+
+      // 删除：本地移除，不重新加载整表。
+      await tester.tap(
+        find.byKey(Key('request-debug-rule-menu-$createdId')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(Key('request-debug-rule-delete-$createdId')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(port.getCalls, 1);
+      expect(find.text('https://api.example/created'), findsNothing);
+      expect(find.text('https://api.example/edited'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('刷新按钮仍走完整 getRules 加载', (tester) async {
+      final port = _FakeRulesPort()..rules = <DebugRewriteRule>[_rule('r1')];
+      final facade = _facade(captureRules: port);
+
+      await tester.pumpWidget(_host(RequestDebugRulesSection(facade: facade)));
+      await tester.pumpAndSettle();
+      expect(port.getCalls, 1);
+      expect(find.text('https://api.example/p'), findsOneWidget);
+
+      port.rules = <DebugRewriteRule>[
+        _rule('r1', url: 'https://api.example/refreshed', enabled: true),
+      ];
+      await tester.tap(find.byKey(const Key('request-debug-rules-refresh')));
+      await tester.pumpAndSettle();
+
+      expect(port.getCalls, 2);
+      expect(find.text('https://api.example/refreshed'), findsOneWidget);
+      expect(find.textContaining('已启用'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('开关保存失败 → 乐观状态回滚并统一错误提示', (tester) async {
+      final port = _FakeRulesPort()
+        ..rules = <DebugRewriteRule>[_rule('r1')]
+        ..throwOnSet = true;
+      final facade = _facade(captureRules: port);
+
+      await tester.pumpWidget(_host(RequestDebugRulesSection(facade: facade)));
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(const Key('request-debug-rule-toggle-r1'));
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<Switch>(toggle).value, isFalse, reason: '失败必须回滚');
+      expect(find.textContaining('未启用'), findsOneWidget);
+      expect(find.textContaining('已启用'), findsNothing);
+      expect(find.textContaining('规则保存失败'), findsOneWidget);
+      expect(port.getCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('开关保存中：禁用重复点击并显示统一 loading 反馈', (tester) async {
+      final port = _BlockingRulesPort()..rules = <DebugRewriteRule>[_rule('r1')];
+      final facade = _facade(captureRules: port);
+
+      await tester.pumpWidget(_host(RequestDebugRulesSection(facade: facade)));
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(const Key('request-debug-rule-toggle-r1'));
+      await tester.tap(toggle);
+      await tester.pump();
+
+      expect(
+        find.byKey(const Key('request-debug-rule-saving-r1')),
+        findsOneWidget,
+      );
+      expect(tester.widget<Switch>(toggle).onChanged, isNull);
+      expect(find.textContaining('保存中'), findsOneWidget);
+
+      port.gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('request-debug-rule-saving-r1')),
+        findsNothing,
+      );
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('环境 CRUD', () {
@@ -838,6 +986,153 @@ void main() {
 
       expect(facade.store.environments.single.vars['host'],
           'https://new.example');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('新建环境：密钥标记随存储写入（安全存储语义）', (tester) async {
+      final facade = _facade();
+
+      await tester.pumpWidget(
+        _host(RequestDebugEnvironmentSection(facade: facade)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('request-debug-environment-add')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('request-debug-env-name')),
+        'prod',
+      );
+      await tester.enterText(
+        find.byKey(const Key('request-debug-env-key-0')),
+        'token',
+      );
+      await tester.enterText(
+        find.byKey(const Key('request-debug-env-value-0')),
+        'secret',
+      );
+      await tester.tap(find.byKey(const Key('request-debug-env-secret-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('request-debug-env-save')));
+      await tester.pumpAndSettle();
+
+      final env = facade.store.environments.single;
+      expect(env.vars['token'], 'secret');
+      expect(env.secretVars, contains('token'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('复制环境：复制名称 / 变量 / 密钥标记并落盘', (tester) async {
+      final facade = _facade();
+      final env = facade.store.addEnvironment(
+        name: 'dev',
+        vars: <String, String>{
+          'host': 'https://api.example',
+          'token': 'secret',
+        },
+        secretVars: <String>{'token'},
+      );
+
+      await tester.pumpWidget(
+        _host(RequestDebugEnvironmentSection(facade: facade)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(Key('request-debug-environment-menu-${env.id}')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(Key('request-debug-environment-duplicate-${env.id}')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(Key('request-debug-environment-duplicate-${env.id}')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(facade.store.environments, hasLength(2));
+      final copy =
+          facade.store.environments.firstWhere((e) => e.id != env.id);
+      expect(copy.name, 'dev 副本');
+      expect(copy.id, isNot(env.id));
+      expect(copy.vars, env.vars);
+      expect(copy.vars, isNot(same(env.vars)));
+      expect(copy.secretVars, <String>{'token'});
+      expect(copy.secretVars, isNot(same(env.secretVars)));
+      expect(facade.saveCalls, greaterThanOrEqualTo(1));
+      expect(find.text('环境已复制'), findsOneWidget);
+      expect(find.text('dev 副本'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('复制环境落盘失败 → 显示错误且不提示成功', (tester) async {
+      final facade = _facade()..saveResult = false;
+      final env = facade.store.addEnvironment(
+        name: 'dev',
+        vars: <String, String>{'host': 'https://api.example'},
+      );
+
+      await tester.pumpWidget(
+        _host(RequestDebugEnvironmentSection(facade: facade)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(Key('request-debug-environment-menu-${env.id}')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(Key('request-debug-environment-duplicate-${env.id}')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(facade.saveCalls, 1);
+      expect(find.textContaining('保存失败'), findsWidgets);
+      expect(find.text('环境已复制'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('窄屏编辑弹层：变量行上下布局且不溢出', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final facade = _facade();
+      final env = facade.store.addEnvironment(
+        id: 'e1',
+        name: 'narrow',
+        vars: <String, String>{'host': 'https://api.example'},
+      );
+
+      await tester.pumpWidget(
+        _host(RequestDebugEnvironmentSection(facade: facade)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(Key('request-debug-environment-${env.id}')));
+      await tester.pumpAndSettle();
+
+      final keyField = find.byKey(const Key('request-debug-env-key-0'));
+      final valueField = find.byKey(const Key('request-debug-env-value-0'));
+      expect(keyField, findsOneWidget);
+      expect(valueField, findsOneWidget);
+      expect(find.byKey(const Key('request-debug-env-secret-0')), findsOneWidget);
+      expect(find.byKey(const Key('request-debug-env-remove-0')), findsOneWidget);
+
+      final keyBottom = tester.getBottomLeft(keyField).dy;
+      final valueTop = tester.getTopLeft(valueField).dy;
+      expect(valueTop, greaterThanOrEqualTo(keyBottom));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('request-debug-env-secret-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('request-debug-env-save')));
+      await tester.pumpAndSettle();
+
+      expect(facade.store.environments.single.secretVars, contains('host'));
       expect(tester.takeException(), isNull);
     });
 

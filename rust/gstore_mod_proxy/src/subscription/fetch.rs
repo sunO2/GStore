@@ -18,10 +18,12 @@ use meow_transport::{Stream, Transport as _};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 
+use crate::cancel::CancelToken;
+
 use super::{
-    fetch_failed, finalize, parse_failed, parse_subscription_text, ssrf_blocked, strip_extension,
-    too_large, url_invalid, ImportSource, ImportedProfile, SubscriptionUserinfo, ERR_SSRF_BLOCKED,
-    ERR_TOO_LARGE, ERR_URL_INVALID,
+    fetch_cancelled_error, fetch_failed, finalize, parse_failed, parse_subscription_text,
+    ssrf_blocked, strip_extension, too_large, url_invalid, ImportSource, ImportedProfile,
+    SubscriptionUserinfo, ERR_FETCH_FAILED, ERR_SSRF_BLOCKED, ERR_TOO_LARGE, ERR_URL_INVALID,
 };
 
 const MAX_REDIRECTS: u8 = 5;
@@ -52,24 +54,69 @@ fn is_hard_error(err: &gstore_contract::error::ModuleError) -> bool {
     code == ERR_URL_INVALID || code == ERR_SSRF_BLOCKED || code == ERR_TOO_LARGE
 }
 
+fn is_cancelled_error(err: &gstore_contract::error::ModuleError) -> bool {
+    err.code.as_ref() == ERR_FETCH_FAILED && err.message.starts_with("cancelled")
+}
+
+fn ensure_not_cancelled(token: Option<&CancelToken>) -> Result<(), gstore_contract::error::ModuleError> {
+    if token.map(CancelToken::is_cancelled).unwrap_or(false) {
+        return Err(fetch_cancelled_error());
+    }
+    Ok(())
+}
+
+async fn cancellable<T, F>(
+    fut: F,
+    token: Option<&CancelToken>,
+) -> Result<T, gstore_contract::error::ModuleError>
+where
+    F: std::future::Future<Output = T>,
+{
+    match token {
+        Some(t) => {
+            if t.is_cancelled() {
+                return Err(fetch_cancelled_error());
+            }
+            tokio::select! {
+                biased;
+                _ = t.cancelled() => Err(fetch_cancelled_error()),
+                out = fut => Ok(out),
+            }
+        }
+        None => Ok(fut.await),
+    }
+}
+
+#[allow(dead_code)]
 pub(crate) async fn fetch_and_parse(
     url: &str,
     name: Option<&str>,
     opts: &FetchOptions,
 ) -> Result<ImportedProfile, gstore_contract::error::ModuleError> {
+    fetch_and_parse_with_token(url, name, opts, None).await
+}
+
+pub(crate) async fn fetch_and_parse_with_token(
+    url: &str,
+    name: Option<&str>,
+    opts: &FetchOptions,
+    token: Option<&CancelToken>,
+) -> Result<ImportedProfile, gstore_contract::error::ModuleError> {
     use gstore_contract::error::ModuleError;
     let mut last_err: Option<ModuleError> = None;
     for ua in &opts.user_agents {
-        let resp = match fetch_with_headers(url, ua, opts).await {
+        ensure_not_cancelled(token)?;
+        let resp = match fetch_with_headers(url, ua, opts, token).await {
             Ok(resp) => resp,
             Err(e) => {
-                if is_hard_error(&e) {
+                if is_cancelled_error(&e) || is_hard_error(&e) {
                     return Err(e);
                 }
                 last_err = Some(e);
                 continue;
             }
         };
+        ensure_not_cancelled(token)?;
         let userinfo = header_value(&resp.headers, "subscription-userinfo")
             .and_then(parse_subscription_userinfo);
         let filename =
@@ -86,6 +133,7 @@ pub(crate) async fn fetch_and_parse(
         };
         match parse_subscription_text(text, content_type.as_deref(), "url") {
             Ok(parsed) => {
+                ensure_not_cancelled(token)?;
                 let source = ImportSource {
                     origin: "url".to_string(),
                     url: Some(url.to_string()),
@@ -108,10 +156,12 @@ pub(crate) async fn fetch_and_parse(
                 return finalize(name, &fallback, parsed, source, userinfo);
             }
             Err(e) => {
+                ensure_not_cancelled(token)?;
                 last_err = Some(e);
             }
         }
     }
+    ensure_not_cancelled(token)?;
     Err(last_err.unwrap_or_else(|| fetch_failed("no user agents configured")))
 }
 
@@ -119,10 +169,13 @@ async fn fetch_with_headers(
     raw_url: &str,
     user_agent: &str,
     opts: &FetchOptions,
+    token: Option<&CancelToken>,
 ) -> Result<HttpResponse, gstore_contract::error::ModuleError> {
     let mut current = parse_http_url(raw_url)?;
     for _ in 0..=MAX_REDIRECTS {
-        let resp = fetch_one(&current, user_agent, opts).await?;
+        ensure_not_cancelled(token)?;
+        let resp = fetch_one(&current, user_agent, opts, token).await?;
+        ensure_not_cancelled(token)?;
         if (300..400).contains(&resp.status) {
             let location = header_value(&resp.headers, "location").ok_or_else(|| {
                 fetch_failed(format!(
@@ -163,8 +216,10 @@ async fn fetch_one(
     url: &Url,
     user_agent: &str,
     opts: &FetchOptions,
+    token: Option<&CancelToken>,
 ) -> Result<RawResponse, gstore_contract::error::ModuleError> {
-    ensure_target_allowed(url, opts.allow_private_targets).await?;
+    ensure_not_cancelled(token)?;
+    ensure_target_allowed(url, opts.allow_private_targets, token).await?;
     let is_https = url.scheme() == "https";
     let host = url
         .host_str()
@@ -178,8 +233,9 @@ async fn fetch_one(
         None => url.path().to_string(),
     };
 
-    let conn = tokio::time::timeout(CONNECT_TIMEOUT, meow_common::connect_tcp_host(&host, port))
-        .await
+    let connect = tokio::time::timeout(CONNECT_TIMEOUT, meow_common::connect_tcp_host(&host, port));
+    let connect = cancellable(connect, token).await?;
+    let conn = connect
         .map_err(|_| {
             fetch_failed(format!(
                 "connect to {host}:{port} timed out after {CONNECT_TIMEOUT:?}"
@@ -188,10 +244,12 @@ async fn fetch_one(
         .map_err(|e| fetch_failed(format!("connect to {host}:{port}: {e}")))?;
 
     let mut stream: Box<dyn Stream> = if is_https {
+        ensure_not_cancelled(token)?;
         let tls = TlsLayer::new(&TlsConfig::new(host.clone()))
             .map_err(|e| fetch_failed(format!("TLS init for '{host}': {e}")))?;
-        tokio::time::timeout(CONNECT_TIMEOUT, tls.connect(Box::new(conn)))
-            .await
+        let handshake = tokio::time::timeout(CONNECT_TIMEOUT, tls.connect(Box::new(conn)));
+        let handshake = cancellable(handshake, token).await?;
+        handshake
             .map_err(|_| fetch_failed(format!("TLS handshake to {host} timed out")))?
             .map_err(|e| fetch_failed(format!("TLS handshake to {host}: {e}")))?
     } else {
@@ -207,33 +265,40 @@ async fn fetch_one(
     let request = format!(
         "GET {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\nUser-Agent: {user_agent}\r\n\r\n"
     );
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .map_err(|e| fetch_failed(format!("write request: {e}")))?;
-    stream
-        .flush()
-        .await
-        .map_err(|e| fetch_failed(format!("flush request: {e}")))?;
+    let write = cancellable(stream.write_all(request.as_bytes()), token).await?;
+    write.map_err(|e| fetch_failed(format!("write request: {e}")))?;
+    let flush = cancellable(stream.flush(), token).await?;
+    flush.map_err(|e| fetch_failed(format!("flush request: {e}")))?;
 
     let read_cap = opts.max_bytes.saturating_add(MAX_HEADER_BYTES);
-    let raw = tokio::time::timeout(READ_TIMEOUT, read_capped(&mut stream, read_cap))
-        .await
+    let read = tokio::time::timeout(READ_TIMEOUT, read_capped(&mut stream, read_cap, token));
+    let raw = cancellable(read, token)
+        .await?
         .map_err(|_| fetch_failed(format!("response read timed out after {READ_TIMEOUT:?}")))??;
+    ensure_not_cancelled(token)?;
     parse_http_response(&raw, opts.max_bytes)
 }
 
 async fn read_capped<S: AsyncReadExt + Unpin>(
     stream: &mut S,
     cap: usize,
+    token: Option<&CancelToken>,
 ) -> Result<Vec<u8>, gstore_contract::error::ModuleError> {
     let mut buf: Vec<u8> = Vec::with_capacity(16 * 1024);
     let mut tmp = [0u8; 16 * 1024];
     loop {
-        let n = stream
-            .read(&mut tmp)
-            .await
-            .map_err(|e| fetch_failed(format!("read response: {e}")))?;
+        ensure_not_cancelled(token)?;
+        let n = match token {
+            Some(t) => {
+                tokio::select! {
+                    biased;
+                    _ = t.cancelled() => return Err(fetch_cancelled_error()),
+                    res = stream.read(&mut tmp) => res,
+                }
+            }
+            None => stream.read(&mut tmp).await,
+        }
+        .map_err(|e| fetch_failed(format!("read response: {e}")))?;
         if n == 0 {
             break;
         }
@@ -396,7 +461,9 @@ pub(crate) fn parse_http_url(raw: &str) -> Result<Url, gstore_contract::error::M
 async fn ensure_target_allowed(
     url: &Url,
     allow_private: bool,
+    token: Option<&CancelToken>,
 ) -> Result<(), gstore_contract::error::ModuleError> {
+    ensure_not_cancelled(token)?;
     if allow_private {
         return Ok(());
     }
@@ -419,13 +486,16 @@ async fn ensure_target_allowed(
         return Ok(());
     }
     let port = url.port_or_known_default().unwrap_or(443);
-    if let Ok(addrs) = meow_common::resolve_host_all(&bare_host, port).await {
+    let resolved = cancellable(meow_common::resolve_host_all(&bare_host, port), token).await?;
+    if let Ok(addrs) = resolved {
+        ensure_not_cancelled(token)?;
         if addrs.iter().any(|addr| is_blocked_ip(addr.ip())) {
             return Err(ssrf_blocked(format!(
                 "host '{host}' resolves to a non-public address"
             )));
         }
     }
+    ensure_not_cancelled(token)?;
     Ok(())
 }
 
@@ -570,5 +640,101 @@ fn hex_value(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_CANCEL_INSTANCE: AtomicU64 = AtomicU64::new(1_500_000_000);
+
+    fn cancel_test_instance() -> u64 {
+        NEXT_CANCEL_INSTANCE.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn read_request(stream: &mut std::net::TcpStream) {
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        while !buf.ends_with(b"\r\n\r\n") {
+            match stream.read(&mut byte) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => buf.push(byte[0]),
+            }
+        }
+    }
+
+    fn test_opts() -> FetchOptions {
+        FetchOptions {
+            allow_private_targets: true,
+            max_bytes: 16 * 1024 * 1024,
+            user_agents: vec!["clash.meta/1.19.0".to_string()],
+        }
+    }
+
+    /// Server that sends response headers declaring a body but then stalls
+    /// without ever sending it, so the client blocks in the read loop.
+    fn serve_stalled_body() -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                read_request(&mut stream);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n");
+                let _ = stream.flush();
+                std::thread::sleep(Duration::from_millis(250));
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        });
+        (format!("http://{addr}/sub"), handle)
+    }
+
+    #[test]
+    fn cancelled_fetch_returns_structured_fetch_failed_promptly() {
+        let instance_id = cancel_test_instance();
+        let (url, handle) = serve_stalled_body();
+        let token = crate::cancel::begin(instance_id);
+        let rt = crate::bounded_runtime().expect("runtime");
+        let result = rt.block_on(async {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                assert!(crate::cancel::cancel_instance(instance_id) >= 1);
+            });
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                fetch_and_parse_with_token(&url, None, &test_opts(), Some(&token)),
+            )
+            .await
+            .expect("cancel must abort the in-flight fetch promptly")
+        });
+        let err = result.expect_err("cancelled fetch must return an error");
+        assert_eq!(err.code, crate::subscription::ERR_FETCH_FAILED);
+        assert!(
+            err.message.contains("cancelled"),
+            "cancellation must be structured and explicit: {}",
+            err.message
+        );
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn pre_cancelled_fetch_returns_cancelled_without_touching_network() {
+        let instance_id = cancel_test_instance();
+        let token = crate::cancel::begin(instance_id);
+        assert_eq!(crate::cancel::cancel_instance(instance_id), 1);
+        let rt = crate::bounded_runtime().expect("runtime");
+        let err = rt
+            .block_on(fetch_and_parse_with_token(
+                "http://127.0.0.1:1/sub",
+                None,
+                &test_opts(),
+                Some(&token),
+            ))
+            .expect_err("pre-cancelled fetch must fail");
+        assert_eq!(err.code, crate::subscription::ERR_FETCH_FAILED);
+        assert!(err.message.contains("cancelled"), "{}", err.message);
     }
 }

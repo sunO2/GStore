@@ -42,23 +42,23 @@ import 'search_sort_bar.dart';
 
 /// 改写类型的中文展示名。
 String debugRewriteKindLabel(DebugRewriteKind kind) => switch (kind) {
-      DebugRewriteKind.replaceResponse => '替换响应',
-      DebugRewriteKind.localResponse => '返回本地响应',
-    };
+  DebugRewriteKind.replaceResponse => '替换响应',
+  DebugRewriteKind.localResponse => '返回本地响应',
+};
 
 /// Rust `CaptureRule.kind` 线缆值（`API.md` §2.19）：`replace` / `local`。
 String debugRewriteKindWire(DebugRewriteKind kind) => switch (kind) {
-      DebugRewriteKind.replaceResponse => 'replace',
-      DebugRewriteKind.localResponse => 'local',
-    };
+  DebugRewriteKind.replaceResponse => 'replace',
+  DebugRewriteKind.localResponse => 'local',
+};
 
 /// 改写规则 URL 匹配方式的中文展示名。
 String debugRewriteMatchLabel(DebugRewriteMatch match) => switch (match) {
-      DebugRewriteMatch.exact => '精确',
-      DebugRewriteMatch.prefix => '前缀',
-      DebugRewriteMatch.glob => '通配',
-      DebugRewriteMatch.regex => '正则',
-    };
+  DebugRewriteMatch.exact => '精确',
+  DebugRewriteMatch.prefix => '前缀',
+  DebugRewriteMatch.glob => '通配',
+  DebugRewriteMatch.regex => '正则',
+};
 
 /// 校验规则 URL 模式（best-effort；Rust 侧为权威，非法仍有 422 兜底）。
 ///
@@ -104,13 +104,13 @@ CaptureRuleSetRequest debugRuleToSetRequest(DebugRewriteRule rule) {
     url: rule.url,
     kind: debugRewriteKindWire(rule.kind),
     statusCode: rule.statusCode,
-    headers:
-        (headers == null || headers.isEmpty) ? null : headers.join('\n'),
+    headers: (headers == null || headers.isEmpty) ? null : headers.join('\n'),
     body: (body == null || body.isEmpty) ? null : body,
     remark: (remark == null || remark.isEmpty) ? null : remark,
     delayMs: rule.delayMs == 0 ? null : rule.delayMs,
-    matchType:
-        rule.matchType == DebugRewriteMatch.exact ? null : rule.matchType.wire,
+    matchType: rule.matchType == DebugRewriteMatch.exact
+        ? null
+        : rule.matchType.wire,
   );
 }
 
@@ -122,10 +122,12 @@ List<DebugHeader> parseRuleHeaderLines(String text) {
     if (trimmed.isEmpty) continue;
     final idx = trimmed.indexOf(':');
     if (idx <= 0) continue;
-    out.add(DebugHeader(
-      name: trimmed.substring(0, idx).trim(),
-      value: trimmed.substring(idx + 1).trim(),
-    ));
+    out.add(
+      DebugHeader(
+        name: trimmed.substring(0, idx).trim(),
+        value: trimmed.substring(idx + 1).trim(),
+      ),
+    );
   }
   return out;
 }
@@ -237,6 +239,19 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
     }
   }
 
+  // ==================== 本地状态更新 ====================
+
+  /// 用服务端返回的最新模型局部更新本地列表（不改动命中数等未变字段，
+  /// 也不触发全量重新加载，避免列表闪烁）。
+  void _upsertRuleLocal(DebugRewriteRule saved) {
+    final index = _rules.indexWhere((r) => r.id == saved.id);
+    if (index >= 0) {
+      _rules = <DebugRewriteRule>[..._rules]..[index] = saved;
+    } else {
+      _rules = <DebugRewriteRule>[..._rules, saved];
+    }
+  }
+
   // ==================== 动作 ====================
 
   Future<void> _create() async {
@@ -280,22 +295,42 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
       AppDialogs.showError('规则保存失败：${result.error}');
       return;
     }
+    final saved = result.value;
+    if (saved == null) {
+      // 端口成功但未返回模型（理论上不应出现）：回退完整加载以保持一致性。
+      AppDialogs.showSuccess(successMessage);
+      await _loadRules(silent: true);
+      return;
+    }
+    setState(() => _upsertRuleLocal(saved));
     AppDialogs.showSuccess(successMessage);
-    await _loadRules(silent: true);
   }
 
   /// 快捷开关：默认关；切换即经门面 upsert。
+  ///
+  /// 采用乐观更新：先本地切换开关并禁用重复点击，成功后用返回模型局部覆盖；
+  /// 失败时回滚到原规则并统一错误提示，绝不整表重新加载。
   Future<void> _toggle(DebugRewriteRule rule, bool value) async {
     if (_busy.contains(rule.id)) return;
-    setState(() => _busy.add(rule.id));
+    setState(() {
+      _busy.add(rule.id);
+      _upsertRuleLocal(rule.copyWith(enabled: value));
+    });
     final result = await _facade.setCaptureRule(rule.copyWith(enabled: value));
     if (!mounted) return;
-    setState(() => _busy.remove(rule.id));
     if (result.isFailure) {
+      setState(() {
+        _busy.remove(rule.id);
+        _upsertRuleLocal(rule);
+      });
       AppDialogs.showError('规则保存失败：${result.error}');
       return;
     }
-    await _loadRules(silent: true);
+    final saved = result.value;
+    setState(() {
+      _busy.remove(rule.id);
+      if (saved != null) _upsertRuleLocal(saved);
+    });
   }
 
   Future<void> _delete(DebugRewriteRule rule) async {
@@ -312,7 +347,10 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
       AppDialogs.showError('规则删除失败：${result.error}');
       return;
     }
-    await _loadRules(silent: true);
+    // 删除成功后直接本地移除，避免全量刷新造成闪烁与额外端口读取。
+    setState(() {
+      _rules = _rules.where((r) => r.id != rule.id).toList(growable: false);
+    });
   }
 
   /// 把当前规则导出为 JSON 文件。
@@ -339,18 +377,16 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,
+        AppSpacing.xs,
         AppSpacing.sm,
-        AppSpacing.sm,
-        AppSpacing.sm,
+        AppSpacing.xs,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text('改写规则', style: theme.textTheme.titleMedium),
-              ),
+              Expanded(child: Text('改写规则', style: theme.textTheme.titleMedium)),
               IconButton(
                 key: const Key('request-debug-rules-refresh'),
                 tooltip: '刷新',
@@ -383,11 +419,11 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
               AppSpacing.lg,
               0,
               AppSpacing.sm,
-              AppSpacing.sm,
+              AppSpacing.xs,
             ),
           ),
           Container(
-            padding: AppSpacing.allSM,
+            padding: AppSpacing.horizontalSM_verticalXS,
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHighest,
               borderRadius: AppRadius.allSM,
@@ -429,10 +465,7 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
       return _buildEmpty(context);
     }
     // 过滤 + 排序为纯函数，不改动规则端口 / CRUD 语义。
-    final displayed = sortDebugRules(
-      filterDebugRules(_rules, _query),
-      _sort,
-    );
+    final displayed = sortDebugRules(filterDebugRules(_rules, _query), _sort);
     if (displayed.isEmpty) {
       return _buildSearchEmpty(context);
     }
@@ -447,51 +480,63 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final method = rule.method ?? '任意方法';
-    final enabledColor =
-        rule.enabled ? scheme.primary : scheme.onSurfaceVariant;
+    final enabledColor = rule.enabled
+        ? scheme.primary
+        : scheme.onSurfaceVariant;
+    final saving = _busy.contains(rule.id);
     return ListTile(
       key: Key('request-debug-rule-${rule.id}'),
       leading: Switch(
         key: Key('request-debug-rule-toggle-${rule.id}'),
         value: rule.enabled,
-        onChanged:
-            _busy.contains(rule.id) ? null : (value) => _toggle(rule, value),
+        onChanged: saving ? null : (value) => _toggle(rule, value),
       ),
-      title: Text(
-        rule.url,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(rule.url, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         '$method · ${debugRewriteKindLabel(rule.kind)} · '
         '${debugRewriteMatchLabel(rule.matchType)} · '
-        '${rule.enabled ? '已启用' : '未启用'} · 命中 ${rule.hitCount}',
+        '${rule.enabled ? '已启用' : '未启用'} · 命中 ${rule.hitCount}'
+        '${saving ? ' · 保存中…' : ''}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: theme.textTheme.bodySmall?.copyWith(color: enabledColor),
       ),
       onTap: () => _edit(rule),
-      trailing: PopupMenuButton<String>(
-        key: Key('request-debug-rule-menu-${rule.id}'),
-        icon: const Icon(TablerIcons.dots),
-        onSelected: (value) {
-          switch (value) {
-            case 'edit':
-              _edit(rule);
-            case 'delete':
-              _delete(rule);
-          }
-        },
-        itemBuilder: (_) => [
-          PopupMenuItem<String>(
-            key: Key('request-debug-rule-edit-${rule.id}'),
-            value: 'edit',
-            child: const Text('编辑'),
-          ),
-          PopupMenuItem<String>(
-            key: Key('request-debug-rule-delete-${rule.id}'),
-            value: 'delete',
-            child: const Text('删除'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (saving)
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.xs),
+              child: AppLoading(
+                key: Key('request-debug-rule-saving-${rule.id}'),
+                size: AppLoadingSize.small,
+              ),
+            ),
+          PopupMenuButton<String>(
+            key: Key('request-debug-rule-menu-${rule.id}'),
+            icon: const Icon(TablerIcons.dots),
+            enabled: !saving,
+            onSelected: (value) {
+              switch (value) {
+                case 'edit':
+                  _edit(rule);
+                case 'delete':
+                  _delete(rule);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                key: Key('request-debug-rule-edit-${rule.id}'),
+                value: 'edit',
+                child: const Text('编辑'),
+              ),
+              PopupMenuItem<String>(
+                key: Key('request-debug-rule-delete-${rule.id}'),
+                value: 'delete',
+                child: const Text('删除'),
+              ),
+            ],
           ),
         ],
       ),
@@ -639,9 +684,8 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
     _method = TextEditingController(text: rule?.method ?? '');
     _status = TextEditingController(text: rule?.statusCode?.toString() ?? '');
     _headers = TextEditingController(
-      text: rule?.respHeaders
-              ?.map((h) => '${h.name}: ${h.value}')
-              .join('\n') ??
+      text:
+          rule?.respHeaders?.map((h) => '${h.name}: ${h.value}').join('\n') ??
           '',
     );
     _body = TextEditingController(text: rule?.respBody ?? '');
@@ -689,21 +733,23 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
     final status = int.tryParse(_status.text.trim());
     final headersText = _headers.text.trim();
     final body = _body.text;
-    Navigator.of(context).pop(DebugRewriteRule(
-      id: widget.rule?.id ?? '',
-      enabled: _enabled,
-      method: method.isEmpty ? null : method,
-      url: url,
-      kind: _kind,
-      remark: remark.isEmpty ? null : remark,
-      statusCode: isReplace ? status : null,
-      respHeaders: isReplace && headersText.isNotEmpty
-          ? parseRuleHeaderLines(headersText)
-          : null,
-      respBody: isReplace && body.isNotEmpty ? body : null,
-      delayMs: delay,
-      matchType: _matchType,
-    ));
+    Navigator.of(context).pop(
+      DebugRewriteRule(
+        id: widget.rule?.id ?? '',
+        enabled: _enabled,
+        method: method.isEmpty ? null : method,
+        url: url,
+        kind: _kind,
+        remark: remark.isEmpty ? null : remark,
+        statusCode: isReplace ? status : null,
+        respHeaders: isReplace && headersText.isNotEmpty
+            ? parseRuleHeaderLines(headersText)
+            : null,
+        respBody: isReplace && body.isNotEmpty ? body : null,
+        delayMs: delay,
+        matchType: _matchType,
+      ),
+    );
   }
 
   @override
@@ -713,7 +759,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
       title: widget.rule == null ? '新建改写规则' : '编辑改写规则',
       subtitle: '规则为全局引擎能力；仅作用于 h1/h2 请求',
       icon: const ColoredAliIcon(icon: TablerIcons.replace),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

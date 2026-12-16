@@ -2664,14 +2664,34 @@ fn load_config(data_dir: &str) -> ShaperConfig {
 }
 
 /// Persist `config` as `shaper.json`; an empty data dir is a no-op.
+/// Atomic (`tmp` + rename, with best-effort fsync of the temp file and parent
+/// dir) so a crash mid-write can never leave a truncated config behind.
 fn persist(data_dir: &str, config: &ShaperConfig) {
     let dir = data_dir.trim();
     if dir.is_empty() {
         return;
     }
+    let Ok(bytes) = serde_json::to_vec(config) else {
+        return;
+    };
     let path = std::path::Path::new(dir).join(SHAPER_CONFIG_FILE);
-    if let Ok(bytes) = serde_json::to_vec(config) {
-        let _ = std::fs::write(path, bytes);
+    let tmp = path.with_extension("json.tmp");
+    let write_result = (|| -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&bytes)?;
+        let _ = file.sync_all();
+        drop(file);
+        std::fs::rename(&tmp, &path)?;
+        if let Some(parent) = path.parent() {
+            if let Ok(parent) = std::fs::File::open(parent) {
+                let _ = parent.sync_all();
+            }
+        }
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -2849,6 +2869,29 @@ mod config_io_tests {
 
         assert_eq!(get(), good);
         assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shaper_persist_is_atomic_and_ignores_stale_tmp() {
+        let _guard = serial();
+        reset_for_test();
+        let dir = tmp_dir("atomic");
+        let dir_str = dir.to_str().unwrap();
+        let path = dir.join(SHAPER_CONFIG_FILE);
+        let tmp = path.with_extension("json.tmp");
+
+        // A stale tmp from an interrupted write must never be loaded as config.
+        std::fs::write(&tmp, br#"{"enabled":true}"#).unwrap();
+        configure(dir_str);
+        assert_eq!(get(), ShaperConfig::default(), "tmp is not the config file");
+
+        let next = set(dir_str, br#"{"enabled":true,"uplink":{"rateBps":1000000}}"#).unwrap();
+        assert!(!tmp.exists(), "the tmp file must be renamed away");
+        let on_disk: ShaperConfig =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk, next, "the committed config is complete and parseable");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

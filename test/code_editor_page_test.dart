@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/design/app_code_view.dart';
@@ -76,6 +77,66 @@ void main() {
     await first.up();
     await second.up();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('AppCodeView 选择气泡贴合选区、不抢焦点且可全选跨行复制',
+      (tester) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    const text =
+        'line one alpha\nline two beta\nline three gamma\nline four delta\n'
+        'line five epsilon\nline six zeta\nline seven eta';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AppCodeView(text: text, filePath: 'note.txt'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 长按选词后松手：应弹出贴合选区的复制气泡，且编辑器不丢焦点。
+    final editorRect = tester.getRect(find.byType(CodeEditor));
+    final anchor = editorRect.topLeft + const Offset(120, 52);
+    await tester.longPressAt(anchor);
+    await tester.pumpAndSettle();
+
+    final selectAll = find.byKey(const Key('app-code-toolbar-select-all'));
+    final copy = find.byKey(const Key('app-code-toolbar-copy'));
+    expect(selectAll, findsOneWidget);
+    expect(copy, findsOneWidget);
+    expect(find.byKey(const Key('app-code-toolbar-paste')), findsNothing);
+    final focusBefore = FocusManager.instance.primaryFocus;
+    expect(focusBefore, isNotNull);
+    final rect = tester.getRect(selectAll);
+    expect(rect.top, greaterThan(20), reason: '气泡应贴合选区，不应贴到屏幕顶部');
+    expect(rect.bottom, lessThanOrEqualTo(210));
+
+    // 全选后气泡保留且焦点仍在编辑器，再复制为完整多行文本。
+    await tester.tap(selectAll);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-code-toolbar-copy')), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, same(focusBefore));
+
+    await tester.tap(find.byKey(const Key('app-code-toolbar-copy')));
+    await tester.pumpAndSettle();
+    expect(copied.last, text);
+    expect(find.byKey(const Key('app-code-toolbar-copy')), findsNothing);
+    expect(FocusManager.instance.primaryFocus, same(focusBefore));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('CodeEditorPage 默认只读，编辑后保存把文本回传', (tester) async {

@@ -30,6 +30,7 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
+import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_sheet.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
@@ -95,7 +96,7 @@ abstract class ProxyCaptureSettingsFacade {
 class ProxyModuleCaptureSettingsFacade
     implements ProxyCaptureSettingsFacade, ProxyCaptureCaGate {
   ProxyModuleCaptureSettingsFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -105,10 +106,10 @@ class ProxyModuleCaptureSettingsFacade
 
   @override
   Future<CaptureConfig> configSet(CaptureConfig next) => _module.invoke(
-        ProxyMethods.captureConfigSet,
-        CaptureConfig.fromJson,
-        payload: next.toJson(),
-      );
+    ProxyMethods.captureConfigSet,
+    CaptureConfig.fromJson,
+    payload: next.toJson(),
+  );
 
   @override
   Future<CaptureCaInfo> captureCaGet() => _module.captureCaGet();
@@ -197,7 +198,8 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
   void initState() {
     super.initState();
     _facade = widget.facade ?? ProxyModuleCaptureSettingsFacade();
-    _installedApps = widget.installedApps ?? const PlatformInstalledAppsProvider();
+    _installedApps =
+        widget.installedApps ?? const PlatformInstalledAppsProvider();
     _routing = widget.routing ?? ProxyModuleSettingsFacade();
     _caGate = _facade is ProxyCaptureCaGate
         ? _facade as ProxyCaptureCaGate
@@ -267,11 +269,9 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
   /// 「证书管理」：进入 [ProxyCaptureCaPage] 管理 MITM 根证书（生成 / 重置 /
   /// 导出 / 安装）。生产入口由此可达，与 `_promptCaptureNeedsCa` 的文案一致。
   void _openCaManagement() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const ProxyCaptureCaPage(),
-      ),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const ProxyCaptureCaPage()));
   }
 
   // ==================== 编辑动作（本地，保存时一次性提交） ====================
@@ -299,9 +299,8 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
   Future<void> _openDomainBulk() async {
     final raw = await AppSheet.showCustom<String>(
       context: context,
-      builder: (sheetContext) => _DomainBulkPasteSheet(
-        initial: _config.domainAllowlist,
-      ),
+      builder: (sheetContext) =>
+          _DomainBulkPasteSheet(initial: _config.domainAllowlist),
     );
     if (!mounted || raw == null) return;
     final result = parseDomainBulk(
@@ -363,9 +362,7 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
   Future<void> _openTlsPortsEditor() async {
     final ports = await AppSheet.showCustom<List<int>>(
       context: context,
-      builder: (sheetContext) => _TlsPortsEditSheet(
-        initial: _config.tlsPorts,
-      ),
+      builder: (sheetContext) => _TlsPortsEditSheet(initial: _config.tlsPorts),
     );
     if (!mounted || ports == null) return;
     setState(() => _config = _config.copyWith(tlsPorts: ports));
@@ -388,9 +385,7 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
     final raw = _domainInput.text.trim();
     if (raw.isEmpty) return;
     if (raw.length > kCaptureMaxAllowlistEntryBytes) {
-      AppDialogs.showError(
-        '域名过长：单条上限 $kCaptureMaxAllowlistEntryBytes 字节',
-      );
+      AppDialogs.showError('域名过长：单条上限 $kCaptureMaxAllowlistEntryBytes 字节');
       return;
     }
     if (_config.domainAllowlist.contains(raw)) {
@@ -410,12 +405,12 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
   }
 
   void _removeDomain(String domain) => setState(() {
-        _config = _config.copyWith(
-          domainAllowlist: _config.domainAllowlist
-              .where((entry) => entry != domain)
-              .toList(growable: false),
-        );
-      });
+    _config = _config.copyWith(
+      domainAllowlist: _config.domainAllowlist
+          .where((entry) => entry != domain)
+          .toList(growable: false),
+    );
+  });
 
   void _setCaptureBody(bool value) =>
       setState(() => _config = _config.copyWith(captureBody: value));
@@ -456,10 +451,13 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
     if (cached != null) return Future<List<InstalledAppOption>>.value(cached);
     final inFlight = _appsInFlight;
     if (inFlight != null) return inFlight;
-    final future = _installedApps.list().then((apps) {
-      _appsCache = apps;
-      return apps;
-    }).whenComplete(() => _appsInFlight = null);
+    final future = _installedApps
+        .list()
+        .then((apps) {
+          _appsCache = apps;
+          return apps;
+        })
+        .whenComplete(() => _appsInFlight = null);
     _appsInFlight = future;
     return future;
   }
@@ -513,7 +511,8 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
 
     final confirmed = await AppDialogs.showConfirmSheet(
       title: '切换 VPN 分流',
-      message: '「VPN 分流」范围依赖按应用分流。将把分流模式切换为「仅选中应用」，'
+      message:
+          '「VPN 分流」范围依赖按应用分流。将把分流模式切换为「仅选中应用」，'
           '清单与抓包 App 白名单保持一致（共 ${appAllowlist.length} 个应用）。',
       confirmText: '切换分流',
       cancelText: '取消',
@@ -594,6 +593,7 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return PopScope(
       // 有未保存修改时拦截返回，先经统一确认弹层征求「放弃 / 继续编辑」。
       canPop: !_dirty,
@@ -613,8 +613,40 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('抓包设置'),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Flexible(
+                child: Text('抓包设置', overflow: TextOverflow.ellipsis),
+              ),
+              if (_dirty) ...[
+                const SizedBox(width: AppSpacing.sm),
+                Container(
+                  key: const Key('capture_settings_dirty'),
+                  padding: AppSpacing.horizontalSM_verticalXS,
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer,
+                    borderRadius: AppRadius.allCircle,
+                  ),
+                  child: Text(
+                    '未保存',
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(color: scheme.onErrorContainer),
+                  ),
+                ),
+              ],
+            ],
+          ),
           actions: [
+            IconButton(
+              tooltip: _dirty ? '保存设置（有未保存修改）' : '保存设置',
+              key: const Key('capture_settings_save_appbar'),
+              icon: Icon(
+                TablerIcons.device_floppy,
+                color: _dirty ? scheme.primary : null,
+              ),
+              onPressed: _loading || _saving ? null : _save,
+            ),
             IconButton(
               tooltip: '刷新',
               key: const Key('capture_settings_refresh'),
@@ -657,8 +689,10 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
         FilledButton.icon(
           key: const Key('capture_settings_save'),
           onPressed: _saving ? null : _save,
-          icon: const Icon(TablerIcons.device_floppy,
-              size: AppTypography.iconSM),
+          icon: const Icon(
+            TablerIcons.device_floppy,
+            size: AppTypography.iconSM,
+          ),
           label: Text(_saving ? '保存中…' : '保存设置'),
         ),
       ],
@@ -674,8 +708,11 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(TablerIcons.alert_triangle,
-                size: AppTypography.iconXXXL, color: scheme.error),
+            Icon(
+              TablerIcons.alert_triangle,
+              size: AppTypography.iconXXXL,
+              color: scheme.error,
+            ),
             const SizedBox(height: AppSpacing.md),
             Text('抓包配置加载失败', style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
@@ -690,8 +727,7 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
             FilledButton.tonalIcon(
               key: const Key('capture_settings_retry'),
               onPressed: _load,
-              icon: const Icon(TablerIcons.refresh,
-                  size: AppTypography.iconSM),
+              icon: const Icon(TablerIcons.refresh, size: AppTypography.iconSM),
               label: const Text('重试'),
             ),
           ],
@@ -793,8 +829,10 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
           child: FilledButton.tonalIcon(
             key: const Key('capture_settings_ca_entry'),
             onPressed: _saving ? null : _openCaManagement,
-            icon: const Icon(TablerIcons.certificate,
-                size: AppTypography.iconSM),
+            icon: const Icon(
+              TablerIcons.certificate,
+              size: AppTypography.iconSM,
+            ),
             label: const Text('证书管理'),
           ),
         ),
@@ -853,14 +891,19 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
             TextButton.icon(
               key: const Key('capture_domain_bulk'),
               onPressed: _saving ? null : _openDomainBulk,
-              icon: const Icon(TablerIcons.clipboard_text,
-                  size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.clipboard_text,
+                size: AppTypography.iconSM,
+              ),
               label: const Text('批量粘贴 / 导入'),
             ),
             TextButton.icon(
               key: const Key('capture_domain_export'),
               onPressed: _saving ? null : _exportDomains,
-              icon: const Icon(TablerIcons.download, size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.download,
+                size: AppTypography.iconSM,
+              ),
               label: const Text('导出'),
             ),
           ],
@@ -884,8 +927,10 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
                   key: Key('capture_domain_chip_$domain'),
                   label: Text(domain),
                   onDeleted: _saving ? null : () => _removeDomain(domain),
-                  deleteIcon: const Icon(TablerIcons.x,
-                      size: AppTypography.iconSM),
+                  deleteIcon: const Icon(
+                    TablerIcons.x,
+                    size: AppTypography.iconSM,
+                  ),
                 ),
             ],
           ),
@@ -953,8 +998,10 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
             FilledButton.tonalIcon(
               key: const Key('capture_apps_button'),
               onPressed: _saving ? null : _openAppPicker,
-              icon: const Icon(TablerIcons.list_check,
-                  size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.list_check,
+                size: AppTypography.iconSM,
+              ),
               label: const Text('选择应用'),
             ),
           ],
@@ -1051,7 +1098,10 @@ class _ProxyCaptureSettingsPageState extends State<ProxyCaptureSettingsPage> {
                 : null,
             error: bodyError == null
                 ? null
-                : Text(bodyError, key: const Key('capture_max_body_bytes_error')),
+                : Text(
+                    bodyError,
+                    key: const Key('capture_max_body_bytes_error'),
+                  ),
           ),
         ),
       ],
@@ -1118,12 +1168,13 @@ class _CaptureSectionCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon, size: AppTypography.iconMD,
-                    color: theme.colorScheme.primary),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(title, style: theme.textTheme.titleSmall),
+                Icon(
+                  icon,
+                  size: AppTypography.iconMD,
+                  color: theme.colorScheme.primary,
                 ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
               ],
             ),
             const SizedBox(height: AppSpacing.md),
@@ -1157,10 +1208,12 @@ class _CaptureAppPickerSheetState extends State<_CaptureAppPickerSheet> {
     final List<InstalledAppOption> matches = query.isEmpty
         ? <InstalledAppOption>[...widget.apps]
         : widget.apps
-            .where((app) =>
-                app.name.toLowerCase().contains(query) ||
-                app.packageName.toLowerCase().contains(query))
-            .toList();
+              .where(
+                (app) =>
+                    app.name.toLowerCase().contains(query) ||
+                    app.packageName.toLowerCase().contains(query),
+              )
+              .toList();
     matches.sort((a, b) {
       final aSelected = _selected.contains(a.packageName);
       final bSelected = _selected.contains(b.packageName);
@@ -1197,9 +1250,10 @@ class _CaptureAppPickerSheetState extends State<_CaptureAppPickerSheet> {
     final filtered = _filtered;
     return AppSheetScaffold(
       title: '选择应用',
-      subtitle: widget.apps.isEmpty ? '无可用应用' : '共 ${widget.apps.length} 个已安装应用',
+      subtitle: widget.apps.isEmpty
+          ? '无可用应用'
+          : '共 ${widget.apps.length} 个已安装应用',
       icon: const Icon(TablerIcons.apps),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -1231,13 +1285,19 @@ class _CaptureAppPickerSheetState extends State<_CaptureAppPickerSheet> {
               TextButton.icon(
                 key: const Key('capture_apps_select_all'),
                 onPressed: widget.apps.isEmpty ? null : _selectAll,
-                icon: const Icon(TablerIcons.checks, size: AppTypography.iconSM),
+                icon: const Icon(
+                  TablerIcons.checks,
+                  size: AppTypography.iconSM,
+                ),
                 label: const Text('全选'),
               ),
               TextButton.icon(
                 key: const Key('capture_apps_clear'),
                 onPressed: _selected.isEmpty ? null : _clear,
-                icon: const Icon(TablerIcons.eraser, size: AppTypography.iconSM),
+                icon: const Icon(
+                  TablerIcons.eraser,
+                  size: AppTypography.iconSM,
+                ),
                 label: const Text('清空'),
               ),
               const Spacer(),
@@ -1257,9 +1317,11 @@ class _CaptureAppPickerSheetState extends State<_CaptureAppPickerSheet> {
               padding: AppSpacing.onlyVerticalXXL,
               child: Column(
                 children: [
-                  Icon(TablerIcons.apps,
-                      size: AppTypography.iconXXXL,
-                      color: scheme.onSurfaceVariant),
+                  Icon(
+                    TablerIcons.apps,
+                    size: AppTypography.iconXXXL,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   const SizedBox(height: AppSpacing.md),
                   Text('未获取到已安装应用', style: theme.textTheme.titleMedium),
                 ],
@@ -1356,7 +1418,6 @@ class _DomainBulkPasteSheetState extends State<_DomainBulkPasteSheet> {
       title: '批量粘贴 / 导入域名',
       subtitle: '每行一个，或用逗号 / 空格 / 分号分隔；自动去重（大小写不敏感）。',
       icon: const Icon(TablerIcons.clipboard_text),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       actions: [
         TextButton(
           key: const Key('capture_domain_bulk_cancel'),
@@ -1406,8 +1467,9 @@ class _TlsPortsEditSheet extends StatefulWidget {
 }
 
 class _TlsPortsEditSheetState extends State<_TlsPortsEditSheet> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initial.join(', '));
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial.join(', '),
+  );
   String? _error;
 
   @override
@@ -1431,7 +1493,6 @@ class _TlsPortsEditSheetState extends State<_TlsPortsEditSheet> {
       title: '编辑 TLS 端口集合',
       subtitle: '仅这些目的端口会被 MITM 终止。',
       icon: const Icon(TablerIcons.plug),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       actions: [
         TextButton(
           key: const Key('capture_tls_ports_cancel'),

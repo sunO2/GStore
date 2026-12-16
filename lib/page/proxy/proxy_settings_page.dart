@@ -1,7 +1,7 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
@@ -30,13 +30,6 @@ const int _kEngineMinMtu = 1280;
 /// 弱网自定义编辑方向（上下行独立参数）。
 const String _kShaperDirUplink = 'uplink';
 const String _kShaperDirDownlink = 'downlink';
-
-/// 设置页 `ListView` 的预构建缓存高度（逻辑像素）。
-///
-/// 用于让「弱网模拟」锚点在初始 load 后始终已挂载，供
-/// [ProxySettingsPage.scrollToShaper] 的 `Scrollable.ensureVisible` 使用；仅影响
-/// 懒构建窗口，不参与任何视觉尺寸。
-const double _kSettingsPrebuildExtent = 10000;
 
 /// 各小节骨架屏的近似高度（逻辑像素）。
 ///
@@ -69,7 +62,11 @@ const double _kSkeletonEngine = 240;
 /// 所有解析 / 网络 / 路由 / 统计逻辑都在 Rust 侧（`gstore_mod_proxy`），本页只
 /// 翻译并持久化。门面经构造函数注入，测试无需原生模块 / 平台通道。
 class ProxySettingsPage extends StatefulWidget {
-  const ProxySettingsPage({super.key, this.facade, this.scrollToShaper = false});
+  const ProxySettingsPage({
+    super.key,
+    this.facade,
+    this.scrollToShaper = false,
+  });
 
   /// 设置门面（测试可注入假实现；为空时用生产适配器）。
   final ProxySettingsFacade? facade;
@@ -87,6 +84,9 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
 
   /// 「弱网模拟」区域表头的锚点（仅用于 [widget.scrollToShaper] 的自动滚动）。
   final GlobalKey _shaperSectionKey = GlobalKey();
+
+  /// 设置页滚动控制器：用于按需渐进滚动到尚未挂载的「弱网模拟」锚点。
+  final ScrollController _scrollController = ScrollController();
 
   /// 自动滚动只执行一次（`_load` 也可由下拉刷新 / 重试再次触发）。
   bool _didAutoScrollToShaper = false;
@@ -176,6 +176,7 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _lanPort.dispose();
     _lanBind.dispose();
     _lanUser.dispose();
@@ -219,8 +220,8 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
   /// 当前自定义输入框正在编辑的方向参数。
   ProxyShaperDirection get _activeShaperDirection =>
       _shaperCustomDirection == _kShaperDirDownlink
-          ? _shaperDownlink
-          : _shaperUplink;
+      ? _shaperDownlink
+      : _shaperUplink;
 
   /// 把当前方向的自定义参数同步到输入框。
   void _syncShaperControllers() {
@@ -248,11 +249,11 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
 
   /// 由当前 UI 状态构造完整配置（方向参数 + 总开关 + 沿用 seed）。
   ProxyShaperConfig _currentShaperConfig() => ProxyShaperConfig(
-        enabled: _shaperEnabled,
-        seed: _shaper.config.seed,
-        uplink: _shaperUplink,
-        downlink: _shaperDownlink,
-      );
+    enabled: _shaperEnabled,
+    seed: _shaper.config.seed,
+    uplink: _shaperUplink,
+    downlink: _shaperDownlink,
+  );
 
   /// 并发加载所有独立小节。
   ///
@@ -400,27 +401,60 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
   /// 初始 load 完成后，若 [ProxySettingsPage.scrollToShaper] 为真则把「弱网模拟」
   /// 区域表头滚入视口（仅一次）。
   ///
-  /// 用 post-frame 回调确保锚点已在 `ListView` 中完成布局；`mounted` / context
-  /// 双重兜底，绝不因滚动失败而崩溃。
+  /// 页面保持懒构建（不预构建整页小节），锚点可能尚未挂载：若 post-frame 时
+  /// `currentContext` 为空，则按视口高度分步向下滚动，直到锚点进入构建窗口，
+  /// 再用 [Scrollable.ensureVisible] 精确定位；`mounted` 双重兜底，绝不崩溃。
   void _maybeScrollToShaper() {
     if (!widget.scrollToShaper || _didAutoScrollToShaper) return;
     _didAutoScrollToShaper = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final anchor = _shaperSectionKey.currentContext;
-      if (anchor == null) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _revealShaperSection(0),
+    );
+  }
+
+  void _revealShaperSection(int attempt) {
+    if (!mounted) return;
+    final BuildContext? anchor = _shaperSectionKey.currentContext;
+    if (anchor != null) {
       Scrollable.ensureVisible(
         anchor,
         duration: const Duration(milliseconds: 300),
         alignment: 0.1,
       );
-    });
+      return;
+    }
+    if (attempt >= 80) return;
+    final ScrollController controller = _scrollController;
+    if (!controller.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _revealShaperSection(attempt + 1),
+      );
+      return;
+    }
+    final ScrollPosition position = controller.position;
+    final double next = math.min(
+      position.maxScrollExtent,
+      position.pixels + position.viewportDimension * 0.75,
+    );
+    if (next <= position.pixels + 0.5) return;
+    controller.jumpTo(next);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _revealShaperSection(attempt + 1),
+    );
   }
 
   Future<void> _refreshEngine() async {
-    final engine = await _facade.loadEngineInfo();
-    if (!mounted) return;
-    setState(() => _engine = engine);
+    try {
+      final engine = await _facade.loadEngineInfo();
+      if (!mounted) return;
+      setState(() => _engine = engine);
+    } on ProxyModuleException catch (error) {
+      if (!mounted) return;
+      AppDialogs.showError('刷新引擎信息失败：${error.message}');
+    } catch (error) {
+      if (!mounted) return;
+      AppDialogs.showError('刷新引擎信息失败：$error');
+    }
   }
 
   // ==================== 引擎参数 ====================
@@ -459,9 +493,8 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
 
   /// 打开 DNS 设置页（Todo 22a）。
   void _openDnsPage() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ProxyDnsPage()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const ProxyDnsPage()));
   }
 
   // ==================== 应用分流 ====================
@@ -501,14 +534,17 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
     if (inFlight != null) return inFlight;
 
     setState(() => _appsLoading = true);
-    final future = _facade.loadInstalledApps().then((apps) {
-      _appsCache = apps;
-      return apps;
-    }).whenComplete(() {
-      _appsInFlight = null;
-      _appsLoading = false;
-      if (mounted) setState(() {});
-    });
+    final future = _facade
+        .loadInstalledApps()
+        .then((apps) {
+          _appsCache = apps;
+          return apps;
+        })
+        .whenComplete(() {
+          _appsInFlight = null;
+          _appsLoading = false;
+          if (mounted) setState(() {});
+        });
     _appsInFlight = future;
     return future;
   }
@@ -525,10 +561,8 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
     if (!mounted) return;
     final result = await AppSheet.showCustom<Set<String>>(
       context: context,
-      builder: (sheetContext) => _AppPickerSheet(
-        apps: apps,
-        initial: _config.selectedApps,
-      ),
+      builder: (sheetContext) =>
+          _AppPickerSheet(apps: apps, initial: _config.selectedApps),
     );
     if (!mounted || result == null) return;
     await _saveSplitTunnel(apps: result);
@@ -553,7 +587,8 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
   Future<void> _showAlwaysOnHelp() async {
     await AppDialogs.showAlertSheet(
       title: '系统「始终开启的 VPN」',
-      message: '应用无法直接修改系统的「始终开启的 VPN」开关。\n\n'
+      message:
+          '应用无法直接修改系统的「始终开启的 VPN」开关。\n\n'
           '请前往「系统设置 → 网络与互联网 → VPN → GStore」，手动开启'
           '「始终开启的 VPN」。开启后系统会在开机 / 网络切换时以已保存的配置'
           '自动拉起隧道；此处开关仅记录应用侧意图。',
@@ -785,10 +820,12 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
     if (_busy) return;
     if (_shaperPresetId != ProxyShaperPresetIds.custom) {
       final preset = presetOrCustomById(_shaperPresetId);
-      await _saveShaperConfig(preset.config.copyWith(
-        enabled: _shaperEnabled,
-        seed: _shaper.config.seed,
-      ));
+      await _saveShaperConfig(
+        preset.config.copyWith(
+          enabled: _shaperEnabled,
+          seed: _shaper.config.seed,
+        ),
+      );
       return;
     }
     final built = _buildShaperDirectionFromFields();
@@ -805,10 +842,12 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
       AppDialogs.showError('seed 必须是非负整数（留空表示按时间熵自动派生）');
       return;
     }
-    final uplink =
-        _shaperCustomDirection == _kShaperDirUplink ? built : _shaperUplink;
-    final downlink =
-        _shaperCustomDirection == _kShaperDirDownlink ? built : _shaperDownlink;
+    final uplink = _shaperCustomDirection == _kShaperDirUplink
+        ? built
+        : _shaperUplink;
+    final downlink = _shaperCustomDirection == _kShaperDirDownlink
+        ? built
+        : _shaperDownlink;
     final config = buildCustomShaperConfig(
       enabled: _shaperEnabled,
       seed: seed,
@@ -872,7 +911,8 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
         title: const Text('调试设置'),
         actions: [
           IconButton(
-            tooltip: '刷新调试信息',
+            key: const Key('settings_refresh_engine'),
+            tooltip: '刷新引擎信息',
             icon: const Icon(TablerIcons.refresh),
             onPressed: _loading ? null : _refreshEngine,
           ),
@@ -900,12 +940,9 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        // 预构建全部小节：设置页内容有限，且 [`ProxySettingsPage.scrollToShaper`]
-        // 依赖「弱网模拟」锚点在 `Scrollable.ensureVisible` 前已挂载——默认懒构建
-        // 会使其落在 cacheExtent 之外导致 `currentContext` 为空、滚动静默失效。
-        // 该值只是懒构建窗口（非视觉尺寸），取足够覆盖整页内容的高度即可。
-        scrollCacheExtent:
-            const ScrollCacheExtent.pixels(_kSettingsPrebuildExtent),
+        controller: _scrollController,
+        // 保持默认懒构建窗口；[`scrollToShaper`] 通过 [_revealShaperSection]
+        // 按需分步滚动到锚点，不一次性预构建整页小节。
         padding: AppSpacing.allLG,
         children: [
           const _RegionHeader(title: '连接与引擎'),
@@ -1016,10 +1053,7 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
           inputFormatters: <TextInputFormatter>[
             FilteringTextInputFormatter.digitsOnly,
           ],
-          decoration: const InputDecoration(
-            labelText: 'MTU',
-            hintText: '1500',
-          ),
+          decoration: const InputDecoration(labelText: 'MTU', hintText: '1500'),
         ),
         const SizedBox(height: AppSpacing.sm),
         Text(
@@ -1034,7 +1068,10 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
           child: FilledButton.tonalIcon(
             key: const Key('engine_settings_save'),
             onPressed: _busy ? null : _saveEngineSettings,
-            icon: const Icon(TablerIcons.device_floppy, size: AppTypography.iconSM),
+            icon: const Icon(
+              TablerIcons.device_floppy,
+              size: AppTypography.iconSM,
+            ),
             label: const Text('保存引擎参数'),
           ),
         ),
@@ -1131,7 +1168,10 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
           child: TextButton.icon(
             key: const Key('always_on_help'),
             onPressed: _showAlwaysOnHelp,
-            icon: const Icon(TablerIcons.help_circle, size: AppTypography.iconSM),
+            icon: const Icon(
+              TablerIcons.help_circle,
+              size: AppTypography.iconSM,
+            ),
             label: const Text('如何开启系统「始终开启的 VPN」？'),
           ),
         ),
@@ -1262,7 +1302,10 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
           child: FilledButton.tonalIcon(
             key: const Key('lan_save_button'),
             onPressed: _busy ? null : _applyLanConfig,
-            icon: const Icon(TablerIcons.device_floppy, size: AppTypography.iconSM),
+            icon: const Icon(
+              TablerIcons.device_floppy,
+              size: AppTypography.iconSM,
+            ),
             label: const Text('保存 LAN 设置'),
           ),
         ),
@@ -1615,7 +1658,10 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
           child: FilledButton.tonalIcon(
             key: const Key('shaper_apply_button'),
             onPressed: _busy ? null : _applyShaper,
-            icon: const Icon(TablerIcons.device_floppy, size: AppTypography.iconSM),
+            icon: const Icon(
+              TablerIcons.device_floppy,
+              size: AppTypography.iconSM,
+            ),
             label: const Text('应用弱网参数'),
           ),
         ),
@@ -1790,14 +1836,14 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
       title: '引擎调试信息',
       trailing: IconButton(
         key: const Key('engine_refresh'),
-        tooltip: '刷新',
+        tooltip: '刷新引擎信息',
         icon: const Icon(TablerIcons.refresh, size: AppTypography.iconMD),
         onPressed: _refreshEngine,
       ),
       children: [
         if (_engine.isEmpty)
           Text(
-            '调试模块不可用，暂无调试信息。',
+            '代理模块不可用，暂无引擎信息。',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -1897,12 +1943,13 @@ class _SectionCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon, size: AppTypography.iconMD,
-                    color: theme.colorScheme.primary),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(title, style: theme.textTheme.titleSmall),
+                Icon(
+                  icon,
+                  size: AppTypography.iconMD,
+                  color: theme.colorScheme.primary,
                 ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
                 if (trailing != null)
                   // 尾部药丸限制在行宽 70%（其余留给标题），超宽时整体等比缩小，
                   // 既避免 RenderFlex 溢出，也不会把标题挤成多行。
@@ -2020,10 +2067,12 @@ class _AppPickerSheetState extends State<_AppPickerSheet> {
     final List<InstalledAppOption> matches = query.isEmpty
         ? <InstalledAppOption>[...widget.apps]
         : widget.apps
-            .where((app) =>
-                app.name.toLowerCase().contains(query) ||
-                app.packageName.toLowerCase().contains(query))
-            .toList();
+              .where(
+                (app) =>
+                    app.name.toLowerCase().contains(query) ||
+                    app.packageName.toLowerCase().contains(query),
+              )
+              .toList();
     // 稳定排序：已选优先 → 名称（忽略大小写）→ 包名兜底。总序确定，切换勾选时
     // 只按「已选分组」重排，组内次序稳定不抖动。
     matches.sort((a, b) {
@@ -2050,10 +2099,11 @@ class _AppPickerSheetState extends State<_AppPickerSheet> {
     final filtered = _filtered;
     return AppSheetScaffold(
       title: '选择应用',
-      subtitle: widget.apps.isEmpty ? '无可用应用' : '共 ${widget.apps.length} 个已安装应用',
+      subtitle: widget.apps.isEmpty
+          ? '无可用应用'
+          : '共 ${widget.apps.length} 个已安装应用',
       icon: const Icon(TablerIcons.apps),
       // 统一弹层左右内边距（与 AppDialogs / 档位弹层一致），搜索框与列表不再贴边。
-      contentPadding: AppSpacing.onlyHorizontalXL,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -2087,9 +2137,11 @@ class _AppPickerSheetState extends State<_AppPickerSheet> {
               padding: AppSpacing.onlyVerticalXXL,
               child: Column(
                 children: [
-                  Icon(TablerIcons.apps,
-                      size: AppTypography.iconXXXL,
-                      color: scheme.onSurfaceVariant),
+                  Icon(
+                    TablerIcons.apps,
+                    size: AppTypography.iconXXXL,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   const SizedBox(height: AppSpacing.md),
                   Text('未获取到已安装应用', style: theme.textTheme.titleMedium),
                   const SizedBox(height: AppSpacing.sm),
@@ -2200,7 +2252,6 @@ class _ShaperPresetPickerSheet extends StatelessWidget {
       title: '选择网络档位',
       icon: const Icon(TablerIcons.gauge),
       // 统一弹层左右内边距（与 AppDialogs 的语义化弹层一致），避免档位行贴边。
-      contentPadding: AppSpacing.onlyHorizontalXL,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -2300,8 +2351,11 @@ class _SettingsMessageState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: AppTypography.iconXXXL,
-                color: scheme.onSurfaceVariant),
+            Icon(
+              icon,
+              size: AppTypography.iconXXXL,
+              color: scheme.onSurfaceVariant,
+            ),
             const SizedBox(height: AppSpacing.md),
             Text(title, style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),

@@ -459,74 +459,70 @@ class _QrToolPageState extends State<QrToolPage> {
     AppDialogs.showBottomSheet(
       title: title,
       children: [
-        // children 无水平 padding（标题才带），内容整体补左右边距避免贴边（对齐渠道包 sheet）
-        Padding(
-          padding: AppSpacing.onlyHorizontalLG,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '点击历史项回填输入框',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              // 历史列表（点击回填输入框并关闭弹窗）
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 300),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: history.length,
-                  separatorBuilder: (_, __) => Divider(
-                    height: 1,
-                    color: Theme.of(context).colorScheme.borderLight,
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '点击历史项回填输入框',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
-                  itemBuilder: (context, index) {
-                    final item = history[index];
-                    return InkWell(
-                      onTap: () {
-                        _applyHistory(item);
-                        AppDialogs.popSheet<void>(null);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: AppSpacing.md,
-                        ),
-                        child: Text(
-                          item,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                      ),
-                    );
-                  },
+            ),
+            const SizedBox(height: AppSpacing.md),
+            // 历史列表（点击回填输入框并关闭弹窗）
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 300),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: history.length,
+                separatorBuilder: (_, __) => Divider(
+                  height: 1,
+                  color: Theme.of(context).colorScheme.borderLight,
                 ),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              // 操作按钮（右下角，对齐渠道包 sheet：取消 + 确认风格清空）
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => AppDialogs.popSheet<void>(null),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  FilledButton.icon(
-                    onPressed: () {
-                      _clearHistory();
+                itemBuilder: (context, index) {
+                  final item = history[index];
+                  return InkWell(
+                    onTap: () {
+                      _applyHistory(item);
                       AppDialogs.popSheet<void>(null);
                     },
-                    icon: const Icon(TablerIcons.trash,
-                        size: AppTypography.iconSM),
-                    label: const Text('清空'),
-                  ),
-                ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpacing.md,
+                      ),
+                      child: Text(
+                        item,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyLarge,
+                      ),
+                    ),
+                  );
+                },
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            // 操作按钮（右下角，对齐渠道包 sheet：取消 + 确认风格清空）
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => AppDialogs.popSheet<void>(null),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                FilledButton.icon(
+                  onPressed: () {
+                    _clearHistory();
+                    AppDialogs.popSheet<void>(null);
+                  },
+                  icon: const Icon(TablerIcons.trash,
+                      size: AppTypography.iconSM),
+                  label: const Text('清空'),
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     );

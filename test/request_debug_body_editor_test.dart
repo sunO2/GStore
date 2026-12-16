@@ -42,6 +42,7 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async {
     return const DebugResponse(statusCode: 200, bodyText: 'ok', sizeBytes: 2);

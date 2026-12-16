@@ -56,6 +56,7 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async {
     if (blockUntilCancelled && cancelToken != null) {
@@ -78,6 +79,7 @@ class _FakeSender implements DebugSender {
       'followRedirects': followRedirects,
       'timeoutMs': timeout?.inMilliseconds,
       'skipTlsVerify': skipTlsVerify,
+      'httpDns': httpDns,
     });
     return response;
   }
@@ -481,6 +483,52 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('AppBar 未保存状态随编辑出现，保存按钮可保存并复位', (tester) async {
+      final facade = _facade();
+      final collection = facade.store.addCollection(name: 'API');
+
+      await _pumpEditor(tester, facade: facade, collectionId: collection.id);
+
+      final saveButton = find.byKey(const Key('request-editor-appbar-save'));
+      expect(saveButton, findsOneWidget);
+      expect(
+        tester.widget<IconButton>(saveButton).onPressed,
+        isNull,
+        reason: '未修改时保存按钮应禁用',
+      );
+      expect(find.byKey(const Key('request-editor-unsaved')), findsNothing);
+      expect(find.text('未保存'), findsNothing);
+
+      await tester.enterText(
+        find.byKey(const Key('request-editor-name')),
+        '未保存测试',
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('request-editor-unsaved')), findsOneWidget);
+      expect(find.text('未保存'), findsOneWidget);
+      expect(
+        tester.widget<IconButton>(saveButton).onPressed,
+        isNotNull,
+        reason: '编辑后保存按钮应可用',
+      );
+
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+
+      final saved = facade.store.collectionById(collection.id)!.requests;
+      expect(saved, hasLength(1));
+      expect(saved.single.name, '未保存测试');
+      expect(facade.saveCalls, greaterThanOrEqualTo(1));
+      expect(find.byKey(const Key('request-editor-unsaved')), findsNothing);
+      expect(
+        tester.widget<IconButton>(saveButton).onPressed,
+        isNull,
+        reason: '保存成功后应回到未修改状态',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('另存为生成副本（新 id、名称含副本）', (tester) async {
       final facade = _facade();
       final collection = facade.store.addCollection(name: 'API');
@@ -691,6 +739,191 @@ void main() {
       expect(sender.calls.single['skipTlsVerify'], isTrue);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('HTTPDNS 映射：校验、随模型持久化并透传 sender', (tester) async {
+      final sender = _sender();
+      final facade = _facade(sender: sender);
+      final collection = facade.store.addCollection(name: 'API');
+
+      await _pumpEditor(tester, facade: facade, collectionId: collection.id);
+      await _openNetworkOptions(tester);
+
+      final dnsSwitch = find.byKey(const Key('request-editor-net-httpdns'));
+      await tester.ensureVisible(dnsSwitch);
+      await tester.tap(dnsSwitch);
+      await tester.pumpAndSettle();
+      expect(_switchValue(tester, 'request-editor-net-httpdns'), isTrue);
+
+      // 开启后自动补一行；先填非法 IPv4，确认应被拦截并显示错误。
+      final domainField =
+          find.byKey(const Key('request-editor-httpdns-domain-0'));
+      await tester.ensureVisible(domainField);
+      await tester.enterText(domainField, 'API.Example.COM');
+      final ipv4Field = find.byKey(const Key('request-editor-httpdns-ipv4-0'));
+      await tester.ensureVisible(ipv4Field);
+      await tester.enterText(ipv4Field, '999.1.1.1');
+      final confirm = find.byKey(const Key('request-editor-net-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('request-editor-httpdns-error')),
+        findsOneWidget,
+      );
+
+      // 修正为合法 IPv4 + IPv6 后确认。
+      await tester.ensureVisible(ipv4Field);
+      await tester.enterText(ipv4Field, '10.0.0.2');
+      final ipv6Field = find.byKey(const Key('request-editor-httpdns-ipv6-0'));
+      await tester.ensureVisible(ipv6Field);
+      await tester.enterText(ipv6Field, '2001:db8::1');
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+
+      // 顶部网络选项摘要展示 HTTPDNS 条数。
+      expect(
+        find.byKey(const Key('request-editor-network-summary-httpdns')),
+        findsOneWidget,
+      );
+      expect(find.text('HTTPDNS 1 条'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('request-editor-send')));
+      await tester.pumpAndSettle();
+      expect(sender.calls, hasLength(1));
+      final sent = sender.calls.single['httpDns'] as DebugHttpDnsConfig?;
+      expect(sent, isNotNull);
+      expect(sent!.enabled, isTrue);
+      expect(sent.entries.single.domain, 'api.example.com');
+      expect(sent.entries.single.ipv4, '10.0.0.2');
+      expect(sent.entries.single.ipv6, '2001:db8::1');
+
+      await _tapMore(tester, const Key('request-editor-save'));
+      final saved = facade.store.collectionById(collection.id)!.requests.single;
+      final config = saved.httpDns;
+      expect(config, isNotNull);
+      expect(config!.enabled, isTrue);
+      expect(config.entries.single.domain, 'api.example.com');
+      expect(config.entries.single.ipv4, '10.0.0.2');
+      expect(config.entries.single.ipv6, '2001:db8::1');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('网络选项摘要：默认隐藏，弹层确认后同步显示', (tester) async {
+      final facade = _facade();
+      final collection = facade.store.addCollection(name: 'API');
+      await _pumpEditor(tester, facade: facade, collectionId: collection.id);
+
+      expect(
+        find.byKey(const Key('request-editor-network-summary')),
+        findsNothing,
+        reason: '全部为默认值时不应显示摘要',
+      );
+
+      await _openNetworkOptions(tester);
+      await tester.tap(find.byKey(const Key('request-editor-net-follow')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('request-editor-net-jar')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('request-editor-net-skip-tls')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('仍要跳过'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('request-editor-net-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('request-editor-network-summary')),
+        findsOneWidget,
+      );
+      expect(find.text('不跟随重定向'), findsOneWidget);
+      expect(find.text('不使用 Cookie jar'), findsOneWidget);
+      expect(find.text('跳过 TLS'), findsOneWidget);
+      expect(find.byKey(const Key('request-editor-unsaved')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('网络选项摘要：全部非默认项在窄屏换行且不溢出', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final facade = _facade();
+      final collection = facade.store.addCollection(name: 'API');
+      final request = facade.store.addRequest(
+        collection.id,
+        DebugRequest(
+          id: 'r-net-summary',
+          name: 'net-summary',
+          method: 'GET',
+          url: 'https://api.example/x',
+          timeoutMs: 1500,
+          followRedirects: false,
+          useCookieJar: false,
+          skipTlsVerify: true,
+          httpDns: const DebugHttpDnsConfig(
+            enabled: true,
+            entries: <DebugHttpDnsEntry>[
+              DebugHttpDnsEntry(domain: 'api.example.com', ipv4: '10.0.0.2'),
+              DebugHttpDnsEntry(domain: 'cdn.example.com', ipv4: '10.0.0.3'),
+            ],
+          ),
+        ),
+      )!;
+
+      await _pumpEditor(
+        tester,
+        facade: facade,
+        request: request,
+        collectionId: collection.id,
+      );
+
+      expect(
+        find.byKey(const Key('request-editor-network-summary')),
+        findsOneWidget,
+      );
+      expect(find.text('HTTPDNS 2 条'), findsOneWidget);
+      expect(find.text('跳过 TLS'), findsOneWidget);
+      expect(find.text('超时 1500 ms'), findsOneWidget);
+      expect(find.text('不跟随重定向'), findsOneWidget);
+      expect(find.text('不使用 Cookie jar'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('网络选项弹层：统一底部皮肤与窄屏 HTTPDNS 分组不溢出', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final facade = _facade();
+      final collection = facade.store.addCollection(name: 'API');
+      await _pumpEditor(tester, facade: facade, collectionId: collection.id);
+      await _openNetworkOptions(tester);
+
+      expect(find.text('网络选项'), findsOneWidget);
+      expect(find.text('仅对当前请求生效；默认值无需修改'), findsOneWidget);
+      expect(find.text('超时与转发'), findsOneWidget);
+      expect(find.text('HTTPDNS 域名映射'), findsOneWidget);
+
+      final dnsSwitch = find.byKey(const Key('request-editor-net-httpdns'));
+      await tester.ensureVisible(dnsSwitch);
+      await tester.tap(dnsSwitch);
+      await tester.pumpAndSettle();
+      final domainField =
+          find.byKey(const Key('request-editor-httpdns-domain-0'));
+      await tester.ensureVisible(domainField);
+      expect(
+        find.byKey(const Key('request-editor-httpdns-ipv4-0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('request-editor-httpdns-ipv6-0')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('请求编辑器 · 取消', () {
@@ -718,7 +951,7 @@ void main() {
       await tester.tap(find.byKey(const Key('request-editor-send')));
       await tester.pump();
 
-      // 发送中：出现取消入口，发送按钮禁用。
+      // 发送中：出现取消入口，发送按钮禁用且文案明确。
       expect(find.byKey(const Key('request-editor-cancel')), findsOneWidget);
       expect(
         tester
@@ -726,6 +959,7 @@ void main() {
             .onPressed,
         isNull,
       );
+      expect(find.text('发送中…'), findsOneWidget);
 
       // 取消 → 回到就绪。
       await tester.tap(find.byKey(const Key('request-editor-cancel')));
@@ -738,6 +972,7 @@ void main() {
             .onPressed,
         isNotNull,
       );
+      expect(find.text('发送'), findsOneWidget);
       expect(find.text('尚未发送请求'), findsOneWidget, reason: '取消后必须回到就绪态，不展示残缺响应');
       expect(facade.store.history, isEmpty, reason: '取消绝不能追加半成品历史');
       expect(tester.takeException(), isNull);

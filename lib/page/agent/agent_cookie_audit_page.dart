@@ -81,19 +81,19 @@ class _AgentCookieAuditPageState extends State<AgentCookieAuditPage> {
   }
 
   bool _matchesAttach(AgentCookieAuditEntry entry) => switch (_attachFilter) {
-        _attachOn => entry.attach,
-        _attachOff => !entry.attach,
-        // 与列表徽标一致：需确认但尚未确认。
-        _attachPending => entry.requiresConfirmation && !entry.confirmed,
-        _ => true,
-      };
+    _attachOn => entry.attach,
+    _attachOff => !entry.attach,
+    // 与列表徽标一致：需确认但尚未确认。
+    _attachPending => entry.requiresConfirmation && !entry.confirmed,
+    _ => true,
+  };
 
   List<AgentCookieAuditEntry> get _filtered => <AgentCookieAuditEntry>[
-        for (final entry in _entries)
-          if (_matchesAttach(entry) &&
-              (_reasonFilter == null || entry.reason == _reasonFilter))
-            entry,
-      ];
+    for (final entry in _entries)
+      if (_matchesAttach(entry) &&
+          (_reasonFilter == null || entry.reason == _reasonFilter))
+        entry,
+  ];
 
   bool get _hasFilter => _attachFilter != _attachAll || _reasonFilter != null;
 
@@ -199,8 +199,9 @@ class _AgentCookieAuditPageState extends State<AgentCookieAuditPage> {
           ),
           IconButton(
             tooltip: '导出当前筛选结果',
-            onPressed:
-                (_loading || _exporting || filtered.isEmpty) ? null : _export,
+            onPressed: (_loading || _exporting || filtered.isEmpty)
+                ? null
+                : _export,
             icon: _exporting
                 ? const AppLoading(size: AppLoadingSize.small)
                 : const Icon(TablerIcons.download),
@@ -243,9 +244,7 @@ class _AgentCookieAuditPageState extends State<AgentCookieAuditPage> {
                               '只记录域名和判定，不记录 Cookie 值。'
                               '每次 httpRequest 是否携带登录态、为什么携带 / 不携带，'
                               '都会记录在这里。',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
+                              style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(color: scheme.onSurfaceVariant),
                             ),
                           ),
@@ -259,16 +258,17 @@ class _AgentCookieAuditPageState extends State<AgentCookieAuditPage> {
                   child: _entries.isEmpty
                       ? _buildEmpty(context)
                       : filtered.isEmpty
-                          ? _buildNoMatch(context)
-                          : ListView.separated(
-                              padding: AppSpacing.onlyHorizontalLG +
-                                  const EdgeInsets.only(bottom: AppSpacing.lg),
-                              itemCount: filtered.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(height: AppSpacing.sm),
-                              itemBuilder: (context, index) =>
-                                  _AuditTile(entry: filtered[index]),
-                            ),
+                      ? _buildNoMatch(context)
+                      : ListView.separated(
+                          padding:
+                              AppSpacing.onlyHorizontalLG +
+                              const EdgeInsets.only(bottom: AppSpacing.lg),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: AppSpacing.sm),
+                          itemBuilder: (context, index) =>
+                              _AuditTile(entry: filtered[index]),
+                        ),
                 ),
               ],
             ),
@@ -294,10 +294,7 @@ class _AgentCookieAuditPageState extends State<AgentCookieAuditPage> {
               _attachChip('需确认', _attachPending),
               if (_hasFilter) ...[
                 const SizedBox(width: AppSpacing.xs),
-                TextButton(
-                  onPressed: _resetFilters,
-                  child: const Text('重置'),
-                ),
+                TextButton(onPressed: _resetFilters, child: const Text('重置')),
               ],
             ],
           ),
@@ -351,9 +348,7 @@ class _AgentCookieAuditPageState extends State<AgentCookieAuditPage> {
           const SizedBox(height: AppSpacing.xs),
           Text(
             'AI 发起 httpRequest 后，这里会记录域名与 Cookie 判定。',
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
+            style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
@@ -398,10 +393,7 @@ Widget _exportActionTile<T>({
 }) {
   final scheme = Theme.of(context).colorScheme;
   return ListTile(
-    contentPadding: const EdgeInsets.symmetric(
-      horizontal: AppSpacing.xl,
-      vertical: AppSpacing.xs,
-    ),
+    contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
     leading: Icon(icon, color: scheme.primary),
     title: Text(label),
     onTap: () => AppDialogs.popSheet<T>(result),
@@ -435,8 +427,9 @@ class _AuditTile extends StatelessWidget {
                 Icon(
                   entry.attach ? TablerIcons.cookie : TablerIcons.cookie_off,
                   size: AppTypography.iconSM,
-                  color:
-                      entry.attach ? scheme.primary : scheme.onSurfaceVariant,
+                  color: entry.attach
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
@@ -448,9 +441,7 @@ class _AuditTile extends StatelessWidget {
                 ),
                 Text(
                   _formatTime(time),
-                  style: Theme.of(context)
-                      .textTheme
-                      .labelSmall
+                  style: Theme.of(context).textTheme.labelSmall
                       ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
@@ -532,8 +523,8 @@ class _Badge extends StatelessWidget {
       ),
       child: Text(
         label,
-        style:
-            Theme.of(context).textTheme.labelSmall?.copyWith(color: foreground),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: foreground),
       ),
     );
   }

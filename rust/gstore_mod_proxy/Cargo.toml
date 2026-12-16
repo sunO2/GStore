@@ -17,8 +17,8 @@ crate-type = ["cdylib", "rlib"]
 # NOTE: the lib name of the `meow-lwip` package is `lwip`; the dependency is
 # renamed here to `meow_lwip` so the spike can name the netstack crate explicitly.
 [dependencies]
-meow-common = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0" }
-meow-tunnel = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0" }
+meow-common = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769", features = ["logbook", "traffic-ledger"] }
+meow-tunnel = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769" }
 # Todo 13: the config generator builds real `Arc<dyn Proxy>` adapters through
 # `meow_config::proxy_parser::parse_proxy`, whose protocol arms are gated behind
 # this crate's features. `default-features = false` (Todo 2) left every protocol
@@ -35,11 +35,11 @@ meow-tunnel = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587
 # still emitted in the generated YAML but reported as
 # `PROXY_CONFIG_NODE_UNSUPPORTED` and skipped without aborting startup
 # (see API.md §13).
-meow-config = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0", default-features = false, features = ["ss", "trojan", "vless", "vless-vision", "vmess", "hysteria2"] }
-meow-proxy = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0", default-features = false }
-meow-dns = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0", default-features = false }
+meow-config = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769", default-features = false, features = ["ss", "trojan", "vless", "vless-vision", "vmess", "hysteria2", "dns-encrypted"] }
+meow-proxy = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769", default-features = false }
+meow-dns = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769", default-features = false, features = ["encrypted"] }
 # DomainTrie is required to construct `meow_dns::Resolver` (its `hosts` arg).
-meow-trie = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0" }
+meow-trie = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769" }
 # Todo 11: protect-aware subscription fetch. meow's `internal_http::fetch` is
 # body-only (it discards response headers, so `Subscription-Userinfo` /
 # `Content-Disposition` cannot be read) and its cap is fixed at 256 MiB
@@ -51,12 +51,17 @@ meow-trie = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f58744
 #     (certificate verification always on; no `skip_cert_verify`).
 # YAML parsing is still delegated to `meow_config::subscription` (no second
 # YAML parser).
-meow-transport = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0", default-features = false, features = ["tls"] }
+meow-transport = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769", default-features = false, features = ["tls"] }
 # base64 decode of subscription payloads / SIP002 userinfo (already transitive;
 # pinned explicitly at the version in Cargo.lock).
 base64 = "0.22"
 # URL parsing + percent/IDNA handling for subscription URLs and share links.
 url = "2"
+# Node diagnostic probes (API.md §2.21): HTTP response head parsing, STUN
+# transaction ids and bandwidth payload randomness. All already transitive.
+httparse = "1"
+rand = "0.9"
+parking_lot = "0.12"
 # Todo 33: `capture.rules.*` regex URL matching. Linear-time (no catastrophic
 # backtracking); already in the transitive graph (pinned to the Cargo.lock
 # version), so declaring it directly adds no new compiled crate.
@@ -66,7 +71,7 @@ regex = "1"
 # deserialises the Clash config into meow-config's own `raw::RawConfig` schema;
 # `maxminddb` powers the GeoIP/ASN country index; `sha2`+`hex` verify geo
 # downloads against a sha256 manifest (the app's checksum convention).
-meow-rules = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0" }
+meow-rules = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769" }
 serde_yaml = "0.9"
 maxminddb = { version = "0.27", features = ["mmap"] }
 sha2 = "0.10"
@@ -85,15 +90,15 @@ uuid = "1"
 # Proxy registry keys are `meow_common`'s `SmolStr`-keyed map; the module builds
 # that map when it attaches generated proxies/groups (`nodes::install_proxies`).
 smol_str = "0.3"
-meow-api = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0" }
+meow-api = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769" }
 # Todo 18: embed meow's mihomo-compatible controller for loopback diagnostics.
 # We call `meow_api::routes::create_router` directly (rather than `ApiServer::run`)
 # so the server can report its real ephemeral port and shut down gracefully; that
 # needs `axum::serve` as a direct symbol. `axum` is already in the graph via
 # `meow-api` at this exact version.
 axum = "0.8"
-meow-listener = { git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0", default-features = false, features = ["listener-mixed"] }
-meow_lwip = { package = "meow-lwip", git = "https://github.com/meow-rs/meow-rs.git", rev = "0e718f587442caaac00b221efc91c84907aeb0e0" }
+meow-listener = { git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769", default-features = false, features = ["listener-mixed"] }
+meow_lwip = { package = "meow-lwip", git = "https://github.com/meow-rs/meow-rs.git", rev = "dfc021b3678d1c042c78fc3f88493f56b6efa769" }
 
 # ── MITM data path (Todo 2 of proxy-http-capture.md) ──────────────────────────
 # In-TUN TLS termination (rcgen CA + per-host leaf, rustls/tokio-rustls acceptor
@@ -142,7 +147,7 @@ log = { version = "0.4", features = ["std"] }
 # Todo 16: durable per-domain aggregates. WAL + batched upserts on a ticker
 # (never per-packet). Same `bundled` sqlite as gstore_mod_download so the NDK
 # cross-compile path is already proven.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 
 # Bounded async runtime. NEVER Runtime::new() / CPU-default workers on Android
 # (SIGSEGV, see rust/gstore_mod_repo/src/lib.rs:117-120).

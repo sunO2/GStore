@@ -60,16 +60,16 @@ abstract class ProxyCaptureDetailFacade {
 /// 生产适配器：[ProxyModule] → [ProxyCaptureDetailFacade] 的薄转发。
 class ProxyModuleCaptureDetailFacade implements ProxyCaptureDetailFacade {
   ProxyModuleCaptureDetailFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
   @override
   Future<CaptureDetail> detail(int recordId) => _module.invoke(
-        ProxyMethods.capturesDetail,
-        CaptureDetail.fromJson,
-        payload: CaptureDetailRequest(recordId).toJson(),
-      );
+    ProxyMethods.capturesDetail,
+    CaptureDetail.fromJson,
+    payload: CaptureDetailRequest(recordId).toJson(),
+  );
 }
 
 /// 详情页删除能力：按 `recordId` 删除一条抓包记录（窄接口）。
@@ -85,7 +85,7 @@ abstract class ProxyCaptureDeleteFacade {
 /// 生产适配器：[ProxyModule] → [ProxyCaptureDeleteFacade] 的薄转发。
 class ProxyModuleCaptureDeleteFacade implements ProxyCaptureDeleteFacade {
   ProxyModuleCaptureDeleteFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -253,11 +253,7 @@ class _ProxyCaptureDetailPageState extends State<ProxyCaptureDetailPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          _title(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(_title(), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             key: const Key('detail_actions_menu'),
@@ -277,10 +273,10 @@ class _ProxyCaptureDetailPageState extends State<ProxyCaptureDetailPage> {
       final method = detail.method.trim();
       final host = detail.host.trim();
       final pathPart = host.isNotEmpty ? '$host${detail.path}' : detail.url;
-      final text = [if (method.isNotEmpty) method, pathPart]
-          .where((s) => s.trim().isNotEmpty)
-          .join(' ')
-          .trim();
+      final text = [
+        if (method.isNotEmpty) method,
+        pathPart,
+      ].where((s) => s.trim().isNotEmpty).join(' ').trim();
       if (text.isNotEmpty) return text;
     }
     final flow = widget.flow;
@@ -290,9 +286,7 @@ class _ProxyCaptureDetailPageState extends State<ProxyCaptureDetailPage> {
 
   Widget _buildBody(BuildContext context) {
     if (_loading) {
-      return const Center(
-        child: AppLoading(size: AppLoadingSize.medium),
-      );
+      return const Center(child: AppLoading(size: AppLoadingSize.medium));
     }
     if (_error != null) {
       return ErrorState(
@@ -710,26 +704,17 @@ class _FlowOnlyFields extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _FieldRow(
-          label: '连接 ID',
-          value: d?.connId ?? f?.connId ?? '',
-        ),
+        _FieldRow(label: '连接 ID', value: d?.connId ?? f?.connId ?? ''),
         _FieldRow(
           label: '主机',
           value: (d?.host.isNotEmpty ?? false) ? d!.host : (f?.domain ?? ''),
         ),
-        _FieldRow(
-          label: '源',
-          value: f?.src ?? '',
-        ),
+        _FieldRow(label: '源', value: f?.src ?? ''),
         _FieldRow(
           label: '目标',
           value: f == null ? '' : '${f.dstIp}:${f.dstPort}',
         ),
-        _FieldRow(
-          label: '应用',
-          value: _flowAppLabel(f),
-        ),
+        _FieldRow(label: '应用', value: _flowAppLabel(f)),
         if (d != null) ...[
           _FieldRow(label: '协议', value: d.protocol),
           _FieldRow(label: '上传大小', value: byteSize(d.reqBytes)),
@@ -772,18 +757,9 @@ class _OverviewSegment extends StatelessWidget {
         _FieldRow(label: '主机', value: d?.host ?? ''),
         _FieldRow(label: '路径', value: d?.path ?? ''),
         _FieldRow(label: '内容类型', value: d?.contentType ?? ''),
-        _FieldRow(
-          label: '请求大小',
-          value: d == null ? '' : byteSize(d.reqBytes),
-        ),
-        _FieldRow(
-          label: '响应大小',
-          value: d == null ? '' : byteSize(d.respBytes),
-        ),
-        _FieldRow(
-          label: '耗时',
-          value: d == null ? '' : _formatMs(d.durationMs),
-        ),
+        _FieldRow(label: '请求大小', value: d == null ? '' : byteSize(d.reqBytes)),
+        _FieldRow(label: '响应大小', value: d == null ? '' : byteSize(d.respBytes)),
+        _FieldRow(label: '耗时', value: d == null ? '' : _formatMs(d.durationMs)),
         _FieldRow(
           label: '开始',
           value: d == null ? '' : _formatDateTime(d.startedAtMs),
@@ -835,10 +811,8 @@ class _RequestSegment extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: query.entries
                       .map(
-                        (e) => _FieldRow(
-                          label: e.key,
-                          value: e.value.join(', '),
-                        ),
+                        (e) =>
+                            _FieldRow(label: e.key, value: e.value.join(', ')),
                       )
                       .toList(),
                 ),
@@ -952,10 +926,7 @@ class _TimelineSegment extends StatelessWidget {
           label: '首字节',
           value: d == null ? '' : _formatDateTime(d.startedAtMs),
         ),
-        _FieldRow(
-          label: '耗时',
-          value: d == null ? '' : _formatMs(d.durationMs),
-        ),
+        _FieldRow(label: '耗时', value: d == null ? '' : _formatMs(d.durationMs)),
         _FieldRow(
           label: '开始',
           value: d == null ? '' : _formatDateTime(d.startedAtMs),
@@ -1049,11 +1020,7 @@ class _TimelineWaterfall extends StatelessWidget {
 // ==================== 元数据 ====================
 
 class _MetadataSegment extends StatelessWidget {
-  const _MetadataSegment({
-    super.key,
-    required this.detail,
-    required this.flow,
-  });
+  const _MetadataSegment({super.key, required this.detail, required this.flow});
 
   final CaptureDetail? detail;
   final RequestRecord? flow;
@@ -1066,10 +1033,7 @@ class _MetadataSegment extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _FieldRow(label: '记录 ID', value: d?.recordId.toString() ?? ''),
-        _FieldRow(
-          label: '流记录 ID',
-          value: d?.requestRecordId.toString() ?? '',
-        ),
+        _FieldRow(label: '流记录 ID', value: d?.requestRecordId.toString() ?? ''),
         _FieldRow(label: '连接 ID', value: d?.connId ?? f?.connId ?? ''),
         _FieldRow(label: '源', value: f?.src ?? ''),
         _FieldRow(
@@ -1314,7 +1278,8 @@ class _WsFrameList extends StatelessWidget {
       children: frames
           .map(
             (f) => _FieldRow(
-              label: '${f.direction.isEmpty ? '—' : f.direction} · '
+              label:
+                  '${f.direction.isEmpty ? '—' : f.direction} · '
                   '${f.opcode.isEmpty ? '—' : f.opcode} · ${f.payloadLen} B',
               value: f.preview.isEmpty
                   ? '（空）'
@@ -1329,12 +1294,33 @@ class _WsFrameList extends StatelessWidget {
 /// Body 展示模式。
 enum _BodyView { raw, formatted, hex }
 
+/// 大正文预览上限：64 KiB（超出后默认只展示预览，避免单次排版数 MB 文本）。
+const int _kBodyPreviewMaxBytes = 64 * 1024;
+
+/// 文本预览行数上限：2000 行。
+const int _kBodyPreviewMaxLines = 2000;
+
+/// 正文搜索防抖时长（避免每键全量扫描）。
+const Duration _kBodySearchDebounce = Duration(milliseconds: 200);
+
+/// 按行截断文本（返回截断后的文本及是否发生截断）。
+({String text, bool truncated}) _limitPreviewLines(String text, int maxLines) {
+  if (text.isEmpty) return (text: text, truncated: false);
+  final lines = text.split('\n');
+  if (lines.length <= maxLines) return (text: text, truncated: false);
+  return (text: lines.take(maxLines).join('\n'), truncated: true);
+}
+
 /// Body 区：`原始 / 格式化 / 十六进制 / 图片预览 / 搜索 / 复制 / 存盘 /
 /// 作为改写响应`，限高内部滚动。
 ///
 /// * 按 [contentEncoding] 解码展示（gzip / deflate；未知编码回退原始字节）；
 /// * 图片（`image/*`）额外渲染预览（解码失败降级为占位，不崩）；
-/// * 存盘写**原始抓包字节**（byte-identical），不做任何重编码。
+/// * 存盘写**原始抓包字节**（byte-identical），不做任何重编码；
+/// * 派生结果（解码 / UTF-8 文本 / 二进制判定 / 格式化 / hex / base64）按输入
+///   缓存在 State 中，仅数据变化或切换视图时按需计算；
+/// * 大正文默认只渲染预览（64 KiB / 2000 行），可显式「显示全部」；存盘 / 复制 /
+///   改写始终使用完整原始 / 解码数据。
 class _BodyBlock extends StatefulWidget {
   const _BodyBlock({
     required this.id,
@@ -1362,30 +1348,238 @@ class _BodyBlock extends StatefulWidget {
 class _BodyBlockState extends State<_BodyBlock> {
   _BodyView _view = _BodyView.raw;
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String _searchQuery = '';
+  int _searchHits = 0;
+
+  // ==================== 派生缓存（移出 build） ====================
+
+  _DecodedBody _decoded = const _DecodedBody(<int>[], '');
+  List<int> _viewBytes = const <int>[];
+  String _decodedText = '';
+  String? _lowerDecodedText;
+  bool _isBinary = false;
+  bool _isImage = false;
+  bool _contentOverflow = false;
+  Uint8List? _imageBytes;
+  String _previewText = '';
+  String _binaryPreview = '';
+  String? _binaryFullPreview;
+
+  bool _showFullPreview = false;
+
+  String? _formattedPreview;
+  String? _formattedFull;
+  bool _formatFallbackPreview = false;
+  bool _formatFallbackFull = false;
+
+  String? _hexPreview;
+  String? _hexFull;
+
+  @override
+  void initState() {
+    super.initState();
+    _recomputeDerived();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BodyBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final changed =
+        !identical(oldWidget.bytes, widget.bytes) ||
+        oldWidget.bytes.length != widget.bytes.length ||
+        oldWidget.contentType != widget.contentType ||
+        oldWidget.contentEncoding != widget.contentEncoding;
+    if (!changed) return;
+    _recomputeDerived();
+    _prepareView(_view);
+  }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
+
+  List<int> _previewBytes() {
+    if (_viewBytes.length <= _kBodyPreviewMaxBytes) return _viewBytes;
+    return _viewBytes.sublist(0, _kBodyPreviewMaxBytes);
+  }
+
+  void _recomputeDerived() {
+    _decoded = _decodeContentEncoding(widget.bytes, widget.contentEncoding);
+    _viewBytes = _decoded.bytes;
+    _decodedText = _decodeBody(_viewBytes);
+    _lowerDecodedText = null;
+    _isBinary = _looksBinary(_viewBytes);
+    _isImage =
+        widget.contentType.toLowerCase().startsWith('image/') &&
+        _viewBytes.isNotEmpty;
+    _imageBytes = _isImage ? Uint8List.fromList(_viewBytes) : null;
+    _showFullPreview = false;
+    _previewText = '';
+    _binaryPreview = '';
+    _binaryFullPreview = null;
+    _formattedPreview = null;
+    _formattedFull = null;
+    _formatFallbackPreview = false;
+    _formatFallbackFull = false;
+    _hexPreview = null;
+    _hexFull = null;
+
+    final byteOverflow = _viewBytes.length > _kBodyPreviewMaxBytes;
+    if (_isBinary) {
+      _binaryPreview = '${base64Encode(_previewBytes())}\n\n（二进制内容，base64 预览）';
+      _contentOverflow = byteOverflow;
+    } else {
+      final rawPreview = _decodeBody(_previewBytes());
+      final limited = _limitPreviewLines(rawPreview, _kBodyPreviewMaxLines);
+      _previewText = limited.text;
+      _contentOverflow = byteOverflow || limited.truncated;
+    }
+    if (_searchQuery.isNotEmpty) {
+      _searchHits = _countOccurrencesInLower(
+        _ensureLowerDecodedText(),
+        _searchQuery,
+      );
+    }
+  }
+
+  String _ensureLowerDecodedText() {
+    return _lowerDecodedText ??= _decodedText.toLowerCase();
+  }
+
+  String _formattedFor(bool full) {
+    final cached = full ? _formattedFull : _formattedPreview;
+    if (cached != null) return cached;
+    final bytes = full ? _viewBytes : _previewBytes();
+    String result;
+    var failed = false;
+    try {
+      result = _formatBody(bytes, widget.contentType);
+    } catch (_) {
+      result = _decodeBody(bytes);
+      failed = true;
+    }
+    if (!full) {
+      result = _limitPreviewLines(result, _kBodyPreviewMaxLines).text;
+    }
+    if (full) {
+      _formattedFull = result;
+      _formatFallbackFull = failed;
+    } else {
+      _formattedPreview = result;
+      _formatFallbackPreview = failed;
+    }
+    return result;
+  }
+
+  String _hexFor(bool full) {
+    final cached = full ? _hexFull : _hexPreview;
+    if (cached != null) return cached;
+    final result = _toHexDump(full ? _viewBytes : _previewBytes());
+    if (full) {
+      _hexFull = result;
+    } else {
+      _hexPreview = result;
+    }
+    return result;
+  }
+
+  String _binaryFull() {
+    return _binaryFullPreview ??= base64Encode(_viewBytes);
+  }
+
+  void _prepareView(_BodyView view) {
+    switch (view) {
+      case _BodyView.raw:
+        if (_isBinary && _showFullPreview) _binaryFull();
+        break;
+      case _BodyView.formatted:
+        _formattedFor(_showFullPreview);
+        break;
+      case _BodyView.hex:
+        _hexFor(_showFullPreview);
+        break;
+    }
+  }
+
+  void _selectView(_BodyView view) {
+    _prepareView(view);
+    if (_view == view) return;
+    setState(() => _view = view);
+  }
+
+  void _showAllPreview() {
+    _showFullPreview = true;
+    _prepareView(_view);
+    if (_view == _BodyView.raw && _isBinary) {
+      _binaryFull();
+    }
+    setState(() {});
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    final query = value.trim();
+    if (query.isEmpty) {
+      if (_searchQuery.isNotEmpty) {
+        setState(() {
+          _searchQuery = '';
+          _searchHits = 0;
+        });
+      }
+      return;
+    }
+    _searchDebounce = Timer(_kBodySearchDebounce, () {
+      if (!mounted) return;
+      final hits = _countOccurrencesInLower(_ensureLowerDecodedText(), query);
+      setState(() {
+        _searchQuery = query;
+        _searchHits = hits;
+      });
+    });
+  }
+
+  void _saveFull() {
+    widget.onSaveBody?.call(widget.id, widget.bytes, widget.contentType);
+  }
+
+  String _displayText() {
+    if (_isBinary) {
+      if (_showFullPreview) {
+        return '${_binaryFullPreview ?? ''}\n\n（二进制内容，base64 预览）';
+      }
+      return _binaryPreview;
+    }
+    if (_view == _BodyView.formatted) {
+      return _showFullPreview
+          ? (_formattedFull ?? '')
+          : (_formattedPreview ?? '');
+    }
+    return _showFullPreview ? _decodedText : _previewText;
+  }
+
+  bool get _isTruncatedView => _contentOverflow && !_showFullPreview;
+
+  bool get _formatFallbackActive =>
+      _view == _BodyView.formatted &&
+      (_showFullPreview ? _formatFallbackFull : _formatFallbackPreview);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final decoded = _decodeContentEncoding(widget.bytes, widget.contentEncoding);
-    final viewBytes = decoded.bytes;
-    final decodedText = _decodeBody(viewBytes);
-    final isBinary = _looksBinary(viewBytes);
-    final isImage = widget.contentType.toLowerCase().startsWith('image/') &&
-        viewBytes.isNotEmpty;
-    final display = isBinary
-        ? '${base64Encode(viewBytes)}\n\n（二进制内容，base64 预览）'
-        : (_view == _BodyView.formatted
-            ? _formatBody(viewBytes, widget.contentType)
-            : decodedText);
-    final hits = _countOccurrences(decodedText, _searchQuery.trim());
+    final decoded = _decoded;
+    final viewBytes = _viewBytes;
+    final isImage = _isImage;
+    final bodyStyle = AppTypography.code.copyWith(color: scheme.onSurface);
+    final displayText = _displayText();
+    final hexText = _view == _BodyView.hex
+        ? (_showFullPreview ? _hexFull : _hexPreview)
+        : null;
+    final imageBytes = _imageBytes;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1396,21 +1590,21 @@ class _BodyBlockState extends State<_BodyBlock> {
               actionKey: 'body_raw_${widget.id}',
               label: '原始',
               selected: _view == _BodyView.raw,
-              onTap: () => setState(() => _view = _BodyView.raw),
+              onTap: () => _selectView(_BodyView.raw),
             ),
             const SizedBox(width: AppSpacing.xs),
             _BodyActionChip(
               actionKey: 'body_format_${widget.id}',
               label: '格式化',
               selected: _view == _BodyView.formatted,
-              onTap: () => setState(() => _view = _BodyView.formatted),
+              onTap: () => _selectView(_BodyView.formatted),
             ),
             const SizedBox(width: AppSpacing.xs),
             _BodyActionChip(
               actionKey: 'body_hex_${widget.id}',
               label: '十六进制',
               selected: _view == _BodyView.hex,
-              onTap: () => setState(() => _view = _BodyView.hex),
+              onTap: () => _selectView(_BodyView.hex),
             ),
             const Spacer(),
             IconButton(
@@ -1422,7 +1616,7 @@ class _BodyBlockState extends State<_BodyBlock> {
                 size: AppTypography.iconMD,
                 color: scheme.onSurfaceVariant,
               ),
-              onPressed: () => _copy(context, decodedText),
+              onPressed: () => _copy(context, _decodedText),
             ),
             IconButton(
               key: Key('body_save_${widget.id}'),
@@ -1433,11 +1627,7 @@ class _BodyBlockState extends State<_BodyBlock> {
                 size: AppTypography.iconMD,
                 color: scheme.onSurfaceVariant,
               ),
-              onPressed: () => widget.onSaveBody?.call(
-                widget.id,
-                widget.bytes,
-                widget.contentType,
-              ),
+              onPressed: _saveFull,
             ),
           ],
         ),
@@ -1447,6 +1637,54 @@ class _BodyBlockState extends State<_BodyBlock> {
             child: Text(
               '解码后 ${viewBytes.length} B · ${decoded.encoding}',
               key: Key('body_decoded_size_${widget.id}'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (_isTruncatedView)
+          Container(
+            key: Key('body_truncated_${widget.id}'),
+            padding: AppSpacing.horizontalSM_verticalXS,
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: AppRadius.allSM,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '已截断预览（正文过大，仅显示前 '
+                  '${viewBytes.length > _kBodyPreviewMaxBytes ? _kBodyPreviewMaxBytes : viewBytes.length} B'
+                  ' / 最多 $_kBodyPreviewMaxLines 行）',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  children: [
+                    TextButton(
+                      key: Key('body_show_all_${widget.id}'),
+                      onPressed: _showAllPreview,
+                      child: const Text('显示全部'),
+                    ),
+                    TextButton(
+                      key: Key('body_save_full_${widget.id}'),
+                      onPressed: _saveFull,
+                      child: const Text('保存到文件'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        if (_formatFallbackActive)
+          Padding(
+            padding: AppSpacing.onlyBottomXS,
+            child: Text(
+              '格式化失败，已回退原始文本',
+              key: Key('body_format_fallback_${widget.id}'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -1468,21 +1706,21 @@ class _BodyBlockState extends State<_BodyBlock> {
               ),
               border: const OutlineInputBorder(),
             ),
-            onChanged: (value) => setState(() => _searchQuery = value),
+            onChanged: _onSearchChanged,
           ),
         ),
-        if (_searchQuery.trim().isNotEmpty)
+        if (_searchQuery.isNotEmpty)
           Padding(
             padding: AppSpacing.onlyBottomXS,
             child: Text(
-              hits == 0 ? '无匹配' : '命中 $hits 处',
+              _searchHits == 0 ? '无匹配' : '命中 $_searchHits 处',
               key: Key('body_search_hit_${widget.id}'),
               style: theme.textTheme.bodySmall?.copyWith(
-                color: hits == 0 ? scheme.error : scheme.primary,
+                color: _searchHits == 0 ? scheme.error : scheme.primary,
               ),
             ),
           ),
-        if (isImage)
+        if (isImage && imageBytes != null)
           Container(
             key: Key('body_image_${widget.id}'),
             constraints: const BoxConstraints(maxHeight: 240),
@@ -1493,10 +1731,9 @@ class _BodyBlockState extends State<_BodyBlock> {
               borderRadius: AppRadius.allSM,
             ),
             child: Image.memory(
-              Uint8List.fromList(viewBytes),
+              imageBytes,
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) =>
-                  const _EmptyHint(text: '（图片无法预览）'),
+              errorBuilder: (_, __, ___) => const _EmptyHint(text: '（图片无法预览）'),
             ),
           ),
         const SizedBox(height: AppSpacing.xs),
@@ -1513,28 +1750,27 @@ class _BodyBlockState extends State<_BodyBlock> {
             child: viewBytes.isEmpty
                 ? const _EmptyHint(text: '（空）')
                 : (_view == _BodyView.hex
-                    ? Text(
-                        _toHexDump(viewBytes),
-                        key: Key('body_hex_view_${widget.id}'),
-                        style: AppTypography.code.copyWith(
-                          color: scheme.onSurface,
-                        ),
-                      )
-                    : Text(
-                        display,
-                        style: AppTypography.code.copyWith(
-                          color: scheme.onSurface,
-                        ),
-                      )),
+                      ? SelectableText(
+                          hexText ?? '',
+                          key: Key('body_hex_view_${widget.id}'),
+                          style: bodyStyle,
+                        )
+                      : SelectableText(
+                          displayText,
+                          key: Key('body_text_${widget.id}'),
+                          style: bodyStyle,
+                        )),
           ),
         ),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(
             key: Key('body_rewrite_${widget.id}'),
-            onPressed: () =>
-                widget.onUseAsRewriteResponse?.call(decodedText),
-            icon: const Icon(TablerIcons.file_pencil, size: AppTypography.iconMD),
+            onPressed: () => widget.onUseAsRewriteResponse?.call(_decodedText),
+            icon: const Icon(
+              TablerIcons.file_pencil,
+              size: AppTypography.iconMD,
+            ),
             label: const Text('作为改写响应'),
           ),
         ),
@@ -1579,7 +1815,9 @@ class _BodyActionChip extends StatelessWidget {
       child: Container(
         padding: AppSpacing.horizontalSM_verticalXS,
         decoration: BoxDecoration(
-          color: selected ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+          color: selected
+              ? scheme.primaryContainer
+              : scheme.surfaceContainerHighest,
           borderRadius: AppRadius.allSM,
         ),
         child: Text(
@@ -1613,14 +1851,17 @@ class _ActionTile extends StatelessWidget {
       borderRadius: AppRadius.allMD,
       onTap: onTap,
       child: Padding(
-        padding: AppSpacing.allMD,
+        // 左右内边距由弹层内容卡片统一提供，此处只给舒适的行高。
+        padding: AppSpacing.onlyVerticalMD,
         child: Row(
           children: [
-            Icon(icon, size: AppTypography.iconMD, color: theme.colorScheme.primary),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: Text(title, style: theme.textTheme.bodyLarge),
+            Icon(
+              icon,
+              size: AppTypography.iconMD,
+              color: theme.colorScheme.primary,
             ),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(child: Text(title, style: theme.textTheme.bodyLarge)),
           ],
         ),
       ),
@@ -1654,7 +1895,8 @@ List<(String, String)> _parseHeaders(String raw) {
 
   for (final line in raw.split(RegExp(r'\r?\n'))) {
     if (line.trim().isEmpty) continue;
-    if ((line.startsWith(' ') || line.startsWith('\t')) && currentName != null) {
+    if ((line.startsWith(' ') || line.startsWith('\t')) &&
+        currentName != null) {
       buffer.write(' ${line.trim()}');
       continue;
     }
@@ -1682,7 +1924,11 @@ List<_Cookie> _parseCookies(String respHeaders) {
       _Cookie(
         nameValue.substring(0, eq).trim(),
         nameValue.substring(eq + 1).trim(),
-        parts.skip(1).map((p) => p.trim()).where((p) => p.isNotEmpty).join('; '),
+        parts
+            .skip(1)
+            .map((p) => p.trim())
+            .where((p) => p.isNotEmpty)
+            .join('; '),
       ),
     );
   }
@@ -1760,11 +2006,11 @@ String _extensionFor(String contentType) {
   return 'bin';
 }
 
-/// 子串出现次数（大小写不敏感；空串 → 0）。
-int _countOccurrences(String haystack, String needle) {
-  if (needle.isEmpty || haystack.isEmpty) return 0;
-  final lowerHaystack = haystack.toLowerCase();
+/// 在已转小写的文本中统计子串出现次数（needle 非空；大小写不敏感）。
+int _countOccurrencesInLower(String lowerHaystack, String needle) {
+  if (needle.isEmpty || lowerHaystack.isEmpty) return 0;
   final lowerNeedle = needle.toLowerCase();
+  if (lowerNeedle.isEmpty) return 0;
   var count = 0;
   var index = lowerHaystack.indexOf(lowerNeedle);
   while (index != -1) {
@@ -1779,8 +2025,9 @@ String _toHexDump(List<int> bytes) {
   const perLine = 16;
   final buffer = StringBuffer();
   for (var offset = 0; offset < bytes.length; offset += perLine) {
-    final end =
-        (offset + perLine < bytes.length) ? offset + perLine : bytes.length;
+    final end = (offset + perLine < bytes.length)
+        ? offset + perLine
+        : bytes.length;
     final hex = StringBuffer();
     final ascii = StringBuffer();
     for (var i = offset; i < end; i++) {
@@ -1818,7 +2065,9 @@ String _formatBody(List<int> bytes, String contentType) {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return text;
   final ct = contentType.toLowerCase();
-  if (ct.contains('json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+  if (ct.contains('json') ||
+      trimmed.startsWith('{') ||
+      trimmed.startsWith('[')) {
     try {
       final decoded = jsonDecode(text);
       return const JsonEncoder.withIndent('  ').convert(decoded);
@@ -1845,7 +2094,8 @@ String _prettyXml(String xml) {
         depth = depth > 0 ? depth - 1 : 0;
       }
       buffer.writeln('${'  ' * depth}$t');
-      final isOpen = t.startsWith('<') &&
+      final isOpen =
+          t.startsWith('<') &&
           !t.startsWith('</') &&
           !t.startsWith('<?') &&
           !t.startsWith('<!') &&

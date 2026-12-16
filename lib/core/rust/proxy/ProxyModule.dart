@@ -385,6 +385,20 @@ class ProxyModule implements ProxyFacade {
   Future<OkResult> logClear() =>
       invoke(ProxyMethods.logClear, OkResult.fromJson);
 
+  /// `logbook.get`：读取持久事件日志（7 天保留）。
+  Future<LogbookPage> logbookGet([
+    LogbookGetRequest request = const LogbookGetRequest(),
+  ]) =>
+      invoke(
+        ProxyMethods.logbookGet,
+        LogbookPage.fromJson,
+        payload: request.toJson(),
+      );
+
+  /// `logbook.clear`：清空持久事件日志。
+  Future<OkResult> logbookClear() =>
+      invoke(ProxyMethods.logbookClear, OkResult.fromJson);
+
   // ---- rules.* ----
 
   /// `rules.get`：只读规则快照。
@@ -550,6 +564,13 @@ class ProxyModule implements ProxyFacade {
   Future<NodeListResult> nodeList() =>
       invoke(ProxyMethods.nodeList, NodeListResult.fromJson);
 
+  /// `node.probe`：经指定节点直接执行诊断探测（HTTP/UDP/NAT/带宽）。
+  Future<NodeProbeResult> nodeProbe(NodeProbeRequest request) => invoke(
+        ProxyMethods.nodeProbe,
+        NodeProbeResult.fromJson,
+        payload: request.toJson(),
+      );
+
   // ---- conn.* ----
 
   /// `conn.list`：分页/可过滤的活动连接。
@@ -557,6 +578,13 @@ class ProxyModule implements ProxyFacade {
         ProxyMethods.connList,
         ConnPage.fromJson,
         payload: request.toJson(),
+      );
+
+  /// `conn.detail`：单连接详情（notes、关闭信息、离线 IP 归属）。
+  Future<ConnDetailResult> connDetail(String id) => invoke(
+        ProxyMethods.connDetail,
+        ConnDetailResult.fromJson,
+        payload: ConnDetailRequest(id).toJson(),
       );
 
   /// `conn.close`：幂等关闭一个连接。
@@ -600,6 +628,17 @@ class ProxyModule implements ProxyFacade {
   /// `stats.reset`：`stats.domain.reset` 的别名。
   Future<StatsResetResult> statsReset() =>
       invoke(ProxyMethods.statsReset, StatsResetResult.fromJson);
+
+  /// `stats.ledger.get`：62 天持久流量账本（按日/主机/应用/策略/接口）。
+  Future<LedgerReport> statsLedgerGet(StatsLedgerGetRequest request) => invoke(
+        ProxyMethods.statsLedgerGet,
+        LedgerReport.fromJson,
+        payload: request.toJson(),
+      );
+
+  /// `stats.ledger.clear`：清空流量账本。
+  Future<OkResult> statsLedgerClear() =>
+      invoke(ProxyMethods.statsLedgerClear, OkResult.fromJson);
 
   // ---- requests.* ----
 

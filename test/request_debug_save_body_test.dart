@@ -159,6 +159,43 @@ void main() {
       expect(captured, equals(bytes));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('二进制占位卡保存入口 → 接缝收到原始字节，且提供复制入口', (tester) async {
+      final bytes = <int>[0x89, 0x50, 0x4e, 0x47, 0x00, 0xff];
+      final response = DebugResponse(
+        statusCode: 200,
+        headers: const <String, List<String>>{
+          'content-type': <String>['image/png'],
+        },
+        bodyBytes: bytes,
+        bodyText: DebugResponse.textPreview(bytes),
+        sizeBytes: bytes.length,
+      );
+
+      List<int>? captured;
+      await tester.pumpWidget(_host(ResponseViewer(
+        response: response,
+        saveFile: (name, data) async {
+          captured = data;
+          return true;
+        },
+      )));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('response-body-binary-copy')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('response-body-binary-save')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('response-body-binary-save')));
+      await tester.pumpAndSettle();
+
+      expect(captured, equals(bytes));
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('RawRequestView（原始请求）', () {

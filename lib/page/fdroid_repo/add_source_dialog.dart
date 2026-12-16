@@ -9,7 +9,11 @@ import 'package:gstore/core/fdroid/FdroidRepoDeepLink.dart';
 
 /// 添加源对话框的返回值
 class AddSourceResult {
-  const AddSourceResult({required this.name, required this.url, this.fingerprint});
+  const AddSourceResult({
+    required this.name,
+    required this.url,
+    this.fingerprint,
+  });
 
   final String name;
   final String url;
@@ -32,7 +36,10 @@ class AddSourceDialog extends StatefulWidget {
   /// 编辑模式：带入现有源的值（name/url/fingerprint）
   final AddSourceResult? initial;
 
-  static Future<AddSourceResult?> show(BuildContext context, {AddSourceResult? initial}) {
+  static Future<AddSourceResult?> show(
+    BuildContext context, {
+    AddSourceResult? initial,
+  }) {
     return AppSheet.showCustom<AddSourceResult>(
       context: context,
       builder: (_) => AddSourceDialog(initial: initial),
@@ -172,65 +179,66 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     final theme = Theme.of(context);
     return AppSheetScaffold(
       title: '添加 F-Droid 源',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-            TextField(
-              controller: _urlController,
-              decoration: const InputDecoration(
-                labelText: '仓库地址',
-                hintText: 'example.com 或 fdroidrepos://…?fingerprint=…',
-                helperText: '只填域名即可，会自动尝试 /fdroid/repo',
-                border: OutlineInputBorder(),
-              ),
+          TextField(
+            controller: _urlController,
+            decoration: const InputDecoration(
+              labelText: '仓库地址',
+              hintText: 'example.com 或 fdroidrepos://…?fingerprint=…',
+              helperText: '只填域名即可，会自动尝试 /fdroid/repo',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: AppSpacing.sm),
-            TextField(
-              controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: '源名称',
-                border: OutlineInputBorder(),
-              ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          TextField(
+            controller: _nameController,
+            decoration: const InputDecoration(
+              labelText: '源名称',
+              border: OutlineInputBorder(),
             ),
-            if (_fingerprint != null) ...[
-              const SizedBox(height: AppSpacing.md),
-              // 指纹确认区：第三方源的身份由此确定，必须让用户看到并核对
-              Container(
-                padding: AppSpacing.allMD,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: AppRadius.allMD,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(TablerIcons.shield_check,
-                            size: 16, color: theme.colorScheme.primary),
-                        const SizedBox(width: AppSpacing.xs),
-                        Text('仓库指纹（SHA-256）',
-                            style: theme.textTheme.labelMedium),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    SelectableText(
-                      AddSourceDialog.formatFingerprint(_fingerprint!),
-                      style: AppTypography.code.copyWith(fontSize: 12),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      '请与仓库发布方公布的值核对；确认后该指纹随源保存',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+          ),
+          if (_fingerprint != null) ...[
+            const SizedBox(height: AppSpacing.md),
+            // 指纹确认区：第三方源的身份由此确定，必须让用户看到并核对
+            Container(
+              padding: AppSpacing.allMD,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: AppRadius.allMD,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        TablerIcons.shield_check,
+                        size: 16,
+                        color: theme.colorScheme.primary,
                       ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Text('仓库指纹（SHA-256）', style: theme.textTheme.labelMedium),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  SelectableText(
+                    AddSourceDialog.formatFingerprint(_fingerprint!),
+                    style: AppTypography.code.copyWith(fontSize: 12),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    '请与仓库发布方公布的值核对；确认后该指纹随源保存',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
+          ],
         ],
       ),
       actions: [

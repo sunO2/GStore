@@ -99,8 +99,10 @@ Future<ApkEntryPreviewData?> defaultApkEntryPreparer({
   final limit = _ApkEntryPreviewPageState._needsBytesFor(entry.kind)
       ? _ApkEntryPreviewPageState._limitFor(entry.kind)
       : 0;
-  final bytes =
-      await _ApkEntryPreviewPageState._readHead(File(result.outPath), limit);
+  final bytes = await _ApkEntryPreviewPageState._readHead(
+    File(result.outPath),
+    limit,
+  );
   CertInfo? certInfo;
   if (entry.kind == 'cert') {
     certInfo = await ApkBrowserService.instance.parseCertificate(
@@ -234,19 +236,19 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
 
   /// 该类型是否需要把内容读进内存
   static bool _needsBytesFor(String kind) => switch (kind) {
-        'image' => false,
-        'font' || 'json' || 'text' || 'cert' => true,
-        _ => true,
-      };
+    'image' => false,
+    'font' || 'json' || 'text' || 'cert' => true,
+    _ => true,
+  };
 
   static int _limitFor(String kind) => switch (kind) {
-        'font' => 8 * 1024 * 1024,
-        'json' || 'text' => _textLimit,
-        // 证书读取上限固定 256 KB：Hex 用显式 limit 渲染全部读到的字节，
-        // 避免 hexDump 默认 4096 造成的「假满屏」（不改 _hexLimit 与其它 kind）。
-        'cert' => 256 * 1024,
-        _ => _hexLimit,
-      };
+    'font' => 8 * 1024 * 1024,
+    'json' || 'text' => _textLimit,
+    // 证书读取上限固定 256 KB：Hex 用显式 limit 渲染全部读到的字节，
+    // 避免 hexDump 默认 4096 造成的「假满屏」（不改 _hexLimit 与其它 kind）。
+    'cert' => 256 * 1024,
+    _ => _hexLimit,
+  };
 
   static Future<Uint8List?> _readHead(File file, int limit) async {
     if (limit <= 0) return null;
@@ -275,7 +277,11 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
     try {
       const family = 'apk_browser_font_preview';
       final loader = FontLoader(family)
-        ..addFont(Future.value(ByteData.view(bytes.buffer, bytes.offsetInBytes, bytes.length)));
+        ..addFont(
+          Future.value(
+            ByteData.view(bytes.buffer, bytes.offsetInBytes, bytes.length),
+          ),
+        );
       await loader.load();
       if (!mounted) return;
       setState(() => _fontFamily = family);
@@ -288,10 +294,7 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          widget.entry.name,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(widget.entry.name, overflow: TextOverflow.ellipsis),
       ),
       body: _loading
           ? const Center(child: AppLoading(size: AppLoadingSize.large))
@@ -299,10 +302,7 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
               padding: AppSpacing.onlyVerticalSM,
               children: [
                 _metaCard(),
-                if (_error != null)
-                  _messageCard(_error!)
-                else
-                  _contentCard(),
+                if (_error != null) _messageCard(_error!) else _contentCard(),
               ],
             ),
     );
@@ -319,13 +319,14 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
         children: [
           Text(
             apkEntryKindLabel(e.kind),
-            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: AppSpacing.xs),
           _metaRow('路径', e.path, mono: true),
           _metaRow('大小', byteSize(_fileSize == 0 ? e.size : _fileSize)),
-          if (e.compressedSize > 0)
-            _metaRow('压缩后', byteSize(e.compressedSize)),
+          if (e.compressedSize > 0) _metaRow('压缩后', byteSize(e.compressedSize)),
           _metaRow('存放方式', _compressionLabel(e)),
           if (e.compressedSize > 0 && e.compressedSize < e.size)
             _metaRow('压缩率', _compressionRate(e)),
@@ -356,8 +357,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
             width: 72,
             child: Text(
               label,
-              style: theme.textTheme.labelMedium
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           Expanded(
@@ -403,9 +405,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
   }
 
   Widget _messageCard(String text) => AppCard(
-        margin: AppSpacing.onlyHorizontalLG.add(AppSpacing.onlyBottomSM),
-        child: Text(text),
-      );
+    margin: AppSpacing.onlyHorizontalLG.add(AppSpacing.onlyBottomSM),
+    child: Text(text),
+  );
 
   Widget _contentCard() {
     return switch (_kind) {
@@ -468,7 +470,10 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
 
   Widget _textCard(String text, {bool mono = false}) {
     final theme = Theme.of(context);
-    final truncated = _head != null && _head!.length >= _limitFor(_kind) && _fileSize > _head!.length;
+    final truncated =
+        _head != null &&
+        _head!.length >= _limitFor(_kind) &&
+        _fileSize > _head!.length;
     return AppCard(
       margin: AppSpacing.onlyHorizontalLG.add(AppSpacing.onlyBottomSM),
       child: Column(
@@ -479,8 +484,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
               padding: const EdgeInsets.only(bottom: AppSpacing.xs),
               child: Text(
                 '内容较长，仅显示前 ${byteSize(_head!.length)}（共 ${byteSize(_fileSize)}）',
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           SelectableText(
@@ -525,21 +531,16 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
       body = switch (info.status) {
         CertInfoStatus.ok => _certFieldCard(info),
         CertInfoStatus.passwordRequired ||
-        CertInfoStatus.badPassword =>
-          _certPasswordCard(info),
+        CertInfoStatus.badPassword => _certPasswordCard(info),
         CertInfoStatus.unsupported => _certContainerHintCard(info),
         CertInfoStatus.unrecognized ||
-        CertInfoStatus.malformed =>
-          _certErrorCard(info),
+        CertInfoStatus.malformed => _certErrorCard(info),
       };
     }
     // 仅证书条目：状态卡之后固定附「原文 ↔ Hex」原始内容卡（含模块不可用兜底）。
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        body,
-        _certRawCard(),
-      ],
+      children: [body, _certRawCard()],
     );
   }
 
@@ -557,7 +558,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
         children: [
           Text(
             '证书字段',
-            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
           for (var i = 0; i < certs.length; i++) ...[
             if (i > 0) const Divider(height: AppSpacing.xxl),
@@ -569,7 +572,11 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
   }
 
   /// 单张证书分节：链序标题（仅多证书时显示）+ 全部字段行。
-  Widget _certSection(CertEntry cert, {required int index, required int total}) {
+  Widget _certSection(
+    CertEntry cert, {
+    required int index,
+    required int total,
+  }) {
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -578,7 +585,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
           const SizedBox(height: AppSpacing.sm),
           Text(
             '证书 ${index + 1} / $total',
-            style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary),
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.primary,
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
         ],
@@ -604,8 +613,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
           const SizedBox(height: AppSpacing.sm),
           Text(
             'PEM',
-            style: theme.textTheme.labelMedium
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: AppSpacing.xs),
           SelectableText(cert.pem, style: AppTypography.code),
@@ -644,8 +654,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
             width: 100,
             child: Text(
               label,
-              style: theme.textTheme.labelMedium
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           Expanded(
@@ -751,13 +762,14 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
 
   /// 原始视图内的小号提示文案（等宽区上方的次要说明）。
   Widget _rawHint(ThemeData theme, String text) => Padding(
-        padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-        child: Text(
-          text,
-          style: theme.textTheme.labelSmall
-              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-        ),
-      );
+    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+    child: Text(
+      text,
+      style: theme.textTheme.labelSmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
 
   /// 纯提示卡（模块不可用 / 空证书集）。
   Widget _certHintCard(String text) {
@@ -777,7 +789,8 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
     final theme = Theme.of(context);
     final bad = info.status == CertInfoStatus.badPassword;
     final exhausted = _passwordError != null;
-    final message = _passwordError ??
+    final message =
+        _passwordError ??
         (info.message.isNotEmpty
             ? info.message
             : (bad ? '密码错误，请重新输入。' : '该证书容器受密码保护，需输入密码才能解析字段。'));
@@ -788,7 +801,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
         children: [
           Text(
             bad ? '密码错误' : '需要密码',
-            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(message, style: theme.textTheme.bodySmall),
@@ -818,7 +833,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
         children: [
           Text(
             '容器格式：${_certFormatLabel(info.format)}',
-            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: AppSpacing.xs),
           Text('未提供密码，仅显示原始内容。', style: theme.textTheme.bodySmall),
@@ -870,8 +887,7 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
     if (wrong) {
       final msg = certInfo?.message ?? '';
       setState(() {
-        _passwordError =
-            msg.isNotEmpty ? msg : '密码错误，无法解析该容器的证书字段。';
+        _passwordError = msg.isNotEmpty ? msg : '密码错误，无法解析该容器的证书字段。';
       });
     }
   }
@@ -889,7 +905,9 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
         children: [
           Text(
             '容器格式：${_certFormatLabel(info.format)}',
-            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(message, style: theme.textTheme.bodySmall),
@@ -904,8 +922,8 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
     final message = info.message.isNotEmpty
         ? info.message
         : (info.status == CertInfoStatus.malformed
-            ? '证书数据损坏或无法解析。'
-            : '无法识别的证书格式。');
+              ? '证书数据损坏或无法解析。'
+              : '无法识别的证书格式。');
     return AppCard(
       margin: AppSpacing.onlyHorizontalLG.add(AppSpacing.onlyBottomSM),
       child: Row(
@@ -913,9 +931,7 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
         children: [
           Icon(TablerIcons.alert_triangle, color: theme.colorScheme.error),
           const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(message, style: theme.textTheme.bodySmall),
-          ),
+          Expanded(child: Text(message, style: theme.textTheme.bodySmall)),
         ],
       ),
     );
@@ -923,15 +939,15 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
 
   /// 容器格式 → 展示标签。
   static String _certFormatLabel(CertFormat format) => switch (format) {
-        CertFormat.pem => 'PEM',
-        CertFormat.der => 'DER',
-        CertFormat.pkcs7 => 'PKCS#7',
-        CertFormat.pkcs12 => 'PKCS#12',
-        CertFormat.jks => 'JKS',
-        CertFormat.bks => 'BKS',
-        CertFormat.jceks => 'JCEKS',
-        CertFormat.unknown => '未知',
-      };
+    CertFormat.pem => 'PEM',
+    CertFormat.der => 'DER',
+    CertFormat.pkcs7 => 'PKCS#7',
+    CertFormat.pkcs12 => 'PKCS#12',
+    CertFormat.jks => 'JKS',
+    CertFormat.bks => 'BKS',
+    CertFormat.jceks => 'JCEKS',
+    CertFormat.unknown => '未知',
+  };
 
   /// 有效期：not_before ~ not_after（单侧缺失渲染「无」；两侧皆缺为空 → 行显示「无」）。
   static String _validityText(CertEntry cert) {
@@ -977,15 +993,13 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
-          Text(
-            '已导出到缓存：${_filePath ?? '—'}',
-            style: AppTypography.code,
-          ),
+          Text('已导出到缓存：${_filePath ?? '—'}', style: AppTypography.code),
           const SizedBox(height: AppSpacing.xs),
           Text(
             '内置播放需要新增媒体播放依赖（video_player / just_audio），当前仅提供元数据与导出。',
-            style: theme.textTheme.labelSmall
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -1008,22 +1022,21 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
               padding: const EdgeInsets.only(bottom: AppSpacing.xs),
               child: Text(
                 hint,
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           Text(
             truncated
                 ? '十六进制预览（前 ${byteSize(bytes.length)}，共 ${byteSize(_fileSize)}）'
                 : '十六进制预览',
-            style: theme.textTheme.labelSmall
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: AppSpacing.xs),
-          SelectableText(
-            hexDump(bytes),
-            style: AppTypography.code,
-          ),
+          SelectableText(hexDump(bytes), style: AppTypography.code),
         ],
       ),
     );
@@ -1063,11 +1076,8 @@ class _CertPasswordSheetState extends State<_CertPasswordSheet> {
   Widget build(BuildContext context) {
     return AppSheetScaffold(
       title: widget.isRetry ? '密码错误' : '输入密码',
-      subtitle: widget.isRetry
-          ? '密码不正确，请重新输入容器密码。'
-          : '该证书容器受密码保护，输入密码以解析证书字段。',
+      subtitle: widget.isRetry ? '密码不正确，请重新输入容器密码。' : '该证书容器受密码保护，输入密码以解析证书字段。',
       icon: const Icon(TablerIcons.lock),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: TextField(
         key: const Key('apk-cert-password-field'),
         controller: _controller,

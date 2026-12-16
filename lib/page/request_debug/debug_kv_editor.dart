@@ -31,8 +31,8 @@ class DebugKvRow {
     String name = '',
     String value = '',
     this.enabled = true,
-  })  : nameCtrl = TextEditingController(text: name),
-        valueCtrl = TextEditingController(text: value);
+  }) : nameCtrl = TextEditingController(text: name),
+       valueCtrl = TextEditingController(text: value);
 
   /// 稳定唯一 id：列表重排 / 协调时按它复用行对象（保留 controller 与焦点）。
   final String id;
@@ -121,6 +121,13 @@ class DebugKvEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 先做一次 O(n) 统计，避免每行重复扫描整表导致 O(n²)。
+    final keyCounts = <String, int>{};
+    for (final row in rows) {
+      final key = row.nameCtrl.text.trim();
+      if (key.isEmpty) continue;
+      keyCounts[key] = (keyCounts[key] ?? 0) + 1;
+    }
     return ReorderableListView(
       padding: AppSpacing.allLG,
       buildDefaultDragHandles: false,
@@ -128,7 +135,7 @@ class DebugKvEditor extends StatelessWidget {
       onReorderItem: onReordered,
       footer: _buildFooter(context),
       children: [
-        for (var i = 0; i < rows.length; i++) _buildRow(context, i),
+        for (var i = 0; i < rows.length; i++) _buildRow(context, i, keyCounts),
       ],
     );
   }
@@ -178,7 +185,9 @@ class DebugKvEditor extends StatelessWidget {
             TextButton.icon(
               key: const Key('request-editor-kv-sort'),
               onPressed: onToggleSort,
-              icon: Icon(sortMode ? TablerIcons.check : TablerIcons.arrows_sort),
+              icon: Icon(
+                sortMode ? TablerIcons.check : TablerIcons.arrows_sort,
+              ),
               label: const Text('排序'),
               style: sortMode
                   ? TextButton.styleFrom(foregroundColor: scheme.primary)
@@ -191,21 +200,16 @@ class DebugKvEditor extends StatelessWidget {
   }
 
   /// 非空键在同列表出现 ≥2 次时为重复。
-  bool _isDuplicateKey(int i) {
-    final key = rows[i].nameCtrl.text.trim();
+  bool _isDuplicateKey(String key, Map<String, int> keyCounts) {
     if (key.isEmpty) return false;
-    var count = 0;
-    for (final row in rows) {
-      if (row.nameCtrl.text.trim() == key) count++;
-    }
-    return count >= 2;
+    return (keyCounts[key] ?? 0) >= 2;
   }
 
-  Widget _buildRow(BuildContext context, int i) {
+  Widget _buildRow(BuildContext context, int i, Map<String, int> keyCounts) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final row = rows[i];
-    final duplicate = _isDuplicateKey(i);
+    final duplicate = _isDuplicateKey(row.nameCtrl.text.trim(), keyCounts);
     // 预览字号：键取主题 bodySmall（12），值取等宽 code 但字号降到 sizeXS（12），
     // 均小于旧的 bodyMedium(14)，行更紧凑以把空间还给数据展示。
     final keyStyle = theme.textTheme.bodySmall;
@@ -224,8 +228,7 @@ class DebugKvEditor extends StatelessWidget {
                 ? null
                 : () => onRowLongPress!.call(row),
             child: ConstrainedBox(
-              constraints:
-                  const BoxConstraints(minHeight: AppSpacing.massive),
+              constraints: const BoxConstraints(minHeight: AppSpacing.massive),
               child: Row(
                 children: [
                   if (allowDisable)

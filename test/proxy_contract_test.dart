@@ -71,6 +71,7 @@ const _importedProfileFixture = <String, dynamic>{
   'groups': <Map<String, dynamic>>[
     <String, dynamic>{'name': 'PROXY', 'type': 'select', 'members': <String>['node-1']},
   ],
+  'ipv6': false,
   'userinfo': <String, dynamic>{'upload': 1, 'download': 2, 'total': 100, 'expire': 1700000000},
   'source': <String, dynamic>{
     'origin': 'url',
@@ -575,6 +576,25 @@ final Map<String, Map<String, dynamic>> _methodFixtures =
   },
   ProxyMethods.logSetLevel: <String, dynamic>{'ok': true, 'level': 'debug'},
   ProxyMethods.logClear: <String, dynamic>{'ok': true},
+  ProxyMethods.logbookGet: <String, dynamic>{
+    'enabled': true,
+    'entries': <Map<String, dynamic>>[
+      <String, dynamic>{
+        'id': 7,
+        'rev': 11,
+        'time': '2026-01-02T03:04:05.000Z',
+        'count': 2,
+        'kind': 'network.interface',
+        'level': 'info',
+        'subject': 'Wi-Fi',
+        'message': 'Underlying network changed: Wi-Fi',
+        'fields': <String, dynamic>{'interface': 'Wi-Fi'},
+      },
+    ],
+    'rev': 11,
+    'more': false,
+  },
+  ProxyMethods.logbookClear: <String, dynamic>{'ok': true},
   ProxyMethods.rulesGet: _rulesSnapshotFixture,
   ProxyMethods.rulesReload: _rulesSnapshotFixture,
   ProxyMethods.configGenerate: _generatedConfigFixture,
@@ -677,6 +697,18 @@ final Map<String, Map<String, dynamic>> _methodFixtures =
     ],
     'current': <String, dynamic>{'group': 'G', 'now': 'A', 'node': null},
   },
+  ProxyMethods.nodeProbe: <String, dynamic>{
+    'node': 'A',
+    'kind': 'http-get',
+    'ok': true,
+    'result': <String, dynamic>{
+      'node': 'A',
+      'kind': 'http-get',
+      'ok': true,
+      'status': 204,
+      'body': '',
+    },
+  },
   ProxyMethods.connList: <String, dynamic>{
     'connections': <Map<String, dynamic>>[
       <String, dynamic>{
@@ -700,6 +732,29 @@ final Map<String, Map<String, dynamic>> _methodFixtures =
     'limit': 256,
     'hasMore': false,
     'capacity': 1024,
+  },
+  ProxyMethods.connDetail: <String, dynamic>{
+    'connection': <String, dynamic>{
+      'id': 'c1',
+      'src': '10.10.0.2:40000',
+      'dst': '1.2.3.4:443',
+      'domain': 'example.com',
+      'network': 'tcp',
+      'rule': 'DOMAIN-SUFFIX',
+      'rulePayload': 'example.com',
+      'outbound': 'proxy-a',
+      'uploadBytes': 1,
+      'downloadBytes': 2,
+      'startedAtMs': 0,
+    },
+    'closed': false,
+    'end': null,
+    'notes': <String>['Matched rule #1 MATCH → DIRECT'],
+    'ipInfo': <String, dynamic>{
+      'country': 'US',
+      'asn': 13335,
+      'org': 'Cloudflare, Inc.',
+    },
   },
   ProxyMethods.connClose: <String, dynamic>{
     'ok': true,
@@ -755,6 +810,27 @@ final Map<String, Map<String, dynamic>> _methodFixtures =
     'sort': 'bytes',
   },
   ProxyMethods.statsReset: <String, dynamic>{'ok': true, 'cleared': 0},
+  ProxyMethods.statsLedgerGet: <String, dynamic>{
+    'enabled': true,
+    'from': '2026-01-01',
+    'to': '2026-01-02',
+    'by': 'host',
+    'upload': 10,
+    'download': 20,
+    'requests': 3,
+    'rows': <Map<String, dynamic>>[
+      <String, dynamic>{
+        'name': 'example.com',
+        'upload': 10,
+        'download': 20,
+        'requests': 3,
+        'viaUpload': 0,
+        'viaDownload': 0,
+        'viaRequests': 0,
+      },
+    ],
+  },
+  ProxyMethods.statsLedgerClear: <String, dynamic>{'ok': true},
   ProxyMethods.requestsGet: <String, dynamic>{
     'records': <Map<String, dynamic>>[
       <String, dynamic>{

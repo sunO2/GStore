@@ -278,6 +278,36 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('顶部 4 分区切换更紧凑且保留 segment Key 与切换行为',
+        (tester) async {
+      await pumpPage(tester);
+
+      final shell =
+          find.byKey(const Key('request-debug-section-switch-shell'));
+      expect(shell, findsOneWidget);
+      expect(
+        find.byKey(const Key('request-debug-section-switch')),
+        findsOneWidget,
+      );
+      // 旧版 allLG（上下共 32）占用约 80；紧凑后仅保留小纵向内边距。
+      expect(tester.getSize(shell).height, lessThanOrEqualTo(64));
+      for (final key in const <String>[
+        'request-debug-segment-collections',
+        'request-debug-segment-history',
+        'request-debug-segment-environments',
+        'request-debug-segment-rules',
+      ]) {
+        expect(find.byKey(Key(key)), findsOneWidget);
+      }
+
+      await tester.tap(
+        find.byKey(const Key('request-debug-segment-environments')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('暂无环境'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('切换 4 分区，各分区渲染各自空态', (tester) async {
       await pumpPage(tester);
 

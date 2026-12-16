@@ -39,6 +39,7 @@ use gstore_contract::context::ModuleContext;
 use gstore_contract::error::{ModuleError, StatusCode};
 
 mod breakpoint;
+mod cancel;
 mod config;
 mod conn;
 mod capture;
@@ -46,12 +47,15 @@ mod captures;
 mod controller;
 mod dispatch;
 mod dns;
+mod ip_info;
 mod lan;
 mod limits;
 mod logging;
 mod mitm;
 mod mode;
 mod nodes;
+mod observability;
+mod probe;
 mod profile;
 mod protect;
 mod requests;
@@ -302,6 +306,19 @@ pub fn datapath_selftest() -> Result<DatapathReport, String> {
     })
 }
 
+
+/// Install a proxy map into a live tunnel for tests, publishing the required
+/// meow 0.31 dialer registry generation alongside it.
+#[cfg(test)]
+pub(crate) fn test_install_proxies(
+    tunnel: &meow_tunnel::Tunnel,
+    proxies: HashMap<smol_str::SmolStr, Arc<dyn meow_common::Proxy>>,
+) {
+    let registry = meow_proxy::dialer::ProxyRegistry::default();
+    registry.publish(Arc::new(proxies.clone()));
+    tunnel.update_proxies(proxies, registry);
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -347,7 +364,7 @@ const MODULE_VERSION: u32 = 1;
 const PROXY_MIN_HOST_ABI: u32 = MIN_HOST_ABI;
 
 /// 上游 meow-rs 精确 rev（与 Cargo.toml 的 pin 一致，经 `version` 回报诊断）。
-const MEOW_REV: &str = "0e718f587442caaac00b221efc91c84907aeb0e0";
+const MEOW_REV: &str = "dfc021b3678d1c042c78fc3f88493f56b6efa769";
 
 // 事件类型（宿主/Dart 侧按 `proxy.` 前缀过滤；完整清单见 API.md）
 #[allow(dead_code)]
@@ -399,6 +416,8 @@ pub(crate) const DISPATCH_METHODS: &[&str] = &[
     "log.get",
     "log.set_level",
     "log.clear",
+    "logbook.get",
+    "logbook.clear",
     "rules.get",
     "rules.reload",
     "routing.get_mode",
@@ -420,7 +439,9 @@ pub(crate) const DISPATCH_METHODS: &[&str] = &[
     "node.select",
     "node.delay_test",
     "node.list",
+    "node.probe",
     "conn.list",
+    "conn.detail",
     "conn.close",
     "conn.close_all",
     "stats.domain.get",
@@ -428,6 +449,8 @@ pub(crate) const DISPATCH_METHODS: &[&str] = &[
     "stats.traffic.get",
     "stats.get",
     "stats.reset",
+    "stats.ledger.get",
+    "stats.ledger.clear",
     "requests.get",
     "requests.reset",
     "requests.export",
@@ -621,6 +644,19 @@ fn to_json<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, ModuleError> {
 /// 统一成功载荷：`{ok:true,data:{...}}`（本模块 call 的 JSON 契约，见 API.md）。
 pub(crate) fn ok_data(data: serde_json::Value) -> Result<Vec<u8>, ModuleError> {
     to_json(&serde_json::json!({ "ok": true, "data": data }))
+}
+
+#[derive(serde::Serialize)]
+struct OkEnvelope<'a, T: serde::Serialize> {
+    ok: bool,
+    data: &'a T,
+}
+
+/// Serialize the success envelope `{"ok":true,"data":<data>}` in one pass.
+/// Prefer this over `to_value` + [`ok_data`] for large responses.
+pub(crate) fn ok_serialized<T: serde::Serialize>(data: &T) -> Result<Vec<u8>, ModuleError> {
+    serde_json::to_vec(&OkEnvelope { ok: true, data })
+        .map_err(|e| ModuleError::internal(e.to_string()))
 }
 
 fn write_out(bytes: Vec<u8>, out_data: *mut *mut u8, out_len: *mut usize) -> Result<(), c_int> {
@@ -830,6 +866,7 @@ pub(crate) fn start_engine(
     requests::configure(&inst.data_dir);
     captures::configure(&inst.data_dir);
     let req = config::parse_request(payload)?;
+    observability::configure(&inst.data_dir, req.timezone_offset_seconds);
     let generated = config::try_generate(&inst.data_dir, &inst.cache_dir, &req)?;
     let Some(generated) = generated else {
         let spawned = tun::start_with_proxies(inst.id, None)?;
@@ -1193,6 +1230,7 @@ fn config_apply_arm(
     // be persisted.
     let req = config::parse_request(payload)?;
     let generated = config::generate_for(&inst.data_dir, &inst.cache_dir, &req)?;
+    observability::configure(&inst.data_dir, req.timezone_offset_seconds);
     // Record the explicit selection as the active profile regardless of engine
     // state: `config.apply` resolves through `generate_for` (not `try_generate`),
     // and the offline `node.select` / `node.delay_test` paths resolve through
@@ -1214,6 +1252,7 @@ fn config_apply_arm(
     // instead of a 422, so a switch while disconnected still reaches the offline
     // `node.*` paths.
     let Some(tunnel) = rules::active_tunnel() else {
+        observability::record_config_switched(generated.profile_id.as_deref());
         let mut data = engine_summary(&generated, &generated.warnings);
         data["applied"] = serde_json::json!(false);
         data["rules"] = serde_json::json!(0);
@@ -1236,6 +1275,11 @@ fn config_apply_arm(
     warnings.extend(generated.warnings.iter().cloned());
     log_registry_groups(&generated, &map, &warnings);
     nodes::install_proxies(&tunnel, map);
+    observability::record_config_applied(
+        generated.profile_id.as_deref(),
+        &generated.hash,
+        generated.node_count,
+    );
     emit_json(
         inst.id,
         EVT_CONFIG_APPLIED,
@@ -1295,9 +1339,7 @@ where
     if let Ok(bytes) = serde_json::to_vec(&event) {
         emit_event(inst.id, EVT_SUBSCRIPTION, &bytes);
     }
-    let data = serde_json::to_value(&profile)
-        .map_err(|e| ModuleError::internal(format!("profile serialize: {e}")))?;
-    ok_data(data)
+    ok_serialized(&profile)
 }
 
 /// `proxy.subscription.added` payload. The full `source.url` (token included) is
@@ -1337,7 +1379,8 @@ fn profile_list_arm(
 ) -> Result<Vec<u8>, ModuleError> {
     let inst = require_instance(instance_id, instance)?;
     let store = profile::ProfileStore::open(&inst.data_dir)?;
-    ok_data(to_value(&store.list()?)?)
+    let list = store.list()?;
+    ok_serialized(&list)
 }
 
 /// `profile.get` (Todo 12): one stored profile by id.
@@ -1348,7 +1391,8 @@ fn profile_get_arm(
 ) -> Result<Vec<u8>, ModuleError> {
     let inst = require_instance(instance_id, instance)?;
     let store = profile::ProfileStore::open(&inst.data_dir)?;
-    ok_data(to_value(&store.get(payload)?)?)
+    let record = store.get(payload)?;
+    ok_serialized(&record)
 }
 
 /// `profile.create` (Todo 12): persist an already-parsed canonical profile and
@@ -1366,7 +1410,7 @@ fn profile_create_arm(
         EVT_SUBSCRIPTION,
         &serde_json::json!({ "profileId": record.id, "name": record.profile.name }),
     );
-    ok_data(to_value(&record)?)
+    ok_serialized(&record)
 }
 
 /// Traffic projection shared by `proxy.subscription.updated` and refresh
@@ -1410,8 +1454,10 @@ fn profile_update_arm(
     let inst = require_instance(instance_id, instance)?;
     let store = profile::ProfileStore::open(&inst.data_dir)?;
     let record = store.update(payload)?;
+    observability::configure(&inst.data_dir, None);
+    observability::record_subscription_updated(Some(&record.id), &record.profile.name);
     emit_json(inst.id, EVT_SUBSCRIPTION_UPDATED, &subscription_updated_event(&record));
-    ok_data(to_value(&record)?)
+    ok_serialized(&record)
 }
 
 /// `profile.delete` (Todo 12): remove the payload and index entry; emits
@@ -1429,18 +1475,21 @@ fn profile_delete_arm(
         EVT_SUBSCRIPTION_REMOVED,
         &serde_json::json!({ "profileId": outcome.id }),
     );
-    ok_data(to_value(&outcome)?)
+    ok_serialized(&outcome)
 }
 
 /// Fetch one subscription URL through Todo 11's protect-aware importer.
-fn fetch_import_via_url(fetch: &profile::FetchSpec) -> Result<subscription::ImportedProfile, ModuleError> {
+fn fetch_import_via_url(
+    instance_id: u64,
+    fetch: &profile::FetchSpec,
+) -> Result<subscription::ImportedProfile, ModuleError> {
     let payload = serde_json::to_vec(&serde_json::json!({
         "url": fetch.url,
         "name": fetch.name,
         "userAgent": fetch.user_agent,
     }))
     .map_err(|e| ModuleError::internal(format!("refresh fetch payload: {e}")))?;
-    subscription::import_url(&payload)
+    subscription::import_url_for_instance(instance_id, &payload)
 }
 
 /// The refresh state machine shared by `profile.refresh` and
@@ -1483,6 +1532,8 @@ where
     match import(&fetch) {
         Ok(parsed) => {
             let record = store.apply_refresh_success(&plan.profile_id, parsed)?;
+            observability::configure(&inst.data_dir, None);
+            observability::record_subscription_updated(Some(&record.id), &record.profile.name);
             emit_json(
                 inst.id,
                 EVT_SUBSCRIPTION_PROGRESS,
@@ -1577,42 +1628,54 @@ fn profile_refresh_arm(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ModuleError::invalid_arg("profile.refresh requires `id`"))?;
     let force = req.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-    let result = perform_refresh(&inst, &store, id, force, fetch_import_via_url)?;
-    ok_data(to_value(&result)?)
+    let token = cancel::begin(inst.id);
+    let result = perform_refresh(&inst, &store, id, force, |fetch| {
+        if token.is_cancelled() {
+            return Err(subscription::fetch_cancelled_error());
+        }
+        fetch_import_via_url(inst.id, fetch)
+    })?;
+    drop(token);
+    ok_serialized(&result)
 }
 
 const REFRESH_ALL_DEFAULT_LIMIT: usize = 8;
 const REFRESH_ALL_MAX_LIMIT: usize = 32;
 
-/// `profile.refresh_all` (Todo 14): user-triggered batch update. Skips
-/// profiles that are not due (interval not elapsed / failure backoff) unless
-/// `force`, and never attempts more than `limit` (default 8, max 32) respites
-/// per call — no retry storms, no silent background loop.
-fn profile_refresh_all_arm(
-    instance_id: u64,
-    instance: Option<Arc<ProxyInstance>>,
-    payload: &[u8],
-) -> Result<Vec<u8>, ModuleError> {
-    let inst = require_instance(instance_id, instance)?;
-    let store = profile::ProfileStore::open(&inst.data_dir)?;
-    let req: profile::RefreshAllRequest = if payload.is_empty() {
-        profile::RefreshAllRequest { force: false, limit: None }
-    } else {
-        serde_json::from_slice(payload)
-            .map_err(|e| ModuleError::invalid_arg(format!("profile.refresh_all payload JSON: {e}")))?
-    };
-    let limit = req
-        .limit
-        .map(|l| (l as usize).clamp(1, REFRESH_ALL_MAX_LIMIT))
-        .unwrap_or(REFRESH_ALL_DEFAULT_LIMIT);
-    let now = now_ms();
+#[derive(serde::Serialize)]
+struct RefreshAllResponse<'a> {
+    force: bool,
+    limit: usize,
+    attempted: usize,
+    count: usize,
+    #[serde(rename = "failedCount")]
+    failed_count: usize,
+    refreshed: &'a [profile::RefreshResult],
+    skipped: &'a [serde_json::Value],
+}
 
+#[allow(clippy::type_complexity)]
+fn refresh_all_collect<F>(
+    inst: &Arc<ProxyInstance>,
+    store: &profile::ProfileStore,
+    forced: bool,
+    limit: usize,
+    now: u64,
+    cancelled: impl Fn() -> bool,
+    mut import: F,
+) -> Result<(usize, Vec<profile::RefreshResult>, Vec<serde_json::Value>), ModuleError>
+where
+    F: FnMut(&profile::FetchSpec) -> Result<subscription::ImportedProfile, ModuleError>,
+{
     let list = store.list()?;
     let mut refreshed: Vec<profile::RefreshResult> = Vec::new();
     let mut skipped: Vec<serde_json::Value> = Vec::new();
     let mut attempted = 0usize;
 
     for summary in &list.profiles {
+        if cancelled() {
+            break;
+        }
         if attempted >= limit {
             skipped.push(serde_json::json!({
                 "profileId": summary.id,
@@ -1629,7 +1692,7 @@ fn profile_refresh_all_arm(
             }));
             continue;
         }
-        if !req.force {
+        if !forced {
             if let Some(refresh) = &summary.refresh {
                 if refresh.consecutive_failures > 0 {
                     let next = refresh.next_refresh_at_ms.unwrap_or(0);
@@ -1660,7 +1723,7 @@ fn profile_refresh_all_arm(
             }
         }
         attempted += 1;
-        match perform_refresh(&inst, &store, &summary.id, req.force, fetch_import_via_url) {
+        match perform_refresh(inst, store, &summary.id, forced, |fetch| import(fetch)) {
             Ok(result) => refreshed.push(result),
             Err(err) => skipped.push(serde_json::json!({
                 "profileId": summary.id,
@@ -1670,18 +1733,55 @@ fn profile_refresh_all_arm(
             })),
         }
     }
+    Ok((attempted, refreshed, skipped))
+}
 
-    let failed: Vec<&profile::RefreshResult> =
-        refreshed.iter().filter(|r| r.state == "failed").collect();
-    ok_data(serde_json::json!({
-        "force": req.force,
-        "limit": limit,
-        "attempted": attempted,
-        "count": refreshed.len(),
-        "failedCount": failed.len(),
-        "refreshed": refreshed,
-        "skipped": skipped,
-    }))
+/// `profile.refresh_all` (Todo 14): user-triggered batch update. Skips
+/// profiles that are not due (interval not elapsed / failure backoff) unless
+/// `force`, and never attempts more than `limit` (default 8, max 32) respites
+/// per call — no retry storms, no silent background loop. Checks cancellation
+/// between profiles and stops early, returning what was already collected.
+fn profile_refresh_all_arm(
+    instance_id: u64,
+    instance: Option<Arc<ProxyInstance>>,
+    payload: &[u8],
+) -> Result<Vec<u8>, ModuleError> {
+    let inst = require_instance(instance_id, instance)?;
+    let store = profile::ProfileStore::open(&inst.data_dir)?;
+    let req: profile::RefreshAllRequest = if payload.is_empty() {
+        profile::RefreshAllRequest { force: false, limit: None }
+    } else {
+        serde_json::from_slice(payload)
+            .map_err(|e| ModuleError::invalid_arg(format!("profile.refresh_all payload JSON: {e}")))?
+    };
+    let limit = req
+        .limit
+        .map(|l| (l as usize).clamp(1, REFRESH_ALL_MAX_LIMIT))
+        .unwrap_or(REFRESH_ALL_DEFAULT_LIMIT);
+    let now = now_ms();
+
+    let token = cancel::begin(inst.id);
+    let (attempted, refreshed, skipped) = refresh_all_collect(
+        &inst,
+        &store,
+        req.force,
+        limit,
+        now,
+        || token.is_cancelled(),
+        |fetch| fetch_import_via_url(inst.id, fetch),
+    )?;
+    drop(token);
+    let failed_count = refreshed.iter().filter(|r| r.state == "failed").count();
+    let response = RefreshAllResponse {
+        force: req.force,
+        limit,
+        attempted,
+        count: refreshed.len(),
+        failed_count,
+        refreshed: &refreshed,
+        skipped: &skipped,
+    };
+    ok_serialized(&response)
 }
 
 /// `profile.set_schedule` (Todo 14): set (0 clears) a profile's auto-update
@@ -1693,7 +1793,8 @@ fn profile_set_schedule_arm(
 ) -> Result<Vec<u8>, ModuleError> {
     let inst = require_instance(instance_id, instance)?;
     let store = profile::ProfileStore::open(&inst.data_dir)?;
-    ok_data(to_value(&store.set_schedule(payload)?)?)
+    let record = store.set_schedule(payload)?;
+    ok_serialized(&record)
 }
 
 fn node_select_arm(
@@ -1703,6 +1804,7 @@ fn node_select_arm(
 ) -> Result<Vec<u8>, ModuleError> {
     let inst = require_instance(instance_id, instance)?;
     let (data, sel) = nodes::select(payload, &inst.data_dir, &inst.cache_dir)?;
+    observability::record_node_selected(&sel.group, &sel.node, &sel.active);
     let event = serde_json::json!({
         "state": current_state(&inst).as_str(),
         "mode": current_mode(&inst).as_str(),
@@ -2188,13 +2290,14 @@ fn call_impl(
     if method.is_null() {
         return Err(ABI_ERR_NULL);
     }
-    let method = unsafe { CStr::from_ptr(method) }.to_string_lossy().into_owned();
+    let method_c = unsafe { CStr::from_ptr(method) };
     let _payload = payload_bytes(payload, payload_len);
     let host_abi = *HOST_ABI.get().unwrap_or(&GSTORE_MODULE_ABI_VERSION);
     // 实例可选：ping/version 作为健康检查/能力查询，无实例也应答。
     let instance = instance_of(instance_id).ok();
 
-    let result: Result<Vec<u8>, ModuleError> = match method.as_str() {
+    let result: Result<Vec<u8>, ModuleError> = match method_c.to_str() {
+        Ok(method) => match method {
         "ping" => {
             let mut data = serde_json::json!({
                 "pong": true,
@@ -2241,6 +2344,8 @@ fn call_impl(
         "log.get" => logging::get_arm(_payload),
         "log.set_level" => logging::set_level_arm(_payload),
         "log.clear" => logging::clear_arm(),
+        "logbook.get" => observability::logbook_get_arm(instance_id, instance.clone(), _payload),
+        "logbook.clear" => observability::logbook_clear_arm(instance_id, instance.clone()),
         "rules.get" => rules_get_arm(instance_id, instance.clone()),
         "rules.reload" => rules_reload_arm(instance_id, instance.clone(), _payload),
         "routing.get_mode" => routing_get_mode_arm(instance_id, instance.clone()),
@@ -2253,7 +2358,7 @@ fn call_impl(
             profile_export_clash_arm(instance_id, instance.clone(), _payload)
         }
         "profile.import_url" => profile_import_arm(instance_id, instance.clone(), || {
-            subscription::import_url(_payload)
+            subscription::import_url_for_instance(instance_id, _payload)
         }),
         "profile.import_text" => profile_import_arm(instance_id, instance.clone(), || {
             subscription::import_text(_payload)
@@ -2274,9 +2379,13 @@ fn call_impl(
         "node.select" => node_select_arm(instance_id, instance.clone(), _payload),
         "node.delay_test" => node_delay_test_arm(instance_id, instance.clone(), _payload),
         "node.list" => node_list_arm(instance_id, instance.clone()),
+        "node.probe" => require_instance(instance_id, instance.clone())
+            .and_then(|inst| probe::node_probe_arm(&inst, _payload)),
         "conn.list" => {
             require_instance(instance_id, instance.clone()).and_then(|_| conn::list_arm(_payload))
         }
+        "conn.detail" => require_instance(instance_id, instance.clone())
+            .and_then(|inst| conn::detail_arm(&inst, _payload)),
         "conn.close" => require_instance(instance_id, instance.clone())
             .and_then(|_| conn::close_arm(instance_id, _payload)),
         "conn.close_all" => require_instance(instance_id, instance.clone())
@@ -2286,6 +2395,10 @@ fn call_impl(
         "stats.traffic.get" => stats::traffic_get_arm(_payload),
         "stats.get" => stats::domain_get_arm(_payload),
         "stats.reset" => stats::reset_arm(),
+        "stats.ledger.get" => {
+            observability::ledger_get_arm(instance_id, instance.clone(), _payload)
+        }
+        "stats.ledger.clear" => observability::ledger_clear_arm(instance_id, instance.clone()),
         "requests.get" => require_instance(instance_id, instance.clone())
             .and_then(|_| requests::get_arm(_payload)),
         "requests.reset" => require_instance(instance_id, instance.clone())
@@ -2336,6 +2449,10 @@ fn call_impl(
         "captures.breakpoint.cancel" => require_instance(instance_id, instance.clone())
             .and_then(|_| breakpoint::stub_arm("captures.breakpoint.cancel")),
         other => Err(ModuleError::method_not_found(other)),
+        },
+        Err(_) => Err(ModuleError::method_not_found(
+            method_c.to_string_lossy().as_ref(),
+        )),
     };
 
     match result {
@@ -2344,14 +2461,33 @@ fn call_impl(
     }
 }
 
-fn cancel_impl(instance_id: u64, _request_id: *const c_char) -> Result<(), c_int> {
+fn cancel_impl(instance_id: u64, request_id: *const c_char) -> Result<(), c_int> {
     let _ = instance_of(instance_id)?;
+    let request_id_s = if request_id.is_null() {
+        "<none>".to_string()
+    } else {
+        unsafe { CStr::from_ptr(request_id) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let cancelled = cancel::cancel_instance(instance_id);
+    log_message(
+        1,
+        &format!(
+            "proxy: cancel instance={instance_id} requestId={request_id_s} cancelled={cancelled} (best-effort instance-wide; requestId is log-only)"
+        ),
+    );
     Ok(())
 }
 
 fn destroy_impl(instance_id: u64) -> Result<(), c_int> {
     controller::stop();
+    let had_engine = stats_monitor::is_running();
     stats_monitor::stop();
+    if had_engine {
+        observability::engine_stopped("app");
+    }
+    observability::flush();
     debug_assert_eq!(
         stats_monitor::running_count(),
         0,
@@ -2377,7 +2513,12 @@ fn destroy_impl(instance_id: u64) -> Result<(), c_int> {
 
 fn shutdown_impl() -> Result<(), c_int> {
     controller::stop();
+    let had_engine = stats_monitor::is_running();
     stats_monitor::stop();
+    if had_engine {
+        observability::engine_stopped("app");
+    }
+    observability::flush();
     debug_assert_eq!(
         stats_monitor::running_count(),
         0,
@@ -2404,8 +2545,9 @@ fn on_event_impl(
         unsafe { CStr::from_ptr(kind) }.to_string_lossy().into_owned()
     };
     let payload = payload_bytes(data, data_len);
+    let high_frequency = kind_s == "uid.result";
     log_message(
-        1,
+        if high_frequency { 0 } else { 1 },
         &format!(
             "proxy: on_event module_id={module_id} kind={kind_s} len={}",
             payload.len()
@@ -2423,12 +2565,39 @@ fn on_event_impl(
             );
         }
         "vpn.network_changed" => {
-            // Kotlin already rebuilt the default interface; the datapath keeps
-            // running. Log for observability (no engine restart here).
-            log_message(1, "proxy: on_event vpn.network_changed");
+            // Kotlin rebuilt the default interface. Outbound bindings of pooled
+            // connections are now stale: flush meow's outbound adapters, TCP
+            // flows, UDP sessions and pooled DNS connections, and file the new
+            // interface label for the traffic ledger / logbook.
+            let detail = String::from_utf8_lossy(payload);
+            let detail = detail.trim();
+            let flush = if let Some(tunnel) = rules::active_tunnel() {
+                let flush = tunnel.flush_for_outbound_interface_change(
+                    meow_tunnel::tunnel::TrackedTcp::Cancel,
+                    std::iter::empty::<Arc<dyn meow_common::Proxy>>(),
+                );
+                log_message(
+                    1,
+                    &format!(
+                        "proxy: on_event vpn.network_changed detail={detail} flush tcp={} udp={} dns={} adapters={}",
+                        flush.tcp, flush.udp, flush.dns, flush.adapters
+                    ),
+                );
+                Some(flush)
+            } else {
+                log_message(
+                    1,
+                    &format!("proxy: on_event vpn.network_changed detail={detail} (no live tunnel)"),
+                );
+                None
+            };
+            observability::record_network_changed(detail, flush);
         }
         "uid.result" => match requests::handle_uid_result(payload) {
-            Ok(applied) => log_message(1, &format!("proxy: on_event uid.result applied={applied}")),
+            Ok(applied) => log_message(
+                0,
+                &format!("proxy: on_event uid.result applied={applied}"),
+            ),
             Err(e) => log_message(2, &format!("proxy: on_event uid.result rejected: {e}")),
         },
         _ => {}
@@ -4416,8 +4585,8 @@ mod abi_tests {
     /// `routing.get_mode` / `routing.set_mode` over the real C ABI: Global mode
     /// routes through the live GLOBAL group, direct/rule round-trip, invalid
     /// strings are 422, and a stopped engine degrades non-fatally.
-    #[test]
-    fn abi_routing_mode_switch_and_global_routing() {
+    #[tokio::test]
+    async fn abi_routing_mode_switch_and_global_routing() {
         use std::collections::HashMap;
         use std::sync::Arc;
 
@@ -4487,7 +4656,7 @@ mod abi_tests {
         let mut map: HashMap<SmolStr, Arc<dyn Proxy>> = HashMap::new();
         map.insert(SmolStr::from("GLOBAL"), global_group);
         map.insert(SmolStr::from("GLOBAL-MEMBER"), Arc::clone(&global) as Arc<dyn Proxy>);
-        tunnel.update_proxies(map);
+        crate::test_install_proxies(&tunnel, map);
 
         let metadata = Metadata {
             network: Network::Tcp,
@@ -4512,9 +4681,9 @@ mod abi_tests {
         assert_eq!(v["data"]["engineRunning"], true);
         assert_eq!(v["data"]["mode"], "global");
 
-        let (resolved, rule, _) = tunnel.inner().resolve_proxy(&metadata).unwrap();
-        assert_eq!(resolved.name(), "GLOBAL");
-        assert_eq!(&*rule, "Global");
+        let resolved = tunnel.inner().resolve_proxy(&metadata).await.unwrap();
+        assert_eq!(resolved.adapter.name(), "GLOBAL");
+        assert_eq!(&*resolved.rule_name, "Global");
 
         for (wire, expected) in [("direct", TunnelMode::Direct), ("rule", TunnelMode::Rule)] {
             let payload = format!(r#"{{"mode":"{wire}"}}"#);
@@ -4591,7 +4760,7 @@ mod abi_tests {
         ));
         let mut map: HashMap<SmolStr, Arc<dyn Proxy>> = HashMap::new();
         map.insert(SmolStr::from("G"), group);
-        tunnel.update_proxies(map);
+        crate::test_install_proxies(&tunnel, map);
 
         let (code, out) = call_with_payload(call, inst, "node.select", br#"{"group":"G","node":"B"}"#);
         assert_eq!(code, ABI_OK, "node.select: {}", String::from_utf8_lossy(&out));
@@ -5607,6 +5776,113 @@ rules:
 
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(destroy(inst), ABI_OK);
+    }
+
+    #[test]
+    fn refresh_all_stops_after_cancellation_and_keeps_collected_results() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use subscription::ImportedProfile;
+
+        let _g = ABI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let api = register_api();
+        let create = api.create.unwrap();
+        let call = api.call.unwrap();
+        let destroy = api.destroy.unwrap();
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("gstore-refresh-cancel-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = serde_json::to_vec(&serde_json::json!({
+            "data_dir": dir.display().to_string(),
+            "cache_dir": dir.display().to_string(),
+        }))
+        .unwrap();
+        let mut inst: u64 = 0;
+        assert_eq!(create(cfg.as_ptr(), cfg.len(), &mut inst), ABI_OK);
+        let imported = fixture_import_text(call, inst);
+        for id in ["p1", "p2", "p3"] {
+            let mut stored = imported.clone();
+            stored["source"]["origin"] = serde_json::json!("url");
+            stored["source"]["url"] = serde_json::json!(format!("http://127.0.0.1:9/{id}"));
+            let payload = serde_json::json!({ "id": id, "profile": stored }).to_string();
+            let (code, out) = call_with_payload(call, inst, "profile.create", payload.as_bytes());
+            assert_eq!(code, ABI_OK, "create {id}: {}", String::from_utf8_lossy(&out));
+        }
+        let inst_arc = instance_of(inst).unwrap();
+        let store = profile::ProfileStore::open(&inst_arc.data_dir).unwrap();
+
+        let mut fetched: ImportedProfile = serde_json::from_value(imported).unwrap();
+        fetched.source.origin = "url".to_string();
+        fetched.source.url = Some("http://127.0.0.1:9/sub".to_string());
+
+        let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let cancelled_check = std::sync::Arc::clone(&cancelled);
+        let cancelled_set = std::sync::Arc::clone(&cancelled);
+        let calls_count = std::sync::Arc::clone(&calls);
+        let (attempted, refreshed, skipped) = refresh_all_collect(
+            &inst_arc,
+            &store,
+            true,
+            8,
+            now_ms(),
+            move || cancelled_check.load(Ordering::SeqCst),
+            move |_| {
+                calls_count.fetch_add(1, Ordering::SeqCst);
+                cancelled_set.store(true, Ordering::SeqCst);
+                Ok(fetched.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(attempted, 1, "must stop before the second profile");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0].profile_id, "p1");
+        assert_eq!(refreshed[0].state, "done");
+        assert!(skipped.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(destroy(inst), ABI_OK);
+    }
+
+    #[test]
+    fn abi_cancel_signals_registered_tokens_and_is_instance_scoped() {
+        let _g = ABI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let api = register_api();
+        let create = api.create.unwrap();
+        let cancel = api.cancel.unwrap();
+        let destroy = api.destroy.unwrap();
+
+        let mut inst: u64 = 0;
+        assert_eq!(create(std::ptr::null(), 0, &mut inst), ABI_OK);
+        let token = cancel::begin(inst);
+        let req = CString::new("req-123").unwrap();
+        assert_eq!(cancel(inst, req.as_ptr()), ABI_OK);
+        assert!(token.is_cancelled(), "cancel must signal registered tokens");
+        drop(token);
+        assert_eq!(
+            cancel(inst, std::ptr::null()),
+            ABI_OK,
+            "null requestId is tolerated and no in-flight ops is a no-op"
+        );
+        assert_eq!(
+            cancel(inst.wrapping_add(999_999), req.as_ptr()),
+            ABI_ERR_NO_INSTANCE
+        );
+        assert_eq!(destroy(inst), ABI_OK);
+    }
+
+    #[test]
+    fn ok_serialized_matches_ok_envelope_without_double_wrapping() {
+        let value = serde_json::json!({ "a": 1, "b": ["x", "y"] });
+        let bytes = ok_serialized(&value).unwrap();
+        assert!(bytes.starts_with(br#"{"ok":true,"data":"#));
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["data"], value);
     }
 
     /// Todo 15: `log.set_level` filters at the source and `log.get` paginates by

@@ -159,6 +159,7 @@ class _WorkspaceFilesSheetState extends State<_WorkspaceFilesSheet> {
         subtitle: _previewSubtitle(),
         icon: const Icon(TablerIcons.file_text),
         maxHeightFactor: 0.85,
+        contentPadding: EdgeInsets.zero,
         headerTrailing: TextButton.icon(
           onPressed: _backToList,
           icon: const Icon(TablerIcons.arrow_left, size: 16),
@@ -179,6 +180,7 @@ class _WorkspaceFilesSheetState extends State<_WorkspaceFilesSheet> {
             : TablerIcons.folder,
       ),
       maxHeightFactor: 0.85,
+      contentPadding: EdgeInsets.zero,
       headerTrailing: TextButton.icon(
         onPressed: _switchWorkspace,
         icon: const Icon(TablerIcons.switch_horizontal, size: 16),
@@ -191,13 +193,13 @@ class _WorkspaceFilesSheetState extends State<_WorkspaceFilesSheet> {
   Widget _buildContent(ThemeData theme, ColorScheme scheme) {
     if (_loading) {
       return const Padding(
-        padding: EdgeInsets.all(AppSpacing.xl),
+        padding: AppSpacing.horizontalMD_verticalXL,
         child: Center(child: AppLoading(size: AppLoadingSize.medium)),
       );
     }
     if (_error != null) {
       return Padding(
-        padding: const EdgeInsets.all(AppSpacing.xl),
+        padding: AppSpacing.horizontalMD_verticalXL,
         child: Text(
           _error!,
           style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error),
@@ -206,7 +208,7 @@ class _WorkspaceFilesSheetState extends State<_WorkspaceFilesSheet> {
     }
     if (_files.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(AppSpacing.xl),
+        padding: AppSpacing.horizontalMD_verticalXL,
         child: Column(
           children: [
             Icon(
@@ -241,7 +243,7 @@ class _WorkspaceFilesSheetState extends State<_WorkspaceFilesSheet> {
             ListTile(
               dense: true,
               contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm,
+                horizontal: AppSpacing.md,
               ),
               leading: Icon(
                 _iconForPath(_files[i].path),
@@ -269,13 +271,13 @@ class _WorkspaceFilesSheetState extends State<_WorkspaceFilesSheet> {
   Widget _buildPreview(ThemeData theme, ColorScheme scheme) {
     if (_previewLoading) {
       return const Padding(
-        padding: EdgeInsets.all(AppSpacing.xl),
+        padding: AppSpacing.horizontalMD_verticalXL,
         child: Center(child: AppLoading(size: AppLoadingSize.medium)),
       );
     }
     if (_previewError != null) {
       return Padding(
-        padding: const EdgeInsets.all(AppSpacing.xl),
+        padding: AppSpacing.horizontalMD_verticalXL,
         child: Text(
           _previewError!,
           style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error),

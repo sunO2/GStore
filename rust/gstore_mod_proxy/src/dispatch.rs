@@ -13,6 +13,7 @@
 //! compiled Clash ruleset into the tunnel (an empty ruleset resolves to meow's
 //! built-in DIRECT adapter).
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
@@ -56,6 +57,10 @@ pub(crate) fn build_engine(resolver: Arc<meow_dns::Resolver>) -> Arc<meow_tunnel
         &resolver,
     ))));
     let tunnel = meow_tunnel::Tunnel::new(resolver);
+    // Record a per-connection note trace (fake-IP reversal, reverse lookup,
+    // matched rule, dial/close) served by `conn.detail` for live and recently
+    // closed flows.
+    tunnel.set_connection_notes(true);
     let tunnel = crate::rules::attach_tunnel(tunnel);
     tunnel.inner().clone()
 }
@@ -65,10 +70,15 @@ pub(crate) fn build_engine(resolver: Arc<meow_dns::Resolver>) -> Arc<meow_tunnel
 pub(crate) struct Dispatcher {
     tcp: tokio::task::JoinHandle<()>,
     udp: tokio::task::JoinHandle<()>,
+    /// Stops per-session UDP reply readers when the datapath shuts down.
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl Dispatcher {
     pub(crate) async fn shutdown(self) {
+        // Wake detached reply readers first; they hold `TunnelInner` clones and
+        // must exit before the engine is dropped.
+        let _ = self.shutdown_tx.send(true);
         self.tcp.abort();
         let _ = self.tcp.await;
         self.udp.abort();
@@ -77,6 +87,13 @@ impl Dispatcher {
         meow_common::clear_host_resolver();
     }
 }
+
+/// How often a UDP reply reader checks that its NAT session is still live and
+/// its idle clock has not expired. Mirrors meow-android's reply-reader loop.
+const UDP_REPLY_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+type UdpNatKey = (SocketAddr, SocketAddr);
+type UdpReplyReaders = Arc<Mutex<HashMap<UdpNatKey, Arc<meow_tunnel::udp::UdpSession>>>>;
 
 /// Consume the netstack flow handles and dispatch every accepted flow.
 ///
@@ -105,9 +122,11 @@ pub(crate) fn spawn(
     });
 
     let udp_inner = Arc::clone(&inner);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let udp = tokio::spawn(async move {
         let (send, mut recv) = udp.split();
         let send = Arc::new(send);
+        let reply_readers: UdpReplyReaders = Arc::new(Mutex::new(HashMap::new()));
         while let Ok((data, src, dst)) = recv.recv_from().await {
             if let Some(dns) = dns.as_ref() {
                 if dns.is_hijacked(&dst) {
@@ -126,14 +145,153 @@ pub(crate) fn spawn(
                 }
             }
             let inner = Arc::clone(&udp_inner);
+            let send = Arc::clone(&send);
+            let readers = Arc::clone(&reply_readers);
+            let shutdown = shutdown_rx.clone();
             tokio::spawn(async move {
-                let metadata = udp_metadata(src, dst);
-                meow_tunnel::udp::handle_udp(&inner, &data, src, metadata).await;
+                dispatch_udp(inner, data, src, dst, send, readers, shutdown).await;
             });
         }
     });
 
-    Dispatcher { tcp, udp }
+    Dispatcher {
+        tcp,
+        udp,
+        shutdown_tx,
+    }
+}
+
+/// Handle one TUN UDP datagram and ensure the session's reply path is running.
+///
+/// `meow_tunnel::udp::handle_udp` only dials the outbound NAT session and sends
+/// the datagram; replies are read from `UdpSession::conn` by a per-session task
+/// and written back to the TUN through the lwIP `UdpSendHalf`. Without this
+/// reader (borrowed from meow-android's tun2socks) ordinary UDP/QUIC traffic
+/// would only ever flow one way.
+async fn dispatch_udp(
+    inner: Arc<meow_tunnel::tunnel::TunnelInner>,
+    data: Vec<u8>,
+    src: SocketAddr,
+    dst: SocketAddr,
+    send: Arc<meow_lwip::UdpSendHalf>,
+    reply_readers: UdpReplyReaders,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut metadata = udp_metadata(src, dst);
+    // Derive the NAT key exactly as `handle_udp` does (fake-IP rewrite +
+    // resolution), so a session created below is the one we attach the reply
+    // reader to.
+    if matches!(
+        inner.pre_handle_metadata(&mut metadata),
+        meow_tunnel::tunnel::PreHandleVerdict::Drop
+    ) {
+        return;
+    }
+    inner.pre_resolve(&mut metadata).await;
+    if metadata.dst_ip.is_none() && !metadata.host.is_empty() {
+        metadata.dst_ip = inner.resolver().resolve_ip_real(&metadata.host).await;
+    }
+    let Some(resolved_ip) = metadata.dst_ip else {
+        return;
+    };
+    let key: UdpNatKey = (src, SocketAddr::new(resolved_ip, metadata.dst_port));
+
+    meow_tunnel::udp::handle_udp(&inner, &data, src, metadata).await;
+
+    let Some(session) = inner.nat_table.get(&key).map(|entry| Arc::clone(entry.value())) else {
+        return;
+    };
+    {
+        let mut readers = reply_readers.lock().unwrap_or_else(|e| e.into_inner());
+        if readers
+            .get(&key)
+            .is_some_and(|served| Arc::ptr_eq(served, &session))
+        {
+            return;
+        }
+        readers.insert(key, Arc::clone(&session));
+    }
+    spawn_udp_reply_reader(
+        key,
+        session,
+        src,
+        dst,
+        send,
+        inner,
+        reply_readers,
+        shutdown,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_udp_reply_reader(
+    key: UdpNatKey,
+    session: Arc<meow_tunnel::udp::UdpSession>,
+    app_src: SocketAddr,
+    app_dst: SocketAddr,
+    send: Arc<meow_lwip::UdpSendHalf>,
+    inner: Arc<meow_tunnel::tunnel::TunnelInner>,
+    reply_readers: UdpReplyReaders,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    tokio::spawn(async move {
+        let relay = relay_udp_replies(&session, move |payload| {
+            // Reply source = the destination the app originally sent to (a
+            // fake-IP address included); destination = the app's TUN address.
+            send.send_to(payload, &app_dst, &app_src)
+        });
+        tokio::pin!(relay);
+        // Poll the read future in place across ticks: cancelling a
+        // stream-framed packet conn read mid-datagram would desync it.
+        let mut check = tokio::time::interval(UDP_REPLY_CHECK_INTERVAL);
+        check.tick().await;
+        loop {
+            tokio::select! {
+                _ = &mut relay => break,
+                _ = check.tick() => {
+                    let live = inner
+                        .nat_table
+                        .get(&key)
+                        .is_some_and(|entry| Arc::ptr_eq(entry.value(), &session));
+                    if !live || session.idle_for() >= meow_tunnel::udp::DEFAULT_UDP_IDLE {
+                        break;
+                    }
+                }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+        // Compare-and-remove so a newer session under the same key keeps its
+        // NAT entry and its own reader.
+        inner
+            .nat_table
+            .remove_if(&key, |_, current| Arc::ptr_eq(current, &session));
+        let mut readers = reply_readers.lock().unwrap_or_else(|e| e.into_inner());
+        if readers
+            .get(&key)
+            .is_some_and(|served| Arc::ptr_eq(served, &session))
+        {
+            readers.remove(&key);
+        }
+    });
+}
+
+async fn relay_udp_replies<F>(
+    session: &meow_tunnel::udp::UdpSession,
+    mut deliver: F,
+) -> std::io::Result<()>
+where
+    F: FnMut(&[u8]) -> std::io::Result<()>,
+{
+    let mut buf = vec![0u8; 65535];
+    while let Ok((n, _from)) = session.conn.read_packet(&mut buf).await {
+        session.touch();
+        deliver(&buf[..n])?;
+    }
+    Ok(())
 }
 
 /// TLS ports sniffed even when capture is disabled, so `sniff_host` still fills
@@ -183,12 +341,32 @@ fn sniff_plan(config: &capture::CaptureConfig, port: u16) -> Option<sniff::Sniff
     None
 }
 
+/// Reverse-resolve a destination IP to a known domain through the DNS engine.
+/// Only consulted when capture is disabled, so the baseline first-flight sniff
+/// can be skipped when the host is already known (fake-IP / DNS mapping cache).
+fn dns_known_domain(ip: std::net::IpAddr) -> Option<String> {
+    let engine = crate::dns::engine()?;
+    let mapping = engine.domain_for_ip(ip)?;
+    if !mapping.domain_known {
+        return None;
+    }
+    let domain = mapping.domain.trim();
+    if domain.is_empty() {
+        None
+    } else {
+        Some(domain.to_string())
+    }
+}
+
 /// Handle one accepted TCP flow.
 ///
 /// The sniffer runs first so the gate can consult the SNI host; its prefetched
-/// bytes are replayed verbatim. A gate hit hands the stream to an isolated MITM
-/// task; a miss (or any MITM init failure) falls back to the unchanged
-/// [`meow_tunnel::tcp::handle_tcp`] pass-through.
+/// bytes are replayed verbatim. When capture is disabled and DNS already
+/// reverse-maps the destination IP to a domain, the baseline sniff is skipped
+/// and that domain seeds `metadata.sniff_host` (routing/conn attribution is
+/// preserved without touching the routing destination). A gate hit hands the
+/// stream to an isolated MITM task; a miss (or any MITM init failure) falls
+/// back to the unchanged [`meow_tunnel::tcp::handle_tcp`] pass-through.
 pub(crate) async fn handle_flow<S>(
     inner: Arc<meow_tunnel::tunnel::TunnelInner>,
     src: SocketAddr,
@@ -200,14 +378,28 @@ pub(crate) async fn handle_flow<S>(
 {
     let mut metadata = tcp_metadata(src, dst);
     let config = capture::config();
+    let plan = sniff_plan(&config, dst.port());
+    // Capture-off fast path: if DNS already knows this destination, skip the
+    // baseline first-flight read and reuse the known domain as `sniff_host`.
+    // Capture-enabled flows and lookup misses keep the original sniff path.
+    let dns_domain = if !config.enabled && plan.is_some() {
+        dns_known_domain(dst.ip())
+    } else {
+        None
+    };
     // Prefetch the first flight, then replay it before the live stream so the
     // tunnel sees every byte in order.
-    let plan = sniff_plan(&config, dst.port());
-    let sniff_proto = plan.map(|p| p.proto);
-    let (prefix, host) = sniffer.sniff_prefix(&mut stream, plan).await;
-    if let Some(h) = host.as_deref() {
-        metadata.sniff_host = h.into();
-    }
+    let (prefix, host, sniff_proto) = if let Some(domain) = dns_domain {
+        metadata.sniff_host = domain.as_str().into();
+        (Vec::new(), Some(domain), None)
+    } else {
+        let sniff_proto = plan.map(|p| p.proto);
+        let (prefix, host) = sniffer.sniff_prefix(&mut stream, plan).await;
+        if let Some(h) = host.as_deref() {
+            metadata.sniff_host = h.into();
+        }
+        (prefix, host, sniff_proto)
+    };
 
     // App attribution is only resolved when it is the sole possible decider.
     let app = if capture::needs_app_resolution(&config, dst.port())
@@ -678,8 +870,8 @@ mod tests {
 
     /// The engine builds with an empty route table and resolves every flow to
     /// meow's DIRECT fallback without panicking.
-    #[test]
-    fn engine_builds_with_direct_fallback() {
+    #[tokio::test]
+    async fn engine_builds_with_direct_fallback() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         crate::rules::reset_for_tests();
         let resolver = Arc::new(meow_dns::Resolver::new(
@@ -695,11 +887,12 @@ mod tests {
             "10.10.0.2:40000".parse().unwrap(),
             "1.1.1.1:443".parse().unwrap(),
         );
-        let (proxy, rule, _payload) = inner
+        let resolved = inner
             .resolve_proxy(&metadata)
+            .await
             .expect("empty route table must fall back to DIRECT");
-        assert_eq!(proxy.name(), "DIRECT");
-        assert_eq!(&*rule, "Final");
+        assert_eq!(resolved.adapter.name(), "DIRECT");
+        assert_eq!(&*resolved.rule_name, "Final");
     }
 
     /// The `ProxyConn` wrapper relays bytes both directions, which is what
@@ -2875,5 +3068,440 @@ mod mitm_e2e_tests {
                 "an early full header must stop well under 400ms, took {elapsed:?}"
             );
         });
+    }
+}
+
+/// R6: when capture is disabled and DNS already knows the destination IP
+/// (fake-IP / mapping cache), `handle_flow` skips the baseline first-flight
+/// sniff and seeds `metadata.sniff_host`. Unknown IPs and capture-enabled flows
+/// keep the original sniff/gate path.
+#[cfg(all(test, unix))]
+mod dns_known_domain_tests {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex as StdMutex;
+
+    use meow_common::{
+        AdapterType, DelayHistory, MeowError, Proxy, ProxyAdapter, ProxyHealth, ProxyPacketConn,
+        Result as MeowResult, Rule,
+    };
+    use smol_str::SmolStr;
+    use tokio::io::AsyncWriteExt;
+
+    use super::*;
+    use crate::capture::{self, CaptureConfig};
+    use crate::dns::{DnsConfig, DnsModeKind};
+    use crate::TEST_SERIAL as SERIAL;
+
+    /// Counts `poll_read` calls so "skipped the baseline sniff" is observable
+    /// without timing assumptions.
+    struct CountingIo<S> {
+        inner: S,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl<S: AsyncRead + Unpin> AsyncRead for CountingIo<S> {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let me = self.get_mut();
+            me.reads.fetch_add(1, Ordering::SeqCst);
+            Pin::new(&mut me.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl<S: AsyncWrite + Unpin> AsyncWrite for CountingIo<S> {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let me = self.get_mut();
+            Pin::new(&mut me.inner).poll_write(cx, buf)
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let me = self.get_mut();
+            Pin::new(&mut me.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let me = self.get_mut();
+            Pin::new(&mut me.inner).poll_shutdown(cx)
+        }
+    }
+
+    /// Records the metadata seen at dial time and fails fast, so a routed flow
+    /// ends without touching the network.
+    struct RecordingProxy {
+        name: String,
+        health: ProxyHealth,
+        seen: Arc<StdMutex<Vec<Metadata>>>,
+    }
+
+    impl RecordingProxy {
+        fn new(name: &str, seen: Arc<StdMutex<Vec<Metadata>>>) -> Self {
+            Self {
+                name: name.to_string(),
+                health: ProxyHealth::new(),
+                seen,
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProxyAdapter for RecordingProxy {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn adapter_type(&self) -> AdapterType {
+            AdapterType::Direct
+        }
+
+        fn addr(&self) -> &str {
+            ""
+        }
+
+        fn support_udp(&self) -> bool {
+            false
+        }
+
+        async fn dial_tcp(&self, metadata: &Metadata) -> MeowResult<Box<dyn ProxyConn>> {
+            self.seen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(metadata.clone());
+            Err(MeowError::NotSupported("test recording proxy".into()))
+        }
+
+        async fn dial_udp(&self, _metadata: &Metadata) -> MeowResult<Box<dyn ProxyPacketConn>> {
+            Err(MeowError::NotSupported("test recording proxy".into()))
+        }
+
+        fn health(&self) -> &ProxyHealth {
+            &self.health
+        }
+    }
+
+    impl Proxy for RecordingProxy {
+        fn alive(&self) -> bool {
+            true
+        }
+
+        fn alive_for_url(&self, _url: &str) -> bool {
+            true
+        }
+
+        fn last_delay(&self) -> u16 {
+            0
+        }
+
+        fn last_delay_for_url(&self, _url: &str) -> u16 {
+            0
+        }
+
+        fn delay_history(&self) -> Vec<DelayHistory> {
+            Vec::new()
+        }
+    }
+
+    fn build_tunnel(
+        rules: &[&str],
+        seen: Arc<StdMutex<Vec<Metadata>>>,
+    ) -> Arc<meow_tunnel::tunnel::TunnelInner> {
+        let resolver = Arc::new(meow_dns::Resolver::new(
+            Vec::new(),
+            Vec::new(),
+            meow_common::DnsMode::Normal,
+            meow_trie::DomainTrie::new(),
+            false,
+            false,
+        ));
+        let tunnel = meow_tunnel::Tunnel::new(resolver);
+        let parsed: Vec<Box<dyn Rule>> = rules
+            .iter()
+            .map(|line| {
+                meow_rules::parser::parse_rule(line, &meow_rules::ParserContext::empty())
+                    .expect("test rule parses")
+            })
+            .collect();
+        tunnel.update_rules(parsed);
+        let proxy: Arc<dyn Proxy> = Arc::new(RecordingProxy::new("CAP", seen));
+        let mut proxies: HashMap<SmolStr, Arc<dyn Proxy>> = HashMap::new();
+        proxies.insert(SmolStr::from("CAP"), proxy);
+        crate::test_install_proxies(&tunnel, proxies);
+        tunnel.inner().clone()
+    }
+
+    fn install_fake_ip_engine() -> Arc<crate::dns::DnsEngine> {
+        let cfg = DnsConfig {
+            mode: DnsModeKind::FakeIp,
+            nameservers: vec!["127.0.0.1".to_string()],
+            ..Default::default()
+        };
+        crate::dns::set_config(cfg).expect("fake-ip engine installs")
+    }
+
+    #[test]
+    fn handle_flow_skips_baseline_sniff_for_known_fake_ip() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        capture::reset_for_tests();
+        crate::requests::reset_for_tests();
+        let engine = install_fake_ip_engine();
+        let fake = engine
+            .resolver()
+            .fakeip_pool_over("198.18.0.0/16".parse().unwrap())
+            .expect("v4 fake-ip pool installed")
+            .lookup("known.dispatch.test");
+
+        let rt = crate::bounded_runtime().expect("bounded_runtime");
+        rt.block_on(async {
+            let seen = Arc::new(StdMutex::new(Vec::new()));
+            let inner = build_tunnel(
+                &["DOMAIN,known.dispatch.test,CAP", "MATCH,DIRECT"],
+                Arc::clone(&seen),
+            );
+            let reads = Arc::new(AtomicUsize::new(0));
+            let (_client, server) = tokio::io::duplex(64 * 1024);
+            let server = CountingIo {
+                inner: server,
+                reads: Arc::clone(&reads),
+            };
+            let src: SocketAddr = "10.0.0.3:40000".parse().unwrap();
+            let dst: SocketAddr = format!("{fake}:443").parse().unwrap();
+            let sniffer = Arc::new(sniff::Sniffer::default_enabled());
+            let flow = tokio::spawn(handle_flow(Arc::clone(&inner), src, dst, server, sniffer));
+            // Send nothing: a baseline sniff would block ~100 ms and poll the
+            // stream; the DNS-known fast path must return without reading.
+            tokio::time::timeout(Duration::from_secs(1), flow)
+                .await
+                .expect("known-DNS flow must not wait for a baseline sniff")
+                .expect("flow task");
+            assert_eq!(
+                reads.load(Ordering::SeqCst),
+                0,
+                "no first-flight read when DNS already knows the domain"
+            );
+            let seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(seen.len(), 1, "the flow must reach proxy routing");
+            assert_eq!(seen[0].sniff_host, "known.dispatch.test");
+            assert_eq!(seen[0].rule_host(), "known.dispatch.test");
+            // meow 0.31's pre_handle_metadata resolves the fake-IP mapping back
+            // to its hostname before dialing (the flow never routes by a fake IP).
+            assert_eq!(
+                seen[0].host, "known.dispatch.test",
+                "fake-IP destination maps back to its DNS hostname"
+            );
+            assert_eq!(seen[0].dst_ip, None, "fake-IP literal is cleared for dialing");
+        });
+
+        capture::reset_for_tests();
+        crate::requests::reset_for_tests();
+    }
+
+    #[test]
+    fn handle_flow_keeps_baseline_sniff_for_unknown_ip() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        capture::reset_for_tests();
+        crate::requests::reset_for_tests();
+        let _engine = install_fake_ip_engine();
+
+        let rt = crate::bounded_runtime().expect("bounded_runtime");
+        rt.block_on(async {
+            let seen = Arc::new(StdMutex::new(Vec::new()));
+            let inner = build_tunnel(
+                &["DOMAIN,sniffed.dispatch.test,CAP", "MATCH,DIRECT"],
+                Arc::clone(&seen),
+            );
+            let reads = Arc::new(AtomicUsize::new(0));
+            let (mut client, server) = tokio::io::duplex(64 * 1024);
+            let server = CountingIo {
+                inner: server,
+                reads: Arc::clone(&reads),
+            };
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: sniffed.dispatch.test\r\n\r\n")
+                .await
+                .expect("write request head");
+            client.flush().await.expect("flush");
+            let src: SocketAddr = "10.0.0.3:40000".parse().unwrap();
+            let dst: SocketAddr = "203.0.113.9:80".parse().unwrap();
+            let sniffer = Arc::new(sniff::Sniffer::default_enabled());
+            let flow = tokio::spawn(handle_flow(Arc::clone(&inner), src, dst, server, sniffer));
+            tokio::time::timeout(Duration::from_secs(2), flow)
+                .await
+                .expect("baseline sniff flow completes")
+                .expect("flow task");
+            assert!(
+                reads.load(Ordering::SeqCst) > 0,
+                "an unknown IP must still go through the baseline sniff"
+            );
+            let seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(seen.len(), 1, "the sniffed host must route to CAP");
+            assert_eq!(seen[0].sniff_host, "sniffed.dispatch.test");
+            assert_eq!(seen[0].rule_host(), "sniffed.dispatch.test");
+        });
+
+        capture::reset_for_tests();
+        crate::requests::reset_for_tests();
+    }
+
+    #[test]
+    fn handle_flow_with_capture_enabled_still_sniffs_despite_known_dns_ip() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        capture::reset_for_tests();
+        crate::requests::reset_for_tests();
+        let engine = install_fake_ip_engine();
+        let fake = engine
+            .resolver()
+            .fakeip_pool_over("198.18.0.0/16".parse().unwrap())
+            .expect("v4 fake-ip pool installed")
+            .lookup("dns-only.dispatch.test");
+
+        let rt = crate::bounded_runtime().expect("bounded_runtime");
+        rt.block_on(async {
+            capture::set_config(CaptureConfig {
+                enabled: true,
+                tls_ports: vec![443],
+                domain_allowlist: vec!["allowed.only.test".to_string()],
+                ..CaptureConfig::default()
+            });
+            let seen = Arc::new(StdMutex::new(Vec::new()));
+            let inner = build_tunnel(
+                &["DOMAIN,caught.dispatch.test,CAP", "MATCH,DIRECT"],
+                Arc::clone(&seen),
+            );
+            let reads = Arc::new(AtomicUsize::new(0));
+            let (mut client, server) = tokio::io::duplex(64 * 1024);
+            let server = CountingIo {
+                inner: server,
+                reads: Arc::clone(&reads),
+            };
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: caught.dispatch.test\r\n\r\n")
+                .await
+                .expect("write request head");
+            client.flush().await.expect("flush");
+            let src: SocketAddr = "10.0.0.3:40000".parse().unwrap();
+            let dst: SocketAddr = format!("{fake}:80").parse().unwrap();
+            let sniffer = Arc::new(sniff::Sniffer::default_enabled());
+            let flow = tokio::spawn(handle_flow(Arc::clone(&inner), src, dst, server, sniffer));
+            tokio::time::timeout(Duration::from_secs(2), flow)
+                .await
+                .expect("capture-enabled flow completes")
+                .expect("flow task");
+            assert!(
+                reads.load(Ordering::SeqCst) > 0,
+                "capture-enabled flows must keep the original sniff path"
+            );
+            let seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(seen.len(), 1, "the gate-miss passthrough still routes");
+            assert_eq!(
+                seen[0].sniff_host, "caught.dispatch.test",
+                "sniffed host wins over the DNS mapping while capture is enabled"
+            );
+        });
+
+        capture::reset_for_tests();
+        crate::requests::reset_for_tests();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod udp_reply_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex as StdMutex;
+
+    use meow_common::{MeowError, ProxyPacketConn, Result as MeowResult};
+
+    /// Packet conn serving a fixed sequence of replies, then EOF.
+    struct ScriptedPacketConn {
+        replies: StdMutex<VecDeque<Vec<u8>>>,
+        writes: AtomicUsize,
+    }
+
+    impl ScriptedPacketConn {
+        fn new(replies: Vec<Vec<u8>>) -> Self {
+            Self {
+                replies: StdMutex::new(replies.into_iter().collect()),
+                writes: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProxyPacketConn for ScriptedPacketConn {
+        async fn read_packet(&self, buf: &mut [u8]) -> MeowResult<(usize, SocketAddr)> {
+            let next = self
+                .replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop_front();
+            match next {
+                Some(reply) => {
+                    let n = reply.len().min(buf.len());
+                    buf[..n].copy_from_slice(&reply[..n]);
+                    Ok((n, "127.0.0.1:53".parse().unwrap()))
+                }
+                None => Err(MeowError::Io(std::io::Error::from(
+                    std::io::ErrorKind::UnexpectedEof,
+                ))),
+            }
+        }
+
+        async fn write_packet(&self, buf: &[u8], _addr: &SocketAddr) -> MeowResult<usize> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(buf.len())
+        }
+
+        fn local_addr(&self) -> MeowResult<SocketAddr> {
+            Ok("127.0.0.1:40000".parse().unwrap())
+        }
+
+        fn close(&self) -> MeowResult<()> {
+            Ok(())
+        }
+    }
+
+    fn session(replies: Vec<Vec<u8>>) -> Arc<meow_tunnel::udp::UdpSession> {
+        Arc::new(meow_tunnel::udp::UdpSession::new(
+            Box::new(ScriptedPacketConn::new(replies)),
+            Arc::from("DIRECT"),
+        ))
+    }
+
+    #[tokio::test]
+    async fn relay_udp_replies_delivers_every_reply_in_order() {
+        let session = session(vec![b"pong-1".to_vec(), b"pong-2".to_vec()]);
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        let result = relay_udp_replies(&session, |payload| {
+            got.push(payload.to_vec());
+            Ok(())
+        })
+        .await;
+        assert!(result.is_ok(), "EOF from packet conn is a clean shutdown");
+        assert_eq!(got, vec![b"pong-1".to_vec(), b"pong-2".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn relay_udp_replies_stops_when_tun_delivery_fails() {
+        let session = session(vec![b"pong-1".to_vec(), b"pong-2".to_vec()]);
+        let mut delivered = Vec::new();
+        let result = relay_udp_replies(&session, |payload| {
+            delivered.push(payload.to_vec());
+            Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "tun queue full",
+            ))
+        })
+        .await;
+        assert!(result.is_err(), "delivery failure is surfaced to the reader");
+        assert_eq!(delivered, vec![b"pong-1".to_vec()], "no further reads after failure");
     }
 }

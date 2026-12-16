@@ -217,11 +217,7 @@ class _PerfOverlayTileState extends State<PerfOverlayTile> {
     );
 
     return Column(
-      children: [
-        switchTile,
-        if (_running) _buildModeRow(context),
-        targetTile,
-      ],
+      children: [switchTile, if (_running) _buildModeRow(context), targetTile],
     );
   }
 
@@ -236,10 +232,7 @@ class _PerfOverlayTileState extends State<PerfOverlayTile> {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              '显示模式',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
+            child: Text('显示模式', style: Theme.of(context).textTheme.bodyMedium),
           ),
           AppSegmentedButton<String>(
             key: const Key('perf_overlay_mode'),
@@ -344,9 +337,12 @@ class _OverlayTargetPickerSheetState extends State<_OverlayTargetPickerSheet> {
                 itemBuilder: (context, index) {
                   final app = apps[index];
                   return ListTile(
+                    contentPadding: EdgeInsets.zero,
                     dense: true,
                     leading: Icon(
-                      app.isSystem ? TablerIcons.brand_android : TablerIcons.apps,
+                      app.isSystem
+                          ? TablerIcons.brand_android
+                          : TablerIcons.apps,
                       size: AppTypography.iconMD,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

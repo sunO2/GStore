@@ -21,7 +21,7 @@ class DiscoveryAddAppSearchSheet extends StatefulWidget {
 
   /// 保存到渠道回调（返回类型化结果）
   final Future<SearchSaveOutcome> Function(String code, AppSummary appInfo)
-      onSaveToChannel;
+  onSaveToChannel;
 
   /// 选中渠道变化回调（持久化）
   final Future<void> Function(List<String> codes) onSelectionChanged;
@@ -74,8 +74,9 @@ class _DiscoveryAddAppSearchSheetState
     // 初始选中 = 记忆的选中（过滤无效渠道）；
     // 为空时优先默认 fdroid，否则取第一个可用渠道。
     final validCodes = widget.channels.map((c) => c.code).toSet();
-    final initial =
-        widget.initialSelectedCodes.where(validCodes.contains).toSet();
+    final initial = widget.initialSelectedCodes
+        .where(validCodes.contains)
+        .toSet();
     if (initial.isNotEmpty) {
       _selectedCodes = initial;
     } else if (validCodes.contains('fdroid')) {
@@ -277,10 +278,7 @@ class _DiscoveryAddAppSearchSheetState
             width: double.infinity,
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.sm,
-              ),
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
               child: Row(
                 children: widget.channels.map((channel) {
                   final code = channel.code;
@@ -309,12 +307,7 @@ class _DiscoveryAddAppSearchSheetState
 
           // 搜索输入框
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              AppSpacing.md,
-              AppSpacing.lg,
-              AppSpacing.md,
-            ),
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
             child: TextField(
               controller: _searchController,
               focusNode: _focusNode,
@@ -344,12 +337,7 @@ class _DiscoveryAddAppSearchSheetState
 
           if (!_searching && _searchError != null && _results.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                0,
-                AppSpacing.lg,
-                AppSpacing.sm,
-              ),
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
               child: Row(
                 children: [
                   Icon(
@@ -372,12 +360,7 @@ class _DiscoveryAddAppSearchSheetState
 
           if (!_searching && _searched && _results.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                0,
-                AppSpacing.lg,
-                AppSpacing.xs,
-              ),
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
@@ -390,9 +373,7 @@ class _DiscoveryAddAppSearchSheetState
             ),
 
           // 搜索结果
-          Flexible(
-            child: _buildResultArea(context),
-          ),
+          Flexible(child: _buildResultArea(context)),
         ],
       ),
     );
@@ -406,9 +387,7 @@ class _DiscoveryAddAppSearchSheetState
     if (_searching) {
       return const Padding(
         padding: EdgeInsets.all(AppSpacing.xxl),
-        child: Center(
-          child: AppLoading(size: AppLoadingSize.medium),
-        ),
+        child: Center(child: AppLoading(size: AppLoadingSize.medium)),
       );
     }
 
@@ -451,6 +430,7 @@ class _DiscoveryAddAppSearchSheetState
         final rowScheme = Theme.of(context).colorScheme;
         final rowTextTheme = Theme.of(context).textTheme;
         return ListTile(
+          contentPadding: EdgeInsets.zero,
           leading: AppIcon(
             url: app.icon,
             width: 40,
@@ -536,9 +516,7 @@ class _DiscoveryAddAppSearchSheetState
     }
 
     return FilledButton.tonal(
-      style: FilledButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-      ),
+      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
       onPressed: saving ? null : () => _saveToChannel(code, app),
       child: saving
           ? const AppLoading(size: AppLoadingSize.small)
@@ -560,10 +538,7 @@ class _DiscoveryAddAppSearchSheetState
       appLog.error('_AddAppSearchSheet: 保存 $key 失败 - $e');
       if (!mounted) return;
       setState(() => _savingKeys.remove(key));
-      AppDialogs.showError(
-        '${app.name} 保存到$channelName失败：$e',
-        title: '添加失败',
-      );
+      AppDialogs.showError('${app.name} 保存到$channelName失败：$e', title: '添加失败');
       return;
     }
     if (!mounted) return;

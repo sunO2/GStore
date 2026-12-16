@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -192,6 +193,10 @@ class ProxyVpnService : VpnService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var packageChangeReceiver: BroadcastReceiver? = null
 
+    /** 上次已上报的网络签名（事件 + 接口标签），用于回调去重。 */
+    @Volatile
+    private var lastNetworkSignature: String? = null
+
     /**
      * 拆除幂等守卫：同一生命周期内只真正拆除一次。用户连点断开、ACTION_STOP 之后
      * 系统紧跟的 onDestroy() 都不会重复调用 nativeStopTunnel()/stopForeground()。
@@ -286,6 +291,7 @@ class ProxyVpnService : VpnService() {
         tornDown = false
         // 新一轮启动：fd 尚未安装，等待方必须看到 false 直到 nativeSetTunFd 返回。
         tunFdInstalled = false
+        lastNetworkSignature = null
 
         // 1. 先缓存服务引用并安装 protect：保证 establish() 之后 Rust 打开的每个
         //    出站 socket 都已在 protect seam 之上。
@@ -345,8 +351,8 @@ class ProxyVpnService : VpnService() {
         if (networkCallback != null) return
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = onNetworkChanged("available")
-            override fun onLost(network: Network) = onNetworkChanged("lost")
+            override fun onAvailable(network: Network) = onNetworkChanged("available", network)
+            override fun onLost(network: Network) = onNetworkChanged("lost", null)
         }
         runCatching { cm.registerDefaultNetworkCallback(callback) }
             .onSuccess { networkCallback = callback }
@@ -361,10 +367,39 @@ class ProxyVpnService : VpnService() {
         }
     }
 
-    private fun onNetworkChanged(event: String) {
+    private fun activeNetworkInterface(network: Network?): String {
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return "Other"
+            val target = network ?: cm.activeNetwork ?: return "None"
+            val caps = cm.getNetworkCapabilities(target) ?: return "Other"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                else -> "Other"
+            }
+        } catch (_: Throwable) {
+            "Other"
+        }
+    }
+
+    private fun onNetworkChanged(event: String, network: Network?) {
+        val iface = activeNetworkInterface(network)
+        val signature = "$event|$iface"
+        if (signature == lastNetworkSignature) {
+            Log.d(TAG, "底层网络变化重复($signature)，忽略")
+            return
+        }
+        lastNetworkSignature = signature
         runCatching { setUnderlyingNetworks(null) }
-        runCatching { nativeVpnEvent("network_changed", event) }
-        Log.i(TAG, "底层网络变化($event)：已重建默认接口")
+        // JSON detail lets Rust update the traffic-ledger interface label in
+        // addition to flushing stale outbound bindings.
+        val detail = runCatching {
+            JSONObject().put("event", event).put("interface", iface).toString()
+        }.getOrDefault(event)
+        runCatching { nativeVpnEvent("network_changed", detail) }
+        Log.i(TAG, "底层网络变化($event, $iface)：已重建默认接口")
     }
 
     /**
@@ -468,6 +503,7 @@ class ProxyVpnService : VpnService() {
         tornDown = true
         unregisterNetworkCallback()
         unregisterPackageChangeReceiver()
+        lastNetworkSignature = null
         isRunning = false
         // fd 随拆除失效：等待方不得再认为 fd 可用。
         tunFdInstalled = false

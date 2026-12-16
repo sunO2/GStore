@@ -484,7 +484,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const Key('proxy_nodes_sheet_member_AUTO')),
-        matching: find.text('端子组'),
+        matching: find.text('节点组'),
       ),
       findsOneWidget,
     );
@@ -652,7 +652,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('端子加载失败'), findsOneWidget);
+    expect(find.text('节点加载失败'), findsOneWidget);
     expect(find.text('订阅不存在'), findsOneWidget);
     expect(find.byKey(const Key('proxy_nodes_retry')), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -694,7 +694,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('暂无端子'), findsOneWidget);
+    expect(find.text('暂无节点'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await facade.controller.close();
@@ -1616,7 +1616,7 @@ void main() {
     ]);
     expect(find.text('该分组未在当前引擎生效，请重试或重新连接'), findsOneWidget);
     // 不再暴露原始错误消息。
-    expect(find.textContaining('切换端子失败'), findsNothing);
+    expect(find.textContaining('切换节点失败'), findsNothing);
     expect(find.text('分组不存在'), findsNothing);
     expect(tester.takeException(), isNull);
 

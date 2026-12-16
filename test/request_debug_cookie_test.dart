@@ -82,6 +82,7 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async {
     calls.add(<String, Object?>{
@@ -729,6 +730,43 @@ void main() {
 
       expect(find.byKey(const Key('cookie-manager-add-error')), findsOneWidget);
       expect(jar.isEmpty, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('大量 Cookie 懒加载：只构建视口附近条目', (tester) async {
+      final jar = DebugCookieJar();
+      jar.store(
+        'many.example',
+        <String, List<String>>{
+          'set-cookie': <String>[
+            for (var i = 0; i < 300; i++) 'c$i=v$i; Path=/',
+          ],
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: CookieManagerSheet(jar: jar))),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('cookie-manager-item-many.example-c0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('cookie-manager-item-many.example-c299')),
+        findsNothing,
+        reason: '屏幕外 Cookie 不应被提前构建',
+      );
+      var built = 0;
+      for (var i = 0; i < 300; i++) {
+        if (find
+            .byKey(Key('cookie-manager-item-many.example-c$i'))
+            .evaluate()
+            .isNotEmpty) {
+          built++;
+        }
+      }
+      expect(built, lessThan(300));
       expect(tester.takeException(), isNull);
     });
   });

@@ -74,13 +74,38 @@ class _RequestDebugEnvironmentSectionState
     );
     if (result == null || !mounted) return;
     if (environment == null) {
-      _facade.store.addEnvironment(name: result.name, vars: result.vars);
+      _facade.store.addEnvironment(
+        name: result.name,
+        vars: result.vars,
+        secretVars: result.secretVars,
+      );
     } else {
       _facade.store.updateEnvironment(result);
     }
     final ok = await _persist();
     if (!mounted || !ok) return;
     AppDialogs.showSuccess(environment == null ? '环境已创建' : '环境已保存');
+  }
+
+  /// 复制环境：沿用 [RequestDebugStore.addEnvironment] 生成新 id，复制名称
+  /// （追加唯一「副本」后缀）、全部变量与密钥标记，并落盘。
+  Future<void> _duplicateEnvironment(DebugEnvironment environment) async {
+    final store = _facade.store;
+    final existingNames = store.environments.map((e) => e.name).toSet();
+    var copyName = '${environment.name} 副本';
+    var suffix = 2;
+    while (existingNames.contains(copyName)) {
+      copyName = '${environment.name} 副本 $suffix';
+      suffix++;
+    }
+    store.addEnvironment(
+      name: copyName,
+      vars: Map<String, String>.of(environment.vars),
+      secretVars: Set<String>.of(environment.secretVars),
+    );
+    final ok = await _persist();
+    if (!mounted || !ok) return;
+    AppDialogs.showSuccess('环境已复制');
   }
 
   Future<void> _delete(DebugEnvironment environment) async {
@@ -114,10 +139,10 @@ class _RequestDebugEnvironmentSectionState
 
   /// 把当前环境导出为 JSON 文件。
   Future<void> _exportEnvironments() => exportDebugEnvironments(
-        context,
-        _facade.store.environments,
-        saveFile: widget.saveFile,
-      );
+    context,
+    _facade.store.environments,
+    saveFile: widget.saveFile,
+  );
 
   // ==================== 构建 ====================
 
@@ -138,13 +163,13 @@ class _RequestDebugEnvironmentSectionState
           child: store.environments.isEmpty
               ? _buildEmpty(context)
               : displayed.isEmpty
-                  ? _buildSearchEmpty(context)
-                  : ListView.builder(
-                      padding: AppSpacing.onlyVerticalSM,
-                      itemCount: displayed.length,
-                      itemBuilder: (context, index) =>
-                          _buildEnvironment(context, displayed[index]),
-                    ),
+              ? _buildSearchEmpty(context)
+              : ListView.builder(
+                  padding: AppSpacing.onlyVerticalSM,
+                  itemCount: displayed.length,
+                  itemBuilder: (context, index) =>
+                      _buildEnvironment(context, displayed[index]),
+                ),
         ),
       ],
     );
@@ -238,6 +263,8 @@ class _RequestDebugEnvironmentSectionState
           switch (value) {
             case 'edit':
               _openEditor(environment);
+            case 'duplicate':
+              _duplicateEnvironment(environment);
             case 'delete':
               _delete(environment);
           }
@@ -247,6 +274,11 @@ class _RequestDebugEnvironmentSectionState
             key: Key('request-debug-environment-edit-${environment.id}'),
             value: 'edit',
             child: const Text('编辑'),
+          ),
+          PopupMenuItem<String>(
+            key: Key('request-debug-environment-duplicate-${environment.id}'),
+            value: 'duplicate',
+            child: const Text('复制环境'),
           ),
           PopupMenuItem<String>(
             key: Key('request-debug-environment-delete-${environment.id}'),
@@ -343,14 +375,15 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
     super.initState();
     _name = TextEditingController(text: widget.environment?.name ?? '');
     final vars = widget.environment?.vars ?? const <String, String>{};
-    final secretVars =
-        widget.environment?.secretVars ?? const <String>{};
+    final secretVars = widget.environment?.secretVars ?? const <String>{};
     for (final entry in vars.entries) {
-      _rows.add(_EnvVarRow(
-        key: entry.key,
-        value: entry.value,
-        secret: secretVars.contains(entry.key),
-      ));
+      _rows.add(
+        _EnvVarRow(
+          key: entry.key,
+          value: entry.value,
+          secret: secretVars.contains(entry.key),
+        ),
+      );
     }
     if (_rows.isEmpty) _rows.add(_EnvVarRow());
   }
@@ -387,12 +420,14 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
       vars[key] = row.value.text;
       if (row.secret) secretVars.add(key);
     }
-    Navigator.of(context).pop(DebugEnvironment(
-      id: widget.environment?.id ?? '',
-      name: name,
-      vars: vars,
-      secretVars: secretVars,
-    ));
+    Navigator.of(context).pop(
+      DebugEnvironment(
+        id: widget.environment?.id ?? '',
+        name: name,
+        vars: vars,
+        secretVars: secretVars,
+      ),
+    );
   }
 
   @override
@@ -402,7 +437,6 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
       title: widget.environment == null ? '新建环境' : '编辑环境',
       subtitle: '键值对供 {{变量}} 替换使用',
       icon: const ColoredAliIcon(icon: TablerIcons.variable),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -418,9 +452,7 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
           const SizedBox(height: AppSpacing.lg),
           Row(
             children: [
-              Expanded(
-                child: Text('变量', style: theme.textTheme.titleSmall),
-              ),
+              Expanded(child: Text('变量', style: theme.textTheme.titleSmall)),
               TextButton.icon(
                 key: const Key('request-debug-env-var-add'),
                 onPressed: _addRow,
@@ -481,60 +513,93 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
     return Padding(
       key: key,
       padding: AppSpacing.onlyBottomSM,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // 显式拖拽手柄：buildDefaultDragHandles:false 下唯一拖拽入口；
-          // 按下即先移除焦点，规避聚焦 TextField 参与拖拽时的 LeaderLayer 断言。
-          if (_rows.length >= 2)
-            SizedBox(
-              width: 40,
-              height: 40,
-              child: Listener(
-                key: Key('request-debug-env-drag-$index'),
-                onPointerDown: (_) =>
-                    FocusManager.instance.primaryFocus?.unfocus(),
-                child: ReorderableDragStartListener(
-                  index: index,
-                  child: const Icon(TablerIcons.grip_vertical),
-                ),
-              ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // 窄屏下键 / 值 / 操作按钮改为上下两行，避免挤压溢出。
+          final compact = constraints.maxWidth < 420;
+          final dragHandle = _rows.length >= 2
+              ? SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Listener(
+                    key: Key('request-debug-env-drag-$index'),
+                    onPointerDown: (_) =>
+                        FocusManager.instance.primaryFocus?.unfocus(),
+                    child: ReorderableDragStartListener(
+                      index: index,
+                      child: const Icon(TablerIcons.grip_vertical),
+                    ),
+                  ),
+                )
+              : null;
+          final keyField = TextField(
+            key: Key('request-debug-env-key-$index'),
+            controller: row.key,
+            decoration: const InputDecoration(
+              labelText: '键',
+              border: OutlineInputBorder(),
             ),
-          Expanded(
-            child: TextField(
-              key: Key('request-debug-env-key-$index'),
-              controller: row.key,
-              decoration: const InputDecoration(
-                labelText: '键',
-                border: OutlineInputBorder(),
-              ),
+          );
+          final valueField = TextField(
+            key: Key('request-debug-env-value-$index'),
+            controller: row.value,
+            decoration: const InputDecoration(
+              labelText: '值',
+              border: OutlineInputBorder(),
             ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: TextField(
-              key: Key('request-debug-env-value-$index'),
-              controller: row.value,
-              decoration: const InputDecoration(
-                labelText: '值',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          IconButton(
+          );
+          final secretButton = IconButton(
             key: Key('request-debug-env-secret-$index'),
             tooltip: row.secret ? '取消密钥标记' : '标记为密钥（加密存储）',
             icon: Icon(row.secret ? TablerIcons.lock : TablerIcons.lock_open),
             color: row.secret ? Theme.of(context).colorScheme.primary : null,
             onPressed: () => setState(() => row.secret = !row.secret),
-          ),
-          IconButton(
+          );
+          final removeButton = IconButton(
             key: Key('request-debug-env-remove-$index'),
             tooltip: '删除变量',
             icon: const Icon(TablerIcons.trash),
             onPressed: () => _removeRow(index),
-          ),
-        ],
+          );
+
+          if (compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    // 显式拖拽手柄：buildDefaultDragHandles:false 下唯一拖拽入口；
+                    // 按下即先移除焦点，规避聚焦 TextField 参与拖拽时的 LeaderLayer 断言。
+                    if (dragHandle != null) dragHandle,
+                    Expanded(child: keyField),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(child: valueField),
+                    secretButton,
+                    removeButton,
+                  ],
+                ),
+              ],
+            );
+          }
+
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // 显式拖拽手柄：buildDefaultDragHandles:false 下唯一拖拽入口；
+              // 按下即先移除焦点，规避聚焦 TextField 参与拖拽时的 LeaderLayer 断言。
+              if (dragHandle != null) dragHandle,
+              Expanded(child: keyField),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(child: valueField),
+              secretButton,
+              removeButton,
+            ],
+          );
+        },
       ),
     );
   }
@@ -543,8 +608,8 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
 /// 环境变量行（一对 key/value 控制器 + 是否密钥标记）。
 class _EnvVarRow {
   _EnvVarRow({String key = '', String value = '', this.secret = false})
-      : key = TextEditingController(text: key),
-        value = TextEditingController(text: value);
+    : key = TextEditingController(text: key),
+      value = TextEditingController(text: value);
 
   final TextEditingController key;
   final TextEditingController value;

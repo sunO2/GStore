@@ -128,7 +128,6 @@ class _TabsSheetState extends State<_TabsSheet> {
     return AppSheetScaffold(
       title: '标签页',
       // 卡片网格左右留边，和列表类弹层保持一致。
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       icon: const Icon(TablerIcons.layout_grid),
       actions: [
         if (_closedOne)
@@ -169,9 +168,9 @@ class _TabsSheetState extends State<_TabsSheet> {
               ? items
               : [
                   for (final item in items)
-                    if ('${item.title} ${item.url}'
-                        .toLowerCase()
-                        .contains(query))
+                    if ('${item.title} ${item.url}'.toLowerCase().contains(
+                      query,
+                    ))
                       item,
                 ];
           return Column(
@@ -310,9 +309,7 @@ class _TabCard extends StatelessWidget {
                 child: !showThumbnail || data.thumbnail == null
                     ? ColoredBox(
                         color: scheme.surfaceContainerHighest,
-                        child: Center(
-                          child: _Favicon(host: host, size: 30),
-                        ),
+                        child: Center(child: _Favicon(host: host, size: 30)),
                       )
                     : ClipRRect(
                         borderRadius: const BorderRadius.vertical(

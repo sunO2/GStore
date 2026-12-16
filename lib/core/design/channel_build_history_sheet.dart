@@ -99,6 +99,8 @@ class _ChannelBuildHistorySheetState extends State<_ChannelBuildHistorySheet> {
       // 构建列表自带滚动区，故关闭外层滚动以免嵌套。
       maxHeightFactor: 0.7,
       scrollable: false,
+      // 列表不再自行加左右 XL；统一使用内容卡片默认 margin 8 + padding 12，
+      // 与标题区 20px 对齐。
       content: widget.builds.isEmpty
           ? Center(
               child: Text(
@@ -109,7 +111,7 @@ class _ChannelBuildHistorySheetState extends State<_ChannelBuildHistorySheet> {
               ),
             )
           : ListView.builder(
-              padding: AppSpacing.onlyHorizontalXL,
+              padding: EdgeInsets.zero,
               itemCount: widget.builds.length,
               itemBuilder: (context, index) {
                 final build = widget.builds[index];
@@ -156,8 +158,6 @@ class _BuildSelectRow extends StatelessWidget {
     return '${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
         '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
   }
-
-  
 
   @override
   Widget build(BuildContext context) {

@@ -49,10 +49,10 @@ class _AgentModelPickerSheetState extends State<_AgentModelPickerSheet> {
         final store = widget.store;
         return AppSheetScaffold(
           title: '切换模型',
-          subtitle:
-              store.models.isEmpty ? null : '当前共 ${store.models.length} 个模型',
+          subtitle: store.models.isEmpty
+              ? null
+              : '当前共 ${store.models.length} 个模型',
           icon: const Icon(TablerIcons.brain),
-          contentPadding: AppSpacing.onlyHorizontalSM,
           content: store.models.isEmpty
               ? _buildEmpty(context)
               : Material(
@@ -115,10 +115,12 @@ class _AgentModelPickerSheetState extends State<_AgentModelPickerSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final selected = store.selectedId == model.id;
-    final providerLabel =
-        model.provider == AgentLlmProvider.google ? 'Gemini' : 'OpenAI 兼容';
+    final providerLabel = model.provider == AgentLlmProvider.google
+        ? 'Gemini'
+        : 'OpenAI 兼容';
 
     return ListTile(
+      contentPadding: EdgeInsets.zero,
       enabled: !_saving,
       onTap: () => _select(model),
       leading: CircleAvatar(

@@ -26,7 +26,10 @@ class MirrorConfigDialog extends StatefulWidget {
 
   final FdroidSource source;
 
-  static Future<MirrorConfigResult?> show(BuildContext context, FdroidSource source) {
+  static Future<MirrorConfigResult?> show(
+    BuildContext context,
+    FdroidSource source,
+  ) {
     return AppSheet.showCustom<MirrorConfigResult>(
       context: context,
       builder: (_) => MirrorConfigDialog(source: source),
@@ -89,7 +92,8 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
     setState(() => _importing = true);
     try {
       final meta = await FdroidRustRepoManager.getRepoMeta();
-      final declared = (meta?['mirrors'] as List?)?.whereType<String>().toList() ?? const [];
+      final declared =
+          (meta?['mirrors'] as List?)?.whereType<String>().toList() ?? const [];
       final existing = _mirrors.map((m) => m.url).toSet();
       final added = <FdroidMirror>[
         for (final url in declared)
@@ -114,7 +118,6 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
     final theme = Theme.of(context);
     return AppSheetScaffold(
       title: '配置镜像',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -125,9 +128,7 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
             onChanged: (v) => setState(() => _useMirrors = v),
             title: const Text('启用镜像回退'),
             subtitle: Text(
-              _useMirrors
-                  ? '优先尝试下方已启用的镜像，全部失败再回退到源地址'
-                  : '只使用源地址（镜像配置保留但不生效）',
+              _useMirrors ? '优先尝试下方已启用的镜像，全部失败再回退到源地址' : '只使用源地址（镜像配置保留但不生效）',
               style: theme.textTheme.bodySmall,
             ),
           ),
@@ -142,10 +143,12 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
           if (_mirrors.isEmpty)
             Padding(
               padding: AppSpacing.onlyVerticalMD,
-              child: Text('暂无镜像，可在下方添加或从索引导入',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  )),
+              child: Text(
+                '暂无镜像，可在下方添加或从索引导入',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             )
           else
             // 列表随弹层内容区一起滚动（不做嵌套滚动）
@@ -153,8 +156,10 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(_mirrors[i].url,
-                    style: AppTypography.code.copyWith(fontSize: 11)),
+                title: Text(
+                  _mirrors[i].url,
+                  style: AppTypography.code.copyWith(fontSize: 11),
+                ),
                 subtitle: Text(
                   _mirrors[i].fromIndex ? '来自索引声明' : '手动添加',
                   style: theme.textTheme.bodySmall,
@@ -214,9 +219,9 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(
-            MirrorConfigResult(mirrors: _mirrors, useMirrors: _useMirrors),
-          ),
+          onPressed: () => Navigator.of(
+            context,
+          ).pop(MirrorConfigResult(mirrors: _mirrors, useMirrors: _useMirrors)),
           child: const Text('保存'),
         ),
       ],

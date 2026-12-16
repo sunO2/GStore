@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use gstore_contract::error::{ModuleError, StatusCode};
@@ -67,7 +67,7 @@ const DELAY_PROBE_CONCURRENCY: usize = 10;
 /// cannot stall frame I/O.
 static OPS_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-fn ops_runtime() -> Result<&'static tokio::runtime::Runtime, ModuleError> {
+pub(crate) fn ops_runtime() -> Result<&'static tokio::runtime::Runtime, ModuleError> {
     if let Some(rt) = OPS_RUNTIME.get() {
         return Ok(rt);
     }
@@ -77,15 +77,25 @@ fn ops_runtime() -> Result<&'static tokio::runtime::Runtime, ModuleError> {
     Ok(OPS_RUNTIME.get().expect("runtime set above"))
 }
 
-/// Open the process-wide persistent selection store once, under the module data
-/// dir. meow-config's runtime rebuild reads `SelectorStore::global()` when it
-/// constructs selector/url-test/fallback groups, so the first `open()` must
-/// happen before Todo 13 builds them.
+/// Process-wide persistent selection stores keyed by resolved `selector.json`
+/// path. meow 0.31 removed the first-open-wins `SelectorStore::global()` seam
+/// (selection persistence is backed by `SelectionBacking`/`SelectorWriter`), so
+/// node routing and config builds share this module-owned cache instead.
+static SELECTOR_STORES: OnceLock<Mutex<HashMap<String, Arc<SelectorStore>>>> = OnceLock::new();
+
+/// Open (or reuse) the persistent selection store for `data_dir`.
 pub(crate) fn ensure_selector_store(data_dir: &str) -> Arc<SelectorStore> {
-    if let Some(store) = SelectorStore::global() {
-        return store;
+    let url_key = data_dir.trim().trim_end_matches('/').to_string();
+    let path = PathBuf::from(&url_key).join("selector.json");
+    let key = path.to_string_lossy().into_owned();
+    let map = SELECTOR_STORES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(store) = guard.get(&key) {
+        return Arc::clone(store);
     }
-    SelectorStore::open(PathBuf::from(data_dir).join("selector.json"))
+    let store = SelectorStore::open(path);
+    guard.insert(key, Arc::clone(&store));
+    store
 }
 
 /// Attach the generated proxies/groups to the live tunnel. Todo 13 calls this
@@ -97,7 +107,13 @@ pub(crate) fn install_proxies(
     tunnel: &meow_tunnel::Tunnel,
     proxies: HashMap<smol_str::SmolStr, Arc<dyn Proxy>>,
 ) {
-    tunnel.update_proxies(proxies);
+    // meow 0.31 requires the registry generation the map was published into.
+    // GStore's generated config has no `dialer-proxy` chains, so a fresh
+    // registry published with this map is sufficient and retained by the route
+    // table through `update_proxies`.
+    let registry = meow_proxy::dialer::ProxyRegistry::default();
+    registry.publish(Arc::new(proxies.clone()));
+    tunnel.update_proxies(proxies, registry);
 }
 
 #[derive(Deserialize, Default)]
@@ -384,7 +400,16 @@ where
 /// immediately instead of bursting them all at the end. The per-probe work
 /// (dial -> TLS -> GET, `ProxyHealth` recording, the global probe semaphore) is
 /// still meow's `probe_and_record`, so success/error semantics are unchanged.
+fn cancelled_probe_result(name: String) -> NamedProbeResult {
+    NamedProbeResult {
+        name,
+        delay: 0,
+        error: Some(UrlTestError::Transport("cancelled".to_string())),
+    }
+}
+
 fn probe_delay_streaming<F>(
+    token: &crate::cancel::CancelToken,
     targets: Vec<(String, Arc<dyn Proxy>)>,
     url: &str,
     expected: Option<&str>,
@@ -403,7 +428,11 @@ where
                 .map(|(name, _)| NamedProbeResult {
                     name,
                     delay: 0,
-                    error: Some(UrlTestError::Transport("runtime unavailable".to_string())),
+                    error: Some(UrlTestError::Transport(if token.is_cancelled() {
+                        "cancelled".to_string()
+                    } else {
+                        "runtime unavailable".to_string()
+                    })),
                 })
                 .collect();
             for result in &results {
@@ -420,18 +449,29 @@ where
         let mut pending = futures::stream::iter(targets.into_iter().map(|(name, proxy)| {
             let url = Arc::clone(&url);
             let expected = expected.clone();
+            let token = token;
             async move {
-                match probe_and_record(&proxy, url.as_ref(), expected.as_deref(), timeout).await {
-                    Ok(delay) => NamedProbeResult {
-                        name,
-                        delay,
-                        error: None,
-                    },
-                    Err(error) => NamedProbeResult {
-                        name,
-                        delay: 0,
-                        error: Some(error),
-                    },
+                if token.is_cancelled() {
+                    return cancelled_probe_result(name);
+                }
+                let cancel = token.cancelled();
+                tokio::pin!(cancel);
+                tokio::select! {
+                    _ = &mut cancel => cancelled_probe_result(name),
+                    outcome = probe_and_record(&proxy, url.as_ref(), expected.as_deref(), timeout) => {
+                        match outcome {
+                            Ok(delay) => NamedProbeResult {
+                                name,
+                                delay,
+                                error: None,
+                            },
+                            Err(error) => NamedProbeResult {
+                                name,
+                                delay: 0,
+                                error: Some(error),
+                            },
+                        }
+                    }
                 }
             }
         }))
@@ -496,6 +536,9 @@ pub(crate) fn delay_test_arm(
         .timeout_ms
         .unwrap_or(DEFAULT_TIMEOUT_MS)
         .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
+    // Cancellation token lives for the entire probe (including offline profile
+    // resolution); dropped automatically when this function returns.
+    let cancel_token = crate::cancel::begin(instance_id);
 
     // Probing only needs an outbound dial through the node, never a TUN, so fall
     // back to the offline registry when the engine is stopped (mirrors
@@ -546,6 +589,7 @@ pub(crate) fn delay_test_arm(
         .collect();
     let group_for_event = group_label.as_deref();
     let mut probed: HashMap<String, NamedProbeResult> = probe_delay_streaming(
+        &cancel_token,
         probes,
         &url,
         expected.as_deref(),
@@ -853,7 +897,10 @@ pub(crate) mod tests {
             .iter()
             .map(|p| Arc::clone(p) as Arc<dyn Proxy>)
             .collect();
-        Arc::new(meow_proxy::SelectorGroup::new(name, members).with_store(Arc::clone(store)))
+        Arc::new(
+            meow_proxy::SelectorGroup::new(name, members)
+                .with_store(meow_proxy::SelectorWriter::standalone(Arc::clone(store))),
+        )
     }
 
     fn match_rule(target: &str) -> Vec<Box<dyn meow_common::Rule>> {
@@ -887,7 +934,7 @@ pub(crate) mod tests {
         map.insert(smol_str::SmolStr::from("G"), Arc::clone(&group));
         map.insert(smol_str::SmolStr::from("A"), Arc::clone(&a) as Arc<dyn Proxy>);
         map.insert(smol_str::SmolStr::from("B"), Arc::clone(&b) as Arc<dyn Proxy>);
-        tunnel.update_proxies(map);
+        crate::test_install_proxies(&tunnel, map);
         tunnel.update_rules(match_rule("G"));
 
         assert_eq!(group.current().as_deref(), Some("A"));
@@ -905,9 +952,12 @@ pub(crate) mod tests {
             dst_port: 443,
             ..Default::default()
         };
-        let (resolved, rule, _payload) = tunnel.inner().resolve_proxy(&metadata).unwrap();
-        assert_eq!(resolved.name(), "G");
-        assert_eq!(&*rule, "MATCH");
+        let resolved = ops_runtime()
+            .unwrap()
+            .block_on(tunnel.inner().resolve_proxy(&metadata))
+            .unwrap();
+        assert_eq!(resolved.adapter.name(), "G");
+        assert_eq!(&*resolved.rule_name, "Match");
 
         crate::rules::reset_for_tests();
     }
@@ -929,15 +979,20 @@ pub(crate) mod tests {
         let tunnel = crate::rules::active_tunnel().unwrap();
 
         // v1: the registry a racing select must NOT be allowed to resolve from.
+        // Each generation gets its own persistence store: meow 0.31 reads a
+        // group's saved pick lazily from its writer, so a shared store would let
+        // the post-swap selection show through `old_group.current()` even though
+        // the stale group itself was never selected.
+        let old_store = SelectorStore::open(tmp_dir("swap-lane-old").join("selector.json"));
         let store = SelectorStore::open(tmp_dir("swap-lane").join("selector.json"));
         let a1 = StubProxy::new("A");
         let b1 = StubProxy::new("B");
-        let old_group = selector_group("G", &[&a1, &b1], &store);
+        let old_group = selector_group("G", &[&a1, &b1], &old_store);
         let mut old_map: HashMap<smol_str::SmolStr, Arc<dyn Proxy>> = HashMap::new();
         old_map.insert(smol_str::SmolStr::from("G"), Arc::clone(&old_group));
         old_map.insert(smol_str::SmolStr::from("A"), Arc::clone(&a1) as Arc<dyn Proxy>);
         old_map.insert(smol_str::SmolStr::from("B"), Arc::clone(&b1) as Arc<dyn Proxy>);
-        tunnel.update_proxies(old_map);
+        crate::test_install_proxies(&tunnel, old_map);
         assert_eq!(old_group.current().as_deref(), Some("A"));
 
         // v2: a fresh registry with brand-new group/leaf objects (default "A").
@@ -960,7 +1015,7 @@ pub(crate) mod tests {
             let _lane = crate::mode::lane();
             lane_held_tx.send(()).unwrap();
             let _ = release_rx.recv_timeout(Duration::from_secs(5));
-            swapper_tunnel.update_proxies(new_map);
+            crate::test_install_proxies(&swapper_tunnel, new_map);
             swap_done_tx.send(()).unwrap();
         });
         lane_held_rx
@@ -1051,7 +1106,9 @@ pub(crate) mod tests {
             ("A".to_string(), StubProxy::hanging("A") as Arc<dyn Proxy>),
             ("B".to_string(), StubProxy::hanging("B") as Arc<dyn Proxy>),
         ];
+        let token = crate::cancel::begin(0);
         let results = probe_delay_streaming(
+            &token,
             targets,
             "http://127.0.0.1:1/",
             None,
@@ -1078,7 +1135,9 @@ pub(crate) mod tests {
         for _ in 0..3 {
             let targets: Vec<(String, Arc<dyn Proxy>)> =
                 vec![("A".to_string(), StubProxy::hanging("A") as Arc<dyn Proxy>)];
+            let token = crate::cancel::begin(0);
             let results = probe_delay_streaming(
+                &token,
                 targets,
                 "http://127.0.0.1:1/",
                 None,
@@ -1120,7 +1179,9 @@ pub(crate) mod tests {
             ),
         ];
         let mut emitted: Vec<(String, Duration)> = Vec::new();
+        let token = crate::cancel::begin(0);
         let results = probe_delay_streaming(
+            &token,
             targets,
             "http://127.0.0.1:1/",
             None,
@@ -1159,7 +1220,9 @@ pub(crate) mod tests {
             .map(|(i, p)| (format!("n{i}"), Arc::clone(p) as Arc<dyn Proxy>))
             .collect();
 
+        let token = crate::cancel::begin(0);
         let results = probe_delay_streaming(
+            &token,
             targets,
             "http://127.0.0.1:1/",
             None,
@@ -1180,7 +1243,7 @@ pub(crate) mod tests {
         for (name, proxy) in entries {
             map.insert(smol_str::SmolStr::from(name), proxy);
         }
-        tunnel.update_proxies(map);
+        crate::test_install_proxies(&tunnel, map);
         tunnel
     }
 
@@ -1330,7 +1393,7 @@ pub(crate) mod tests {
         let leaf = StubProxy::new("LEAF");
         let mut map: HashMap<smol_str::SmolStr, Arc<dyn Proxy>> = HashMap::new();
         map.insert(smol_str::SmolStr::from("LEAF"), Arc::clone(&leaf) as Arc<dyn Proxy>);
-        tunnel.update_proxies(map);
+        crate::test_install_proxies(&tunnel, map);
 
         let missing = select(br#"{"group":"NOPE","node":"A"}"#, "", "").unwrap_err();
         assert_eq!(missing.status, StatusCode::ModuleNotFound);
@@ -1392,6 +1455,7 @@ pub(crate) mod tests {
             groups,
             has_proxy_groups,
             rules: Vec::new(),
+            ipv6: None,
             userinfo: None,
             source: crate::subscription::ImportSource::default(),
             warnings: Vec::new(),
@@ -1417,6 +1481,7 @@ pub(crate) mod tests {
                 groups: Vec::new(),
                 has_proxy_groups: false,
                 rules: Vec::new(),
+                ipv6: None,
                 userinfo: None,
                 source: crate::subscription::ImportSource::default(),
                 warnings: Vec::new(),
@@ -1463,7 +1528,7 @@ pub(crate) mod tests {
         assert_eq!(selection.node, "node-b");
         assert_eq!(selection.active, "node-b");
 
-        let store = SelectorStore::global().expect("offline select opened the global store");
+        let store = ensure_selector_store(&data_dir);
         assert_eq!(
             store.get("OFFLINE_SEL").as_deref(),
             Some("node-b"),
@@ -1526,7 +1591,7 @@ pub(crate) mod tests {
         map.insert(smol_str::SmolStr::from("G"), Arc::clone(&group));
         map.insert(smol_str::SmolStr::from("A"), Arc::clone(&a) as Arc<dyn Proxy>);
         map.insert(smol_str::SmolStr::from("B"), Arc::clone(&b) as Arc<dyn Proxy>);
-        tunnel.update_proxies(map);
+        crate::test_install_proxies(&tunnel, map);
         crate::rules::reload(
             "",
             "",
@@ -1616,6 +1681,129 @@ pub(crate) mod tests {
 
         let empty = select(br#"{"group":"","node":""}"#, &data_dir, &data_dir).unwrap_err();
         assert_eq!(empty.status, StatusCode::InvalidArgument);
+
+        crate::rules::reset_for_tests();
+    }
+
+    /// A pending delay test must be cancelled promptly (without waiting for the
+    /// 10s probe timeout) and report `cancelled` per node.
+    #[test]
+    fn delay_test_cancel_returns_cancelled_results_quickly() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::rules::reset_for_tests();
+        live_tunnel_with(vec![
+            ("A", StubProxy::hanging("A") as Arc<dyn Proxy>),
+            ("B", StubProxy::hanging("B") as Arc<dyn Proxy>),
+        ]);
+        const INSTANCE: u64 = 0xC0FF_EE12_345;
+        let cancel_thread = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(60));
+            let _ = crate::cancel::cancel_instance(INSTANCE);
+        });
+        let start = std::time::Instant::now();
+        let payload = br#"{"targets":["A","B"],"timeoutMs":10000,"url":"http://127.0.0.1:1/"}"#;
+        let out = delay_test_arm(INSTANCE, payload, "", "")
+            .expect("cancelled probes are per-node results, not a call error");
+        let elapsed = start.elapsed();
+        cancel_thread.join().unwrap();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "cancel must return promptly, took {elapsed:?}"
+        );
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        let results = v["data"]["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        for r in results {
+            assert_eq!(r["error"], "cancelled", "cancelled result: {r}");
+            assert_eq!(r["alive"], false);
+            assert_eq!(r["delayMs"], 0);
+        }
+        crate::rules::reset_for_tests();
+    }
+
+    /// `node.list` reads groups through the generated-config cache; profile
+    /// updates and refresh-success writes must invalidate it.
+    #[test]
+    fn list_reflects_profile_update_and_refresh_groups() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::rules::reset_for_tests();
+        let data_dir = profile_dir(
+            "list-profile-groups",
+            vec![crate::subscription::ProxyGroup {
+                name: "PROXY".to_string(),
+                group_type: "select".to_string(),
+                members: vec!["node-a".to_string(), "node-b".to_string()],
+            }],
+        );
+        let _ = crate::dispatch::build_engine(empty_resolver());
+        let tunnel = crate::rules::active_tunnel().unwrap();
+        let a = StubProxy::new("node-a");
+        let b = StubProxy::new("node-b");
+        let selector_store = SelectorStore::open(tmp_dir("list-profile-store").join("selector.json"));
+        let group_proxy = selector_group("PROXY", &[&a, &b], &selector_store);
+        let mut map: HashMap<smol_str::SmolStr, Arc<dyn Proxy>> = HashMap::new();
+        map.insert(smol_str::SmolStr::from("PROXY"), Arc::clone(&group_proxy));
+        map.insert(
+            smol_str::SmolStr::from("node-a"),
+            Arc::clone(&a) as Arc<dyn Proxy>,
+        );
+        map.insert(
+            smol_str::SmolStr::from("node-b"),
+            Arc::clone(&b) as Arc<dyn Proxy>,
+        );
+        crate::test_install_proxies(&tunnel, map);
+
+        let listed = list(&data_dir, &data_dir).unwrap();
+        let entry = listed["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "PROXY")
+            .expect("PROXY group listed");
+        assert_eq!(entry["type"], "select");
+        assert_eq!(entry["members"], json!(["node-a", "node-b"]));
+
+        let store = crate::profile::ProfileStore::open(&data_dir).unwrap();
+        let current = store.get(br#"{"id":"p1"}"#).unwrap();
+        let mut updated = current.profile.clone();
+        updated.groups[0].members = vec!["node-a".to_string()];
+        store
+            .update(
+                serde_json::to_vec(&json!({"id": "p1", "profile": updated}))
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+        let listed = list(&data_dir, &data_dir).unwrap();
+        let entry = listed["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "PROXY")
+            .expect("PROXY group listed after update");
+        assert_eq!(
+            entry["members"],
+            json!(["node-a"]),
+            "profile.update must invalidate node.list's config cache"
+        );
+
+        let mut refreshed = updated.clone();
+        refreshed.groups[0].group_type = "url-test".to_string();
+        refreshed.groups[0].members = vec!["node-b".to_string()];
+        store.apply_refresh_success("p1", refreshed).unwrap();
+        let listed = list(&data_dir, &data_dir).unwrap();
+        let entry = listed["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "PROXY")
+            .expect("PROXY group listed after refresh");
+        assert_eq!(entry["type"], "url-test");
+        assert_eq!(
+            entry["members"],
+            json!(["node-b"]),
+            "refresh success must invalidate node.list's config cache"
+        );
 
         crate::rules::reset_for_tests();
     }

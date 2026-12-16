@@ -30,7 +30,7 @@
 //! cannot be built is skipped, never fatal.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gstore_contract::error::{ModuleError, StatusCode};
 use meow_common::Proxy;
@@ -38,7 +38,8 @@ use meow_config::proxy_parser::{
     parse_proxy_group_lenient_with_store, parse_proxy_provider_node, WrappedProxy,
 };
 use meow_config::raw::{RawConfig, RawProxyGroup};
-use meow_proxy::{DirectAdapter, RejectAdapter, SelectorStore};
+use meow_proxy::dialer::{DirectDialer, TcpDialer};
+use meow_proxy::{DirectAdapter, RejectAdapter, SelectorStore, SelectorWriter};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use serde_yaml::{Mapping, Value as Yaml};
@@ -74,6 +75,10 @@ pub(crate) struct GenerateRequest {
     pub dns: Option<Value>,
     #[serde(default)]
     pub rules: Option<Vec<String>>,
+    /// Device UTC offset in seconds (seconds east of UTC) for the persistent
+    /// traffic ledger's local day buckets.
+    #[serde(default)]
+    pub timezone_offset_seconds: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -118,7 +123,7 @@ impl ConfigWarning {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct GeneratedConfig {
     pub yaml: String,
     pub raw: RawConfig,
@@ -187,6 +192,85 @@ fn invalid(message: impl Into<String>) -> ModuleError {
     ModuleError::new(StatusCode::InvalidArgument, ERR_CONFIG_INVALID, message)
 }
 
+/// Bounded process-wide cache of rendered configs, keyed by data dir, resolved
+/// profile request, request overlays, profile-store generation and the current
+/// global DNS/rules overlays. Bounded at [`CONFIG_CACHE_CAP`] entries; writes
+/// bump `profile::generation()` so stale entries are unreachable.
+const CONFIG_CACHE_CAP: usize = 32;
+static CONFIG_CACHE: OnceLock<Mutex<HashMap<ConfigCacheKey, GeneratedConfig>>> = OnceLock::new();
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ConfigCacheKey {
+    data_dir: String,
+    profile_id: Option<String>,
+    generation: u64,
+    stack: Option<String>,
+    mtu: Option<u16>,
+    dns_overlay: Option<String>,
+    rules_overlay: Option<Vec<String>>,
+    dns_state: String,
+    rules_state: String,
+}
+
+fn config_cache() -> &'static Mutex<HashMap<ConfigCacheKey, GeneratedConfig>> {
+    CONFIG_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn config_cache_get(key: &ConfigCacheKey) -> Option<GeneratedConfig> {
+    config_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .cloned()
+}
+
+fn config_cache_put(key: ConfigCacheKey, value: &GeneratedConfig) {
+    let mut cache = config_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= CONFIG_CACHE_CAP {
+        cache.clear();
+    }
+    cache.insert(key, value.clone());
+}
+
+fn config_cache_key(
+    data_dir: &str,
+    profile_id: Option<&str>,
+    req: &GenerateRequest,
+    generation: u64,
+) -> ConfigCacheKey {
+    let dns_state = {
+        let cfg = crate::dns::config();
+        let json = serde_json::to_string(&cfg).unwrap_or_default();
+        sha256_hex(&json)
+    };
+    let rules_state = {
+        let lines = crate::rules::current_lines();
+        sha256_hex(&lines.join("\n"))
+    };
+    let dns_overlay = req
+        .dns
+        .as_ref()
+        .and_then(|value| serde_json::to_string(value).ok());
+    ConfigCacheKey {
+        data_dir: data_dir.to_string(),
+        profile_id: profile_id.map(str::to_string),
+        generation,
+        stack: req.stack.clone(),
+        mtu: req.mtu,
+        dns_overlay,
+        rules_overlay: req.rules.clone(),
+        dns_state,
+        rules_state,
+    }
+}
+
+fn normalized_profile_id(req: &GenerateRequest) -> Option<&str> {
+    req.profile_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
 /// Render the controlled template. Requires a stored profile (explicit
 /// `profileId`, else the first profile in stable store order).
 pub(crate) fn generate_for(
@@ -194,9 +278,21 @@ pub(crate) fn generate_for(
     _cache_dir: &str,
     req: &GenerateRequest,
 ) -> Result<GeneratedConfig, ModuleError> {
+    let profile_id = normalized_profile_id(req);
+    let key = config_cache_key(
+        data_dir,
+        profile_id,
+        req,
+        crate::profile::generation(),
+    );
+    if let Some(cached) = config_cache_get(&key) {
+        return Ok(cached);
+    }
     let store = open_store(data_dir)?;
-    let record = resolve_profile(&store, req.profile_id.as_deref())?;
-    generate_record(&record, req)
+    let record = resolve_profile(&store, profile_id)?;
+    let generated = generate_record(&record, req)?;
+    config_cache_put(key, &generated);
+    Ok(generated)
 }
 
 /// Like [`generate_for`] but returns `None` when no profile exists and the
@@ -210,12 +306,17 @@ pub(crate) fn try_generate(
     if data_dir.trim().is_empty() {
         return Ok(None);
     }
+    let explicit = normalized_profile_id(req);
+    let mut key = config_cache_key(data_dir, explicit, req, crate::profile::generation());
+    if let Some(cached) = config_cache_get(&key) {
+        if let Some(id) = explicit {
+            if let Ok(store) = open_store(data_dir) {
+                store.write_active_profile_id(id);
+            }
+        }
+        return Ok(Some(cached));
+    }
     let store = open_store(data_dir)?;
-    let explicit = req
-        .profile_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
     if explicit.is_none() {
         let list = store.list()?;
         if list.profiles.is_empty() {
@@ -225,8 +326,11 @@ pub(crate) fn try_generate(
     let record = resolve_profile(&store, explicit)?;
     if let Some(id) = explicit {
         store.write_active_profile_id(id);
+        key = config_cache_key(data_dir, explicit, req, crate::profile::generation());
     }
-    Ok(Some(generate_record(&record, req)?))
+    let generated = generate_record(&record, req)?;
+    config_cache_put(key, &generated);
+    Ok(Some(generated))
 }
 
 pub(crate) fn export(record: &StoredProfile, req: &ExportRequest) -> Result<GeneratedConfig, ModuleError> {
@@ -238,6 +342,7 @@ pub(crate) fn export(record: &StoredProfile, req: &ExportRequest) -> Result<Gene
             mtu: req.mtu,
             dns: req.dns.clone(),
             rules: req.rules.clone(),
+            timezone_offset_seconds: None,
         },
     )
 }
@@ -326,6 +431,12 @@ fn generate_record(
     );
     root.insert(ys("dns"), dns_value(&dns));
     root.insert(ys("tun"), tun_value(&stack, mtu));
+    // Profile-level IPv6 switch: controls adapter dual-stack dialing and the
+    // Android VPN interface's IPv6 address/route (API.md §2.5).
+    root.insert(
+        ys("ipv6"),
+        Yaml::Bool(profile.ipv6.unwrap_or(true)),
+    );
     if !dns.hosts.is_empty() {
         root.insert(ys("hosts"), hosts_value(&dns));
     }
@@ -764,6 +875,11 @@ pub(crate) fn build_registry(
     );
 
     let ipv6 = raw.ipv6.unwrap_or(true);
+    // The generated template never emits `dialer-proxy`; a direct dialer is the
+    // only backend leaf nodes need for the parser's dialer seam.
+    let direct_dialer: Arc<dyn TcpDialer> = Arc::new(DirectDialer);
+    // meow-config 0.31 wires persistent selector state through a SelectorWriter.
+    let writer = store.map(|s| SelectorWriter::standalone(Arc::clone(s)));
     let mut static_names: HashSet<SmolStr> = HashSet::new();
     for raw_proxy in raw.proxies.as_deref().unwrap_or(&[]) {
         let name = raw_proxy
@@ -771,7 +887,7 @@ pub(crate) fn build_registry(
             .and_then(|v| v.as_str())
             .unwrap_or("?")
             .to_string();
-        match parse_proxy_provider_node(raw_proxy, ipv6, false) {
+        match parse_proxy_provider_node(raw_proxy, ipv6, false, &direct_dialer) {
             Ok(proxy) => {
                 static_names.insert(SmolStr::from(name.as_str()));
                 proxies.insert(SmolStr::from(name.as_str()), proxy);
@@ -813,7 +929,7 @@ pub(crate) fn build_registry(
                 &proxies,
                 &include_all,
                 &empty_providers,
-                store,
+                writer.as_ref(),
             ) {
                 Ok(value) => {
                     let name = value.name().to_string();
@@ -856,7 +972,7 @@ pub(crate) fn build_registry(
                 &proxies,
                 &include_all,
                 &empty_providers,
-                store,
+                writer.as_ref(),
             ) {
                 Ok(value) => {
                     let name = value.name().to_string();
@@ -892,7 +1008,7 @@ pub(crate) fn build_registry(
             &proxies,
             &include_all,
             &empty_providers,
-            store,
+            writer.as_ref(),
         ) {
             proxies.insert(SmolStr::new_static("GLOBAL"), value);
         }
@@ -1084,6 +1200,7 @@ mod tests {
                 groups,
                 has_proxy_groups: true,
                 rules,
+                ipv6: None,
                 userinfo: None,
                 source: ImportSource::default(),
                 warnings: Vec::new(),
@@ -1793,5 +1910,91 @@ mod tests {
             .unwrap();
         assert_eq!(generated.profile_id.as_deref(), Some("p2"));
         assert_eq!(proxy_names(&generated), vec!["new"]);
+    }
+
+    /// The generated-config cache must be reused for identical requests and
+    /// invalidated as soon as the profile store writes (update/delete etc.).
+    #[test]
+    fn generation_cache_reuses_and_invalidates_on_profile_writes() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::rules::reset_for_tests();
+        let dir = tmp_dir("cache-invalidate");
+        let data_dir = dir.display().to_string();
+        let store = ProfileStore::open(&data_dir).unwrap();
+        let id = persist_profile(&store, "old");
+
+        let first = try_generate(&data_dir, &data_dir, &GenerateRequest::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(proxy_names(&first), vec!["old"]);
+        let second = try_generate(&data_dir, &data_dir, &GenerateRequest::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(proxy_names(&second), vec!["old"]);
+        assert_eq!(second.hash, first.hash, "identical request keeps the same config");
+
+        let replacement = stored(vec![trojan("new", "192.0.2.11", 443, 0)], Vec::new());
+        let update = serde_json::to_vec(&json!({
+            "id": id,
+            "profile": replacement.profile,
+        }))
+        .unwrap();
+        store.update(&update).unwrap();
+        let third = try_generate(&data_dir, &data_dir, &GenerateRequest::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            proxy_names(&third),
+            vec!["new"],
+            "profile update must invalidate the cached config"
+        );
+
+        // Different request overlays must not collide in the cache.
+        let overlay = GenerateRequest {
+            stack: Some("mixed".to_string()),
+            mtu: Some(1400),
+            ..GenerateRequest::default()
+        };
+        let custom = try_generate(&data_dir, &data_dir, &overlay).unwrap().unwrap();
+        assert_eq!(custom.stack, "mixed");
+        assert_eq!(custom.mtu, 1400);
+        let default_again = try_generate(&data_dir, &data_dir, &GenerateRequest::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(default_again.stack, DEFAULT_STACK);
+        assert_eq!(default_again.mtu, DEFAULT_MTU);
+
+        let delete = serde_json::to_vec(&json!({"id": id})).unwrap();
+        store.delete(&delete).unwrap();
+        assert!(
+            try_generate(&data_dir, &data_dir, &GenerateRequest::default())
+                .unwrap()
+                .is_none(),
+            "deleting the profile must invalidate the cached config"
+        );
+    }
+
+    /// The bounded config cache stores and retrieves clones by its full key.
+    #[test]
+    fn generation_cache_round_trips_keyed_entries() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let record = stored(vec![trojan("cached", "192.0.2.10", 443, 0)], Vec::new());
+        let generated = render(&record, &GenerateRequest::default());
+        let key = ConfigCacheKey {
+            data_dir: "/tmp/cache-key-test".to_string(),
+            profile_id: Some("p1".to_string()),
+            generation: u64::MAX - 7,
+            stack: None,
+            mtu: None,
+            dns_overlay: None,
+            rules_overlay: None,
+            dns_state: "test-dns".to_string(),
+            rules_state: "test-rules".to_string(),
+        };
+        assert!(config_cache_get(&key).is_none());
+        config_cache_put(key.clone(), &generated);
+        let hit = config_cache_get(&key).expect("cached entry must be retrievable");
+        assert_eq!(hit.hash, generated.hash);
+        assert_eq!(hit.yaml, generated.yaml);
     }
 }

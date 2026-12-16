@@ -132,10 +132,12 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
       builder: (_) => _TemplateSheet(initial: _settings.customSearchTemplate),
     );
     if (template == null) return;
-    await _update(_settings.copyWith(
-      customSearchTemplate: template,
-      searchEngine: WebSearchEngine.custom,
-    ));
+    await _update(
+      _settings.copyWith(
+        customSearchTemplate: template,
+        searchEngine: WebSearchEngine.custom,
+      ),
+    );
   }
 
   Future<void> _pickUserAgent() async {
@@ -145,7 +147,6 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
       title: '浏览器 UA',
       subtitle: '长按 UA 可复制；自定义 UA 会覆盖电脑模式',
       icon: const Icon(TablerIcons.user),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       content: _UserAgentSheet(settings: _settings),
     );
     if (next == null) return;
@@ -157,7 +158,6 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
       context: context,
       title: '主页来源',
       icon: const Icon(TablerIcons.home),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       content: Material(
         type: MaterialType.transparency,
         child: Column(
@@ -193,9 +193,7 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
           ),
         );
         if (url == null) return;
-        await _saveHome(
-          WebHomeConfig(mode: WebHomeMode.online, location: url),
-        );
+        await _saveHome(WebHomeConfig(mode: WebHomeMode.online, location: url));
       case WebHomeMode.local:
         await _pickHomeFile();
     }
@@ -246,7 +244,6 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
       context: context,
       title: '默认保存位置',
       icon: const Icon(TablerIcons.download),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       content: Material(
         type: MaterialType.transparency,
         child: Column(
@@ -259,8 +256,8 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                   target == WebDownloadTarget.appDownloads
                       ? '应用私有目录，下载中心可直接打开'
                       : (_downloadLocation.label.isEmpty
-                          ? '选择一个文件夹，下载后复制一份过去'
-                          : _downloadLocation.label),
+                            ? '选择一个文件夹，下载后复制一份过去'
+                            : _downloadLocation.label),
                 ),
                 trailing: target == _downloadLocation.target
                     ? Icon(
@@ -295,7 +292,8 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
   Future<void> _clearData() async {
     final ok = await AppDialogs.showConfirmSheet(
       title: '清除浏览数据',
-      message: '将清除所有网站的 Cookie、本地存储与缓存。'
+      message:
+          '将清除所有网站的 Cookie、本地存储与缓存。'
           '所有站点（包括 AI 网页工具）都会退出登录，且不可恢复。',
       confirmText: '清除',
       isDangerous: true,
@@ -362,8 +360,10 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        trailing:
-                            const Icon(TablerIcons.chevron_right, size: 18),
+                        trailing: const Icon(
+                          TablerIcons.chevron_right,
+                          size: 18,
+                        ),
                         onTap: _editCustomTemplate,
                       ),
                     ListTile(
@@ -388,7 +388,7 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                                 !_homeConfig.isUsable
                             ? '内置主页'
                             : '${kWebHomeModeLabels[_homeConfig.mode] ?? ''}'
-                                ' · ${_homeConfig.trimmedLocation}',
+                                  ' · ${_homeConfig.trimmedLocation}',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -422,11 +422,13 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
                       title: const Text('电脑模式'),
                       subtitle: const Text('使用桌面浏览器标识，页面按桌面版渲染'),
                       value: _settings.desktopMode,
-                      onChanged: (v) => _update(_settings.copyWith(
-                        desktopMode: v,
-                        // 电脑模式与自定义 UA 互斥。
-                        userAgent: v ? '' : null,
-                      )),
+                      onChanged: (v) => _update(
+                        _settings.copyWith(
+                          desktopMode: v,
+                          // 电脑模式与自定义 UA 互斥。
+                          userAgent: v ? '' : null,
+                        ),
+                      ),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -646,13 +648,13 @@ class _SectionCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon,
-                    size: AppTypography.iconMD,
-                    color: theme.colorScheme.primary),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(title, style: theme.textTheme.titleSmall),
+                Icon(
+                  icon,
+                  size: AppTypography.iconMD,
+                  color: theme.colorScheme.primary,
                 ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
               ],
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -675,8 +677,9 @@ class _HomeUrlSheet extends StatefulWidget {
 }
 
 class _HomeUrlSheetState extends State<_HomeUrlSheet> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initial);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
   String? _error;
 
   @override
@@ -742,8 +745,9 @@ class _TemplateSheet extends StatefulWidget {
 }
 
 class _TemplateSheetState extends State<_TemplateSheet> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initial);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
   String? _error;
 
   @override
@@ -813,15 +817,18 @@ class _UserAgentSheet extends StatefulWidget {
 }
 
 class _UserAgentSheetState extends State<_UserAgentSheet> {
-  late final List<WebUserAgentEntry> _customs =
-      List<WebUserAgentEntry>.of(widget.settings.customUserAgents);
+  late final List<WebUserAgentEntry> _customs = List<WebUserAgentEntry>.of(
+    widget.settings.customUserAgents,
+  );
 
   void _select(WebUserAgentEntry entry) {
-    Navigator.of(context).pop(widget.settings.copyWith(
-      userAgent: entry.value,
-      desktopMode: false,
-      customUserAgents: _customs,
-    ));
+    Navigator.of(context).pop(
+      widget.settings.copyWith(
+        userAgent: entry.value,
+        desktopMode: false,
+        customUserAgents: _customs,
+      ),
+    );
   }
 
   Future<void> _copy(String value) async {
@@ -836,11 +843,13 @@ class _UserAgentSheetState extends State<_UserAgentSheet> {
     );
     if (entry == null || !mounted) return;
     final next = [..._customs, entry];
-    Navigator.of(context).pop(widget.settings.copyWith(
-      userAgent: entry.value,
-      desktopMode: false,
-      customUserAgents: next,
-    ));
+    Navigator.of(context).pop(
+      widget.settings.copyWith(
+        userAgent: entry.value,
+        desktopMode: false,
+        customUserAgents: next,
+      ),
+    );
   }
 
   void _deleteCustom(WebUserAgentEntry entry) {
@@ -849,11 +858,13 @@ class _UserAgentSheetState extends State<_UserAgentSheet> {
         if (item.id != entry.id) item,
     ];
     final selected = widget.settings.userAgent.trim() == entry.value.trim();
-    Navigator.of(context).pop(widget.settings.copyWith(
-      userAgent: selected ? '' : null,
-      desktopMode: selected ? false : null,
-      customUserAgents: next,
-    ));
+    Navigator.of(context).pop(
+      widget.settings.copyWith(
+        userAgent: selected ? '' : null,
+        desktopMode: selected ? false : null,
+        customUserAgents: next,
+      ),
+    );
   }
 
   Widget _tile(
@@ -956,11 +967,13 @@ class _CustomUserAgentSheetState extends State<_CustomUserAgentSheet> {
       return;
     }
     final name = _name.text.trim();
-    Navigator.of(context).pop(WebUserAgentEntry(
-      id: 'custom-${DateTime.now().microsecondsSinceEpoch}',
-      name: name.isEmpty ? '自定义 UA' : name,
-      value: value,
-    ));
+    Navigator.of(context).pop(
+      WebUserAgentEntry(
+        id: 'custom-${DateTime.now().microsecondsSinceEpoch}',
+        name: name.isEmpty ? '自定义 UA' : name,
+        value: value,
+      ),
+    );
   }
 
   @override
@@ -969,7 +982,6 @@ class _CustomUserAgentSheetState extends State<_CustomUserAgentSheet> {
       title: '添加自定义 UA',
       subtitle: '例如某个 App 的内置浏览器标识',
       icon: const Icon(TablerIcons.user_plus),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),

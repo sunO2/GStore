@@ -132,20 +132,19 @@ class ProxySettingsConfig {
     Set<String>? selectedApps,
     bool? alwaysOnIntent,
     ProxyLogLevel? logLevel,
-  }) =>
-      ProxySettingsConfig(
-        splitMode: splitMode ?? this.splitMode,
-        selectedApps: selectedApps ?? this.selectedApps,
-        alwaysOnIntent: alwaysOnIntent ?? this.alwaysOnIntent,
-        logLevel: logLevel ?? this.logLevel,
-      );
+  }) => ProxySettingsConfig(
+    splitMode: splitMode ?? this.splitMode,
+    selectedApps: selectedApps ?? this.selectedApps,
+    alwaysOnIntent: alwaysOnIntent ?? this.alwaysOnIntent,
+    logLevel: logLevel ?? this.logLevel,
+  );
 
   Map<String, dynamic> toMap() => <String, dynamic>{
-        'splitMode': splitMode.wire,
-        'selectedApps': selectedApps.toList(),
-        'alwaysOnIntent': alwaysOnIntent,
-        'logLevel': logLevel.wire,
-      };
+    'splitMode': splitMode.wire,
+    'selectedApps': selectedApps.toList(),
+    'alwaysOnIntent': alwaysOnIntent,
+    'logLevel': logLevel.wire,
+  };
 
   factory ProxySettingsConfig.fromMap(Map<String, dynamic> map) {
     final rawApps = map['selectedApps'];
@@ -173,12 +172,22 @@ class ProxySettingsConfig {
   ///   查询确定性进入 TUN，由 Rust 模块（fake-IP 劫持）作答；不再依赖底层
   ///   网络提供的 DNS。注意：Android「私人 DNS」(DoT/853) 不经 UDP:53，
   ///   仍绕过该劫持。
-  String toVpnConfigJson() {
+  String toVpnConfigJson({bool ipv6 = true}) {
     final apps = selectedApps.toList()..sort();
+    // When the active profile declared `ipv6: false`, build an IPv4-only TUN:
+    // drop the IPv6 interface address and `::/0` route so no v6 traffic is
+    // captured and no link-local v6 address is assigned.
+    bool hasColon(String cidr) => cidr.contains(':');
+    final addresses = ipv6
+        ? kProxyVpnAddresses
+        : kProxyVpnAddresses.where((c) => !hasColon(c)).toList();
+    final routes = ipv6
+        ? kProxyVpnRoutes
+        : kProxyVpnRoutes.where((c) => !hasColon(c)).toList();
     final payload = <String, dynamic>{
       'mode': splitMode.wire,
-      'addresses': kProxyVpnAddresses,
-      'routes': kProxyVpnRoutes,
+      'addresses': addresses,
+      'routes': routes,
       'dns': kProxyVpnDnsServers,
     };
     switch (splitMode) {
@@ -188,8 +197,9 @@ class ProxySettingsConfig {
         payload['allowedApps'] = apps;
         break;
       case ProxySplitTunnelMode.disallow:
-        payload['disallowedApps'] =
-            apps.where((pkg) => pkg != kGStorePackageName).toList();
+        payload['disallowedApps'] = apps
+            .where((pkg) => pkg != kGStorePackageName)
+            .toList();
         break;
     }
     return jsonEncode(payload);
@@ -257,14 +267,19 @@ class PlatformInstalledAppsProvider implements ProxyInstalledAppsProvider {
         true, // excludeSystemApps
         false, // withIcon（不取图标，避免慢加载）
       );
-      final options = apps
-          .where((app) => app.packageName.isNotEmpty)
-          .map((app) => InstalledAppOption(
-                packageName: app.packageName,
-                name: app.name.isEmpty ? app.packageName : app.name,
-              ))
-          .toList()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      final options =
+          apps
+              .where((app) => app.packageName.isNotEmpty)
+              .map(
+                (app) => InstalledAppOption(
+                  packageName: app.packageName,
+                  name: app.name.isEmpty ? app.packageName : app.name,
+                ),
+              )
+              .toList()
+            ..sort(
+              (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+            );
       return options;
     } catch (_) {
       // 权限缺失 / 平台异常 → 空列表（UI 显示显式空态，不崩溃）
@@ -329,10 +344,14 @@ class ConfigStoreProxySettingsStore implements ProxySettingsStore {
 ///
 /// 供 VPN 首页在 `prepare()` 前调用（Todo 23 → Todo 24 交接：连接必须带上
 /// 分流模式 / 应用清单，而不是硬编码 `{}`）。读取失败时返回 `{}`（全量路由默认）。
-Future<String> loadProxyVpnConfigJson({ProxySettingsStore? store}) async {
+Future<String> loadProxyVpnConfigJson({
+  ProxySettingsStore? store,
+  bool ipv6 = true,
+}) async {
   try {
-    final config = await (store ?? const ConfigStoreProxySettingsStore()).read();
-    return config.toVpnConfigJson();
+    final config = await (store ?? const ConfigStoreProxySettingsStore())
+        .read();
+    return config.toVpnConfigJson(ipv6: ipv6);
   } catch (_) {
     return '{}';
   }
@@ -436,12 +455,12 @@ class ProxyModuleSettingsFacade
     ProxyInstalledAppsProvider? appsProvider,
     ProxyVpnConfigApplier? applier,
     ProxyEngineSettingsStore? engineStore,
-  })  : _module = module ?? ProxyModule.instance,
-        _store = store ?? const ConfigStoreProxySettingsStore(),
-        _appsProvider = appsProvider ?? const PlatformInstalledAppsProvider(),
-        _applier = applier ?? const PlatformProxyVpnConfigApplier(),
-        _engineStore =
-            engineStore ?? const ConfigStoreProxyEngineSettingsStore();
+  }) : _module = module ?? ProxyModule.instance,
+       _store = store ?? const ConfigStoreProxySettingsStore(),
+       _appsProvider = appsProvider ?? const PlatformInstalledAppsProvider(),
+       _applier = applier ?? const PlatformProxyVpnConfigApplier(),
+       _engineStore =
+           engineStore ?? const ConfigStoreProxyEngineSettingsStore();
 
   final ProxyModule _module;
   final ProxySettingsStore _store;

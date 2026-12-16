@@ -44,7 +44,6 @@ Future<WebSearchEngine?> showSearchEngineSheet(
     context: context,
     title: '默认搜索引擎',
     icon: const Icon(TablerIcons.search),
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
     content: Material(
       type: MaterialType.transparency,
       child: Column(
@@ -94,7 +93,6 @@ Future<void> showSearchSourcesSheet(
     title: '地址栏可检索',
     subtitle: '输入时在下面这些本地数据里找匹配项',
     icon: const Icon(TablerIcons.list_search),
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
     content: _SearchSourcesSheet(
       sources: sources,
       onChanged: onChanged,
@@ -154,8 +152,9 @@ class _SearchSourcesSheetState extends State<_SearchSourcesSheet> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('清空搜索记录'),
-              subtitle:
-                  Text(_historyCount == 0 ? '暂无搜索记录' : '$_historyCount 条'),
+              subtitle: Text(
+                _historyCount == 0 ? '暂无搜索记录' : '$_historyCount 条',
+              ),
               trailing: const Icon(TablerIcons.trash, size: 18),
               onTap: _historyCount == 0
                   ? null
@@ -177,10 +176,10 @@ class _SearchSourcesSheetState extends State<_SearchSourcesSheet> {
             title: Text(
               _selected.isEmpty ? '全部关闭：地址栏不再检索本地数据' : '按前缀匹配的条目排在前面',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: _selected.isEmpty
-                        ? scheme.error
-                        : scheme.onSurfaceVariant,
-                  ),
+                color: _selected.isEmpty
+                    ? scheme.error
+                    : scheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],
@@ -242,6 +241,9 @@ Future<WebMoreAction?> showWebMoreSheet(
     builder: (sheetContext) => AppSheetScaffold(
       // 无标题；滚动区由面板自己管理，底部操作栏固定不滚。
       scrollable: false,
+      // 全宽复杂面板自带左右 padding、卡片底色与圆角遮罩，不套骨架内容卡片。
+      contentCard: false,
+      contentPadding: EdgeInsets.zero,
       content: _WebMorePanel(
         hasUrl: hasUrl,
         nightMode: nightMode,
@@ -275,7 +277,7 @@ const _overflowTools = <({WebMoreAction action, IconData icon, String label})>[
   (
     action: WebMoreAction.pageInfo,
     icon: TablerIcons.info_circle,
-    label: '页面信息'
+    label: '页面信息',
   ),
   (action: WebMoreAction.qrCode, icon: TablerIcons.qrcode, label: '二维码'),
   (action: WebMoreAction.print, icon: TablerIcons.printer, label: '打印'),
@@ -416,9 +418,8 @@ class _WebMorePanelState extends State<_WebMorePanel> {
                 // 关掉 overscroll 光晕：在浅色弹层上快速甩动到底部时，
                 // 光晕一明一暗看起来像「上下闪烁」。
                 ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(context).copyWith(
-                    overscroll: false,
-                  ),
+                  behavior: ScrollConfiguration.of(context)
+                      .copyWith(overscroll: false),
                   child: SingleChildScrollView(
                     physics: const ClampingScrollPhysics(),
                     padding: const EdgeInsets.only(
@@ -542,7 +543,7 @@ class _WebMorePanelState extends State<_WebMorePanel> {
                 // 比 ClipRRect 少一层离屏裁切，拖动/滚动的光栅开销更小。
                 Positioned.fill(
                   child: _RoundedCornerMask(
-                    color: scheme.dialogSurface,
+                    color: scheme.sheetSurface,
                     radius: AppRadius.lg,
                   ),
                 ),
@@ -626,13 +627,13 @@ class _MoreRow extends StatelessWidget {
     final iconColor = !enabled
         ? scheme.textDisabled
         : accent
-            ? scheme.primary
-            : scheme.onSurfaceVariant;
+        ? scheme.primary
+        : scheme.onSurfaceVariant;
     final labelColor = !enabled
         ? scheme.textDisabled
         : accent
-            ? scheme.primary
-            : scheme.onSurface;
+        ? scheme.primary
+        : scheme.onSurface;
     return InkWell(
       onTap: enabled && tappable ? onTap : null,
       child: SizedBox(
@@ -979,7 +980,6 @@ Future<WebPageEntry?> showWebEntriesSheet(
     title: bookmarks ? '书签' : '历史记录',
     icon: Icon(bookmarks ? TablerIcons.bookmarks : TablerIcons.history),
     scrollable: false,
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
     content: _WebEntryList(bookmarks: bookmarks),
   );
 }
@@ -1018,7 +1018,8 @@ class _WebEntryListState extends State<_WebEntryList> {
     }
     if (!mounted) return;
     setState(
-        () => _entries = widget.bookmarks ? store.bookmarks : store.history);
+      () => _entries = widget.bookmarks ? store.bookmarks : store.history,
+    );
   }
 
   Future<void> _clear() async {
@@ -1199,10 +1200,10 @@ class _WebEntryRow extends StatelessWidget {
         time.year == now.year && time.month == now.month && time.day == now.day;
     final stamp = sameDay
         ? '${time.hour.toString().padLeft(2, '0')}:'
-            '${time.minute.toString().padLeft(2, '0')}'
+              '${time.minute.toString().padLeft(2, '0')}'
         : '${time.month}/${time.day} '
-            '${time.hour.toString().padLeft(2, '0')}:'
-            '${time.minute.toString().padLeft(2, '0')}';
+              '${time.hour.toString().padLeft(2, '0')}:'
+              '${time.minute.toString().padLeft(2, '0')}';
     return '${entry.host} · $stamp';
   }
 }
@@ -1244,10 +1245,7 @@ class _HttpAuthSheetState extends State<_HttpAuthSheet> {
   void _submit() {
     final username = _username.text.trim();
     if (username.isEmpty) return;
-    Navigator.of(context).pop((
-      username: username,
-      password: _password.text,
-    ));
+    Navigator.of(context).pop((username: username, password: _password.text));
   }
 
   @override
@@ -1257,7 +1255,6 @@ class _HttpAuthSheetState extends State<_HttpAuthSheet> {
       title: '需要登录',
       subtitle: realm.isEmpty ? widget.host : '${widget.host} · $realm',
       icon: const Icon(TablerIcons.lock),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -1374,11 +1371,11 @@ class _DownloadSheetState extends State<_DownloadSheet> {
   }
 
   void _submit() {
-    final resolved =
-        _remember ? _location.copyWith(askEachTime: false) : _location;
-    Navigator.of(context).pop(
-      WebDownloadChoice(location: resolved, remember: _remember),
-    );
+    final resolved = _remember
+        ? _location.copyWith(askEachTime: false)
+        : _location;
+    Navigator.of(context)
+        .pop(WebDownloadChoice(location: resolved, remember: _remember));
   }
 
   @override
@@ -1392,7 +1389,6 @@ class _DownloadSheetState extends State<_DownloadSheet> {
       title: '保存下载',
       subtitle: widget.host.isEmpty ? null : widget.host,
       icon: const Icon(TablerIcons.download),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -1445,10 +1441,10 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             onTap: _location.treeUri.isEmpty
                 ? null
                 : () => setState(
-                      () => _location = _location.copyWith(
-                        target: WebDownloadTarget.safDirectory,
-                      ),
+                    () => _location = _location.copyWith(
+                      target: WebDownloadTarget.safDirectory,
                     ),
+                  ),
           ),
           Align(
             alignment: Alignment.centerLeft,
@@ -1513,9 +1509,7 @@ class _RoundedCornerMaskPainter extends CustomPainter {
         PathOperation.difference,
         Path()..addRect(rect),
         Path()
-          ..addRRect(
-            RRect.fromRectAndRadius(rect, Radius.circular(radius)),
-          ),
+          ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius))),
       );
       _pathSize = size;
     }

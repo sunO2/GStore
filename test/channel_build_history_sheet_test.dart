@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_sheet.dart';
 import 'package:gstore/core/design/channel_build_history_sheet.dart';
 import 'package:gstore/core/design/channel_version_picker_sheet.dart';
@@ -85,6 +86,18 @@ void main() {
     expect(scaffold.maxHeightFactor, 0.7);
     expect(scaffold.showHandle, isTrue);
     expect(scaffold.scrollable, isFalse);
+    // 使用默认内容卡片（margin 8 + padding 12），列表不再自带 XL padding。
+    expect(scaffold.contentCard, isTrue);
+    expect(scaffold.contentPadding, isNull);
+    final scaffoldLeft = tester.getTopLeft(find.byType(AppSheetScaffold)).dx;
+    expect(
+      tester.getTopLeft(find.text('历史构建 · 1.2.0')).dx - scaffoldLeft,
+      closeTo(AppSpacing.xl, 0.5),
+    );
+    expect(
+      tester.getTopLeft(find.byType(ListView)).dx - scaffoldLeft,
+      closeTo(AppSpacing.xl, 0.5),
+    );
 
     // 构建列表：num/时间/大小/构建者/更新日志
     expect(find.text('构建 #12'), findsOneWidget);

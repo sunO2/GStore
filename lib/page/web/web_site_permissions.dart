@@ -48,10 +48,10 @@ class _SitePermissionSheetState extends State<_SitePermissionSheet> {
   }
 
   IconData _iconFor(SitePermissionKind kind) => switch (kind) {
-        SitePermissionKind.camera => TablerIcons.camera,
-        SitePermissionKind.microphone => TablerIcons.microphone,
-        SitePermissionKind.geolocation => TablerIcons.map_pin,
-      };
+    SitePermissionKind.camera => TablerIcons.camera,
+    SitePermissionKind.microphone => TablerIcons.microphone,
+    SitePermissionKind.geolocation => TablerIcons.map_pin,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +61,6 @@ class _SitePermissionSheetState extends State<_SitePermissionSheet> {
       title: '网站权限',
       subtitle: widget.origin,
       icon: const Icon(TablerIcons.shield_lock),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: _busy ? null : () => _finish(false),
@@ -75,10 +74,7 @@ class _SitePermissionSheetState extends State<_SitePermissionSheet> {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '这个网站请求使用：',
-            style: textTheme.bodyMedium,
-          ),
+          Text('这个网站请求使用：', style: textTheme.bodyMedium),
           const SizedBox(height: AppSpacing.sm),
           for (final kind in widget.kinds)
             Padding(
@@ -181,59 +177,59 @@ class _SitePermissionsPageState extends State<SitePermissionsPage> {
       body: !_ready
           ? const Center(child: AppLoading())
           : entries.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: AppSpacing.allXL,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          TablerIcons.shield_check,
-                          size: 40,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        Text('还没有记录', style: textTheme.titleSmall),
-                        const SizedBox(height: AppSpacing.xs),
-                        Text(
-                          '网站请求摄像头、麦克风或定位时，会先询问你；'
-                          '选择「记住」后会出现在这里。',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
+          ? Center(
+              child: Padding(
+                padding: AppSpacing.allXL,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      TablerIcons.shield_check,
+                      size: 40,
+                      color: scheme.onSurfaceVariant,
                     ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.only(bottom: AppSpacing.xxl),
-                  itemCount: entries.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final origin = entries.keys.elementAt(index);
-                    final records = entries[origin]!;
-                    return ListTile(
-                      leading: const Icon(TablerIcons.world, size: 20),
-                      title: Text(
-                        origin,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    const SizedBox(height: AppSpacing.md),
+                    Text('还没有记录', style: textTheme.titleSmall),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      '网站请求摄像头、麦克风或定位时，会先询问你；'
+                      '选择「记住」后会出现在这里。',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
                       ),
-                      subtitle: Text(
-                        _summary(records),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: IconButton(
-                        tooltip: '清除',
-                        icon: Icon(TablerIcons.trash, color: scheme.error),
-                        onPressed: () => _clearOrigin(origin),
-                      ),
-                    );
-                  },
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                 ),
+              ),
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xxl),
+              itemCount: entries.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final origin = entries.keys.elementAt(index);
+                final records = entries[origin]!;
+                return ListTile(
+                  leading: const Icon(TablerIcons.world, size: 20),
+                  title: Text(
+                    origin,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    _summary(records),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: IconButton(
+                    tooltip: '清除',
+                    icon: Icon(TablerIcons.trash, color: scheme.error),
+                    onPressed: () => _clearOrigin(origin),
+                  ),
+                );
+              },
+            ),
     );
   }
 }

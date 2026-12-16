@@ -302,4 +302,51 @@ void main() {
 
     await facade.controller.close();
   });
+
+  testWidgets('瞬时通知：订阅通知 6 秒后自动过期消失', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeHomeFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+
+    facade.emit(const ProxySubscriptionUpdatedEvent(
+      profileId: 'p1',
+      nodeCount: 4,
+      traffic: ProxyTraffic(),
+      expireAtMs: 0,
+    ));
+    await _flush(tester);
+    expect(find.byKey(const Key('proxy-subscription-notice')), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(find.byKey(const Key('proxy-subscription-notice')), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('瞬时通知：配置已应用通知可手动关闭', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeHomeFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+
+    facade.emit(const ProxyConfigAppliedEvent(
+      profileId: 'p1',
+      hash: 'abc',
+      template: 'clash',
+    ));
+    await _flush(tester);
+    expect(find.byKey(const Key('proxy-config-applied-notice')), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const Key('proxy-config-applied-notice-dismiss')),
+    );
+    await _flush(tester);
+    expect(find.byKey(const Key('proxy-config-applied-notice')), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
 }

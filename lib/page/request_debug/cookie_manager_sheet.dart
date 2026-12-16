@@ -124,10 +124,9 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
     }
     // 走标准 Set-Cookie 解析路径，复用 domain/path 校验；同时持久化并同步
     // 到 WebView，避免只在请求调试里生效。
-    await widget.jar.captureResponse(
-      uri,
-      <String, String>{'set-cookie': '$name=$value; Path=/'},
-    );
+    await widget.jar.captureResponse(uri, <String, String>{
+      'set-cookie': '$name=$value; Path=/',
+    });
     if (!mounted) return;
     setState(() {
       _host.clear();
@@ -149,131 +148,32 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
         for (final cookie in entry.value) _revealKey(entry.key, cookie),
     };
     _revealed.removeWhere((key) => !presentKeys.contains(key));
+    final rows = <_CookieListRow>[];
+    if (snapshot.isEmpty) {
+      rows.add(const _EmptyCookieRow());
+    } else {
+      for (final entry in snapshot.entries) {
+        rows.add(_CookieHostRow(entry.key));
+        for (final cookie in entry.value) {
+          rows.add(_CookieItemRow(entry.key, cookie));
+        }
+        rows.add(const _CookieDividerRow());
+      }
+    }
     return AppSheetScaffold(
       title: 'Cookie 管理',
       subtitle: '与 WebView 登录态同步，持久化到安全存储',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (snapshot.isEmpty)
-            Padding(
-              padding: AppSpacing.onlyVerticalMD,
-              child: Text(
-                '暂无 Cookie',
-                key: const Key('cookie-manager-empty'),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            )
-          else
-            for (final entry in snapshot.entries) ...[
-              Row(
-                key: Key('cookie-manager-host-${entry.key}'),
-                children: [
-                  Expanded(
-                    child: Text(
-                      entry.key,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: AppTypography.weightSemiBold,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    key: Key('cookie-manager-clear-${entry.key}'),
-                    tooltip: '清除该域 Cookie',
-                    icon: const Icon(TablerIcons.trash),
-                    onPressed: () => _clearHost(entry.key),
-                  ),
-                ],
-              ),
-              for (final cookie in entry.value)
-                Padding(
-                  key: Key('cookie-manager-item-${entry.key}-${cookie.name}'),
-                  padding: AppSpacing.onlyVerticalXS,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${cookie.name} = '
-                          '${_revealed.contains(_revealKey(entry.key, cookie)) ? cookie.value : maskedValue}',
-                          key: Key(
-                            'cookie-manager-value-${entry.key}-${cookie.name}',
-                          ),
-                          style: AppTypography.code,
-                        ),
-                      ),
-                      IconButton(
-                        key: Key(
-                          'cookie-manager-reveal-${entry.key}-${cookie.name}',
-                        ),
-                        tooltip: _revealed.contains(
-                          _revealKey(entry.key, cookie),
-                        )
-                            ? '隐藏'
-                            : '显示',
-                        icon: Icon(
-                          _revealed.contains(_revealKey(entry.key, cookie))
-                              ? TablerIcons.eye_off
-                              : TablerIcons.eye,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        iconSize: AppTypography.iconSM,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 36,
-                          minHeight: 36,
-                        ),
-                        onPressed: () => _toggleReveal(entry.key, cookie),
-                      ),
-                    ],
-                  ),
-                ),
-              const Divider(height: 1),
-            ],
-          const SizedBox(height: AppSpacing.md),
-          Text('新增 Cookie', style: theme.textTheme.titleSmall),
-          const SizedBox(height: AppSpacing.xs),
-          TextField(
-            key: const Key('cookie-manager-add-host'),
-            controller: _host,
-            decoration: const InputDecoration(
-              labelText: 'Host',
-              hintText: 'example.com',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          TextField(
-            key: const Key('cookie-manager-add-name'),
-            controller: _name,
-            decoration: const InputDecoration(
-              labelText: 'Cookie 名',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          TextField(
-            key: const Key('cookie-manager-add-value'),
-            controller: _value,
-            decoration: const InputDecoration(
-              labelText: '值',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          if (_error != null)
-            Padding(
-              padding: AppSpacing.onlyTopXS,
-              child: Text(
-                _error!,
-                key: const Key('cookie-manager-add-error'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.error,
-                ),
-              ),
-            ),
-        ],
+      // 列表自带滚动区，关闭外层滚动以免嵌套，并保持懒加载有界高度。
+      scrollable: false,
+      content: ListView.builder(
+        padding: EdgeInsets.zero,
+        itemCount: rows.length + 1,
+        itemBuilder: (context, index) {
+          if (index == rows.length) {
+            return _buildAddForm(context, theme, scheme);
+          }
+          return _buildRow(context, theme, scheme, rows[index]);
+        },
       ),
       actions: [
         TextButton(
@@ -294,4 +194,153 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
       ],
     );
   }
+
+  Widget _buildRow(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    _CookieListRow row,
+  ) {
+    switch (row) {
+      case _EmptyCookieRow():
+        return Padding(
+          padding: AppSpacing.onlyVerticalMD,
+          child: Text(
+            '暂无 Cookie',
+            key: const Key('cookie-manager-empty'),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      case _CookieHostRow(:final host):
+        return Row(
+          key: Key('cookie-manager-host-$host'),
+          children: [
+            Expanded(
+              child: Text(
+                host,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: AppTypography.weightSemiBold,
+                ),
+              ),
+            ),
+            IconButton(
+              key: Key('cookie-manager-clear-$host'),
+              tooltip: '清除该域 Cookie',
+              icon: const Icon(TablerIcons.trash),
+              onPressed: () => _clearHost(host),
+            ),
+          ],
+        );
+      case _CookieItemRow(:final host, :final cookie):
+        final revealed = _revealed.contains(_revealKey(host, cookie));
+        return Padding(
+          key: Key('cookie-manager-item-$host-${cookie.name}'),
+          padding: AppSpacing.onlyVerticalXS,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${cookie.name} = ${revealed ? cookie.value : maskedValue}',
+                  key: Key('cookie-manager-value-$host-${cookie.name}'),
+                  style: AppTypography.code,
+                ),
+              ),
+              IconButton(
+                key: Key('cookie-manager-reveal-$host-${cookie.name}'),
+                tooltip: revealed ? '隐藏' : '显示',
+                icon: Icon(revealed ? TablerIcons.eye_off : TablerIcons.eye),
+                visualDensity: VisualDensity.compact,
+                iconSize: AppTypography.iconSM,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                onPressed: () => _toggleReveal(host, cookie),
+              ),
+            ],
+          ),
+        );
+      case _CookieDividerRow():
+        return const Divider(height: 1);
+    }
+  }
+
+  Widget _buildAddForm(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: AppSpacing.md),
+        Text('新增 Cookie', style: theme.textTheme.titleSmall),
+        const SizedBox(height: AppSpacing.xs),
+        TextField(
+          key: const Key('cookie-manager-add-host'),
+          controller: _host,
+          decoration: const InputDecoration(
+            labelText: 'Host',
+            hintText: 'example.com',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        TextField(
+          key: const Key('cookie-manager-add-name'),
+          controller: _name,
+          decoration: const InputDecoration(
+            labelText: 'Cookie 名',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        TextField(
+          key: const Key('cookie-manager-add-value'),
+          controller: _value,
+          decoration: const InputDecoration(
+            labelText: '值',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        if (_error != null)
+          Padding(
+            padding: AppSpacing.onlyTopXS,
+            child: Text(
+              _error!,
+              key: const Key('cookie-manager-add-error'),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ),
+        const SizedBox(height: AppSpacing.md),
+      ],
+    );
+  }
+}
+
+/// Cookie 管理列表的懒加载行描述。
+sealed class _CookieListRow {
+  const _CookieListRow();
+}
+
+class _EmptyCookieRow extends _CookieListRow {
+  const _EmptyCookieRow();
+}
+
+class _CookieHostRow extends _CookieListRow {
+  const _CookieHostRow(this.host);
+
+  final String host;
+}
+
+class _CookieItemRow extends _CookieListRow {
+  const _CookieItemRow(this.host, this.cookie);
+
+  final String host;
+  final DebugCookie cookie;
+}
+
+class _CookieDividerRow extends _CookieListRow {
+  const _CookieDividerRow();
 }

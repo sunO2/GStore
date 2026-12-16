@@ -163,6 +163,11 @@ pub struct ImportedProfile {
     /// Subscription's Clash `rules:` captured at import; `serde(default)` keeps already-stored profiles loadable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
+    /// Top-level Clash `ipv6:` flag captured at import (`None` = unspecified,
+    /// engine default `true`). Applied when generating the engine config and to
+    /// the Android VPN interface/routes (IPv6 disabled -> IPv4-only TUN).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub userinfo: Option<SubscriptionUserinfo>,
     pub source: ImportSource,

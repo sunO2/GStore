@@ -27,11 +27,12 @@
 //! close between two ticks are invisible (an accepted, documented limitation).
 #![allow(dead_code)] // T1 foundation: consumed by later todos (capture, dispatch, persist).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use gstore_contract::error::{ModuleError, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -393,11 +394,132 @@ fn project(rec: &ConnRecord, now_ms: u64) -> RequestRecord {
     }
 }
 
+/// Bounded ring of [`RequestRecord`]s with stable physical slots.
+///
+/// Eviction is O(1): `order` tracks oldest→newest slot indices while `slots`
+/// keeps each record at a fixed index, so `recordId → slot` lookups never need
+/// a full reindex when the ring wraps. Iteration walks occupied slots in slot
+/// order; snapshot ordering is applied explicitly by callers.
+pub(crate) struct RecordRing {
+    slots: Vec<Option<RequestRecord>>,
+    order: VecDeque<usize>,
+    free: Vec<usize>,
+}
+
+impl RecordRing {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            slots: Vec::with_capacity(cap),
+            order: VecDeque::with_capacity(cap),
+            free: Vec::new(),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.order.clear();
+        self.free.clear();
+    }
+
+    /// Insert `record`, reusing a freed slot when possible. Returns slot index.
+    fn push_back(&mut self, record: RequestRecord) -> usize {
+        let slot = if let Some(slot) = self.free.pop() {
+            self.slots[slot] = Some(record);
+            slot
+        } else {
+            let slot = self.slots.len();
+            self.slots.push(Some(record));
+            slot
+        };
+        self.order.push_back(slot);
+        slot
+    }
+
+    /// Remove the oldest record, freeing its slot for reuse.
+    fn pop_front(&mut self) -> Option<RequestRecord> {
+        let slot = self.order.pop_front()?;
+        let record = self.slots.get_mut(slot).and_then(|s| s.take());
+        if record.is_some() {
+            self.free.push(slot);
+        }
+        record
+    }
+
+    pub(crate) fn front(&self) -> Option<&RequestRecord> {
+        let slot = *self.order.front()?;
+        self.slots.get(slot).and_then(|s| s.as_ref())
+    }
+
+    fn slot(&self, slot: usize) -> Option<&RequestRecord> {
+        self.slots.get(slot).and_then(|s| s.as_ref())
+    }
+
+    fn slot_mut(&mut self, slot: usize) -> Option<&mut RequestRecord> {
+        self.slots.get_mut(slot).and_then(|s| s.as_mut())
+    }
+
+    fn iter(&self) -> RecordRingIter<'_> {
+        RecordRingIter {
+            inner: self.slots.iter(),
+        }
+    }
+}
+
+pub(crate) struct RecordRingIter<'a> {
+    inner: std::slice::Iter<'a, Option<RequestRecord>>,
+}
+
+impl<'a> Iterator for RecordRingIter<'a> {
+    type Item = &'a RequestRecord;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for item in self.inner.by_ref() {
+            if let Some(record) = item.as_ref() {
+                return Some(record);
+            }
+        }
+        None
+    }
+}
+
+impl<'a> IntoIterator for &'a RecordRing {
+    type Item = &'a RequestRecord;
+    type IntoIter = RecordRingIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl std::ops::Index<usize> for RecordRing {
+    type Output = RequestRecord;
+
+    fn index(&self, idx: usize) -> &Self::Output {
+        let slot = self
+            .order
+            .get(idx)
+            .copied()
+            .unwrap_or_else(|| panic!("record index {idx} out of bounds"));
+        self.slots
+            .get(slot)
+            .and_then(|s| s.as_ref())
+            .unwrap_or_else(|| panic!("record slot {slot} is empty"))
+    }
+}
+
 /// Bounded in-memory ring of [`RequestRecord`]s plus its cursor bookkeeping.
 pub(crate) struct RequestStore {
-    pub(crate) records: VecDeque<RequestRecord>,
-    /// `recordId → index within `records``. Rebuilt after an eviction so it can
-    /// never go stale.
+    pub(crate) records: RecordRing,
+    /// `recordId → physical slot index within `records``. Slots are stable, so
+    /// eviction never requires rebuilding this map.
     pub(crate) by_record_id: HashMap<u64, usize>,
     /// Next `recordId` to assign. Starts at 1 and only moves forward.
     pub(crate) next_record_id: u64,
@@ -418,6 +540,9 @@ pub(crate) struct RequestStore {
     /// Suppression set: `connId`s that left the bounded projection while still
     /// live in meow. Bounded by `stale_live_cap`.
     pub(crate) stale_live: HashMap<String, StaleEntry>,
+    /// Deterministic eviction order for `stale_live`: `(open_ts_ms, record_id)`
+    /// → `conn_id` so ties break by id and eviction is O(log n).
+    stale_live_order: BTreeMap<(u64, u64), String>,
     pub(crate) stale_live_cap: usize,
     /// Ids that re-entered the projection while still live (no new record).
     pub(crate) reentered: u64,
@@ -434,7 +559,12 @@ pub(crate) struct RequestStore {
     /// Monotonic sequence number of the dirty signal (`seq`).
     pub(crate) emit_seq: u64,
     /// Durable timeline, when a data dir was configured. `None` is memory-only.
-    pub(crate) db: Option<Persist>,
+    /// Kept behind its own mutex so SQLite I/O never runs under the global
+    /// store state lock.
+    pub(crate) db: Option<Arc<Mutex<Persist>>>,
+    /// Directory the current `db` handle was opened from (used to make
+    /// [`configure_at`] idempotent).
+    pub(crate) db_dir: Option<String>,
     /// Bounded queue of records created/changed since the last flush.
     pub(crate) pending: VecDeque<RequestRecord>,
     /// Set when `pending` overflowed its cap: the next flush persists the whole
@@ -462,7 +592,7 @@ pub(crate) struct RequestStore {
 impl RequestStore {
     pub(crate) fn fresh() -> Self {
         Self {
-            records: VecDeque::with_capacity(REQUEST_RING_CAP),
+            records: RecordRing::with_capacity(REQUEST_RING_CAP),
             by_record_id: HashMap::new(),
             next_record_id: 1,
             next_cursor: 0,
@@ -472,6 +602,7 @@ impl RequestStore {
             window_start_ms: 0,
             active_by_conn: HashMap::new(),
             stale_live: HashMap::new(),
+            stale_live_order: BTreeMap::new(),
             stale_live_cap: STALE_LIVE_CAP,
             reentered: 0,
             dirty: HashSet::new(),
@@ -480,6 +611,7 @@ impl RequestStore {
             last_emit_ms: 0,
             emit_seq: 0,
             db: None,
+            db_dir: None,
             pending: VecDeque::new(),
             pending_overflow: false,
             last_persist_ms: 0,
@@ -506,16 +638,18 @@ impl RequestStore {
         if let Some(early) = self.uid_early.remove(&id) {
             apply_answer(&mut record, &early.answer);
         }
-        self.by_record_id.insert(id, self.records.len());
-        self.records.push_back(record);
-        while self.records.len() > self.cap {
-            let Some(front) = self.records.pop_front() else {
-                break;
-            };
-            self.by_record_id.remove(&front.record_id);
+        if self.cap == 0 {
             self.evicted += 1;
-            // The deque shifted, so every stored index is off by one.
-            self.reindex();
+        } else {
+            while self.records.len() >= self.cap {
+                let Some(front) = self.records.pop_front() else {
+                    break;
+                };
+                self.by_record_id.remove(&front.record_id);
+                self.evicted += 1;
+            }
+            let slot = self.records.push_back(record);
+            self.by_record_id.insert(id, slot);
         }
         self.window_start_ms = self.records.front().map(|r| r.open_ts_ms).unwrap_or(0);
         self.enqueue_uid_unprocessed(id);
@@ -530,6 +664,7 @@ impl RequestStore {
         self.by_record_id.clear();
         self.active_by_conn.clear();
         self.stale_live.clear();
+        self.stale_live_order.clear();
         self.dirty.clear();
         self.dirty_overflow = 0;
         self.external_dirty = 0;
@@ -548,18 +683,23 @@ impl RequestStore {
     /// re-entry is counted. Returns the record's `recordId`.
     pub(crate) fn open_record(&mut self, rec: &ConnRecord, now_ms: u64) -> u64 {
         if let Some(&rid) = self.active_by_conn.get(&rec.id) {
-            if let Some(idx) = self.by_record_id.get(&rid).copied() {
-                if self.records[idx].close_ts_ms.is_none() {
-                    if self.records[idx].close_reason == CLOSE_REASON_STALE {
-                        self.records[idx].close_reason = CLOSE_REASON_OPEN.to_string();
+            if let Some(slot) = self.by_record_id.get(&rid).copied() {
+                if let Some(r) = self.records.slot(slot) {
+                    if r.close_ts_ms.is_none() {
+                        if r.close_reason != CLOSE_REASON_STALE {
+                            return rid;
+                        }
+                        if let Some(r) = self.records.slot_mut(slot) {
+                            r.close_reason = CLOSE_REASON_OPEN.to_string();
+                        }
                         self.reentered += 1;
                         self.mark_dirty(rid);
+                        return rid;
                     }
-                    return rid;
                 }
             }
             self.active_by_conn.remove(&rec.id);
-            self.stale_live.remove(&rec.id);
+            self.remove_stale(&rec.id);
         }
         let record = project(rec, now_ms);
         let id = self.push(record);
@@ -573,22 +713,40 @@ impl RequestStore {
         let Some(&rid) = self.active_by_conn.get(conn_id) else {
             return;
         };
-        let Some(idx) = self.by_record_id.get(&rid).copied() else {
+        let Some(slot) = self.by_record_id.get(&rid).copied() else {
             self.active_by_conn.remove(conn_id);
             return;
         };
-        let r = &mut self.records[idx];
-        if r.close_ts_ms.is_some() {
+        let (terminal, changed, open_ts_ms) = match self.records.slot_mut(slot) {
+            Some(r) => {
+                if r.close_ts_ms.is_some() {
+                    (true, false, 0)
+                } else {
+                    let changed = r.close_reason != CLOSE_REASON_STALE;
+                    if changed {
+                        r.close_reason = CLOSE_REASON_STALE.to_string();
+                    }
+                    (false, changed, r.open_ts_ms)
+                }
+            }
+            None => {
+                self.active_by_conn.remove(conn_id);
+                return;
+            }
+        };
+        if terminal {
             return;
         }
-        let changed = r.close_reason != CLOSE_REASON_STALE;
-        if changed {
-            r.close_reason = CLOSE_REASON_STALE.to_string();
-        }
-        let open_ts_ms = r.open_ts_ms;
         self.insert_stale(conn_id, rid, open_ts_ms);
         if changed {
             self.mark_dirty(rid);
+        }
+    }
+
+    fn remove_stale(&mut self, conn_id: &str) {
+        if let Some(entry) = self.stale_live.remove(conn_id) {
+            self.stale_live_order
+                .remove(&(entry.open_ts_ms, entry.record_id));
         }
     }
 
@@ -598,17 +756,15 @@ impl RequestStore {
         }
         self.stale_live
             .insert(conn_id.to_string(), StaleEntry { record_id, open_ts_ms });
+        self.stale_live_order
+            .insert((open_ts_ms, record_id), conn_id.to_string());
         while self.stale_live.len() > self.stale_live_cap {
-            let Some(oldest) = self
-                .stale_live
-                .iter()
-                .min_by_key(|(_, e)| e.open_ts_ms)
-                .map(|(k, _)| k.clone())
-            else {
+            let Some((_, oldest)) = self.stale_live_order.pop_first() else {
                 break;
             };
-            self.stale_live.remove(&oldest);
-            self.dropped += 1;
+            if self.stale_live.remove(&oldest).is_some() {
+                self.dropped += 1;
+            }
         }
     }
 
@@ -616,25 +772,58 @@ impl RequestStore {
     /// is already terminal (or no longer retained) is a no-op, so a repeated
     /// close can never overwrite time/duration.
     pub(crate) fn finalize(&mut self, conn_id: &str, now_ms: u64) -> bool {
+        self.finalize_inner(conn_id, now_ms, None)
+    }
+
+    /// Terminal transition that also records the final byte counters from the
+    /// closing [`ConnRecord`]. Idempotent like [`finalize`](Self::finalize): a
+    /// repeated close never overwrites bytes/time/duration.
+    pub(crate) fn finalize_with_bytes(
+        &mut self,
+        conn_id: &str,
+        now_ms: u64,
+        upload_bytes: u64,
+        download_bytes: u64,
+    ) -> bool {
+        self.finalize_inner(conn_id, now_ms, Some((upload_bytes, download_bytes)))
+    }
+
+    fn finalize_inner(
+        &mut self,
+        conn_id: &str,
+        now_ms: u64,
+        bytes: Option<(u64, u64)>,
+    ) -> bool {
         let Some(&rid) = self.active_by_conn.get(conn_id) else {
             return false;
         };
-        let Some(idx) = self.by_record_id.get(&rid).copied() else {
+        let Some(slot) = self.by_record_id.get(&rid).copied() else {
             self.active_by_conn.remove(conn_id);
-            self.stale_live.remove(conn_id);
+            self.remove_stale(conn_id);
             return false;
         };
-        let r = &mut self.records[idx];
-        if r.close_ts_ms.is_some() {
-            self.active_by_conn.remove(conn_id);
-            self.stale_live.remove(conn_id);
+        let committed = match self.records.slot_mut(slot) {
+            Some(r) => {
+                if r.close_ts_ms.is_some() {
+                    false
+                } else {
+                    r.close_ts_ms = Some(now_ms);
+                    r.duration_ms = Some(now_ms.saturating_sub(r.open_ts_ms));
+                    r.close_reason = CLOSE_REASON_CLOSED.to_string();
+                    if let Some((up, down)) = bytes {
+                        r.upload_bytes = up;
+                        r.download_bytes = down;
+                    }
+                    true
+                }
+            }
+            None => false,
+        };
+        self.active_by_conn.remove(conn_id);
+        self.remove_stale(conn_id);
+        if !committed {
             return false;
         }
-        r.close_ts_ms = Some(now_ms);
-        r.duration_ms = Some(now_ms.saturating_sub(r.open_ts_ms));
-        r.close_reason = CLOSE_REASON_CLOSED.to_string();
-        self.active_by_conn.remove(conn_id);
-        self.stale_live.remove(conn_id);
         self.mark_dirty(rid);
         true
     }
@@ -671,15 +860,22 @@ impl RequestStore {
             }
         }
         self.stale_live.clear();
+        self.stale_live_order.clear();
         closed
     }
 
     fn set_uid_state(&mut self, id: u64, state: UidState) {
-        let Some(idx) = self.by_record_id.get(&id).copied() else {
+        let Some(slot) = self.by_record_id.get(&id).copied() else {
             return;
         };
-        if self.records[idx].uid_state != state.as_str() {
-            self.records[idx].uid_state = state.as_str().to_string();
+        let changed = match self.records.slot_mut(slot) {
+            Some(r) if r.uid_state != state.as_str() => {
+                r.uid_state = state.as_str().to_string();
+                true
+            }
+            _ => false,
+        };
+        if changed {
             self.mark_dirty(id);
         }
     }
@@ -718,23 +914,25 @@ impl RequestStore {
 
         let to_gate: Vec<u64> = self.uid_unprocessed.drain(..).collect();
         for id in to_gate {
-            let Some(idx) = self.by_record_id.get(&id).copied() else {
+            let Some(slot) = self.by_record_id.get(&id).copied() else {
                 continue;
             };
-            let (state, query) = {
-                let r = &self.records[idx];
-                let (src_ip, src_port) = split_host_port(&r.src);
-                (
-                    r.uid_state.clone(),
-                    UidQuery {
-                        record_id: r.record_id,
-                        protocol: r.network.clone(),
-                        src_ip,
-                        src_port,
-                        dst_ip: r.dst_ip.clone(),
-                        dst_port: r.dst_port,
-                    },
-                )
+            let (state, query) = match self.records.slot(slot) {
+                Some(r) => {
+                    let (src_ip, src_port) = split_host_port(&r.src);
+                    (
+                        r.uid_state.clone(),
+                        UidQuery {
+                            record_id: r.record_id,
+                            protocol: r.network.clone(),
+                            src_ip,
+                            src_port,
+                            dst_ip: r.dst_ip.clone(),
+                            dst_port: r.dst_port,
+                        },
+                    )
+                }
+                None => continue,
             };
             if state != UID_STATE_UNKNOWN {
                 continue;
@@ -765,8 +963,10 @@ impl RequestStore {
         let mut applied = 0;
         for a in answers {
             match self.by_record_id.get(&a.record_id).copied() {
-                Some(idx) => {
-                    apply_answer(&mut self.records[idx], a);
+                Some(slot) => {
+                    if let Some(r) = self.records.slot_mut(slot) {
+                        apply_answer(r, a);
+                    }
                     self.uid_pending.remove(&a.record_id);
                     self.mark_dirty(a.record_id);
                     applied += 1;
@@ -811,14 +1011,6 @@ impl RequestStore {
         }
     }
 
-    /// Rebuild the `recordId → index` map from the current deque.
-    fn reindex(&mut self) {
-        self.by_record_id.clear();
-        for (i, r) in self.records.iter().enumerate() {
-            self.by_record_id.insert(r.record_id, i);
-        }
-    }
-
     /// Record `id` as created-or-changed for the next dirty-signal emit. Bounded
     /// by `cap`; beyond it `dirty_overflow` still makes the signal fire.
     fn mark_dirty(&mut self, id: u64) {
@@ -846,7 +1038,7 @@ impl RequestStore {
         let Some(idx) = self.by_record_id.get(&id).copied() else {
             return;
         };
-        let Some(record) = self.records.get(idx).cloned() else {
+        let Some(record) = self.records.slot(idx).cloned() else {
             return;
         };
         if self.pending.len() >= REQUEST_FLUSH_QUEUE_CAP {
@@ -856,60 +1048,27 @@ impl RequestStore {
         }
     }
 
-    /// The actual durable write: one transaction that upserts the batch then
-    /// prunes cap-first, then by the 7-day window. Returns rows pruned.
-    fn do_flush(&mut self, now: u64) -> usize {
-        if self.db.is_none() || (self.pending.is_empty() && !self.pending_overflow) {
+    /// Synchronous forced flush that holds the caller's state lock. Used by
+    /// lifecycle configure while it already serializes store setup; the normal
+    /// `maybe_persist`/`flush_now` paths run SQLite fully outside the state lock.
+    fn flush_sync(&mut self, now: u64) -> usize {
+        let Some(job) = begin_flush(self, now, true) else {
             return 0;
-        }
-        let batch: Vec<RequestRecord> = if self.pending_overflow {
-            self.records.iter().cloned().collect()
-        } else {
-            self.pending.drain(..).collect()
         };
-        self.pending.clear();
-        self.pending_overflow = false;
-        let result = match self.db.as_mut() {
-            Some(db) => db.upsert_batch(&batch, now),
-            None => Ok(0),
-        };
-        match result {
-            Ok(pruned) => {
-                self.lost_records += pruned as u64;
-                self.retention_floor_ms = Some(now.saturating_sub(REQUEST_RETENTION_MS));
-                pruned
-            }
-            Err(e) => {
-                crate::log_message(2, &format!("proxy.requests: flush failed: {e}"));
-                self.pending_overflow = true;
-                0
-            }
-        }
-    }
-
-    /// [`do_flush`](Self::do_flush) behind the 5s interval gate.
-    fn maybe_flush(&mut self, now: u64) -> usize {
-        if self.db.is_none() || (self.pending.is_empty() && !self.pending_overflow) {
-            return 0;
-        }
-        if self.last_persist_ms != 0
-            && now.saturating_sub(self.last_persist_ms) < REQUEST_PERSIST_INTERVAL_MS
-        {
-            return 0;
-        }
-        self.last_persist_ms = now;
-        self.do_flush(now)
+        let result = run_flush_job(&job, now);
+        finish_flush(self, now, job.overflow, job.batch, result)
     }
 
     /// Replace the ring with the seeded window rows and restore cursor
     /// continuity: `nextRecordId = max(record_id)+1` over the whole table (1
     /// when empty), `nextCursor` = the DB high-water mark. Never restarts
     /// numbering from 0 after a restart.
-    fn adopt_seed(&mut self, rows: Vec<RequestRecord>, db: &Persist) {
+    fn adopt_seed(&mut self, rows: Vec<RequestRecord>, max_record_id: u64) {
         self.records.clear();
         self.by_record_id.clear();
         self.active_by_conn.clear();
         self.stale_live.clear();
+        self.stale_live_order.clear();
         self.dirty.clear();
         self.dirty_overflow = 0;
         self.external_dirty = 0;
@@ -919,12 +1078,11 @@ impl RequestStore {
         self.uid_early_order.clear();
         for r in rows {
             let id = r.record_id;
-            self.by_record_id.insert(id, self.records.len());
-            self.records.push_back(r);
+            let slot = self.records.push_back(r);
+            self.by_record_id.insert(id, slot);
         }
-        let max = db.max_record_id().unwrap_or(0);
-        self.next_record_id = max + 1;
-        self.next_cursor = max;
+        self.next_record_id = max_record_id + 1;
+        self.next_cursor = max_record_id;
         self.window_start_ms = self.records.front().map(|r| r.open_ts_ms).unwrap_or(0);
     }
 
@@ -960,40 +1118,32 @@ impl RequestStore {
         limit: usize,
         filters: &RequestFilter,
     ) -> RequestSnapshot {
-        match &self.db {
-            Some(db) => self.snapshot_from_db(db, since_record_id, limit, filters),
-            None => self.snapshot_from_ring(since_record_id, limit, filters),
+        let meta = self.snapshot_meta();
+        if let Some(db) = meta.db.clone() {
+            match query_snapshot_db(&db, &meta, since_record_id, limit, filters) {
+                Ok(snap) => return snap,
+                Err(e) => {
+                    crate::log_message(2, &format!("proxy.requests: read failed: {e}"));
+                    return self.snapshot_from_ring(since_record_id, limit, filters);
+                }
+            }
         }
+        self.snapshot_from_ring(since_record_id, limit, filters)
     }
 
-    fn snapshot_from_db(
-        &self,
-        db: &Persist,
-        since_record_id: u64,
-        limit: usize,
-        filters: &RequestFilter,
-    ) -> RequestSnapshot {
-        let floor = self.retention_floor_ms.unwrap_or(0);
-        let records = match db.load_page(floor, since_record_id, limit, filters) {
-            Ok(rows) => rows,
-            Err(e) => {
-                crate::log_message(2, &format!("proxy.requests: read failed: {e}"));
-                return self.snapshot_from_ring(since_record_id, limit, filters);
-            }
-        };
-        let retained = db.count(floor).unwrap_or(0);
-        let first_cursor = db.min_record_id(floor).unwrap_or(0);
-        RequestSnapshot {
-            records,
+    fn snapshot_meta(&self) -> SnapshotMeta {
+        SnapshotMeta {
+            db: self.db.clone(),
             next_cursor: self.next_cursor,
-            first_cursor,
-            retained,
-            capacity: self.cap,
+            cap: self.cap,
             dropped: self.dropped,
             evicted: self.evicted,
+            retention_floor_ms: self.retention_floor_ms,
             window_start_ms: self
-                .retention_floor_ms
-                .unwrap_or_else(|| self.records.front().map(|r| r.open_ts_ms).unwrap_or(0)),
+                .records
+                .front()
+                .map(|r| r.open_ts_ms)
+                .unwrap_or(0),
         }
     }
 
@@ -1028,6 +1178,121 @@ impl RequestStore {
             window_start_ms: self.window_start_ms,
         }
     }
+}
+
+/// A detached snapshot of the ring/store metadata, captured under the state
+/// lock so the SQLite query can run with the state lock released.
+struct SnapshotMeta {
+    db: Option<Arc<Mutex<Persist>>>,
+    next_cursor: u64,
+    cap: usize,
+    dropped: u64,
+    evicted: u64,
+    retention_floor_ms: Option<u64>,
+    window_start_ms: u64,
+}
+
+/// One durable flush batch detached from the store state lock.
+struct FlushJob {
+    db: Arc<Mutex<Persist>>,
+    batch: Vec<RequestRecord>,
+    /// True when `batch` came from the whole ring via `pending_overflow`.
+    overflow: bool,
+}
+
+/// State-lock phase of a flush: interval gate, drain batch, clear pending.
+fn begin_flush(st: &mut RequestStore, now: u64, force: bool) -> Option<FlushJob> {
+    let db = st.db.clone()?;
+    if st.pending.is_empty() && !st.pending_overflow {
+        return None;
+    }
+    if !force
+        && st.last_persist_ms != 0
+        && now.saturating_sub(st.last_persist_ms) < REQUEST_PERSIST_INTERVAL_MS
+    {
+        return None;
+    }
+    if !force {
+        st.last_persist_ms = now;
+    }
+    let overflow = st.pending_overflow;
+    let batch: Vec<RequestRecord> = if overflow {
+        st.records.iter().cloned().collect()
+    } else {
+        st.pending.drain(..).collect()
+    };
+    st.pending.clear();
+    st.pending_overflow = false;
+    Some(FlushJob { db, batch, overflow })
+}
+
+/// SQLite phase of a flush; runs with no store state lock held.
+fn run_flush_job(job: &FlushJob, now: u64) -> rusqlite::Result<usize> {
+    let mut guard = job.db.lock().unwrap_or_else(|e| e.into_inner());
+    guard.upsert_batch(&job.batch, now)
+}
+
+/// Commit phase of a flush: update counters or requeue the failed batch.
+fn finish_flush(
+    st: &mut RequestStore,
+    now: u64,
+    overflow: bool,
+    batch: Vec<RequestRecord>,
+    result: rusqlite::Result<usize>,
+) -> usize {
+    match result {
+        Ok(pruned) => {
+            st.lost_records = st.lost_records.saturating_add(pruned as u64);
+            st.retention_floor_ms = Some(now.saturating_sub(REQUEST_RETENTION_MS));
+            pruned
+        }
+        Err(e) => {
+            crate::log_message(2, &format!("proxy.requests: flush failed: {e}"));
+            if overflow {
+                st.pending_overflow = true;
+            } else if st.pending.len().saturating_add(batch.len()) > REQUEST_FLUSH_QUEUE_CAP {
+                st.pending.clear();
+                st.pending_overflow = true;
+            } else {
+                // Prepend the failed older snapshots before any newer pending
+                // entries so the next flush replays them in order.
+                let newer = std::mem::take(&mut st.pending);
+                let mut combined = VecDeque::with_capacity(batch.len() + newer.len());
+                combined.extend(batch);
+                combined.extend(newer);
+                st.pending = combined;
+            }
+            0
+        }
+    }
+}
+
+/// Run the DB-authoritative page query against a locked connection. All SQL
+/// runs after the caller released the store state lock.
+fn query_snapshot_db(
+    db: &Mutex<Persist>,
+    meta: &SnapshotMeta,
+    since_record_id: u64,
+    limit: usize,
+    filters: &RequestFilter,
+) -> rusqlite::Result<RequestSnapshot> {
+    let floor = meta.retention_floor_ms.unwrap_or(0);
+    let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+    let records = guard.load_page(floor, since_record_id, limit, filters)?;
+    let retained = guard.count(floor).unwrap_or(0);
+    let first_cursor = guard.min_record_id(floor).unwrap_or(0);
+    Ok(RequestSnapshot {
+        records,
+        next_cursor: meta.next_cursor,
+        first_cursor,
+        retained,
+        capacity: meta.cap,
+        dropped: meta.dropped,
+        evicted: meta.evicted,
+        window_start_ms: meta
+            .retention_floor_ms
+            .unwrap_or(meta.window_start_ms),
+    })
 }
 
 /// Durable request timeline: WAL + batched single-transaction upserts + a
@@ -1344,7 +1609,76 @@ pub(crate) fn snapshot(
     limit: usize,
     filters: &RequestFilter,
 ) -> RequestSnapshot {
-    with_store(|st| st.snapshot(since_record_id, limit, filters))
+    let meta = with_store(|st| st.snapshot_meta());
+    if let Some(db) = meta.db.clone() {
+        match query_snapshot_db(&db, &meta, since_record_id, limit, filters) {
+            Ok(snap) => return snap,
+            Err(e) => {
+                crate::log_message(2, &format!("proxy.requests: read failed: {e}"));
+                return with_store(|st| st.snapshot_from_ring(since_record_id, limit, filters));
+            }
+        }
+    }
+    with_store(|st| st.snapshot_from_ring(since_record_id, limit, filters))
+}
+
+/// Serializes lifecycle mutations (flush/reset/configure) without ever being
+/// taken by the data-plane `record_open`/`record_close` paths. It only orders
+/// durable operations against each other; the SQLite handle has its own mutex.
+static COMMIT_GATE: Mutex<()> = Mutex::new(());
+
+fn commit_gate() -> &'static Mutex<()> {
+    &COMMIT_GATE
+}
+
+/// Flush while `COMMIT_GATE` is already held: drain under the state lock, do
+/// SQLite I/O with the state lock released, then commit the result.
+fn flush_with_gate_held(now: u64, force: bool) -> usize {
+    let Some(job) = with_store(|st| begin_flush(st, now, force)) else {
+        return 0;
+    };
+    let result = run_flush_job(&job, now);
+    with_store(|st| finish_flush(st, now, job.overflow, job.batch, result))
+}
+
+#[cfg(test)]
+fn flush_shared_store_for_tests(store: &Mutex<RequestStore>, now: u64, force: bool) -> usize {
+    let _gate = commit_gate().lock().unwrap_or_else(|e| e.into_inner());
+    let job = {
+        let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+        begin_flush(&mut st, now, force)
+    };
+    let Some(job) = job else {
+        return 0;
+    };
+    let result = run_flush_job(&job, now);
+    let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+    finish_flush(&mut st, now, job.overflow, job.batch, result)
+}
+
+#[cfg(test)]
+fn snapshot_shared_store_for_tests(
+    store: &Mutex<RequestStore>,
+    since_record_id: u64,
+    limit: usize,
+    filters: &RequestFilter,
+) -> RequestSnapshot {
+    let meta = {
+        let st = store.lock().unwrap_or_else(|e| e.into_inner());
+        st.snapshot_meta()
+    };
+    if let Some(db) = meta.db.clone() {
+        match query_snapshot_db(&db, &meta, since_record_id, limit, filters) {
+            Ok(snap) => return snap,
+            Err(e) => {
+                crate::log_message(2, &format!("proxy.requests: read failed: {e}"));
+                let st = store.lock().unwrap_or_else(|e| e.into_inner());
+                return st.snapshot_from_ring(since_record_id, limit, filters);
+            }
+        }
+    }
+    let st = store.lock().unwrap_or_else(|e| e.into_inner());
+    st.snapshot_from_ring(since_record_id, limit, filters)
 }
 
 /// Drop every retained record (memory only). The cursor stays monotonic.
@@ -1374,7 +1708,8 @@ pub(crate) fn configure(data_dir: &str) {
 }
 
 /// [`configure`] with an explicit clock, so restart/retention tests are
-/// deterministic.
+/// deterministic. Re-configuring the same directory while the DB is already
+/// open is a no-op (no re-seed/flush).
 pub(crate) fn configure_at(data_dir: &str, now: u64) {
     let dir = data_dir.trim();
     if dir.is_empty() {
@@ -1385,12 +1720,19 @@ pub(crate) fn configure_at(data_dir: &str, now: u64) {
         return;
     }
     let path = format!("{}/proxy_requests.db", dir.trim_end_matches('/'));
+    let _gate = commit_gate().lock().unwrap_or_else(|e| e.into_inner());
     with_store(|st| {
-        st.do_flush(now);
+        if st.db.is_some() && st.db_dir.as_deref() == Some(dir) {
+            return;
+        }
+        let _ = st.flush_sync(now);
         match Persist::open(&path) {
             Ok(persist) => {
                 match persist.seed(now, st.cap) {
-                    Ok(rows) => st.adopt_seed(rows, &persist),
+                    Ok(rows) => {
+                        let max = persist.max_record_id().unwrap_or(0);
+                        st.adopt_seed(rows, max);
+                    }
                     Err(e) => crate::log_message(
                         2,
                         &format!("proxy.requests: seed {path} failed: {e}"),
@@ -1401,7 +1743,8 @@ pub(crate) fn configure_at(data_dir: &str, now: u64) {
                 st.last_persist_ms = 0;
                 st.lost_records = 0;
                 st.retention_floor_ms = Some(now.saturating_sub(REQUEST_RETENTION_MS));
-                st.db = Some(persist);
+                st.db = Some(Arc::new(Mutex::new(persist)));
+                st.db_dir = Some(dir.to_string());
                 crate::log_message(1, &format!("proxy.requests: persistence enabled at {path}"));
             }
             Err(e) => crate::log_message(2, &format!("proxy.requests: open {path} failed: {e}")),
@@ -1413,22 +1756,31 @@ pub(crate) fn configure_at(data_dir: &str, now: u64) {
 /// Flush the bounded pending queue when the 5s interval has elapsed. Returns
 /// rows pruned. A no-op without a configured sink or with nothing pending.
 pub(crate) fn maybe_persist(now: u64) -> usize {
-    with_store(|st| st.maybe_flush(now))
+    let _gate = commit_gate().lock().unwrap_or_else(|e| e.into_inner());
+    flush_with_gate_held(now, false)
+}
+
+/// Flush the pending queue immediately (ignoring the 5s interval gate).
+/// Returns rows pruned. A no-op without a configured sink or nothing pending.
+pub(crate) fn flush_now(now: u64) -> usize {
+    let _gate = commit_gate().lock().unwrap_or_else(|e| e.into_inner());
+    flush_with_gate_held(now, true)
 }
 
 /// Flush the pending queue immediately (no interval gate). Test/diagnostic seam.
 #[cfg(test)]
 pub(crate) fn flush_for_tests(now: u64) -> usize {
-    with_store(|st| st.do_flush(now))
+    flush_now(now)
 }
 
 /// Flush pending writes and drop the connection — simulates a process close in
 /// the restart round-trip test.
 #[cfg(test)]
 pub(crate) fn close_for_tests(now: u64) {
+    flush_now(now);
     with_store(|st| {
-        st.do_flush(now);
         st.db = None;
+        st.db_dir = None;
     });
 }
 
@@ -1439,7 +1791,9 @@ pub(crate) fn db_configured_for_tests() -> bool {
 
 #[cfg(test)]
 pub(crate) fn db_row_count_for_tests() -> Option<usize> {
-    with_store(|st| st.db.as_ref().and_then(|db| db.count(0).ok()))
+    let db = with_store(|st| st.db.clone())?;
+    let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+    guard.count(0).ok()
 }
 
 #[cfg(test)]
@@ -1480,9 +1834,8 @@ pub(crate) fn uid_early_len_for_tests() -> usize {
 #[cfg(test)]
 pub(crate) fn uid_state_for_tests(record_id: u64) -> Option<String> {
     with_store(|st| {
-        st.by_record_id
-            .get(&record_id)
-            .map(|idx| st.records[*idx].uid_state.clone())
+        let slot = st.by_record_id.get(&record_id).copied()?;
+        st.records.slot(slot).map(|r| r.uid_state.clone())
     })
 }
 
@@ -1505,11 +1858,12 @@ pub(crate) fn configured_dir_for_tests() -> Option<String> {
 /// and produce a `proxy.uid.query`; the LAN engine attach makes the tunnel live
 /// too, so `active_tunnel().is_some()` is deliberately never consulted here.
 pub(crate) fn tick(instance_id: u64, mode: crate::ProxyMode, now_ms: u64) -> bool {
+    // Durable flush runs SQLite outside the state lock (see `maybe_persist`).
+    let _ = maybe_persist(now_ms);
     // Gate/collect the pending UID queries and fold the record changes into the
     // same dirty signal, all under one store lock; the lock is released before
     // resolving/emitting (never emit while the store lock is held).
     let (queries, payload) = with_store(|st| {
-        st.maybe_flush(now_ms);
         let queries = st.gate_uid(mode, now_ms);
         let payload = st.emit_pending(now_ms);
         (queries, payload)
@@ -1595,9 +1949,54 @@ pub(crate) fn record_open(rec: &ConnRecord, now_ms: u64) -> u64 {
 pub(crate) fn record_close(rec: &ConnRecord, now_ms: u64, reason: CloseReason) {
     with_store(|st| match reason {
         CloseReason::Closed => {
-            st.finalize(&rec.id, now_ms);
+            st.finalize_with_bytes(
+                &rec.id,
+                now_ms,
+                rec.upload_bytes.max(0) as u64,
+                rec.download_bytes.max(0) as u64,
+            );
         }
         CloseReason::Stale => st.mark_stale(&rec.id),
+    });
+}
+
+/// Sync final/live byte counters from active connections into their still-open
+/// request records. Only records whose bytes actually changed are updated,
+/// marked dirty and queued for persistence; unmatched ids are a no-op.
+pub(crate) fn refresh_active_bytes(records: &[ConnRecord]) {
+    if records.is_empty() {
+        return;
+    }
+    with_store(|st| {
+        let mut changed: Vec<u64> = Vec::new();
+        for rec in records {
+            let Some(&rid) = st.active_by_conn.get(&rec.id) else {
+                continue;
+            };
+            let Some(slot) = st.by_record_id.get(&rid).copied() else {
+                continue;
+            };
+            let up = rec.upload_bytes.max(0) as u64;
+            let down = rec.download_bytes.max(0) as u64;
+            let updated = match st.records.slot_mut(slot) {
+                Some(r) if r.close_ts_ms.is_none() => {
+                    if r.upload_bytes == up && r.download_bytes == down {
+                        false
+                    } else {
+                        r.upload_bytes = up;
+                        r.download_bytes = down;
+                        true
+                    }
+                }
+                _ => false,
+            };
+            if updated {
+                changed.push(rid);
+            }
+        }
+        for rid in changed {
+            st.mark_dirty(rid);
+        }
     });
 }
 
@@ -1776,6 +2175,51 @@ pub(crate) struct RequestGetRequest {
     pub filter: RequestFilter,
 }
 
+#[derive(Debug)]
+enum CursorField {
+    Absent,
+    Valid(u64),
+    Invalid(String),
+}
+
+impl Default for CursorField {
+    fn default() -> Self {
+        Self::Absent
+    }
+}
+
+fn deserialize_cursor_field<'de, D>(deserializer: D) -> Result<CursorField, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value.as_u64() {
+        Some(v) => CursorField::Valid(v),
+        None => CursorField::Invalid(value.to_string()),
+    })
+}
+
+fn deserialize_present_json<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(serde_json::Value::deserialize(deserializer)?))
+}
+
+/// Single-pass container for `requests.get`: parse the JSON document once and
+/// validate the cursor before typed limit/filter fields so a non-numeric
+/// cursor keeps its dedicated error code.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestGetRaw {
+    #[serde(default, deserialize_with = "deserialize_cursor_field")]
+    cursor: CursorField,
+    #[serde(default, deserialize_with = "deserialize_present_json")]
+    limit: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "deserialize_present_json")]
+    filter: Option<serde_json::Value>,
+}
+
 /// `requests.get` dispatch arm. Parses the cursor/limit/filter body and returns
 /// the serialized [`RequestSnapshot`] (`RequestPage`) inside the ok envelope. A
 /// malformed body is a structured `INVALID_ARGUMENT` (422), never a panic.
@@ -1783,49 +2227,67 @@ pub(crate) fn get_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
     let req: RequestGetRequest = if payload.is_empty() {
         RequestGetRequest::default()
     } else {
-        let value: serde_json::Value = serde_json::from_slice(payload).map_err(|e| {
+        let raw: RequestGetRaw = serde_json::from_slice(payload).map_err(|e| {
             ModuleError::invalid_arg(format!("requests.get payload must be a JSON object: {e}"))
         })?;
-        // A present-but-non-numeric cursor is its own structured code
-        // (`PROXY_REQUEST_CURSOR_INVALID`), not the generic payload error.
-        if let Some(cursor) = value.get("cursor") {
-            if cursor.as_u64().is_none() {
+        let cursor = match raw.cursor {
+            CursorField::Absent => None,
+            CursorField::Valid(v) => Some(v),
+            CursorField::Invalid(got) => {
                 return Err(ModuleError::new(
                     StatusCode::InvalidArgument,
                     ERR_REQUEST_CURSOR_INVALID,
-                    format!("requests.get cursor must be a non-negative integer, got {cursor}"),
-                ));
+                    format!("requests.get cursor must be a non-negative integer, got {got}"),
+                ))
             }
+        };
+        let limit = match raw.limit {
+            None => None,
+            Some(v) => serde_json::from_value::<Option<usize>>(v).map_err(|e| {
+                ModuleError::invalid_arg(format!("requests.get payload must be a JSON object: {e}"))
+            })?,
+        };
+        let filter = match raw.filter {
+            None => RequestFilter::default(),
+            Some(v) => serde_json::from_value::<RequestFilter>(v).map_err(|e| {
+                ModuleError::invalid_arg(format!("requests.get payload must be a JSON object: {e}"))
+            })?,
+        };
+        RequestGetRequest {
+            cursor,
+            limit,
+            filter,
         }
-        serde_json::from_value(value).map_err(|e| {
-            ModuleError::invalid_arg(format!("requests.get payload must be a JSON object: {e}"))
-        })?
     };
     let cursor = req.cursor.unwrap_or(0);
     let limit = req.limit.unwrap_or(DEFAULT_REQUEST_LIMIT);
     let page = snapshot(cursor, limit, &req.filter);
-    let data = serde_json::to_value(&page).map_err(|e| ModuleError::internal(e.to_string()))?;
-    crate::ok_data(data)
+    crate::ok_serialized(&page)
 }
 
 /// `requests.reset` dispatch arm. Drops every retained in-memory record (the
 /// cursor stays monotonic) and reports how many were cleared.
 pub(crate) fn reset_arm() -> Result<Vec<u8>, ModuleError> {
-    let cleared = with_store(|st| {
-        let count = match &st.db {
-            Some(db) => db.count(0).unwrap_or(st.records.len()),
-            None => st.records.len(),
-        };
+    let _gate = commit_gate().lock().unwrap_or_else(|e| e.into_inner());
+    let (db, ring_len) = with_store(|st| {
+        let db = st.db.clone();
+        let ring_len = st.records.len();
         st.clear();
         st.lost_records = 0;
         st.last_persist_ms = 0;
-        if let Some(db) = &st.db {
-            if let Err(e) = db.clear() {
+        (db, ring_len)
+    });
+    let cleared = match db {
+        Some(db) => {
+            let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            let count = guard.count(0).unwrap_or(ring_len);
+            if let Err(e) = guard.clear() {
                 crate::log_message(2, &format!("proxy.requests: reset persistence failed: {e}"));
             }
+            count
         }
-        count
-    });
+        None => ring_len,
+    };
     crate::log_message(1, &format!("proxy: requests.reset cleared={cleared}"));
     crate::ok_data(serde_json::json!({ "ok": true, "cleared": cleared }))
 }
@@ -1921,42 +2383,25 @@ pub(crate) fn export_dir() -> Option<String> {
 }
 
 /// RFC4180: quote when the field contains a comma, quote, CR or LF; embedded
-/// quotes are doubled. Everything else is emitted verbatim.
-fn csv_escape(field: &str) -> String {
+/// quotes are doubled. Everything else is emitted verbatim — written directly
+/// into the output buffer to avoid per-field allocations.
+fn csv_escape_into(out: &mut String, field: &str) {
     if field.contains(',')
         || field.contains('"')
         || field.contains('\n')
         || field.contains('\r')
     {
-        format!("\"{}\"", field.replace('"', "\"\""))
+        out.push('"');
+        for ch in field.chars() {
+            if ch == '"' {
+                out.push('"');
+            }
+            out.push(ch);
+        }
+        out.push('"');
     } else {
-        field.to_string()
+        out.push_str(field);
     }
-}
-
-fn csv_field(r: &RequestRecord) -> Vec<String> {
-    vec![
-        r.record_id.to_string(),
-        r.conn_id.clone(),
-        r.open_ts_ms.to_string(),
-        r.close_ts_ms.map(|v| v.to_string()).unwrap_or_default(),
-        r.duration_ms.map(|v| v.to_string()).unwrap_or_default(),
-        r.domain.clone(),
-        r.domain_known.to_string(),
-        r.dst_ip.clone(),
-        r.dst_port.to_string(),
-        r.src.clone(),
-        r.network.clone(),
-        r.uid.map(|v| v.to_string()).unwrap_or_default(),
-        r.packages.join("|"),
-        r.uid_state.clone(),
-        r.rule.clone(),
-        r.rule_payload.clone(),
-        r.outbound.clone(),
-        r.upload_bytes.to_string(),
-        r.download_bytes.to_string(),
-        r.close_reason.clone(),
-    ]
 }
 
 /// Render the fixed-column, CRLF-terminated RFC4180 CSV. Always emits a header
@@ -1967,8 +2412,41 @@ fn render_csv(records: &[RequestRecord]) -> String {
     out.push_str(&EXPORT_CSV_COLUMNS.join(","));
     out.push_str("\r\n");
     for r in records {
-        let line: Vec<String> = csv_field(r).iter().map(|f| csv_escape(f)).collect();
-        out.push_str(&line.join(","));
+        let mut first = true;
+        macro_rules! field {
+            ($value:expr) => {{
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                csv_escape_into(&mut out, $value);
+            }};
+        }
+        field!(&r.record_id.to_string());
+        field!(&r.conn_id);
+        field!(&r.open_ts_ms.to_string());
+        let close_ts = r.close_ts_ms.map(|v| v.to_string()).unwrap_or_default();
+        field!(&close_ts);
+        let duration = r.duration_ms.map(|v| v.to_string()).unwrap_or_default();
+        field!(&duration);
+        field!(&r.domain);
+        field!(&r.domain_known.to_string());
+        field!(&r.dst_ip);
+        field!(&r.dst_port.to_string());
+        field!(&r.src);
+        field!(&r.network);
+        let uid = r.uid.map(|v| v.to_string()).unwrap_or_default();
+        field!(&uid);
+        let packages = r.packages.join("|");
+        field!(&packages);
+        field!(&r.uid_state);
+        field!(&r.rule);
+        field!(&r.rule_payload);
+        field!(&r.outbound);
+        field!(&r.upload_bytes.to_string());
+        field!(&r.download_bytes.to_string());
+        field!(&r.close_reason);
+        let _ = first;
         out.push_str("\r\n");
     }
     out
@@ -2049,10 +2527,10 @@ fn export_impl(
         })?,
     };
 
-    // Snapshot under the store lock (consistent against concurrent record
-    // writes / DB flushes), then render and write outside it so a large export
-    // never blocks the ticker.
-    let records = with_store(|st| st.snapshot(0, usize::MAX, &filter).records);
+    // Take a snapshot (metadata under the state lock, DB query with the state
+    // lock released), then render and write so a large export never blocks the
+    // ticker.
+    let records = snapshot(0, usize::MAX, &filter).records;
     let artifacts = ExportArtifacts::build(&records, format);
     let total = artifacts.total_bytes();
     if total > max_bytes {
@@ -2093,7 +2571,7 @@ fn export_impl(
         bytes: total as u64,
         generated_at_ms: now,
     };
-    crate::ok_data(serde_json::to_value(&result).map_err(|e| ModuleError::internal(e.to_string()))?)
+    crate::ok_serialized(&result)
 }
 
 /// `requests.export` dispatch arm. Generates CSV and/or JSON artifacts from a
@@ -2321,6 +2799,53 @@ mod tests {
         }
     }
 
+    /// (d) wrapping past cap keeps physical-slot lookup, cursor and terminal
+    /// targeting correct without rebuilding the id index.
+    #[test]
+    fn ring_wrap_keeps_slot_index_and_finalize_targets_right_record() {
+        let mut s = store_with_cap(4);
+        for i in 1..=10u64 {
+            let c = conn_rec(&format!("c{i}"), 100 + i);
+            let id = s.open_record(&c, 100 + i);
+            assert_eq!(id, i, "record ids remain monotonic");
+        }
+        assert_eq!(s.records.len(), 4);
+        assert_eq!(s.evicted, 6);
+        assert_eq!(s.by_record_id.len(), 4);
+        for (&rid, &slot) in &s.by_record_id {
+            assert_eq!(
+                s.records.slot(slot).map(|r| r.record_id),
+                Some(rid),
+                "slot map must point at the record with that id"
+            );
+        }
+        let page = s.snapshot(0, 100, &RequestFilter::default());
+        assert_eq!(
+            page.records.iter().map(|r| r.record_id).collect::<Vec<_>>(),
+            vec![10, 9, 8, 7],
+            "openTsMs desc after wrap"
+        );
+        assert_eq!(page.first_cursor, 7, "oldest retained id");
+        assert_eq!(page.next_cursor, 10);
+        assert_eq!(page.window_start_ms, 107, "oldest retained openTsMs");
+
+        assert!(s.finalize("c10", 2_000));
+        assert!(s.finalize("c7", 2_000));
+        let page = s.snapshot(0, 100, &RequestFilter::default());
+        let by_id = |id: u64| {
+            page.records
+                .iter()
+                .find(|r| r.record_id == id)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(by_id(10).close_reason, CLOSE_REASON_CLOSED);
+        assert_eq!(by_id(10).close_ts_ms, Some(2_000));
+        assert_eq!(by_id(7).close_reason, CLOSE_REASON_CLOSED);
+        assert_eq!(by_id(9).close_reason, CLOSE_REASON_OPEN);
+        assert!(!s.finalize("c1", 3_000), "evicted conn is a silent no-op");
+    }
+
     /// (d) empty ring snapshot must not panic (local and global free function).
     #[test]
     fn empty_ring_snapshot_does_not_panic() {
@@ -2474,6 +2999,112 @@ mod tests {
         assert_eq!(s.records[0].close_ts_ms, Some(1_500), "closeTs untouched");
         assert_eq!(s.records[0].duration_ms, Some(500), "duration untouched");
         assert!(s.active_by_conn.is_empty());
+    }
+
+    /// `finalize_with_bytes` writes the final byte counters once, and a
+    /// repeated close is still a no-op (never overwrites bytes/time).
+    #[test]
+    fn finalize_with_bytes_writes_final_bytes_and_is_idempotent() {
+        let mut s = RequestStore::fresh();
+        let mut c = conn_rec("c1", 1_000);
+        c.upload_bytes = 10;
+        c.download_bytes = 20;
+        let id = s.open_record(&c, 1_000);
+        assert_eq!(s.records[0].upload_bytes, 10);
+        assert_eq!(s.records[0].download_bytes, 20);
+
+        assert!(s.finalize_with_bytes("c1", 1_500, 111, 222));
+        let r = s.by_record_id.get(&id).copied().map(|slot| s.records.slot(slot).unwrap()).unwrap();
+        assert_eq!(r.upload_bytes, 111);
+        assert_eq!(r.download_bytes, 222);
+        assert_eq!(r.close_ts_ms, Some(1_500));
+        assert_eq!(r.close_reason, CLOSE_REASON_CLOSED);
+
+        assert!(!s.finalize_with_bytes("c1", 2_000, 999, 888));
+        let r = s.records.slot(s.by_record_id[&id]).unwrap();
+        assert_eq!(r.upload_bytes, 111, "second close must not overwrite upload");
+        assert_eq!(r.download_bytes, 222, "second close must not overwrite download");
+        assert_eq!(r.close_ts_ms, Some(1_500));
+    }
+
+    /// Global chokepoint `record_close(Closed)` copies the closing connection's
+    /// final upload/download bytes into the terminal record.
+    #[test]
+    fn record_close_chokepoint_writes_final_bytes() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        reset_for_tests();
+        let mut c = conn_rec("c-bytes", 1_000);
+        c.upload_bytes = 5;
+        c.download_bytes = 7;
+        let id = record_open(&c, 1_000);
+        let opened = record_of(id).unwrap();
+        assert_eq!((opened.upload_bytes, opened.download_bytes), (5, 7));
+
+        let mut closing = c.clone();
+        closing.upload_bytes = 500;
+        closing.download_bytes = 700;
+        record_close(&closing, 1_500, CloseReason::Closed);
+        let closed = record_of(id).unwrap();
+        assert_eq!(closed.upload_bytes, 500);
+        assert_eq!(closed.download_bytes, 700);
+        assert_eq!(closed.close_ts_ms, Some(1_500));
+        assert_eq!(closed.close_reason, CLOSE_REASON_CLOSED);
+
+        let mut again = c.clone();
+        again.upload_bytes = 9_999;
+        again.download_bytes = 8_888;
+        record_close(&again, 2_000, CloseReason::Closed);
+        let closed = record_of(id).unwrap();
+        assert_eq!(closed.upload_bytes, 500, "repeat close is idempotent");
+        assert_eq!(closed.download_bytes, 700, "repeat close is idempotent");
+        assert_eq!(closed.close_ts_ms, Some(1_500));
+        reset_for_tests();
+    }
+
+    /// `refresh_active_bytes` only updates still-open records whose byte
+    /// counters changed, marking them dirty; unchanged/unmatched ids are no-ops.
+    #[test]
+    fn refresh_active_bytes_updates_only_changed_open_records() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        reset_for_tests();
+        let mut c = conn_rec("c-live", 1_000);
+        c.upload_bytes = 1;
+        c.download_bytes = 2;
+        let id = record_open(&c, 1_000);
+        with_store(|st| st.dirty.clear());
+
+        refresh_active_bytes(std::slice::from_ref(&c));
+        with_store(|st| assert!(st.dirty.is_empty(), "unchanged bytes must not mark dirty"));
+
+        let mut changed = c.clone();
+        changed.upload_bytes = 111;
+        changed.download_bytes = 222;
+        refresh_active_bytes(std::slice::from_ref(&changed));
+        let r = record_of(id).unwrap();
+        assert_eq!(r.upload_bytes, 111);
+        assert_eq!(r.download_bytes, 222);
+        with_store(|st| assert!(st.dirty.contains(&id), "changed bytes mark dirty"));
+
+        with_store(|st| st.dirty.clear());
+        refresh_active_bytes(std::slice::from_ref(&changed));
+        with_store(|st| assert!(st.dirty.is_empty(), "same bytes again is a no-op"));
+
+        let mut unknown = conn_rec("never-opened", 3_000);
+        unknown.upload_bytes = 777;
+        refresh_active_bytes(&[unknown]);
+        with_store(|st| assert!(st.dirty.is_empty(), "unmatched conn is a no-op"));
+
+        record_close(&changed, 1_500, CloseReason::Closed);
+        let mut after_close = changed.clone();
+        after_close.upload_bytes = 333;
+        after_close.download_bytes = 444;
+        with_store(|st| st.dirty.clear());
+        refresh_active_bytes(&[after_close]);
+        let closed = record_of(id).unwrap();
+        assert_eq!((closed.upload_bytes, closed.download_bytes), (111, 222));
+        assert_eq!(closed.close_reason, CLOSE_REASON_CLOSED);
+        with_store(|st| assert!(st.dirty.is_empty(), "closed records are not refreshed"));
+        reset_for_tests();
     }
 
     // --- MITM synthesized skeleton records (request-timeline registration) ---
@@ -3218,6 +3849,141 @@ mod tests {
         }
     }
 
+    // --- R1: SQLite I/O runs outside the global store state lock ---
+
+    fn store_with_memory_db() -> Arc<Mutex<RequestStore>> {
+        let mut s = RequestStore::fresh();
+        s.db = Some(Arc::new(Mutex::new(Persist::open_in_memory().unwrap())));
+        s.db_dir = Some(":memory:".to_string());
+        Arc::new(Mutex::new(s))
+    }
+
+    /// Deterministic lock-release test: while a flush is blocked inside the
+    /// SQLite transaction (DB mutex held), `open_record`/`finalize` still make
+    /// progress promptly, proving the state lock is not held across SQLite I/O.
+    #[test]
+    fn record_ops_do_not_wait_for_sqlite_flush_transaction() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let store = store_with_memory_db();
+        {
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+            st.open_record(&conn_rec("seed", 1_000), 1_000);
+        }
+        let db = store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .db
+            .clone()
+            .unwrap();
+        // Simulate a long-running SQLite transaction holding the DB handle.
+        let db_guard = db.lock().unwrap_or_else(|e| e.into_inner());
+
+        let (job_tx, job_rx) = mpsc::channel();
+        let (flush_done_tx, flush_done_rx) = mpsc::channel();
+        let flush_store = Arc::clone(&store);
+        let flusher = std::thread::spawn(move || {
+            let job = {
+                let mut st = flush_store.lock().unwrap_or_else(|e| e.into_inner());
+                begin_flush(&mut st, 2_000, true)
+            };
+            let Some(job) = job else {
+                let _ = job_tx.send(false);
+                return;
+            };
+            let _ = job_tx.send(true);
+            let result = run_flush_job(&job, 2_000);
+            let mut st = flush_store.lock().unwrap_or_else(|e| e.into_inner());
+            finish_flush(&mut st, 2_000, job.overflow, job.batch, result);
+            let _ = flush_done_tx.send(());
+        });
+        assert!(
+            job_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("flush should have drained pending"),
+            "seed record must queue a pending flush"
+        );
+
+        let (ops_done_tx, ops_done_rx) = mpsc::channel();
+        let ops_store = Arc::clone(&store);
+        let ops = std::thread::spawn(move || {
+            for i in 0..20u64 {
+                let c = conn_rec(&format!("a{i}"), 3_000 + i);
+                let mut st = ops_store.lock().unwrap_or_else(|e| e.into_inner());
+                st.open_record(&c, 3_000 + i);
+                st.finalize_with_bytes(&c.id, 3_001 + i, 10 + i, 20 + i);
+            }
+            let _ = ops_done_tx.send(());
+        });
+        ops_done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("record_open/record_close must not wait on SQLite");
+
+        drop(db_guard);
+        flush_done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("flush should finish once SQLite is available");
+        ops.join().expect("record ops thread must not panic");
+        flusher.join().expect("flush thread must not panic");
+
+        assert_eq!(flush_shared_store_for_tests(&store, 4_000, true), 0);
+        let count = {
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
+            let db = st.db.clone().unwrap();
+            let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            guard.count(0).unwrap()
+        };
+        assert_eq!(count, 21, "all seed + concurrent records persisted");
+    }
+
+    /// Concurrency stress: writers open/close while flushers flush, and readers
+    /// snapshot concurrently; no panic, no lost/duplicate records.
+    #[test]
+    fn concurrent_record_ops_and_flushes_do_not_lose_records() {
+        let store = store_with_memory_db();
+        let writer_store = Arc::clone(&store);
+        let writer = std::thread::spawn(move || {
+            for i in 0..200u64 {
+                let mut c = conn_rec(&format!("stress-{i}"), 1_000 + i);
+                c.upload_bytes = 10;
+                c.download_bytes = 20;
+                let mut st = writer_store.lock().unwrap_or_else(|e| e.into_inner());
+                st.open_record(&c, 1_000 + i);
+                st.finalize_with_bytes(&c.id, 1_001 + i, 110 + i, 220 + i);
+            }
+        });
+        let mut flushers = Vec::new();
+        for t in 0..2u64 {
+            let store = Arc::clone(&store);
+            flushers.push(std::thread::spawn(move || {
+                for i in 0..60u64 {
+                    flush_shared_store_for_tests(&store, 5_000 + t * 100_000 + i * 100, true);
+                    let _ =
+                        snapshot_shared_store_for_tests(&store, 0, 50, &RequestFilter::default());
+                    std::thread::yield_now();
+                }
+            }));
+        }
+        writer.join().expect("writer must not panic");
+        for h in flushers {
+            h.join().expect("flusher must not panic");
+        }
+        flush_shared_store_for_tests(&store, 9_999, true);
+
+        let page = snapshot_shared_store_for_tests(&store, 0, 1_000, &RequestFilter::default());
+        assert_eq!(page.records.len(), 200, "no record lost");
+        let mut ids: Vec<u64> = page.records.iter().map(|r| r.record_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 200, "no duplicate record ids");
+        for r in &page.records {
+            assert_eq!(r.close_reason, CLOSE_REASON_CLOSED);
+            let i = r.record_id - 1;
+            assert_eq!(r.upload_bytes, 110 + i, "final upload bytes persisted");
+            assert_eq!(r.download_bytes, 220 + i, "final download bytes persisted");
+        }
+    }
+
     // --- Todo 8: SQLite rolling persistence + DB-authoritative reads ---
 
     use std::sync::atomic::{AtomicU64 as SeqCounter, Ordering as SeqOrder};
@@ -3375,7 +4141,14 @@ mod tests {
         let dir = temp_dir("dbprune");
         let now = fixture_now();
         configure_at(dir.to_str().unwrap(), now);
-        with_store(|st| st.db.as_mut().unwrap().max_rows = 3);
+        with_store(|st| {
+            st.db
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .max_rows = 3
+        });
 
         for i in 0..6u64 {
             record_open(&conn_rec(&format!("c{i}"), now + i), now + i);
@@ -3510,6 +4283,45 @@ mod tests {
         assert_eq!(pending_len_for_tests(), 0);
 
         close_for_tests(15_000);
+        reset_for_tests();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configure_at_same_dir_is_idempotent_and_flush_now_forces_pending() {
+        reset_for_tests();
+        let dir = temp_dir("idempotent");
+        let d = dir.to_str().unwrap();
+        let now = fixture_now();
+        configure_at(d, now);
+        record_open(&conn_rec("c1", now + 1), now + 1);
+        assert_eq!(maybe_persist(now + 1), 0);
+        assert_eq!(db_row_count_for_tests(), Some(1));
+
+        record_open(&conn_rec("c2", now + 2), now + 2);
+        assert_eq!(pending_len_for_tests(), 1);
+        let id_before = next_record_id_for_tests();
+
+        // Same directory while the DB is open is a no-op: no re-seed, no
+        // implicit flush, pending/ring/cursor stay intact.
+        configure_at(d, now + 2);
+        assert_eq!(pending_len_for_tests(), 1, "pending preserved");
+        assert_eq!(db_row_count_for_tests(), Some(1), "configure must not flush");
+        assert_eq!(with_store(|st| st.records.len()), 2);
+        assert_eq!(next_record_id_for_tests(), id_before);
+
+        // flush_now ignores the 5s interval gate and drains pending.
+        assert_eq!(flush_now(now + 2), 0);
+        assert_eq!(pending_len_for_tests(), 0);
+        assert_eq!(db_row_count_for_tests(), Some(2));
+        let ids: Vec<u64> = with_store(|st| {
+            let db = st.db.clone().unwrap();
+            let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            guard.all_record_ids().unwrap()
+        });
+        assert_eq!(ids, vec![1, 2], "no duplicate rows after idempotent configure");
+
+        close_for_tests(now + 2);
         reset_for_tests();
         let _ = std::fs::remove_dir_all(&dir);
     }

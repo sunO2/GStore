@@ -31,10 +31,7 @@ class _DownloadSettingsSheet extends StatelessWidget {
   Widget _sectionLabel(BuildContext context, String title) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(
-        top: AppSpacing.md,
-        bottom: AppSpacing.sm,
-      ),
+      padding: const EdgeInsets.only(top: AppSpacing.md, bottom: AppSpacing.sm),
       child: Text(
         title,
         style: theme.textTheme.titleSmall?.copyWith(
@@ -51,7 +48,6 @@ class _DownloadSettingsSheet extends StatelessWidget {
       title: '下载设置',
       subtitle: '传输与代理设置',
       icon: const Icon(TablerIcons.adjustments),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -113,8 +109,9 @@ class _GitHubProxySection extends StatefulWidget {
 }
 
 class _GitHubProxySectionState extends State<_GitHubProxySection> {
-  late final TextEditingController _controller =
-      TextEditingController(text: getProxy());
+  late final TextEditingController _controller = TextEditingController(
+    text: getProxy(),
+  );
   bool _autoProxyEnabled = true;
   bool _loaded = false;
 
@@ -147,8 +144,10 @@ class _GitHubProxySectionState extends State<_GitHubProxySection> {
 
   Future<void> _loadAutoProxy() async {
     try {
-      _autoProxyEnabled = await ConfigService.instance
-              .getT<bool>(ConfigKeys.downloadAutoProxyEnabled) ??
+      _autoProxyEnabled =
+          await ConfigService.instance.getT<bool>(
+            ConfigKeys.downloadAutoProxyEnabled,
+          ) ??
           true;
     } catch (e) {
       debugPrint('DownloadSettingsSheet: 读取下载自动代理开关失败 - $e');
@@ -299,10 +298,7 @@ class _GitHubProxySectionState extends State<_GitHubProxySection> {
                               style: TextStyle(fontSize: AppTypography.sizeSM),
                             ),
                           Flexible(
-                            child: Text(
-                              host,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            child: Text(host, overflow: TextOverflow.ellipsis),
                           ),
                         ],
                       ),
@@ -320,9 +316,7 @@ class _GitHubProxySectionState extends State<_GitHubProxySection> {
             return SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('下载自动使用代理'),
-              subtitle: const Text(
-                '开启后下载服务会自动为 GitHub 资源添加代理前缀；关闭则使用原始地址',
-              ),
+              subtitle: const Text('开启后下载服务会自动为 GitHub 资源添加代理前缀；关闭则使用原始地址'),
               value: _autoProxyEnabled,
               onChanged: (hasProxy && _loaded) ? _setAutoProxy : null,
             );
@@ -357,8 +351,9 @@ class _MultiSegmentDownloadTileState extends State<_MultiSegmentDownloadTile> {
 
   Future<void> _load() async {
     try {
-      final enabled = await ConfigService.instance
-          .getT<bool>(ConfigKeys.downloadMultiSegmentEnabled);
+      final enabled = await ConfigService.instance.getT<bool>(
+        ConfigKeys.downloadMultiSegmentEnabled,
+      );
       if (mounted) {
         setState(() {
           _enabled = enabled ?? true;
@@ -436,8 +431,9 @@ class _MaxConcurrentDownloadTileState
 
   Future<void> _load() async {
     try {
-      final value = await ConfigService.instance
-          .getT<int>(ConfigKeys.downloadMaxConcurrent);
+      final value = await ConfigService.instance.getT<int>(
+        ConfigKeys.downloadMaxConcurrent,
+      );
       if (mounted) {
         setState(() {
           _value = value ?? 3;
@@ -535,8 +531,9 @@ class _WifiOnlyDownloadTileState extends State<_WifiOnlyDownloadTile> {
 
   Future<void> _load() async {
     try {
-      final enabled =
-          await ConfigService.instance.getT<bool>(ConfigKeys.downloadWifiOnly);
+      final enabled = await ConfigService.instance.getT<bool>(
+        ConfigKeys.downloadWifiOnly,
+      );
       if (mounted) {
         setState(() {
           _enabled = enabled ?? false;
@@ -564,7 +561,8 @@ class _WifiOnlyDownloadTileState extends State<_WifiOnlyDownloadTile> {
       );
       if (!result.success) {
         debugPrint(
-            'DownloadSettingsSheet: 保存WiFi-only配置失败 - ${result.message}');
+          'DownloadSettingsSheet: 保存WiFi-only配置失败 - ${result.message}',
+        );
       }
     } catch (e) {
       debugPrint('DownloadSettingsSheet: 保存WiFi-only配置失败 - $e');
@@ -611,8 +609,9 @@ class _MaxRetryCountTileState extends State<_MaxRetryCountTile> {
 
   Future<void> _load() async {
     try {
-      final value =
-          await ConfigService.instance.getT<int>(ConfigKeys.downloadMaxRetries);
+      final value = await ConfigService.instance.getT<int>(
+        ConfigKeys.downloadMaxRetries,
+      );
       if (mounted) {
         setState(() {
           _value = value ?? 3;

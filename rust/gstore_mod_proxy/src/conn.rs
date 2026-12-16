@@ -154,6 +154,16 @@ fn parse_rfc3339_ms(start: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// meow 0.31 reports a connection's matched rule by mihomo's display name
+/// (`DomainSuffix`, `Match`, …). GStore's frozen wire contract uses the config
+/// spelling (`DOMAIN-SUFFIX`, `MATCH`, …), so normalize known rule types back
+/// to `RuleType::as_str`; unknown/custom names pass through untouched.
+fn wire_rule_name(raw: &str) -> &str {
+    meow_common::RuleType::from_mihomo_name(raw)
+        .map(|rule_type| rule_type.as_str())
+        .unwrap_or(raw)
+}
+
 fn from_info(info: &meow_tunnel::statistics::ConnectionInfo, started_at_ms: u64) -> ConnRecord {
     let metadata = &info.metadata;
     let dst = match metadata.dst_ip {
@@ -171,7 +181,7 @@ fn from_info(info: &meow_tunnel::statistics::ConnectionInfo, started_at_ms: u64)
         dst_port: metadata.dst_port,
         domain: metadata.rule_host().to_string(),
         network: metadata.network.to_string(),
-        rule: info.rule.to_string(),
+        rule: wire_rule_name(info.rule.as_str()).to_string(),
         rule_payload: info.rule_payload.to_string(),
         outbound: info
             .chains
@@ -182,6 +192,98 @@ fn from_info(info: &meow_tunnel::statistics::ConnectionInfo, started_at_ms: u64)
         upload_bytes: info.counters.upload_bytes(),
         download_bytes: info.counters.download_bytes(),
     }
+}
+
+/// Incrementally refresh an existing projection row from live meow metadata:
+/// reuse the already-formatted strings unless the source field actually
+/// changed, and always copy the current byte counters. No per-tick formatting
+/// allocation in the steady state (`scratch` is reused by the caller).
+fn update_existing_record(
+    record: &mut ConnRecord,
+    info: &meow_tunnel::statistics::ConnectionInfo,
+    scratch: &mut String,
+) {
+    use std::fmt::Write as _;
+
+    let metadata = &info.metadata;
+
+    if metadata.source_address() != record.src.as_str() {
+        record.src.clear();
+        let _ = write!(record.src, "{}", metadata.source_address());
+    }
+
+    let dst_ip_changed = match metadata.dst_ip {
+        Some(ip) => record
+            .dst_ip
+            .parse::<std::net::IpAddr>()
+            .map(|existing| existing != ip)
+            .unwrap_or(true),
+        None => !record.dst_ip.is_empty(),
+    };
+    if dst_ip_changed {
+        record.dst_ip.clear();
+        if let Some(ip) = metadata.dst_ip {
+            let _ = write!(record.dst_ip, "{ip}");
+        }
+    }
+
+    if record.dst_port != metadata.dst_port {
+        record.dst_port = metadata.dst_port;
+    }
+
+    match metadata.dst_ip {
+        Some(ip) => {
+            scratch.clear();
+            let _ = write!(scratch, "{ip}:{}", metadata.dst_port);
+            if record.dst.as_str() != scratch.as_str() {
+                record.dst.clear();
+                record.dst.push_str(scratch);
+            }
+        }
+        None => {
+            if metadata.remote_address() != record.dst.as_str() {
+                record.dst.clear();
+                let _ = write!(record.dst, "{}", metadata.remote_address());
+            }
+        }
+    }
+
+    let domain = metadata.rule_host();
+    if record.domain.as_str() != domain {
+        record.domain.clear();
+        record.domain.push_str(domain);
+    }
+
+    let network = match metadata.network {
+        meow_common::Network::Tcp => "tcp",
+        meow_common::Network::Udp => "udp",
+    };
+    if record.network.as_str() != network {
+        record.network.clear();
+        record.network.push_str(network);
+    }
+
+    let rule = wire_rule_name(info.rule.as_str());
+    if record.rule.as_str() != rule {
+        record.rule.clear();
+        record.rule.push_str(rule);
+    }
+    if record.rule_payload.as_str() != info.rule_payload.as_str() {
+        record.rule_payload.clear();
+        record.rule_payload.push_str(info.rule_payload.as_str());
+    }
+    let outbound = info
+        .chains
+        .first()
+        .map(|chain| chain.as_ref())
+        .unwrap_or("DIRECT");
+    if record.outbound.as_str() != outbound {
+        record.outbound.clear();
+        record.outbound.push_str(outbound);
+    }
+
+    record.upload_bytes = info.counters.upload_bytes();
+    record.download_bytes = info.counters.download_bytes();
 }
 
 /// The projection diff produced by [`sync_full`]: the current bounded view plus
@@ -216,35 +318,77 @@ fn is_live_in_meow(stats: &meow_tunnel::Statistics, conn_id: &str) -> bool {
 pub(crate) fn sync_full(stats: &meow_tunnel::Statistics) -> SyncOutcome {
     let (out, opened, closed, stale) = {
         let mut store = store().lock().unwrap_or_else(|e| e.into_inner());
+        let old = std::mem::take(&mut store.map);
+        let old_len = old.len();
         let mut next: HashMap<String, ConnRecord> = HashMap::with_capacity(
             stats.connections.len().min(CONN_TRACK_CAP),
         );
+        let mut remaining_old: HashMap<String, ConnRecord> = HashMap::with_capacity(old_len);
+        let mut existing_live: HashSet<uuid::Uuid> = HashSet::with_capacity(old_len);
+        let mut scratch = String::new();
+
+        // Reuse already-formatted rows for ids that were in the previous
+        // projection and are still live: only changed metadata fields and the
+        // byte counters are refreshed.
+        for (id, mut record) in old {
+            if let Ok(uuid) = uuid::Uuid::parse_str(&id) {
+                if let Some(entry) = stats.connections.get(&uuid) {
+                    update_existing_record(&mut record, entry.value(), &mut scratch);
+                    next.insert(id, record);
+                    existing_live.insert(uuid);
+                    continue;
+                }
+            }
+            remaining_old.insert(id, record);
+        }
+
+        // Only truly new ids (or previously cap-evicted live ids re-entering
+        // the bounded view) pay `from_info` formatting.
         for entry in stats.connections.iter() {
+            let uuid = *entry.key();
+            if existing_live.contains(&uuid) {
+                continue;
+            }
             let info = entry.value();
+            let started_at_ms = parse_rfc3339_ms(&info.start);
             let id = info.id.to_string();
-            let started_at_ms = store
-                .map
-                .get(&id)
-                .map(|r| r.started_at_ms)
-                .unwrap_or_else(|| parse_rfc3339_ms(&info.start));
             next.insert(id, from_info(info, started_at_ms));
         }
+
+        let mut evicted_old: Vec<ConnRecord> = Vec::new();
         if next.len() > CONN_TRACK_CAP {
             let mut ids: Vec<String> = next.keys().cloned().collect();
             ids.sort_by_key(|id| next[id].started_at_ms);
-            for id in ids.iter().take(next.len() - CONN_TRACK_CAP) {
-                next.remove(id);
+            let excess = next.len() - CONN_TRACK_CAP;
+            for id in ids.iter().take(excess) {
+                if let Some(record) = next.remove(id) {
+                    let is_old = uuid::Uuid::parse_str(id)
+                        .map(|uuid| existing_live.contains(&uuid))
+                        .unwrap_or(false);
+                    if is_old {
+                        evicted_old.push(record);
+                    }
+                }
             }
         }
+
         let opened: Vec<ConnRecord> = next
             .values()
-            .filter(|r| !store.map.contains_key(&r.id))
+            .filter(|r| {
+                uuid::Uuid::parse_str(&r.id)
+                    .map(|uuid| !existing_live.contains(&uuid))
+                    .unwrap_or(false)
+            })
             .cloned()
             .collect();
         let now = crate::now_ms();
         let mut closed: Vec<(ConnRecord, u64)> = Vec::new();
         let mut stale: Vec<ConnRecord> = Vec::new();
-        for r in store.map.values().filter(|r| !next.contains_key(&r.id)) {
+        for r in remaining_old
+            .values()
+            .chain(evicted_old.iter())
+            .filter(|r| !next.contains_key(&r.id))
+        {
             if is_live_in_meow(stats, &r.id) {
                 stale.push(r.clone());
             } else {
@@ -280,6 +424,7 @@ pub(crate) fn sync_full(stats: &meow_tunnel::Statistics) -> SyncOutcome {
         crate::requests::record_close(record, now, crate::requests::CloseReason::Stale);
     }
     crate::requests::finalize_departed_stale(now, |conn_id| is_live_in_meow(stats, conn_id));
+    crate::requests::refresh_active_bytes(&out);
     SyncOutcome {
         live: out,
         closed: closed.into_iter().map(|(r, _)| r).collect(),
@@ -391,6 +536,63 @@ fn page_records(records: &[ConnRecord], req: &ListRequest) -> (Vec<ConnRecord>, 
         .take(req.limit())
         .collect();
     (page, count)
+}
+
+/// `conn.detail`: meow's `Statistics::connection_detail` for a live or recently
+/// closed connection (with per-connection notes when recording is enabled),
+/// enriched with an offline MaxMind geography/ASN lookup of the destination IP.
+pub(crate) fn detail_arm(
+    inst: &crate::ProxyInstance,
+    payload: &[u8],
+) -> Result<Vec<u8>, ModuleError> {
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct DetailRequest {
+        #[serde(default)]
+        id: String,
+    }
+    let req: DetailRequest = if payload.is_empty() {
+        return Err(ModuleError::invalid_arg("conn.detail requires {id}"));
+    } else {
+        serde_json::from_slice(payload).map_err(|e| {
+            ModuleError::invalid_arg(format!("conn.detail payload must be a JSON object: {e}"))
+        })?
+    };
+    let id = uuid::Uuid::parse_str(req.id.trim()).map_err(|e| {
+        ModuleError::invalid_arg(format!("conn.detail id '{}' is not a UUID: {e}", req.id))
+    })?;
+    let tunnel = active_tunnel()?;
+    let detail = tunnel
+        .statistics()
+        .connection_detail(id)
+        .ok_or_else(|| {
+            ModuleError::new(
+                StatusCode::ModuleNotFound,
+                ERR_CONN_NOT_FOUND,
+                format!("connection '{}' is not tracked", req.id),
+            )
+        })?;
+    let record = from_info(&detail.info, parse_rfc3339_ms(&detail.info.start));
+    let notes: Vec<String> = detail
+        .notes
+        .get()
+        .map(|notes| notes.texts())
+        .unwrap_or_default();
+    let dst_ip = detail.info.metadata.dst_ip.or_else(|| {
+        record
+            .dst_ip
+            .parse::<std::net::IpAddr>()
+            .ok()
+    });
+    let ip_info = dst_ip.map(|ip| crate::ip_info::lookup(&inst.data_dir, ip));
+    let ip_info = ip_info.filter(|info| !info.is_empty());
+    crate::ok_data(json!({
+        "connection": record,
+        "closed": detail.closed,
+        "end": detail.end.as_ref().map(|s| s.to_string()),
+        "notes": notes,
+        "ipInfo": ip_info,
+    }))
 }
 
 pub(crate) fn list_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
@@ -546,9 +748,11 @@ pub(crate) fn close_all_arm(instance_id: u64) -> Result<Vec<u8>, ModuleError> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use meow_common::{ConnType, Metadata, Network};
+    use meow_common::{ConnType, Metadata, Network, Proxy};
     use smallvec::SmallVec;
     use smol_str::SmolStr;
+    use std::collections::HashMap;
+    use std::net::SocketAddr;
     use std::sync::Arc;
 
     use crate::TEST_SERIAL as SERIAL;
@@ -609,6 +813,50 @@ mod tests {
             upload_bytes: 0,
             download_bytes: 0,
         }
+    }
+
+    #[test]
+    fn detail_arm_returns_connection_and_structured_errors() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let tunnel = fixture_tunnel();
+        let id = track(&tunnel.statistics(), "detail.example");
+        let dir = std::env::temp_dir().join(format!(
+            "gstore-conn-detail-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let inst = crate::ProxyInstance {
+            id: 1,
+            created_at_ms: 1,
+            state: std::sync::Mutex::new(crate::ProxyRunState::Running),
+            mode: std::sync::Mutex::new(crate::ProxyMode::Vpn),
+            last_mode: std::sync::Mutex::new(crate::ProxyMode::Vpn),
+            state_since_ms: std::sync::Mutex::new(1),
+            data_dir: dir.display().to_string(),
+            cache_dir: dir.display().to_string(),
+            abi: "test".to_string(),
+            app_version: "test".to_string(),
+            host_protect_fd: None,
+        };
+        let payload = serde_json::to_vec(&json!({ "id": id.to_string() })).unwrap();
+        let bytes = detail_arm(&inst, &payload).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let data = &value["data"];
+        assert_eq!(data["connection"]["id"], id.to_string());
+        assert_eq!(data["connection"]["domain"], "detail.example");
+        assert_eq!(data["closed"], false);
+        assert!(data["notes"].is_array());
+        assert!(data.get("ipInfo").is_none() || data["ipInfo"].is_null());
+
+        let missing = uuid::Uuid::new_v4().to_string();
+        let err = detail_arm(&inst, serde_json::to_vec(&json!({ "id": missing })).unwrap().as_slice())
+            .unwrap_err();
+        assert_eq!(err.code.as_ref(), ERR_CONN_NOT_FOUND);
+        let err = detail_arm(&inst, br#"{"id":"not-a-uuid"}"#).unwrap_err();
+        assert_eq!(err.status, StatusCode::InvalidArgument);
+        let err = detail_arm(&inst, b"").unwrap_err();
+        assert_eq!(err.status, StatusCode::InvalidArgument);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1127,6 +1375,88 @@ mod tests {
     /// scope is TCP only (`API.md §2.10`). This proves `from_info` maps the
     /// generic `network` field faithfully.
     #[test]
+    fn wire_rule_name_normalizes_mihomo_rule_names() {
+        assert_eq!(wire_rule_name("DomainSuffix"), "DOMAIN-SUFFIX");
+        assert_eq!(wire_rule_name("Match"), "MATCH");
+        assert_eq!(wire_rule_name("GeoIP"), "GEOIP");
+        assert_eq!(wire_rule_name("IPCIDR"), "IP-CIDR");
+        assert_eq!(wire_rule_name("DOMAIN-SUFFIX"), "DOMAIN-SUFFIX");
+        assert_eq!(wire_rule_name("CustomRule"), "CustomRule");
+    }
+
+    /// meow 0.31 registers controller-visible UDP flows in the shared
+    /// `Statistics::connections` table, so a UDP NAT session is now listed by
+    /// `conn.list` (with byte counters and `network:"udp"`) and `conn.close`
+    /// tears the session down via `Statistics::close_connection`.
+    #[test]
+    fn udp_flow_is_visible_and_closable_through_connection_table() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        crate::rules::reset_for_tests();
+        reset_for_tests();
+        crate::requests::reset_for_tests();
+        let tunnel = fixture_tunnel();
+
+        let mut proxies: HashMap<SmolStr, Arc<dyn Proxy>> = HashMap::new();
+        proxies.insert(
+            SmolStr::from("DIRECT"),
+            Arc::new(meow_config::proxy_parser::WrappedProxy::new(Box::new(
+                meow_proxy::DirectAdapter::new(),
+            ))) as Arc<dyn Proxy>,
+        );
+        crate::test_install_proxies(tunnel.as_ref(), proxies);
+        tunnel.update_rules(vec![
+            meow_rules::parser::parse_rule("MATCH,DIRECT", &meow_rules::ParserContext::empty())
+                .expect("MATCH rule parses"),
+        ]);
+
+        let src: SocketAddr = "10.0.0.2:40000".parse().unwrap();
+        let dst: SocketAddr = "127.0.0.1:5353".parse().unwrap();
+        let metadata = Metadata {
+            network: Network::Udp,
+            conn_type: ConnType::Tun,
+            src_ip: Some(src.ip()),
+            src_port: src.port(),
+            dst_ip: Some(dst.ip()),
+            dst_port: dst.port(),
+            in_name: "tun".into(),
+            ..Default::default()
+        };
+        let rt = crate::bounded_runtime().expect("bounded_runtime");
+        rt.block_on(async {
+            meow_tunnel::udp::handle_udp(tunnel.inner(), b"udp-probe", src, metadata).await;
+        });
+
+        let records = sync(tunnel.statistics());
+        let udp = records
+            .iter()
+            .find(|r| r.network == "udp")
+            .expect("UDP flow must appear in the connection projection");
+        assert_eq!(udp.dst, "127.0.0.1:5353");
+        assert_eq!(udp.rule, "MATCH", "mihomo 'Match' maps to wire 'MATCH'");
+
+        let payload = format!(r#"{{"id":"{}"}}"#, udp.id);
+        let data = close_arm(7, payload.as_bytes()).expect("conn.close UDP flow");
+        let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(v["data"]["closed"], true);
+        assert!(
+            tunnel
+                .statistics()
+                .connections
+                .iter()
+                .all(|entry| entry.value().metadata.network != Network::Udp),
+            "conn.close must remove the UDP connection row"
+        );
+        assert!(
+            sync(tunnel.statistics()).iter().all(|r| r.network != "udp"),
+            "closed UDP flow leaves the projection"
+        );
+
+        crate::rules::reset_for_tests();
+        reset_for_tests();
+        crate::requests::reset_for_tests();
+    }
+
+    #[test]
     fn from_info_maps_udp_network_field_spec_only() {
         let mut md = metadata_tcp("example.com", Some("1.2.3.4"), 53);
         md.network = Network::Udp;
@@ -1214,5 +1544,79 @@ mod tests {
         assert_eq!(keys, expected, "ConnInfo shape changed");
         assert!(v.get("dstIp").is_none(), "dstIp must not leak into conn.list");
         assert!(v.get("dstPort").is_none(), "dstPort must not leak into conn.list");
+    }
+
+    /// Incremental projection: repeated ticks reuse metadata/start time, update
+    /// only changed metadata + byte counters, and propagate bytes to the open
+    /// request record via `refresh_active_bytes`.
+    #[test]
+    fn sync_reuses_metadata_and_updates_bytes_and_changed_fields() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        reset_for_tests();
+        crate::requests::reset_for_tests();
+        let stats = meow_tunnel::Statistics::new();
+        let id = track_out(&stats, "bytes.example", "proxy-a");
+
+        let first = sync(&stats);
+        assert_eq!(first.len(), 1);
+        let started_at_ms = first[0].started_at_ms;
+        assert_eq!(first[0].upload_bytes, 0);
+        assert_eq!(first[0].download_bytes, 0);
+        assert_eq!(first[0].domain, "bytes.example");
+        assert_eq!(first[0].rule, "DOMAIN-SUFFIX");
+        assert_eq!(first[0].rule_payload, "bytes.example");
+        assert_eq!(first[0].outbound, "proxy-a");
+
+        let counters = stats.connection_counters(id).expect("live counters");
+        stats.record_upload(&counters, 120);
+        stats.record_download(&counters, 340);
+        let second = sync(&stats);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id, id.to_string());
+        assert_eq!(second[0].upload_bytes, 120);
+        assert_eq!(second[0].download_bytes, 340);
+        assert_eq!(second[0].started_at_ms, started_at_ms, "start time reused");
+        assert_eq!(second[0].src, "10.10.0.2:40000");
+        assert_eq!(second[0].dst, "1.2.3.4:443");
+        assert_eq!(second[0].dst_ip, "1.2.3.4");
+        assert_eq!(second[0].dst_port, 443);
+
+        let recs = request_records();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].conn_id, id.to_string());
+        assert_eq!(recs[0].upload_bytes, 120, "active request bytes refreshed");
+        assert_eq!(recs[0].download_bytes, 340, "active request bytes refreshed");
+
+        // Change metadata on the live info; the projection must detect it.
+        {
+            let mut entry = stats.connections.get_mut(&id).expect("live entry");
+            entry.value_mut().rule = SmolStr::new("MATCH");
+            entry.value_mut().rule_payload = SmolStr::new("matched.example");
+        }
+        let third = sync(&stats);
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0].rule, "MATCH");
+        assert_eq!(third[0].rule_payload, "matched.example");
+        assert_eq!(third[0].started_at_ms, started_at_ms);
+        assert_eq!(third[0].upload_bytes, 120);
+        assert_eq!(third[0].download_bytes, 340);
+
+        stats.close_connection(id);
+        let outcome = sync_full(&stats);
+        assert!(outcome.live.is_empty());
+        assert_eq!(outcome.closed.len(), 1);
+        assert_eq!(outcome.closed[0].id, id.to_string());
+        let recs = request_records();
+        assert_eq!(recs.len(), 1, "no duplicate request record on close");
+        assert_eq!(recs[0].conn_id, id.to_string());
+        assert_eq!(recs[0].close_reason, crate::requests::CLOSE_REASON_CLOSED);
+
+        let again = sync_full(&stats);
+        assert!(again.live.is_empty());
+        assert!(again.closed.is_empty());
+        assert_eq!(request_records().len(), 1, "repeated sync does not reopen");
+
+        reset_for_tests();
+        crate::requests::reset_for_tests();
     }
 }

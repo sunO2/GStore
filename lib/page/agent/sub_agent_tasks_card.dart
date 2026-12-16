@@ -216,7 +216,6 @@ class SubAgentTasksCard extends StatelessWidget {
       subtitle: '${_parseTasks(message.toolArgs).length} 个任务',
       icon: const Icon(TablerIcons.users),
       iconColor: scheme.primary,
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: SelectableText(text, style: theme.textTheme.bodySmall),
       actions: [
         TextButton.icon(

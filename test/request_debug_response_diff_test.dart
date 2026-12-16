@@ -11,6 +11,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:gstore/core/design/app_dialogs.dart';
@@ -112,6 +113,90 @@ void main() {
       await tester.pumpWidget(_host(const ResponseDiffView()));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('response-diff-empty')), findsOneWidget);
+    });
+
+    testWidgets('顶部摘要栏显示新增/删除行数', (tester) async {
+      await tester.pumpWidget(_host(ResponseDiffView(
+        before: _snapshot('a\nb\nc\nd\ne'),
+        after: _snapshot('a\nB\nc\nD\ne'),
+      )));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('response-diff-added-count')),
+          matching: find.text('+2 新增'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('response-diff-removed-count')),
+          matching: find.text('-2 删除'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<Text>(
+        find.byKey(const Key('response-diff-position')),
+      ).data, '0/4');
+    });
+
+    testWidgets('复制 diff：写入剪贴板并显示成功提示', (tester) async {
+      final List<MethodCall> clipboardCalls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') clipboardCalls.add(call);
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      await tester.pumpWidget(_host(ResponseDiffView(
+        before: _snapshot('a\nb'),
+        after: _snapshot('a\nc'),
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('response-diff-copy')));
+      await tester.pumpAndSettle();
+
+      expect(clipboardCalls, hasLength(1));
+      final args = clipboardCalls.single.arguments as Map<Object?, Object?>;
+      expect(args['text'], ' a\n-b\n+c');
+      expect(find.textContaining('已复制 diff'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('上一个 / 下一个差异跳转并更新位置指示', (tester) async {
+      await tester.pumpWidget(_host(ResponseDiffView(
+        before: _snapshot('a\nb\nc\nd\ne'),
+        after: _snapshot('a\nB\nc\nD\ne'),
+      )));
+      await tester.pumpAndSettle();
+
+      Future<void> tapKey(String key) async {
+        await tester.tap(find.byKey(Key(key)));
+        await tester.pumpAndSettle();
+      }
+
+      String position() => tester
+          .widget<Text>(find.byKey(const Key('response-diff-position')))
+          .data!;
+      expect(position(), '0/4');
+
+      await tapKey('response-diff-next');
+      expect(position(), '1/4');
+      await tapKey('response-diff-next');
+      expect(position(), '2/4');
+      await tapKey('response-diff-prev');
+      expect(position(), '1/4');
+      await tapKey('response-diff-prev');
+      expect(position(), '4/4', reason: '从首项继续向上应循环到末项');
+      await tapKey('response-diff-next');
+      expect(position(), '1/4', reason: '从末项向后应循环到首项');
+      expect(tester.takeException(), isNull);
     });
   });
 

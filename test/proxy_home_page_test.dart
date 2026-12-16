@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
@@ -9,6 +11,7 @@ import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/rust/proxy/ProxyContract.dart';
 import 'package:gstore/core/rust/proxy/ProxyModule.dart';
+import 'package:gstore/core/service/proxy_ca_service.dart';
 import 'package:gstore/page/proxy/proxy_active_node_store.dart';
 import 'package:gstore/page/proxy/proxy_active_profile_store.dart';
 import 'package:gstore/page/proxy/proxy_engine_settings_store.dart';
@@ -26,6 +29,7 @@ import 'package:gstore/page/proxy/proxy_run_mode_store.dart';
 import 'package:gstore/page/proxy/proxy_settings_facade.dart';
 import 'package:gstore/page/proxy/proxy_settings_page.dart';
 import 'package:gstore/page/proxy/proxy_shaper_presets.dart';
+import 'package:gstore/page/proxy/proxy_site_probe.dart';
 import 'package:gstore/page/proxy/proxy_stats_page.dart';
 import 'package:gstore/page/proxy/proxy_traffic_chart.dart';
 
@@ -94,9 +98,17 @@ class _FakeProxyFacade implements ProxyHomeFacade {
     profileName: '默认配置',
   );
 
+  int pingCalls = 0;
+
+  /// 非空时 `ping` 返回该 future（用于观察静默刷新期间旧 UI 保留）。
+  Completer<ProxyPingResult>? pingCompleter;
+
   @override
   Future<ProxyPingResult> ping() async {
+    pingCalls++;
     if (unavailable) throw ProxyModuleUnavailableException();
+    final completer = pingCompleter;
+    if (completer != null) return completer.future;
     return pingResult;
   }
 
@@ -195,8 +207,18 @@ class _FakeProxyFacade implements ProxyHomeFacade {
   /// `node.list` 返回值；默认引擎未运行（无 current），用于回退路径。
   NodeListResult nodeListResult = const NodeListResult();
 
+  int nodeListCalls = 0;
+
+  /// 非空时 `nodeList` 返回该 future（用于验证 in-flight guard）。
+  Completer<NodeListResult>? nodeListCompleter;
+
   @override
-  Future<NodeListResult> nodeList() async => nodeListResult;
+  Future<NodeListResult> nodeList() async {
+    nodeListCalls++;
+    final completer = nodeListCompleter;
+    if (completer != null) return completer.future;
+    return nodeListResult;
+  }
 
   /// `net.shaper.get` 返回值；默认关闭（无徽标）。测试可注入启用快照。
   ProxyShaperSnapshot shaperSnapshot = const ProxyShaperSnapshot();
@@ -219,8 +241,12 @@ class _FakeProxyFacade implements ProxyHomeFacade {
   /// 非空时 `captureConfigSet` 以该错误失败（用于下发失败回归）。
   Object? captureConfigSetError;
 
+  int captureConfigGetCalls = 0;
+  int captureCaGetCalls = 0;
+
   @override
   Future<CaptureConfig> captureConfigGet() async {
+    captureConfigGetCalls++;
     final config = captureConfig;
     if (config == null) throw ProxyModuleUnavailableException();
     return config;
@@ -237,7 +263,10 @@ class _FakeProxyFacade implements ProxyHomeFacade {
   }
 
   @override
-  Future<CaptureCaInfo> captureCaGet() async => captureCa;
+  Future<CaptureCaInfo> captureCaGet() async {
+    captureCaGetCalls++;
+    return captureCa;
+  }
 
   @override
   Future<String> vpnConfigJson() async => '{}';
@@ -351,12 +380,16 @@ class _FakeRunModeStore implements ProxyRunModeStore {
   _FakeRunModeStore([this.value]);
 
   ProxyMode? value;
+  int writeCalls = 0;
 
   @override
   Future<ProxyMode?> read() async => value;
 
   @override
-  Future<void> write(ProxyMode mode) async => value = mode;
+  Future<void> write(ProxyMode mode) async {
+    writeCalls++;
+    value = mode;
+  }
 
   @override
   Future<void> clear() async => value = null;
@@ -494,7 +527,70 @@ class _FakeGeoProvisionerFactory extends ProxyGeoProvisionerFactory {
   Future<ProxyGeoProvisioner?> create() async => provisioner;
 }
 
+/// 假 CA 安装状态探测：记录探测次数并返回受控结果。
+class _FakeCaService implements ProxyCaService {
+  _FakeCaService({this.installed = false});
+
+  bool installed;
+  int systemCaInstalledCalls = 0;
+
+  @override
+  Future<CaInstallResult> installUserCa(Uint8List bytes) async =>
+      const CaInstallResult.failure('NOT_IMPLEMENTED', null);
+
+  @override
+  Future<CaInstallResult> installSystemCa(String pem) async =>
+      const CaInstallResult.failure('NOT_IMPLEMENTED', null);
+
+  @override
+  Future<bool> detectRoot() async => false;
+
+  @override
+  Future<bool> systemCaInstalled({String? pem}) async {
+    systemCaInstalledCalls++;
+    return installed;
+  }
+}
+
+const List<SiteProbeTarget> _probeCatalog = <SiteProbeTarget>[
+  SiteProbeTarget(
+    label: 'Claude',
+    url: 'https://claude.ai/robots.txt',
+    method: 'GET',
+  ),
+  SiteProbeTarget(
+    label: 'Google',
+    url: 'https://www.gstatic.com/generate_204',
+    method: 'HEAD',
+  ),
+];
+
+/// 假站点探测：记录调用并返回受控流，用于验证探测卡 State 稳定性。
+class _FakeSiteProbe extends SiteProbe {
+  _FakeSiteProbe() : super(targets: _probeCatalog);
+
+  int probeCalls = 0;
+  StreamController<SiteProbeResult>? controller;
+
+  @override
+  Stream<SiteProbeResult> probeAllStream() {
+    probeCalls++;
+    final c = StreamController<SiteProbeResult>();
+    controller = c;
+    return c.stream;
+  }
+}
+
 Widget _wrap(Widget child) => MaterialApp(home: child);
+
+Widget _wrapScaled(Widget child, double scale) => MaterialApp(
+      builder: (context, inner) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: inner!,
+      ),
+      home: child,
+    );
 
 /// 注入全局导航 key：`AppDialogs.showConfirmSheet` 等统一弹层经
 /// [appNavigatorKey] 呈现，测试需挂载同一 key 才能渲染。
@@ -538,7 +634,7 @@ void main() {
     expect(find.text('连接'), findsOneWidget);
     expect(find.text('当前配置'), findsOneWidget);
     expect(find.text('未选择'), findsOneWidget);
-    expect(find.text('网络端子'), findsOneWidget);
+    expect(find.text('当前节点'), findsOneWidget);
     expect(find.text('自动'), findsOneWidget);
     expect(find.text('请求域名 / IP'), findsOneWidget);
     expect(find.text('流量统计'), findsOneWidget);
@@ -735,7 +831,8 @@ void main() {
       reason: 'core.stop 抛错时仍必须触发停服务（try/finally）',
     );
     expect(find.byKey(const Key('proxy-error-banner')), findsOneWidget);
-    expect(find.text('PROXY_ENGINE_STOP_FAILED'), findsOneWidget);
+    expect(find.textContaining('PROXY_ENGINE_STOP_FAILED'), findsOneWidget);
+    expect(find.text('停止代理引擎失败'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await facade.controller.close();
@@ -785,7 +882,8 @@ void main() {
     await _flush(tester);
 
     expect(find.byKey(const Key('proxy-error-banner')), findsOneWidget);
-    expect(find.text('PROXY_ENGINE_START_FAILED'), findsOneWidget);
+    expect(find.textContaining('PROXY_ENGINE_START_FAILED'), findsOneWidget);
+    expect(find.text('代理引擎启动失败'), findsOneWidget);
     expect(find.text('引擎启动失败'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -811,7 +909,8 @@ void main() {
     await _flush(tester);
 
     expect(find.byKey(const Key('proxy-error-banner')), findsOneWidget);
-    expect(find.text('PROXY_TUN_FD_INVALID'), findsOneWidget);
+    expect(find.textContaining('PROXY_TUN_FD_INVALID'), findsOneWidget);
+    expect(find.text('虚拟网卡初始化失败'), findsOneWidget);
     expect(find.text('TUN fd 无效'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
 
@@ -838,7 +937,8 @@ void main() {
     await tester.tap(find.text('连接'));
     await _flush(tester);
 
-    expect(find.text('PROXY_VPN_CONSENT_DENIED'), findsOneWidget);
+    expect(find.textContaining('PROXY_VPN_CONSENT_DENIED'), findsOneWidget);
+    expect(find.text('未获得 VPN 授权'), findsOneWidget);
     expect(facade.coreStartCalls, 0);
     expect(consent.prepareCalls, 1);
     expect(tester.takeException(), isNull);
@@ -881,7 +981,7 @@ void main() {
     await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
     await _flush(tester);
 
-  expect(find.text('调试模块不可用'), findsOneWidget);
+    expect(find.text('代理模块不可用'), findsOneWidget);
   expect(find.text('调试模块未安装'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -918,7 +1018,8 @@ void main() {
     // 未运行：仅记录目标，不触发 core.set_mode；显示结构化警告 + 快捷入口。
     expect(facade.coreSetModeCalls, 0);
     expect(find.byKey(const Key('proxy-lan-disabled-warning')), findsOneWidget);
-    expect(find.textContaining('PROXY_NO_INBOUND'), findsOneWidget);
+    expect(find.textContaining('局域网共享前请先在设置中开启它'), findsOneWidget);
+    expect(find.textContaining('PROXY_NO_INBOUND'), findsNothing);
 
     await tester.tap(find.byKey(const Key('proxy-open-lan-settings')));
     await tester.pump();
@@ -1020,7 +1121,8 @@ void main() {
 
     expect(facade.coreSetModeCalls, 1);
     expect(find.byKey(const Key('proxy-error-banner')), findsOneWidget);
-    expect(find.text('PROXY_NO_INBOUND'), findsOneWidget);
+    expect(find.text('局域网共享需要先启用局域网监听'), findsOneWidget);
+    expect(find.textContaining('PROXY_NO_INBOUND'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await facade.controller.close();
@@ -1038,7 +1140,7 @@ void main() {
     expect(find.byKey(const Key('proxy-mode-tile')), findsOneWidget);
     expect(find.byKey(const Key('proxy-settings-tile')), findsOneWidget);
     expect(find.text('网络组'), findsOneWidget);
-    expect(find.text('网络选择'), findsOneWidget);
+    expect(find.text('节点选择'), findsOneWidget);
     expect(find.text('网络模式'), findsOneWidget);
     expect(find.text('调试设置'), findsOneWidget);
 
@@ -1114,7 +1216,7 @@ void main() {
 
     expect(find.byType(ProxyNodesPage), findsOneWidget);
     // 无选中订阅：节点页渲染其设计好的空态，而不是崩溃。
-    expect(find.text('暂无端子'), findsOneWidget);
+    expect(find.textContaining('暂无'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await facade.controller.close();
@@ -1170,7 +1272,7 @@ void main() {
 
     // 只有 1 个订阅：自动选中并持久化。
     expect(store.value, 'p1');
-    expect(find.text('订阅一（5 个端子）'), findsOneWidget);
+    expect(find.text('订阅一（5 个节点）'), findsOneWidget);
     expect(find.text('未选择'), findsNothing);
     expect(tester.takeException(), isNull);
 
@@ -1341,7 +1443,7 @@ void main() {
     await _flush(tester);
 
   expect(find.text('未选择网络组'), findsOneWidget);
-  expect(find.text('未选择端子'), findsOneWidget);
+    expect(find.text('未选择节点'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await facade.controller.close();
@@ -1379,7 +1481,7 @@ void main() {
 
     // 错误反馈仍在横幅（errorContainer）+ 重试按钮。
     expect(find.byKey(const Key('proxy-error-banner')), findsOneWidget);
-    expect(find.text('PROXY_X'), findsOneWidget);
+    expect(find.textContaining('PROXY_X'), findsOneWidget);
     expect(find.text('引擎报错'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
 
@@ -1756,7 +1858,8 @@ void main() {
 
     expect(facade.routingSetModeCalls, 1);
     expect(find.byKey(const Key('proxy-error-banner')), findsOneWidget);
-    expect(find.text('PROXY_ROUTING_FAILED'), findsOneWidget);
+    expect(find.textContaining('PROXY_ROUTING_FAILED'), findsOneWidget);
+    expect(find.text('路由模式切换失败'), findsOneWidget);
     expect(_routingSwitchValue(tester), ProxyRoutingMode.rule);
     expect(store.value, isNull);
     expect(tester.takeException(), isNull);
@@ -2447,6 +2550,673 @@ void main() {
       find.byKey(const Key('proxy-capture-unavailable')),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  // ==================== 事件过滤 / 局部刷新 / 节流 / 可见性 ====================
+
+  testWidgets('事件过滤：忽略事件不触发重建、不增加 node.list 调用', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+    final nodeListBase = facade.nodeListCalls;
+
+    final rebuilt = <Element>{};
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) => rebuilt.add(element);
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    try {
+      facade.emit(const ProxyRequestEvent(seq: 1, count: 1, tsMs: 1));
+      facade.emit(const ProxyConnEvent(action: 'close', id: 'c1'));
+      facade.emit(const ProxyDnsEvent(
+        record: DnsQueryRecord(
+          tsMs: 1,
+          domain: 'example.com',
+          qtype: 'A',
+          rcode: 'NOERROR',
+        ),
+      ));
+      facade.emit(const ProxyTunReleasedEvent(fd: 7));
+      facade.emit(const ProxyCaptureBreakpointEvent(
+        pending: ProxyBreakpointPending(handle: 'h1', phase: 'request'),
+      ));
+      await _flush(tester);
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+
+    expect(rebuilt, isEmpty, reason: '首页不关心的事件不得触发任何 setState/重建');
+    expect(facade.nodeListCalls, nodeListBase);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('ProxyStatsEvent：只局部刷新流量区，节点列表刷新 >=5s 节流', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+    await _flush(tester);
+    final nodeListBase = facade.nodeListCalls;
+
+    final rebuilt = <Element>{};
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) => rebuilt.add(element);
+    try {
+      facade.emit(const ProxyStatsEvent(
+        uploadBytes: 1024,
+        downloadBytes: 2048,
+        activeConns: 3,
+        upBps: 1024,
+        downBps: 2048,
+      ));
+      await _flush(tester);
+      final subscribeElement =
+          tester.element(find.byKey(const Key('proxy-subscribe-tile')));
+      final versionElement =
+          tester.element(find.byKey(const Key('proxy-version-card')));
+      final speedElement =
+          tester.element(find.byKey(const Key('proxy-upload-speed')));
+      expect(rebuilt.contains(subscribeElement), isFalse,
+          reason: '统计事件不得重建入口静态卡片');
+      expect(rebuilt.contains(versionElement), isFalse,
+          reason: '统计事件不得重建模块信息静态卡片');
+      expect(rebuilt.contains(speedElement), isTrue,
+          reason: '统计事件应驱动实时流量局部刷新');
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    expect(facade.nodeListCalls, nodeListBase,
+        reason: '5s 节流窗口内统计事件不得刷新节点列表');
+
+    // 连续统计事件仍在节流窗口内。
+    facade.emit(const ProxyStatsEvent(
+      uploadBytes: 1024,
+      downloadBytes: 2048,
+      activeConns: 4,
+      upBps: 1024,
+      downBps: 2048,
+    ));
+    await _flush(tester);
+    expect(facade.nodeListCalls, nodeListBase);
+
+    // 超过 5s 后下一次统计事件恢复一次节点刷新。
+    await tester.pump(const Duration(seconds: 5));
+    facade.emit(const ProxyStatsEvent(
+      uploadBytes: 1024,
+      downloadBytes: 2048,
+      activeConns: 5,
+      upBps: 1024,
+      downBps: 2048,
+    ));
+    await _flush(tester);
+    await _flush(tester);
+    expect(facade.nodeListCalls, nodeListBase + 1);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('节点刷新 in-flight guard：并发事件不产生重叠 node.list 调用', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+
+    final gate = Completer<NodeListResult>();
+    facade.nodeListCompleter = gate;
+    final base = facade.nodeListCalls;
+
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+    expect(facade.nodeListCalls, base + 1);
+
+    // 第一次请求未返回期间再次触发刷新：应被 in-flight guard 丢弃。
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+    expect(facade.nodeListCalls, base + 1);
+
+    gate.complete(const NodeListResult());
+    facade.nodeListCompleter = null;
+    await _flush(tester);
+    await _flush(tester);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('可见性：被路由覆盖时忽略事件与刷新，返回后静默刷新', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    final nodesFacade = _FakeNodesFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(
+      facade: facade,
+      nodesFacade: nodesFacade,
+    )));
+    await _flush(tester);
+
+    await tester.tap(find.byKey(const Key('proxy-nodes-tile')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ProxyNodesPage), findsOneWidget);
+
+    final pingBase = facade.pingCalls;
+    final nodeListBase = facade.nodeListCalls;
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+    expect(facade.pingCalls, pingBase);
+    expect(facade.nodeListCalls, nodeListBase,
+        reason: '被路由覆盖期间事件不得触发节点刷新');
+
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _flush(tester);
+    await _flush(tester);
+
+    expect(facade.pingCalls, greaterThan(pingBase),
+        reason: '路由重新可见后应做一次静默刷新');
+    // 覆盖期间的事件被忽略（ping 仍为 stopped），因此恢复后仍是未连接。
+    expect(find.text('未连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+    await nodesFacade.controller.close();
+  });
+
+  testWidgets('可见性：退后台暂停事件，回前台静默刷新并更新 UI', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+    addTearDown(() {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    final pingBase = facade.pingCalls;
+    final nodeListBase = facade.nodeListCalls;
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+    expect(facade.pingCalls, pingBase);
+    expect(facade.nodeListCalls, nodeListBase);
+
+    // 回前台：ping 返回 running，静默刷新后 UI 更新为已连接。
+    facade.pingResult = const ProxyPingResult(
+      pong: true,
+      module: 'proxy',
+      moduleVersion: '0.1.0',
+      apiVersion: 1,
+      minHostAbi: 3,
+      hostAbi: 3,
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await _flush(tester);
+    await _flush(tester);
+
+    expect(facade.pingCalls, greaterThan(pingBase));
+    expect(find.text('已连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  // ==================== 定向刷新 / 模式持久化 / 观测卡稳定 ====================
+
+  testWidgets('运行模式切换失败：UI 回滚且不写持久化存储', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade()
+      ..coreSetModeError = const ProxyModuleException(
+        code: 'PROXY_NO_INBOUND',
+        message: 'lanProxy requires an enabled LAN listener',
+      );
+    final store = _FakeRunModeStore(ProxyMode.vpn);
+    await tester.pumpWidget(_wrap(ProxyHomePage(
+      facade: facade,
+      runModeStore: store,
+    )));
+    await _flush(tester);
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+
+    await tester.tap(find.byKey(const Key('proxy-mode-tile')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('proxy-mode-option-lanProxy')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(facade.coreSetModeCalls, 1);
+    expect(store.value, ProxyMode.vpn);
+    expect(store.writeCalls, 0, reason: '运行中切换失败不得污染持久化存储');
+    expect(find.text('VPN 模式（全设备）'), findsOneWidget,
+        reason: '切换失败后 UI 回滚到原模式');
+    expect(find.text('局域网共享需要先启用局域网监听'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('运行模式：运行中切换成功才写持久化存储', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade()..lanEnabled = true;
+    final store = _FakeRunModeStore(ProxyMode.vpn);
+    await tester.pumpWidget(_wrap(ProxyHomePage(
+      facade: facade,
+      vpnConsent: _FakeVpnConsent(),
+      runModeStore: store,
+    )));
+    await _flush(tester);
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+
+    await tester.tap(find.byKey(const Key('proxy-mode-tile')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('proxy-mode-option-lanProxy')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _flush(tester);
+
+    expect(facade.coreSetModeCalls, 1);
+    expect(store.writeCalls, 1);
+    expect(store.value, ProxyMode.lanProxy);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('抓包设置返回：刷新配置 + CA 并重新探测安装状态', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade()
+      ..captureConfig = const CaptureConfig()
+      ..captureCa = const CaptureCaInfo();
+    final caService = _FakeCaService(installed: false);
+    await tester.pumpWidget(_wrap(ProxyHomePage(
+      facade: facade,
+      caService: caService,
+    )));
+    await _flush(tester);
+    expect(find.text('已关闭'), findsOneWidget);
+    final configGetBase = facade.captureConfigGetCalls;
+    final caGetBase = facade.captureCaGetCalls;
+    final probeBase = caService.systemCaInstalledCalls;
+
+    await tester.ensureVisible(
+      find.byKey(const Key('proxy-capture-settings-entry')),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('proxy-capture-settings-entry')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ProxyCaptureSettingsPage), findsOneWidget);
+
+    // 模拟用户在设置页开启抓包、生成 CA 并安装证书。
+    facade.captureConfig = const CaptureConfig(
+      enabled: true,
+      domainAllowlist: <String>['example.com'],
+    );
+    facade.captureCa = const CaptureCaInfo(generated: true, pem: 'PEM');
+    caService.installed = true;
+
+    Navigator.of(tester.element(find.byType(ProxyCaptureSettingsPage))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+
+    expect(facade.captureConfigGetCalls, greaterThan(configGetBase));
+    expect(facade.captureCaGetCalls, greaterThan(caGetBase));
+    expect(caService.systemCaInstalledCalls, greaterThan(probeBase));
+    expect(find.text('HTTP+HTTPS'), findsOneWidget);
+    final toggle = tester.widget<SwitchListTile>(
+      find.byKey(const Key('proxy-capture-toggle')),
+    );
+    expect(toggle.value, isTrue);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('抓包开关：CA 门控 await 前即上锁，防连点重复弹层/下发', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade(); // 无 CA → 弹门控
+    await tester.pumpWidget(_wrapNav(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+
+    final caGetBase = facade.captureCaGetCalls;
+    final tile = tester.widget<SwitchListTile>(
+      find.byKey(const Key('proxy-capture-toggle')),
+    );
+    tile.onChanged!(true);
+    tile.onChanged!(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(facade.captureCaGetCalls, caGetBase + 1,
+        reason: '门控期间第二次点击必须被 busy 锁拦截');
+    expect(find.text('需要先生成根证书'), findsOneWidget);
+    final busyTile = tester.widget<SwitchListTile>(
+      find.byKey(const Key('proxy-capture-toggle')),
+    );
+    expect(busyTile.onChanged, isNull);
+
+    await tester.tap(find.text('继续开启'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(facade.captureConfigSetCalls, 1);
+    final releasedTile = tester.widget<SwitchListTile>(
+      find.byKey(const Key('proxy-capture-toggle')),
+    );
+    expect(releasedTile.onChanged, isNotNull);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('网站探测卡：动态横幅插入/消失不重置探测 State', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    final probe = _FakeSiteProbe();
+    await tester.pumpWidget(_wrap(ProxyHomePage(
+      facade: facade,
+      siteProbe: probe,
+    )));
+    await _flush(tester);
+
+    await tester.tap(find.byKey(const Key('proxy-site-probe-run')));
+    await tester.pump();
+    probe.controller!.add(SiteProbeResult(
+      target: _probeCatalog[0],
+      verdict: SiteProbeVerdict.ok,
+      statusCode: 200,
+      latencyMs: 120,
+    ));
+    await probe.controller!.close();
+    await _flush(tester);
+    expect(probe.probeCalls, 1);
+    expect(find.text('重新检测'), findsOneWidget);
+    final summaryBefore =
+        tester.widget<Text>(find.byKey(const Key('proxy-site-probe-summary')));
+    expect(summaryBefore.data, '1/2 可达');
+
+    // 在探测卡之前插入订阅通知 / 配置通知 / 节点延迟横幅。
+    facade.emit(const ProxySubscriptionUpdatedEvent(
+      profileId: 'p1',
+      nodeCount: 5,
+      traffic: ProxyTraffic(),
+      expireAtMs: 0,
+    ));
+    facade.emit(const ProxyConfigAppliedEvent(
+      profileId: 'p1',
+      hash: 'abc',
+      template: 'clash',
+    ));
+    facade.emit(const ProxyNodeDelayEvent(
+      group: 'PROXY',
+      node: '香港 01',
+      delayMs: 80,
+    ));
+    await _flush(tester);
+    expect(find.byKey(const Key('proxy-subscription-notice')), findsOneWidget);
+    expect(find.byKey(const Key('proxy-config-applied-notice')), findsOneWidget);
+    expect(find.byKey(const Key('proxy-node-delay-card')), findsOneWidget);
+
+    // 探测卡内部 State（运行结果 / 重新检测文案 / 汇总）保持不变。
+    expect(probe.probeCalls, 1);
+    expect(find.text('重新检测'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('proxy-site-probe-summary'))).data,
+      '1/2 可达',
+    );
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('抓包白名单为空提示：域名与应用白名单都为空且启用时展示', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade()
+      ..captureConfig = const CaptureConfig(enabled: true);
+    var opened = 0;
+    await tester.pumpWidget(_wrap(ProxyHomePage(
+      facade: facade,
+      onOpenCaptureSettings: () => opened++,
+    )));
+    await _flush(tester);
+
+    expect(find.byKey(const Key('proxy-capture-whitelist-empty')), findsOneWidget);
+    expect(find.text('未配置白名单，当前不会抓取'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('proxy-capture-whitelist-settings')));
+    await tester.pump();
+    expect(opened, 1);
+    expect(tester.takeException(), isNull);
+    await facade.controller.close();
+
+    // 配置了域名白名单：提示消失（先卸载旧 State，避免复用同一页面实例）。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    final withDomain = _FakeProxyFacade()
+      ..captureConfig = const CaptureConfig(
+        enabled: true,
+        domainAllowlist: <String>['example.com'],
+      );
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: withDomain)));
+    await _flush(tester);
+    expect(find.byKey(const Key('proxy-capture-whitelist-empty')), findsNothing);
+    await withDomain.controller.close();
+
+    // 仅配置应用白名单：提示同样消失。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    final withApp = _FakeProxyFacade()
+      ..captureConfig = const CaptureConfig(
+        enabled: true,
+        appAllowlist: <String>['com.example.app'],
+      );
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: withApp)));
+    await _flush(tester);
+    expect(find.byKey(const Key('proxy-capture-whitelist-empty')), findsNothing);
+    await withApp.controller.close();
+  });
+
+  testWidgets('下拉刷新：静默加载保留旧内容，并清理旧瞬时通知', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+    facade.emit(const ProxySubscriptionUpdatedEvent(
+      profileId: 'p1',
+      nodeCount: 3,
+      traffic: ProxyTraffic(),
+      expireAtMs: 0,
+    ));
+    await _flush(tester);
+    expect(find.byKey(const Key('proxy-subscription-notice')), findsOneWidget);
+
+    final gate = Completer<ProxyPingResult>();
+    facade.pingCompleter = gate;
+    facade.pingResult = const ProxyPingResult(
+      pong: true,
+      module: 'proxy',
+      moduleVersion: '0.1.0',
+      apiVersion: 1,
+      minHostAbi: 3,
+      hostAbi: 3,
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    );
+    final indicator = tester.widget<RefreshIndicator>(
+      find.byKey(const Key('proxy-home-refresh')),
+    );
+    final refreshFuture = indicator.onRefresh();
+    await tester.pump();
+
+    // 静默加载期间不进入整页 loading，旧内容仍在。
+    expect(find.byType(AppLoading), findsNothing);
+    expect(find.text('当前配置'), findsOneWidget);
+    expect(find.byKey(const Key('proxy-subscription-notice')), findsNothing);
+
+    gate.complete(facade.pingResult);
+    facade.pingCompleter = null;
+    await tester.pump();
+    await tester.pump();
+    await refreshFuture;
+    await _flush(tester);
+    expect(find.text('已连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('引擎恢复：ping 已 running 时不再重复 core.start', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade()
+      ..pingResult = const ProxyPingResult(
+        pong: true,
+        module: 'proxy',
+        moduleVersion: '0.1.0',
+        apiVersion: 1,
+        minHostAbi: 3,
+        hostAbi: 3,
+        state: ProxyConnState.running,
+        mode: ProxyMode.vpn,
+      );
+    final consent = _FakeVpnConsent(running: true);
+    await tester.pumpWidget(_wrap(ProxyHomePage(
+      facade: facade,
+      vpnConsent: consent,
+    )));
+    await _flush(tester);
+
+    expect(facade.coreStartCalls, 0,
+        reason: '引擎已 running 时不得重复 core.start');
+    expect(find.text('已连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('大字号 1.6x：入口卡仍为 2×2 宫格且页面不溢出', (tester) async {
+    tester.view.physicalSize = const Size(420, 3600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final facade = _FakeProxyFacade()
+      ..captureConfig = const CaptureConfig(enabled: true)
+      ..captureCa = const CaptureCaInfo(generated: true);
+    await tester.pumpWidget(_wrapScaled(
+      ProxyHomePage(facade: facade),
+      1.6,
+    ));
+    await _flush(tester);
+    facade.emit(const ProxyStateEvent(
+      state: ProxyConnState.running,
+      mode: ProxyMode.vpn,
+    ));
+    await _flush(tester);
+
+    final subscribeTop =
+        tester.getTopLeft(find.byKey(const Key('proxy-subscribe-tile'))).dy;
+    final nodesTop =
+        tester.getTopLeft(find.byKey(const Key('proxy-nodes-tile'))).dy;
+    final modeTop =
+        tester.getTopLeft(find.byKey(const Key('proxy-mode-tile'))).dy;
+    final settingsTop =
+        tester.getTopLeft(find.byKey(const Key('proxy-settings-tile'))).dy;
+    expect(nodesTop, closeTo(subscribeTop, 1.0),
+        reason: '大字号下入口卡仍保持同一行 2 列宫格');
+    expect(settingsTop, closeTo(modeTop, 1.0));
+    expect(modeTop, greaterThan(subscribeTop));
+    expect(find.text('节点选择'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('入口卡：2×2 同行等高、带进入提示与图标底座', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+
+    final subscribeSize =
+        tester.getSize(find.byKey(const Key('proxy-subscribe-tile')));
+    final nodesSize =
+        tester.getSize(find.byKey(const Key('proxy-nodes-tile')));
+    final modeSize =
+        tester.getSize(find.byKey(const Key('proxy-mode-tile')));
+    final settingsSize =
+        tester.getSize(find.byKey(const Key('proxy-settings-tile')));
+    expect(subscribeSize.height, closeTo(nodesSize.height, 0.5),
+        reason: '同一行两张入口卡应等高');
+    expect(modeSize.height, closeTo(settingsSize.height, 0.5));
+
+    // 四张可点击入口卡均显示 chevron 进入提示。
+    for (final tileKey in const <String>[
+      'proxy-subscribe-tile',
+      'proxy-nodes-tile',
+      'proxy-mode-tile',
+      'proxy-settings-tile',
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byKey(Key(tileKey)),
+          matching: find.byIcon(TablerIcons.chevron_right),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(tester.takeException(), isNull);
+
+    await facade.controller.close();
+  });
+
+  testWidgets('入口卡：提供按钮语义标签', (tester) async {
+    _useTallViewport(tester);
+    final facade = _FakeProxyFacade();
+    await tester.pumpWidget(_wrap(ProxyHomePage(facade: facade)));
+    await _flush(tester);
+
+    final semantics = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.button == true &&
+          (widget.properties.label ?? '').contains('节点选择'),
+    );
+    expect(semantics, findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await facade.controller.close();

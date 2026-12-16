@@ -236,9 +236,7 @@ class _AgentConversationsPageState extends State<AgentConversationsPage> {
                             _query.isEmpty
                                 ? (_showDeleted ? '没有已删除的会话' : '还没有会话')
                                 : '没有匹配的会话',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
+                            style: Theme.of(context).textTheme.bodyMedium
                                 ?.copyWith(color: scheme.onSurfaceVariant),
                           ),
                         )
@@ -250,7 +248,9 @@ class _AgentConversationsPageState extends State<AgentConversationsPage> {
                           separatorBuilder: (_, __) => const Divider(height: 1),
                           itemBuilder: (context, index) {
                             if (index >= page.length) {
-                              return _loadMoreTile(visible.length - page.length);
+                              return _loadMoreTile(
+                                visible.length - page.length,
+                              );
                             }
                             return _sessionTile(page[index]);
                           },
@@ -284,9 +284,7 @@ class _AgentConversationsPageState extends State<AgentConversationsPage> {
           icon: const Icon(TablerIcons.chevron_down, size: 18),
           label: Text(
             '加载更多（剩余 $remaining）',
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
+            style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: scheme.primary),
           ),
         ),
@@ -308,15 +306,15 @@ class _AgentConversationsPageState extends State<AgentConversationsPage> {
     final titleColor = deleted
         ? scheme.onSurfaceVariant
         : archived
-            ? scheme.onSurfaceVariant
-            : null;
+        ? scheme.onSurfaceVariant
+        : null;
     return ListTile(
       leading: Icon(
         session.ownerModule == _pageQa
             ? TablerIcons.browser
             : session.ownerModule == _subAgent
-                ? TablerIcons.users
-                : TablerIcons.message_chatbot,
+            ? TablerIcons.users
+            : TablerIcons.message_chatbot,
         color: deleted ? scheme.outline : scheme.primary,
       ),
       title: Text(
@@ -352,10 +350,8 @@ class _AgentConversationsPageState extends State<AgentConversationsPage> {
     if (store == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => _AgentConversationDetailPage(
-          session: session,
-          store: store,
-        ),
+        builder: (_) =>
+            _AgentConversationDetailPage(session: session, store: store),
       ),
     );
     // 详情页可能归档/恢复/软删/彻底删除了会话：重新读一遍列表。
@@ -423,10 +419,7 @@ class _AgentConversationsPageState extends State<AgentConversationsPage> {
     await _applyAction(session, action);
   }
 
-  Future<void> _applyAction(
-    AgentSession session,
-    _SessionAction action,
-  ) async {
+  Future<void> _applyAction(AgentSession session, _SessionAction action) async {
     switch (action) {
       case _SessionAction.open:
         await _openDetail(session);
@@ -477,7 +470,8 @@ class _AgentConversationsPageState extends State<AgentConversationsPage> {
     }
     final ok = await AppDialogs.showConfirmSheet(
       title: '删除会话',
-      message: '「${session.title.isEmpty ? '未命名会话' : session.title}」'
+      message:
+          '「${session.title.isEmpty ? '未命名会话' : session.title}」'
           '将从会话列表隐藏，可在「已删除」中找回；'
           '如需彻底删除请进入详情页。',
       confirmText: '删除',
@@ -551,15 +545,9 @@ Widget _sheetActionTile<T>({
 }) {
   final scheme = Theme.of(context).colorScheme;
   return ListTile(
-    contentPadding: const EdgeInsets.symmetric(
-      horizontal: AppSpacing.xl,
-      vertical: AppSpacing.xs,
-    ),
+    contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
     leading: Icon(icon, color: danger ? scheme.error : scheme.primary),
-    title: Text(
-      label,
-      style: danger ? TextStyle(color: scheme.error) : null,
-    ),
+    title: Text(label, style: danger ? TextStyle(color: scheme.error) : null),
     onTap: () => AppDialogs.popSheet<T>(result),
   );
 }
@@ -799,7 +787,8 @@ class _AgentConversationDetailPageState
     }
     final ok = await AppDialogs.showConfirmSheet(
       title: '彻底删除会话',
-      message: '「$_title」及其 ${_session.messages.length} 条消息、'
+      message:
+          '「$_title」及其 ${_session.messages.length} 条消息、'
           '上下文与摘要都会被永久删除，无法恢复。',
       confirmText: '彻底删除',
       isDangerous: true,
@@ -819,7 +808,8 @@ class _AgentConversationDetailPageState
     final owner = _session.owner;
     final ok = await AppDialogs.showConfirmSheet(
       title: archive ? '归档此归属的会话' : '恢复此归属的会话',
-      message: '归属：${owner.module} / ${owner.instance}\n'
+      message:
+          '归属：${owner.module} / ${owner.instance}\n'
           '将${archive ? '归档' : '恢复'}该归属下所有${archive ? '进行中' : '已归档'}的会话。',
       confirmText: archive ? '归档' : '恢复',
     );
@@ -860,27 +850,27 @@ class _AgentConversationDetailPageState
     final valueStyle = theme.textTheme.bodySmall;
     final (statusBackground, statusForeground) = switch (session.status) {
       AgentSession.statusArchived => (
-          scheme.tertiaryContainer,
-          scheme.onTertiaryContainer,
-        ),
+        scheme.tertiaryContainer,
+        scheme.onTertiaryContainer,
+      ),
       AgentSession.statusDeleted => (
-          scheme.errorContainer,
-          scheme.onErrorContainer,
-        ),
+        scheme.errorContainer,
+        scheme.onErrorContainer,
+      ),
       _ => (scheme.primaryContainer, scheme.onPrimaryContainer),
     };
     final sessionContext = session.context;
 
     Widget meta(String label, String value) => Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.xs),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(width: 72, child: Text(label, style: labelStyle)),
-              Expanded(child: Text(value, style: valueStyle)),
-            ],
-          ),
-        );
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 72, child: Text(label, style: labelStyle)),
+          Expanded(child: Text(value, style: valueStyle)),
+        ],
+      ),
+    );
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -950,8 +940,9 @@ class _AgentConversationDetailPageState
     final background = isUser
         ? scheme.primaryContainer
         : (isTool ? scheme.surfaceContainerHighest : scheme.surfaceContainer);
-    final foreground =
-        isUser ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    final foreground = isUser
+        ? scheme.onPrimaryContainer
+        : scheme.onSurfaceVariant;
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(

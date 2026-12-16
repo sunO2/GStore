@@ -211,6 +211,13 @@ pub(crate) fn vpn_event_impl(kind: &str, detail: &str) {
     if let Ok(bytes) = serde_json::to_vec(&payload) {
         crate::event_bridge::push_event(0, 0, "proxy.state", bytes);
     }
+    if kind == "network_changed" {
+        // Downlink to the mounted `proxy` module: flush stale outbound bindings
+        // (pooled adapters, tracked TCP, UDP sessions, pooled DNS) and update
+        // the traffic-ledger interface label.
+        crate::manager::ModuleManager::global()
+            .broadcast_event("vpn.network_changed", detail.as_bytes());
+    }
 }
 
 /// Kotlin-initiated teardown (`nativeStopTunnel`). Asks the mounted `proxy`
@@ -875,6 +882,29 @@ mod tests {
         assert_eq!(v["reason"], "network_changed");
         assert!(v.get("error").is_none(), "network change is not an error");
         assert_eq!(v["state"], "running");
+    }
+
+    #[test]
+    fn network_change_broadcasts_vpn_network_changed_to_modules() {
+        let _g = crate::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        clear_impl();
+        let mgr = crate::manager::ModuleManager::global();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let id = mgr.register(Arc::new(RecordingProxy {
+            events: events.clone(),
+        }));
+        vpn_event_impl(
+            "network_changed",
+            r#"{"event":"available","interface":"Wi-Fi"}"#,
+        );
+        assert_eq!(
+            &*events.lock().unwrap_or_else(|e| e.into_inner()),
+            &["vpn.network_changed".to_string()]
+        );
+        mgr.unref(id);
+        clear_impl();
     }
 
     #[test]

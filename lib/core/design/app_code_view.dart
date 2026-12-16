@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:re_editor/re_editor.dart';
 
 import 'package:gstore/core/design/app_colors.dart';
+import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/editor/app_code_language.dart';
@@ -89,13 +90,33 @@ class AppCodeView extends StatefulWidget {
   State<AppCodeView> createState() => _AppCodeViewState();
 }
 
-/// 移动端长按/桌面右键的默认菜单：复制/全选；编辑模式额外提供剪切/粘贴。
+/// 移动端长按/桌面右键的选择浮层：不抢焦点、不中断 re_editor 选区与手柄。
 class _AppCodeSelectionToolbar implements SelectionToolbarController {
   _AppCodeSelectionToolbar({required this.readOnly});
 
   final bool readOnly;
 
+  OverlayEntry? _entry;
   ValueNotifier<bool>? _visibility;
+  VoidCallback? _visibilityListener;
+
+  void _removeEntry() {
+    final entry = _entry;
+    _entry = null;
+    entry?.remove();
+    final visibility = _visibility;
+    final listener = _visibilityListener;
+    if (visibility != null && listener != null) {
+      visibility.removeListener(listener);
+    }
+    _visibility = null;
+    _visibilityListener = null;
+  }
+
+  void _onVisibilityChanged() {
+    // 拖动选区手柄期间 re_editor 会把 visibility 置 false，先隐藏浮层。
+    if (_visibility?.value == false) _removeEntry();
+  }
 
   @override
   void show({
@@ -106,51 +127,240 @@ class _AppCodeSelectionToolbar implements SelectionToolbarController {
     required LayerLink layerLink,
     required ValueNotifier<bool> visibility,
   }) {
-    _visibility = visibility;
-    showMenu<void>(
-      context: context,
-      position: RelativeRect.fromSize(
-        anchors.primaryAnchor & const Size(160, double.infinity),
-        MediaQuery.of(context).size,
+    _removeEntry();
+    if (!visibility.value) return;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    // re_editor 在多行选择时会把 primaryAnchor 写成 (-10000,-10000) 哨兵，
+    // 有效落点应回退到 secondaryAnchor；同时转换到 overlay 局部坐标。
+    final overlayRender = overlay.context.findRenderObject();
+    final overlaySize = overlayRender is RenderBox
+        ? overlayRender.size
+        : MediaQuery.sizeOf(context);
+    Offset toOverlay(Offset global) => overlayRender is RenderBox
+        ? overlayRender.globalToLocal(global)
+        : global;
+
+    Offset? validAnchor(Offset? point) {
+      if (point == null || point.dx <= -1000 || point.dy <= -1000) {
+        return null;
+      }
+      return toOverlay(point);
+    }
+
+    var anchor = validAnchor(anchors.primaryAnchor) ??
+        validAnchor(anchors.secondaryAnchor);
+    if (anchor == null && renderRect != null) {
+      anchor = toOverlay(renderRect.topLeft);
+    }
+    final resolvedAnchor =
+        anchor ?? Offset(overlaySize.width / 2, overlaySize.height / 2);
+    final safePadding = MediaQuery.paddingOf(context);
+
+    final entry = OverlayEntry(
+      builder: (_) => Stack(
+        children: [
+          Positioned.fill(
+            child: CustomSingleChildLayout(
+              delegate: _CodeSelectionToolbarLayout(
+                anchor: resolvedAnchor,
+                safeTop: safePadding.top,
+                safeBottom: safePadding.bottom,
+              ),
+              child: TapRegion(
+                onTapOutside: (_) => _removeEntry(),
+                child: CodeEditorTapRegion(
+                  child: _CodeSelectionToolbarBubble(
+                    readOnly: readOnly,
+                    controller: controller,
+                    onDismiss: _removeEntry,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-      items: <PopupMenuEntry<void>>[
-        if (!readOnly)
-          PopupMenuItem<void>(
-            onTap: () {
-              controller.cut();
-              _visibility?.value = false;
-            },
-            child: const Text('剪切'),
-          ),
-        PopupMenuItem<void>(
-          onTap: () {
-            controller.copy();
-            _visibility?.value = false;
-          },
-          child: const Text('复制'),
-        ),
-        if (!readOnly)
-          PopupMenuItem<void>(
-            onTap: () {
-              controller.paste();
-              _visibility?.value = false;
-            },
-            child: const Text('粘贴'),
-          ),
-        PopupMenuItem<void>(
-          onTap: () {
-            controller.selectAll();
-            _visibility?.value = false;
-          },
-          child: const Text('全选'),
-        ),
-      ],
-    ).then((_) => visibility.value = false);
+    );
+    _entry = entry;
+    _visibility = visibility;
+    _visibilityListener = _onVisibilityChanged;
+    visibility.addListener(_visibilityListener!);
+    overlay.insert(entry);
   }
 
   @override
   void hide(BuildContext context) {
-    _visibility?.value = false;
+    _removeEntry();
+  }
+}
+
+/// 选择浮层定位：贴在选区锚点上方，空间不足时放下方，并夹在安全区内。
+class _CodeSelectionToolbarLayout extends SingleChildLayoutDelegate {
+  const _CodeSelectionToolbarLayout({
+    required this.anchor,
+    required this.safeTop,
+    required this.safeBottom,
+  });
+
+  final Offset anchor;
+  final double safeTop;
+  final double safeBottom;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    const margin = 8.0;
+    const gap = 12.0;
+    const minX = margin;
+    final maxX = size.width - childSize.width - margin;
+    final x = maxX < minX
+        ? minX
+        : (anchor.dx - childSize.width / 2)
+            .clamp(minX, maxX)
+            .toDouble();
+    final minY = safeTop + margin;
+    final maxY = size.height - childSize.height - safeBottom - margin;
+    final aboveY = anchor.dy - childSize.height - gap;
+    var y = aboveY >= minY ? aboveY : anchor.dy + gap;
+    y = maxY < minY ? minY : y.clamp(minY, maxY).toDouble();
+    return Offset(x, y);
+  }
+
+  @override
+  bool shouldRelayout(covariant _CodeSelectionToolbarLayout oldDelegate) =>
+      oldDelegate.anchor != anchor ||
+      oldDelegate.safeTop != safeTop ||
+      oldDelegate.safeBottom != safeBottom;
+}
+
+/// 贴近系统原生样式的选择气泡：只显示当前可用动作，不抢编辑器焦点。
+class _CodeSelectionToolbarBubble extends StatefulWidget {
+  const _CodeSelectionToolbarBubble({
+    required this.readOnly,
+    required this.controller,
+    required this.onDismiss,
+  });
+
+  final bool readOnly;
+  final CodeLineEditingController controller;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_CodeSelectionToolbarBubble> createState() =>
+      _CodeSelectionToolbarBubbleState();
+}
+
+class _CodeSelectionToolbarBubbleState
+    extends State<_CodeSelectionToolbarBubble> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(_CodeSelectionToolbarBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final controller = widget.controller;
+    final collapsed = controller.selection.isCollapsed;
+    final actions = <Widget>[
+      if (!widget.readOnly && !collapsed)
+        _CodeSelectionToolbarButton(
+          key: const Key('app-code-toolbar-cut'),
+          label: '剪切',
+          onTap: () {
+            controller.cut();
+            widget.onDismiss();
+          },
+        ),
+      if (!collapsed)
+        _CodeSelectionToolbarButton(
+          key: const Key('app-code-toolbar-copy'),
+          label: '复制',
+          onTap: () {
+            controller.copy();
+            widget.onDismiss();
+          },
+        ),
+      if (!widget.readOnly)
+        _CodeSelectionToolbarButton(
+          key: const Key('app-code-toolbar-paste'),
+          label: '粘贴',
+          onTap: () {
+            controller.paste();
+            widget.onDismiss();
+          },
+        ),
+      _CodeSelectionToolbarButton(
+        key: const Key('app-code-toolbar-select-all'),
+        label: '全选',
+        onTap: controller.selectAll,
+      ),
+    ];
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      elevation: 6,
+      borderRadius: AppRadius.allSM,
+      clipBehavior: Clip.antiAlias,
+      child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+    );
+  }
+}
+
+class _CodeSelectionToolbarButton extends StatelessWidget {
+  const _CodeSelectionToolbarButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      canRequestFocus: false,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: AppTypography.weightMedium,
+          ),
+        ),
+      ),
+    );
   }
 }
 

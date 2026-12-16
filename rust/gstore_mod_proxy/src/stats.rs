@@ -51,10 +51,12 @@
 //! is merely delayed, so it still arrives (and counts) once released; only
 //! accepted + delivered frames ever move these totals.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 #[cfg(not(test))]
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 use gstore_contract::error::{ModuleError, StatusCode};
 use rusqlite::{params, OptionalExtension};
@@ -129,8 +131,11 @@ struct StatsStore {
     last_emit_ms: u64,
     last_emit_up: i64,
     last_emit_down: i64,
-    db: Option<Persist>,
+    db: Option<Arc<Mutex<Persist>>>,
+    configured_dir: Option<String>,
+    db_generation: u64,
     dirty: bool,
+    dirty_domains: HashSet<String>,
     last_persist_ms: u64,
 }
 
@@ -152,7 +157,10 @@ impl StatsStore {
             last_emit_up: 0,
             last_emit_down: 0,
             db: None,
+            configured_dir: None,
+            db_generation: 0,
             dirty: false,
+            dirty_domains: HashSet::new(),
             last_persist_ms: 0,
         }
     }
@@ -198,9 +206,11 @@ impl Persist {
     }
 
     fn wrap(conn: rusqlite::Connection) -> rusqlite::Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
+             PRAGMA busy_timeout=5000;
              CREATE TABLE IF NOT EXISTS domain_stats (
                domain TEXT PRIMARY KEY,
                domain_known INTEGER NOT NULL,
@@ -332,16 +342,27 @@ pub(crate) fn should_emit(now_ms: u64, last_emit_ms: u64) -> bool {
 /// Shared with [`crate::requests`] so a flow's `stats` aggregate and its
 /// `RequestRecord` are attributed identically (Todo 4).
 pub(crate) fn resolve_domain(r: &ConnRecord) -> (String, bool) {
+    let (key, known) = resolve_domain_cow(r);
+    (key.into_owned(), known)
+}
+
+/// Borrowed form of [`resolve_domain`] for the hot observe path: the common
+/// non-IP host case reuses `r.domain` without allocating.
+fn resolve_domain_cow(r: &ConnRecord) -> (Cow<'_, str>, bool) {
     let raw = r.domain.trim();
     if let Ok(ip) = raw.parse::<IpAddr>() {
-        return reverse_or_ip(ip);
+        let (key, known) = reverse_or_ip(ip);
+        return (Cow::Owned(key), known);
     }
     if !raw.is_empty() {
-        return (raw.to_string(), true);
+        return (Cow::Borrowed(raw), true);
     }
     match dst_ip(&r.dst) {
-        Some(ip) => reverse_or_ip(ip),
-        None => (r.dst.clone(), false),
+        Some(ip) => {
+            let (key, known) = reverse_or_ip(ip);
+            (Cow::Owned(key), known)
+        }
+        None => (Cow::Borrowed(r.dst.as_str()), false),
     }
 }
 
@@ -382,20 +403,46 @@ fn new_domain(key: &str, known: bool, r: &ConnRecord, now: u64) -> DomainStat {
     }
 }
 
-fn add_bytes(st: &mut StatsStore, key: &str, known: bool, up: i64, down: i64, r: &ConnRecord, now: u64) {
-    let entry = st
-        .domains
-        .entry(key.to_string())
-        .or_insert_with(|| new_domain(key, known, r, now));
-    entry.upload_bytes += up;
-    entry.download_bytes += down;
+fn update_domain_meta(entry: &mut DomainStat, r: &ConnRecord, now: u64) {
     entry.last_seen_ms = now;
-    entry.rule = r.rule.clone();
-    entry.rule_payload = r.rule_payload.clone();
-    entry.outbound = r.outbound.clone();
+    if entry.rule.as_str() != r.rule.as_str() {
+        entry.rule.clear();
+        entry.rule.push_str(&r.rule);
+    }
+    if entry.rule_payload.as_str() != r.rule_payload.as_str() {
+        entry.rule_payload.clear();
+        entry.rule_payload.push_str(&r.rule_payload);
+    }
+    if entry.outbound.as_str() != r.outbound.as_str() {
+        entry.outbound.clear();
+        entry.outbound.push_str(&r.outbound);
+    }
+}
+
+fn mark_domain_dirty(st: &mut StatsStore, key: &str) {
+    st.dirty = true;
+    if !st.dirty_domains.contains(key) {
+        st.dirty_domains.insert(key.to_string());
+    }
+}
+
+fn add_bytes(st: &mut StatsStore, key: &str, known: bool, up: i64, down: i64, r: &ConnRecord, now: u64) {
+    match st.domains.get_mut(key) {
+        Some(entry) => {
+            entry.upload_bytes += up;
+            entry.download_bytes += down;
+            update_domain_meta(entry, r, now);
+        }
+        None => {
+            let mut entry = new_domain(key, known, r, now);
+            entry.upload_bytes = up;
+            entry.download_bytes = down;
+            st.domains.insert(key.to_string(), entry);
+        }
+    }
     st.total_up += up;
     st.total_down += down;
-    st.dirty = true;
+    mark_domain_dirty(st, key);
 }
 
 /// Fold the current projection diff into the per-domain aggregate.
@@ -407,42 +454,46 @@ fn observe_into(
 ) -> (Vec<String>, u64) {
     let mut evicted = Vec::new();
     for r in live {
-        let (key, known) = resolve_domain(r);
         let observed = st.flows.get(&r.id).map(|o| (o.upload, o.download));
         match observed {
             Some((up, down)) => {
                 let du = (r.upload_bytes - up).max(0);
                 let dd = (r.download_bytes - down).max(0);
+                let (key, known) = resolve_domain_cow(r);
+                let key: &str = key.as_ref();
                 if du > 0 || dd > 0 {
-                    add_bytes(st, &key, known, du, dd, r, now);
+                    add_bytes(st, key, known, du, dd, r, now);
                 }
                 if let Some(obs) = st.flows.get_mut(&r.id) {
                     obs.upload = r.upload_bytes;
                     obs.download = r.download_bytes;
-                    obs.key = key;
+                    if obs.key.as_str() != key {
+                        obs.key.clear();
+                        obs.key.push_str(key);
+                    }
                     obs.last_seen_ms = now;
                 }
             }
             None => {
-                if st.domains.contains_key(&key) {
-                    if let Some(d) = st.domains.get_mut(&key) {
-                        d.connections += 1;
-                    }
-                    add_bytes(st, &key, known, r.upload_bytes, r.download_bytes, r, now);
+                let (key, known) = resolve_domain_cow(r);
+                let key: &str = key.as_ref();
+                if let Some(d) = st.domains.get_mut(key) {
+                    d.connections += 1;
+                    add_bytes(st, key, known, r.upload_bytes, r.download_bytes, r, now);
                 } else {
-                    let mut d = new_domain(&key, known, r, now);
+                    let mut d = new_domain(key, known, r, now);
                     d.connections = 1;
                     d.upload_bytes = r.upload_bytes;
                     d.download_bytes = r.download_bytes;
                     st.total_up += r.upload_bytes;
                     st.total_down += r.download_bytes;
-                    st.dirty = true;
-                    st.domains.insert(key.clone(), d);
+                    st.domains.insert(key.to_string(), d);
+                    mark_domain_dirty(st, key);
                 }
                 st.flows.insert(
                     r.id.clone(),
                     FlowObs {
-                        key,
+                        key: key.to_string(),
                         upload: r.upload_bytes,
                         download: r.download_bytes,
                         last_seen_ms: now,
@@ -474,6 +525,7 @@ fn observe_into(
         match victim {
             Some(k) => {
                 st.domains.remove(&k);
+                st.dirty_domains.remove(&k);
                 st.evicted += 1;
                 evicted.push(k);
             }
@@ -487,14 +539,19 @@ fn observe_into(
         // whole map on every tick (amortized O(1) per insert). Oldest
         // `lastSeenMs` first, ties by id ascending: deterministic.
         let target = flow_cap / 2;
+        let excess = st.flows.len() - target;
         let mut victims: Vec<(u64, String)> = st
             .flows
             .iter()
             .map(|(id, obs)| (obs.last_seen_ms, id.clone()))
             .collect();
-        victims.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        let excess = st.flows.len() - target;
-        for (_, id) in victims.into_iter().take(excess) {
+        if excess < victims.len() {
+            victims.select_nth_unstable_by(excess, |a, b| {
+                a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+            });
+            victims.truncate(excess);
+        }
+        for (_, id) in victims {
             if st.flows.remove(&id).is_some() {
                 st.evicted_flows += 1;
                 flow_evicted += 1;
@@ -539,9 +596,9 @@ fn maybe_emit(instance_id: u64, now: u64) {
         st.last_emit_ms = now;
         st.last_emit_up = st.total_up;
         st.last_emit_down = st.total_down;
-        let mut top: Vec<DomainStat> = st.domains.values().cloned().collect();
-        sort_domains(&mut top, SortKind::Bytes);
-        top.truncate(TOP_DOMAINS);
+        let mut top: Vec<&DomainStat> = st.domains.values().collect();
+        select_top_refs(&mut top, TOP_DOMAINS, SortKind::Bytes);
+        let top: Vec<DomainStat> = top.into_iter().cloned().collect();
         Some(serde_json::json!({
             "uploadBytes": st.total_up,
             "downloadBytes": st.total_down,
@@ -569,29 +626,56 @@ pub(crate) fn configure(data_dir: &str) {
     if dir.is_empty() {
         return;
     }
+    if with_store(|st| st.db.is_some() && st.configured_dir.as_deref() == Some(dir)) {
+        return;
+    }
     let path = format!("{}/proxy_stats.db", dir.trim_end_matches('/'));
-    with_store(|st| match Persist::open(&path) {
-        Ok(persist) => {
-            let now = crate::now_ms();
-            match persist.seed(now) {
-                Ok((rows, (up, down))) => {
-                    st.domains.clear();
-                    for d in rows {
-                        st.domains.insert(d.domain.clone(), d);
-                    }
-                    st.total_up = up;
-                    st.total_down = down;
-                    st.last_emit_up = up;
-                    st.last_emit_down = down;
+    // Serialize with an in-flight flush on the previous connection, but do the
+    // SQLite open/seed outside the global store lock.
+    let old_db = with_store(|st| st.db.clone());
+    let old_guard = old_db
+        .as_ref()
+        .map(|db| db.lock().unwrap_or_else(|e| e.into_inner()));
+    let now = crate::now_ms();
+    let persist = match Persist::open(&path) {
+        Ok(persist) => persist,
+        Err(e) => {
+            crate::log_message(2, &format!("proxy.stats: open {path} failed: {e}"));
+            return;
+        }
+    };
+    match persist.seed(now) {
+        Ok((rows, (up, down))) => {
+            with_store(|st| {
+                st.domains.clear();
+                for d in rows {
+                    st.domains.insert(d.domain.clone(), d);
                 }
-                Err(e) => crate::log_message(2, &format!("proxy.stats: seed {path} failed: {e}")),
-            }
-            evict_now(st);
-            st.db = Some(persist);
+                st.total_up = up;
+                st.total_down = down;
+                st.last_emit_up = up;
+                st.last_emit_down = down;
+                evict_now(st);
+                st.dirty = false;
+                st.dirty_domains.clear();
+                st.db_generation = st.db_generation.wrapping_add(1);
+                st.db = Some(Arc::new(Mutex::new(persist)));
+                st.configured_dir = Some(dir.to_string());
+            });
             crate::log_message(1, &format!("proxy.stats: persistence enabled at {path}"));
         }
-        Err(e) => crate::log_message(2, &format!("proxy.stats: open {path} failed: {e}")),
-    });
+        Err(e) => {
+            crate::log_message(2, &format!("proxy.stats: seed {path} failed: {e}"));
+            with_store(|st| {
+                evict_now(st);
+                st.db_generation = st.db_generation.wrapping_add(1);
+                st.db = Some(Arc::new(Mutex::new(persist)));
+                st.configured_dir = Some(dir.to_string());
+            });
+            crate::log_message(1, &format!("proxy.stats: persistence enabled at {path}"));
+        }
+    }
+    drop(old_guard);
 }
 
 fn evict_now(st: &mut StatsStore) {
@@ -618,30 +702,76 @@ fn evict_now(st: &mut StatsStore) {
 /// Flush the aggregate to SQLite when the persist interval has elapsed.
 /// Returns the number of pruned rows. Never called per packet.
 pub(crate) fn maybe_persist(now: u64) -> usize {
-    with_store(|st| {
-        if st.db.is_none() || !st.dirty {
-            return 0;
+    persist_inner(now, false)
+}
+
+/// Force a flush of dirty domains and totals immediately (no interval gate).
+/// Used by lifecycle teardown (`stats_monitor::stop`) so the last pending
+/// window is not dropped. Returns the number of pruned rows.
+pub(crate) fn flush_now(now: u64) -> usize {
+    persist_inner(now, true)
+}
+
+fn persist_inner(now: u64, force: bool) -> usize {
+    // Phase 1 (under the store lock): gate, snapshot only dirty domains, clear
+    // the dirty marks optimistically, and clone the DB handle.
+    let prepared = with_store(|st| {
+        if st.db.is_none() || (!st.dirty && st.dirty_domains.is_empty()) {
+            return None;
         }
-        if st.last_persist_ms != 0 && now.saturating_sub(st.last_persist_ms) < PERSIST_INTERVAL_MS {
-            return 0;
+        if !force
+            && st.last_persist_ms != 0
+            && now.saturating_sub(st.last_persist_ms) < PERSIST_INTERVAL_MS
+        {
+            return None;
         }
+        let db = st.db.clone()?;
+        let epoch = st.db_generation;
         st.last_persist_ms = now;
         st.dirty = false;
-        let rows: Vec<DomainStat> = st.domains.values().cloned().collect();
-        let (up, down) = (st.total_up, st.total_down);
-        let result = match st.db.as_mut() {
-            Some(db) => db.flush(&rows, up, down, now),
-            None => return 0,
-        };
-        match result {
-            Ok(pruned) => pruned,
-            Err(e) => {
-                st.dirty = true;
-                crate::log_message(2, &format!("proxy.stats: flush failed: {e}"));
-                0
+        let keys: Vec<String> = st.dirty_domains.drain().collect();
+        let mut rows = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(d) = st.domains.get(&key) {
+                rows.push(d.clone());
             }
         }
-    })
+        let total_up = st.total_up;
+        let total_down = st.total_down;
+        Some((db, epoch, rows, total_up, total_down))
+    });
+    let Some((db, epoch, rows, total_up, total_down)) = prepared else {
+        return 0;
+    };
+
+    // Phase 2 (outside the store lock): the SQLite transaction only blocks
+    // other persistence operations via the per-DB mutex, never stats reads or
+    // tick aggregation. Re-check the generation under a brief store lock so a
+    // concurrent reset/configure cannot be overwritten by a stale snapshot.
+    let result = {
+        let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
+        if with_store(|st| st.db_generation != epoch) {
+            return 0;
+        }
+        guard.flush(&rows, total_up, total_down, now)
+    };
+    match result {
+        Ok(pruned) => pruned,
+        Err(e) => {
+            with_store(|st| {
+                if st.db_generation == epoch {
+                    st.dirty = true;
+                    for d in &rows {
+                        if st.domains.contains_key(&d.domain) && !st.dirty_domains.contains(&d.domain) {
+                            st.dirty_domains.insert(d.domain.clone());
+                        }
+                    }
+                }
+            });
+            crate::log_message(2, &format!("proxy.stats: flush failed: {e}"));
+            0
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -679,27 +809,43 @@ impl SortKind {
     }
 }
 
-fn sort_domains(rows: &mut [DomainStat], sort: SortKind) {
+fn cmp_domains(a: &DomainStat, b: &DomainStat, sort: SortKind) -> std::cmp::Ordering {
     match sort {
-        SortKind::Bytes => rows.sort_by(|a, b| {
-            (b.upload_bytes + b.download_bytes)
-                .cmp(&(a.upload_bytes + a.download_bytes))
-                .then_with(|| b.connections.cmp(&a.connections))
-                .then_with(|| a.domain.cmp(&b.domain))
-        }),
-        SortKind::Connections => rows.sort_by(|a, b| {
-            b.connections
-                .cmp(&a.connections)
-                .then_with(|| (b.upload_bytes + b.download_bytes).cmp(&(a.upload_bytes + a.download_bytes)))
-                .then_with(|| a.domain.cmp(&b.domain))
-        }),
-        SortKind::LastSeen => rows.sort_by(|a, b| {
-            b.last_seen_ms
-                .cmp(&a.last_seen_ms)
-                .then_with(|| a.domain.cmp(&b.domain))
-        }),
-        SortKind::Domain => rows.sort_by(|a, b| a.domain.cmp(&b.domain)),
+        SortKind::Bytes => (b.upload_bytes + b.download_bytes)
+            .cmp(&(a.upload_bytes + a.download_bytes))
+            .then_with(|| b.connections.cmp(&a.connections))
+            .then_with(|| a.domain.cmp(&b.domain)),
+        SortKind::Connections => b
+            .connections
+            .cmp(&a.connections)
+            .then_with(|| (b.upload_bytes + b.download_bytes).cmp(&(a.upload_bytes + a.download_bytes)))
+            .then_with(|| a.domain.cmp(&b.domain)),
+        SortKind::LastSeen => b
+            .last_seen_ms
+            .cmp(&a.last_seen_ms)
+            .then_with(|| a.domain.cmp(&b.domain)),
+        SortKind::Domain => a.domain.cmp(&b.domain),
     }
+}
+
+fn sort_domain_refs(rows: &mut [&DomainStat], sort: SortKind) {
+    rows.sort_by(|a, b| cmp_domains(a, b, sort));
+}
+
+/// Keep only the first `limit` entries under `sort` and order them. Uses
+/// `select_nth_unstable_by` so large tables pay O(n) instead of a full sort,
+/// then sorts just the retained prefix.
+fn select_top_refs(rows: &mut Vec<&DomainStat>, limit: usize, sort: SortKind) {
+    let limit = limit.min(rows.len());
+    if limit == 0 {
+        rows.clear();
+        return;
+    }
+    if rows.len() > limit {
+        rows.select_nth_unstable_by(limit, |a, b| cmp_domains(a, b, sort));
+        rows.truncate(limit);
+    }
+    sort_domain_refs(rows, sort);
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -725,18 +871,17 @@ pub(crate) fn domain_get_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
     let range = req.range_ms.unwrap_or(0);
     let limit = req.limit.unwrap_or(DEFAULT_DOMAIN_LIMIT).min(DOMAIN_CAP);
     let now = crate::now_ms();
-    let (mut rows, evicted, cap) = with_store(|st| {
-        let rows: Vec<DomainStat> = st
+    let (rows, count, evicted, cap) = with_store(|st| {
+        let mut refs: Vec<&DomainStat> = st
             .domains
             .values()
             .filter(|d| range == 0 || d.last_seen_ms.saturating_add(range) >= now)
-            .cloned()
             .collect();
-        (rows, st.evicted, st.cap)
+        let count = refs.len();
+        select_top_refs(&mut refs, limit, sort);
+        let rows: Vec<DomainStat> = refs.into_iter().cloned().collect();
+        (rows, count, st.evicted, st.cap)
     });
-    sort_domains(&mut rows, sort);
-    let count = rows.len();
-    rows.truncate(limit);
     crate::ok_data(serde_json::json!({
         "domains": rows,
         "count": count,
@@ -779,10 +924,14 @@ impl TrafficGetRequest {
 /// netstack, so shaper-dropped frames are excluded (see the module docs).
 pub(crate) fn traffic_get_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
     let req = TrafficGetRequest::parse(payload)?;
-    let (mut top, up, down, active, up_bps, down_bps, count, cap, evicted, flow_count, flow_cap, evicted_flows) =
+    let limit = req.top_limit();
+    let (top, up, down, active, up_bps, down_bps, count, cap, evicted, flow_count, flow_cap, evicted_flows) =
         with_store(|st| {
+            let mut refs: Vec<&DomainStat> = st.domains.values().collect();
+            select_top_refs(&mut refs, limit, SortKind::Bytes);
+            let top: Vec<DomainStat> = refs.into_iter().cloned().collect();
             (
-                st.domains.values().cloned().collect::<Vec<_>>(),
+                top,
                 st.total_up,
                 st.total_down,
                 st.active,
@@ -796,8 +945,6 @@ pub(crate) fn traffic_get_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
                 st.evicted_flows,
             )
         });
-    sort_domains(&mut top, SortKind::Bytes);
-    top.truncate(req.top_limit());
     crate::ok_data(serde_json::json!({
         "uploadBytes": up,
         "downloadBytes": down,
@@ -814,28 +961,40 @@ pub(crate) fn traffic_get_arm(payload: &[u8]) -> Result<Vec<u8>, ModuleError> {
     }))
 }
 
+fn clear_memory(st: &mut StatsStore) -> usize {
+    let cleared = st.domains.len();
+    st.domains.clear();
+    st.flows.clear();
+    st.total_up = 0;
+    st.total_down = 0;
+    st.active = 0;
+    st.up_bps = 0;
+    st.down_bps = 0;
+    st.evicted = 0;
+    st.evicted_flows = 0;
+    st.last_emit_up = 0;
+    st.last_emit_down = 0;
+    st.dirty = false;
+    st.dirty_domains.clear();
+    st.db_generation = st.db_generation.wrapping_add(1);
+    cleared
+}
+
 pub(crate) fn reset_arm() -> Result<Vec<u8>, ModuleError> {
-    let cleared = with_store(|st| {
-        let cleared = st.domains.len();
-        st.domains.clear();
-        st.flows.clear();
-        st.total_up = 0;
-        st.total_down = 0;
-        st.active = 0;
-        st.up_bps = 0;
-        st.down_bps = 0;
-        st.evicted = 0;
-        st.evicted_flows = 0;
-        st.last_emit_up = 0;
-        st.last_emit_down = 0;
-        st.dirty = false;
-        if let Some(db) = &st.db {
-            if let Err(e) = db.clear() {
+    // Serialize the DB clear with in-flight flushes via the per-DB mutex,
+    // without holding the global store lock across SQLite.
+    let db = with_store(|st| st.db.clone());
+    let cleared = match db {
+        Some(db) => {
+            let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            let cleared = with_store(clear_memory);
+            if let Err(e) = guard.clear() {
                 crate::log_message(2, &format!("proxy.stats: reset persistence failed: {e}"));
             }
+            cleared
         }
-        cleared
-    });
+        None => with_store(clear_memory),
+    };
     crate::log_message(1, &format!("proxy: stats.domain.reset cleared={cleared}"));
     crate::ok_data(serde_json::json!({ "ok": true, "cleared": cleared }))
 }
@@ -877,7 +1036,12 @@ pub(crate) fn maybe_emit_for_tests(instance_id: u64, now: u64) {
 
 #[cfg(test)]
 pub(crate) fn flush_for_tests(now: u64) -> usize {
-    maybe_persist(now)
+    flush_now(now)
+}
+
+#[cfg(test)]
+pub(crate) fn has_pending_for_tests() -> bool {
+    with_store(|st| st.db.is_some() && (st.dirty || !st.dirty_domains.is_empty()))
 }
 
 #[cfg(test)]
@@ -1247,4 +1411,194 @@ mod tests {
         observe_for_tests(&[rec("1", "a.example", 1, 1)], &[], 100);
         assert_eq!(flush_for_tests(5_000), 0);
     }
+
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "gstore_stats_{tag}_{}_{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn persist_wrap_configures_busy_timeout() {
+        let db = Persist::open_in_memory().unwrap();
+        let timeout: i64 = db
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(timeout, 5000, "explicit busy_timeout must be configured");
+    }
+
+    /// Dirty-only persistence: unchanged domains are not re-upserted, and
+    /// `flush_now` ignores the 5s interval gate.
+    #[test]
+    fn flush_only_upserts_dirty_domains_and_force_ignores_interval() {
+        reset_for_tests();
+        let dir = unique_temp_dir("dirty");
+        let db_path = dir.join("proxy_stats.db");
+        let now = 1_700_000_000_000u64;
+        configure(dir.to_str().unwrap());
+        observe_for_tests(
+            &[rec("1", "a.example", 10, 20), rec("2", "b.example", 5, 5)],
+            &[],
+            now,
+        );
+        assert_eq!(flush_now(now), 0, "nothing to prune");
+        assert!(with_store(|st| st.dirty_domains.is_empty()));
+
+        // Corrupt b's persisted value externally; a later flush of only a must
+        // leave b untouched, proving b is not re-upserted.
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE domain_stats SET upload_bytes = 777 WHERE domain = 'b.example'",
+                [],
+            )
+            .unwrap();
+        }
+
+        observe_for_tests(
+            &[rec("1", "a.example", 15, 20), rec("2", "b.example", 5, 5)],
+            &[],
+            now + 10,
+        );
+        let dirty: Vec<String> = with_store(|st| st.dirty_domains.iter().cloned().collect());
+        assert_eq!(dirty, vec!["a.example".to_string()]);
+        assert_eq!(flush_now(now + 10), 0);
+
+        let check = Persist::open(db_path.to_str().unwrap()).unwrap();
+        let (rows, totals) = check.seed(now + 10).unwrap();
+        let a = rows.iter().find(|d| d.domain == "a.example").unwrap();
+        assert_eq!((a.upload_bytes, a.download_bytes), (15, 20));
+        let b = rows.iter().find(|d| d.domain == "b.example").unwrap();
+        assert_eq!(b.upload_bytes, 777, "unchanged domain must not be re-upserted");
+        assert_eq!(totals, (20, 25));
+
+        // Within the interval maybe_persist is gated, flush_now is not.
+        observe_for_tests(&[rec("1", "a.example", 25, 20)], &[], now + 20);
+        assert_eq!(maybe_persist(now + 20), 0, "interval gate suppresses");
+        assert_eq!(flush_now(now + 21), 0, "force flush ignores interval");
+        let check = Persist::open(db_path.to_str().unwrap()).unwrap();
+        let (rows, _) = check.seed(now + 21).unwrap();
+        let a = rows.iter().find(|d| d.domain == "a.example").unwrap();
+        assert_eq!(a.upload_bytes, 25);
+        reset_for_tests();
+    }
+
+    /// A failed SQLite flush restores the dirty marks so the next flush retries.
+    #[test]
+    fn flush_failure_restores_dirty_domains() {
+        reset_for_tests();
+        let dir = unique_temp_dir("failure");
+        let db_path = dir.join("proxy_stats.db");
+        let now = crate::now_ms();
+        configure(dir.to_str().unwrap());
+        observe_for_tests(&[rec("1", "a.example", 3, 4)], &[], now);
+
+        with_store(|st| {
+            let db = st.db.as_ref().unwrap();
+            let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            guard.conn.execute_batch("PRAGMA query_only=ON;").unwrap();
+        });
+        assert_eq!(flush_now(now + 100), 0, "readonly write fails");
+        assert!(with_store(|st| st.dirty && st.dirty_domains.contains("a.example")));
+
+        with_store(|st| {
+            let db = st.db.as_ref().unwrap();
+            let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            guard.conn.execute_batch("PRAGMA query_only=OFF;").unwrap();
+        });
+        assert_eq!(flush_now(now + 200), 0);
+        assert!(with_store(|st| !st.dirty && st.dirty_domains.is_empty()));
+
+        let check = Persist::open(db_path.to_str().unwrap()).unwrap();
+        let (rows, _) = check.seed(now + 200).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].domain, "a.example");
+        reset_for_tests();
+    }
+
+    /// Re-configuring the same data directory is idempotent: it must not
+    /// re-open/reseed and lose unflushed in-memory dirty domains.
+    #[test]
+    fn configure_same_dir_is_idempotent() {
+        reset_for_tests();
+        let dir = unique_temp_dir("idempotent");
+        let dir_s = dir.to_str().unwrap();
+        let now = crate::now_ms();
+        configure(dir_s);
+        observe_for_tests(&[rec("1", "a.example", 2, 3)], &[], now);
+        assert_eq!(flush_now(now), 0);
+        observe_for_tests(&[rec("1", "a.example", 7, 3)], &[], now + 1);
+        assert!(with_store(|st| st.dirty && !st.dirty_domains.is_empty()));
+        configure(dir_s);
+        let bytes = with_store(|st| {
+            (
+                st.domains.get("a.example").map(|d| d.upload_bytes),
+                st.dirty_domains.contains("a.example"),
+            )
+        });
+        assert_eq!(bytes, (Some(7), true), "same-dir configure must not reseed");
+        assert_eq!(flush_now(now + 2), 0);
+        reset_for_tests();
+    }
+
+    /// `stats.domain.reset` clears persisted rows and leaves the DB usable for
+    /// later flushes (generation bump, no stale snapshot overwrite).
+    #[test]
+    fn reset_clears_persisted_rows_and_reuses_db() {
+        reset_for_tests();
+        let dir = unique_temp_dir("resetdb");
+        let db_path = dir.join("proxy_stats.db");
+        let now = crate::now_ms();
+        configure(dir.to_str().unwrap());
+        observe_for_tests(&[rec("1", "a.example", 2, 3)], &[], now);
+        assert_eq!(flush_now(now), 0);
+        let count_rows = || -> i64 {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.query_row("SELECT COUNT(*) FROM domain_stats", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count_rows(), 1);
+        reset_arm().unwrap();
+        assert_eq!(count_rows(), 0, "reset clears durable rows");
+        observe_for_tests(&[rec("2", "b.example", 4, 5)], &[], now + 10);
+        assert_eq!(flush_now(now + 11), 0);
+        assert_eq!(count_rows(), 1, "flush works after reset");
+        reset_for_tests();
+    }
+
+    /// Top-K selection keeps the same deterministic order as a full sort, and
+    /// domain queries filter by range before limiting.
+    #[test]
+    fn top_domains_and_domain_range_limit_order() {
+        reset_for_tests();
+        let now = crate::now_ms();
+        for i in 0..10u64 {
+            let domain = format!("d{i}.example");
+            let r = rec(&format!("id{i}"), &domain, (i as i64 + 1) * 10, 0);
+            observe_for_tests(&[r], &[], now + i);
+        }
+        observe_for_tests(&[rec("old", "old.example", 1, 0)], &[], now - 10_000);
+
+        let data = traffic_get_arm(br#"{"topDomains":3}"#).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        let top = json["data"]["topDomains"].as_array().unwrap();
+        let names: Vec<&str> = top.iter().map(|d| d["domain"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["d9.example", "d8.example", "d7.example"]);
+
+        let data = domain_get_arm(br#"{"sort":"domain","limit":2,"rangeMs":1000}"#).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(json["data"]["count"], 10, "old domain filtered out");
+        assert_eq!(json["data"]["returned"], 2);
+        assert_eq!(json["data"]["domains"][0]["domain"], "d0.example");
+        assert_eq!(json["data"]["domains"][1]["domain"], "d1.example");
+        reset_for_tests();
+    }
 }
+

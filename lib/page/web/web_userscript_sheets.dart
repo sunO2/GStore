@@ -19,11 +19,8 @@ Future<void> showPageUserScriptsSheet(
 }) {
   return AppSheet.showCustom<void>(
     context: context,
-    builder: (_) => _PageScriptsSheet(
-      url: url,
-      onChanged: onChanged,
-      onManage: onManage,
-    ),
+    builder: (_) =>
+        _PageScriptsSheet(url: url, onChanged: onChanged, onManage: onManage),
   );
 }
 
@@ -43,8 +40,9 @@ class _PageScriptsSheet extends StatefulWidget {
 }
 
 class _PageScriptsSheetState extends State<_PageScriptsSheet> {
-  late List<WebUserScript> _scripts =
-      WebUserScriptStore.instance.scriptsForUrl(widget.url);
+  late List<WebUserScript> _scripts = WebUserScriptStore.instance.scriptsForUrl(
+    widget.url,
+  );
 
   Future<void> _toggle(WebUserScript script, bool enabled) async {
     await WebUserScriptStore.instance.setEnabled(script.id, enabled);
@@ -64,7 +62,6 @@ class _PageScriptsSheetState extends State<_PageScriptsSheet> {
       title: '本页脚本',
       subtitle: host.isEmpty ? null : host,
       icon: const Icon(TablerIcons.puzzle),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () {
@@ -78,10 +75,7 @@ class _PageScriptsSheetState extends State<_PageScriptsSheet> {
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '当前页面没有命中任何用户脚本。',
-                  style: textTheme.bodyMedium,
-                ),
+                Text('当前页面没有命中任何用户脚本。', style: textTheme.bodyMedium),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   '在脚本网站（如 Greasy Fork）点「安装」即可添加，安装后刷新页面生效。',
@@ -102,8 +96,8 @@ class _PageScriptsSheetState extends State<_PageScriptsSheet> {
                     subtitle: Text(
                       script.version.isEmpty
                           ? (script.description.isEmpty
-                              ? 'v—'
-                              : script.description)
+                                ? 'v—'
+                                : script.description)
                           : 'v${script.version}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -143,7 +137,6 @@ class _InstallSheet extends StatelessWidget {
       title: update ? '更新脚本' : '安装脚本',
       subtitle: script.name,
       icon: const Icon(TablerIcons.code),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
@@ -191,7 +184,7 @@ class _InstallSheet extends StatelessWidget {
             value: rules.isEmpty
                 ? '（没有 @match，脚本不会运行）'
                 : rules.take(6).join('\n') +
-                    (rules.length > 6 ? '\n…共 ${rules.length} 条规则' : ''),
+                      (rules.length > 6 ? '\n…共 ${rules.length} 条规则' : ''),
           ),
           if (grants.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
@@ -271,7 +264,6 @@ class _DetailSheetState extends State<_DetailSheet> {
       title: script.name,
       subtitle: 'v${script.version}',
       icon: const Icon(TablerIcons.code),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () {
@@ -299,10 +291,7 @@ class _DetailSheetState extends State<_DetailSheet> {
           ],
           if (script.values.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
-            _LabelValue(
-              label: '存储',
-              value: '${script.values.length} 个键',
-            ),
+            _LabelValue(label: '存储', value: '${script.values.length} 个键'),
           ],
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -338,7 +327,6 @@ Future<void> showUserScriptCodeSheet(
       title: script.name,
       subtitle: 'v${script.version}',
       icon: const Icon(TablerIcons.code),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -400,7 +388,6 @@ class _UrlSheetState extends State<_UrlSheet> {
       title: '从链接安装',
       subtitle: '以 .user.js 结尾的地址，例如 Greasy Fork 的安装链接',
       icon: const Icon(TablerIcons.link),
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -444,16 +431,10 @@ class _LabelValue extends StatelessWidget {
       children: [
         Text(
           label,
-          style: textTheme.labelSmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
+          style: textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 2),
-        SelectableText(
-          value,
-          style: textTheme.bodySmall,
-          maxLines: 6,
-        ),
+        SelectableText(value, style: textTheme.bodySmall, maxLines: 6),
       ],
     );
   }

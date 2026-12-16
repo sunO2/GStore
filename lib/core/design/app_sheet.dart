@@ -88,15 +88,23 @@ class AppSheet {
     String? subtitle,
     Widget? icon,
     Color? iconColor,
+    Widget? header,
+    EdgeInsetsGeometry? headerPadding,
     Widget? content,
     List<Widget> actions = const <Widget>[],
+    Widget? footer,
+    EdgeInsetsGeometry? actionsPadding,
     bool scrollable = true,
     bool showHandle = true,
     double maxHeightFactor = 0.8,
     bool isDismissible = true,
     bool enableDrag = true,
     bool useRootNavigator = false,
+    EdgeInsetsGeometry? contentMargin,
     EdgeInsetsGeometry? contentPadding,
+    Color? contentBackgroundColor,
+    BorderRadiusGeometry? contentBorderRadius,
+    bool contentCard = true,
   }) {
     return showCustom<T>(
       context: context,
@@ -108,12 +116,20 @@ class AppSheet {
         subtitle: subtitle,
         icon: icon,
         iconColor: iconColor,
+        header: header,
+        headerPadding: headerPadding,
         content: content,
         actions: actions,
+        footer: footer,
+        actionsPadding: actionsPadding,
         scrollable: scrollable,
         showHandle: showHandle,
         maxHeightFactor: maxHeightFactor,
+        contentMargin: contentMargin,
         contentPadding: contentPadding,
+        contentBackgroundColor: contentBackgroundColor,
+        contentBorderRadius: contentBorderRadius,
+        contentCard: contentCard,
       ),
     );
   }
@@ -162,10 +178,30 @@ class AppSheet {
   }
 }
 
-/// 统一弹层骨架：拖拽条 + 标题 + （限高可滚动）内容 + 固定操作区。
+/// 统一弹层骨架（真正的三段式脚手架）：
 ///
-/// 通常不需要直接实例化，用 [AppSheet.show] / [AppDialogs] 即可；
-/// 需要在页面内嵌（例如作为某个自定义 route 的内容）时才直接使用。
+/// ┌──────────────────────────────────────────────┐
+/// │              ▁▁▁▁ 拖拽条（showHandle）         │
+/// │  [icon] 标题 / 副标题            [headerTrailing] │ ← Header 固定区
+/// │ ┌──────────────────────────────────────────┐ │
+/// │ │ 内容卡片（默认圆角 + 浅主题色背景 + 裁切）  │ │ ← Content 区域
+/// │ │  · contentMargin：卡片外边距（露出圆角）   │ │
+/// │ │  · contentPadding：卡片内部默认内边距      │ │
+/// │ │  · scrollable：内部滚动                    │ │
+/// │ └──────────────────────────────────────────┘ │
+/// │                         [取消] [确认]         │ ← Footer Actions 固定区
+/// └──────────────────────────────────────────────┘
+///
+/// 默认行为：
+/// - 外层弹层统一顶部圆角、外层底色（[ColorSchemeExtensions.sheetSurface]）；
+/// - Header / Footer 在外层底色上，不进入内容卡片；
+/// - 内容区默认包一层圆角卡片（[ColorSchemeExtensions.sheetContentSurface]），
+///   独立裁切内容，避免 ListView/图片/自带背景内容遮挡圆角；
+/// - 内容卡片默认左右 margin 8 + 内部 padding 12，使内容距弹层左缘保持
+///   20px（与标题区 XL 对齐）；
+/// - 全宽/自带背景的特殊弹层可传 `contentCard: false`（透传内容，不套卡片），
+///   或分别覆盖 `contentMargin` / `contentPadding` / `contentBackgroundColor` /
+///   `contentBorderRadius`。
 class AppSheetScaffold extends StatelessWidget {
   const AppSheetScaffold({
     super.key,
@@ -173,13 +209,21 @@ class AppSheetScaffold extends StatelessWidget {
     this.subtitle,
     this.icon,
     this.iconColor,
+    this.header,
+    this.headerPadding,
     this.headerTrailing,
     this.content,
     this.actions = const <Widget>[],
+    this.footer,
+    this.actionsPadding,
     this.scrollable = true,
     this.showHandle = true,
     this.maxHeightFactor = 0.8,
+    this.contentMargin,
     this.contentPadding,
+    this.contentBackgroundColor,
+    this.contentBorderRadius,
+    this.contentCard = true,
   });
 
   /// 标题（固定区，不随内容滚动）
@@ -194,6 +238,15 @@ class AppSheetScaffold extends StatelessWidget {
   /// 图标颜色（默认主题 primary）
   final Color? iconColor;
 
+  /// 自定义整个 Header 区域（优先级高于 title/subtitle/icon/headerTrailing）。
+  ///
+  /// 适合标题栏需要自定义 tabs / 搜索框 / 分段控件等场景；
+  /// 默认仍包一层 [headerPadding]（传 EdgeInsets.zero 可自行控制）。
+  final Widget? header;
+
+  /// Header 区域外层 padding；为 null 时使用默认标题区 padding。
+  final EdgeInsetsGeometry? headerPadding;
+
   /// 标题行尾部槽位（固定区，不随内容滚动）。
   ///
   /// 与标题/副标题同排、右对齐，并相对整个标题块垂直居中，
@@ -206,6 +259,14 @@ class AppSheetScaffold extends StatelessWidget {
   /// 底部操作按钮区（固定，不随内容滚动）
   final List<Widget> actions;
 
+  /// 自定义 Footer 区域（优先级高于 [actions]）。
+  ///
+  /// 默认仍包一层 [actionsPadding] + SafeArea(top: false)。
+  final Widget? footer;
+
+  /// Footer / actions 区域 padding；为 null 时使用默认按钮区 padding。
+  final EdgeInsetsGeometry? actionsPadding;
+
   /// 内容区是否包裹滚动视图（内容自带滚动区时传 false）
   final bool scrollable;
 
@@ -215,8 +276,59 @@ class AppSheetScaffold extends StatelessWidget {
   /// 弹层最大高度占屏幕高度比例
   final double maxHeightFactor;
 
-  /// 内容区额外内边距
+  /// 统一内容卡片默认外边距（左右留出 8px，露出卡片圆角）。
+  static const EdgeInsets defaultContentMargin = EdgeInsets.symmetric(
+    horizontal: AppSpacing.sm,
+  );
+
+  /// 统一内容卡片默认内部 padding（左右 12px + 上下 12px）。
+  ///
+  /// 默认外边距 8 + 内部 padding 12 = 距弹层左右边缘 20px，与标题区、
+  /// Footer 的左右 XL（20px）对齐。
+  static const EdgeInsets defaultContentPadding = AppSpacing.allMD;
+
+  /// 统一内容卡片默认圆角（外层 24 - 外边距 8 = 内层 16 同心圆角）。
+  static const BorderRadius defaultContentBorderRadius = BorderRadius.all(
+    Radius.circular(AppRadius.lg),
+  );
+
+  /// 统一 Header 默认 padding。
+  static const EdgeInsets defaultHeaderPadding = EdgeInsets.fromLTRB(
+    AppSpacing.xl,
+    AppSpacing.lg,
+    AppSpacing.xl,
+    AppSpacing.md,
+  );
+
+  /// 统一 Footer / actions 默认 padding。
+  static const EdgeInsets defaultActionsPadding = EdgeInsets.fromLTRB(
+    AppSpacing.xl,
+    AppSpacing.md,
+    AppSpacing.xl,
+    AppSpacing.lg,
+  );
+
+  /// 内容卡片外边距；为 null 时使用 [defaultContentMargin]。
+  /// 传 `EdgeInsets.zero` 可让卡片铺满弹层宽度（或配合 contentCard:false 全宽）。
+  final EdgeInsetsGeometry? contentMargin;
+
+  /// 内容卡片内部 padding；为 null 时使用 [defaultContentPadding]。
+  ///
+  /// 传 `EdgeInsets.zero` 表示内容自行管理边距（卡片仍负责圆角裁切与背景）。
   final EdgeInsetsGeometry? contentPadding;
+
+  /// 内容卡片背景色；为 null 时使用 `scheme.sheetContentSurface`。
+  /// 传入 `Colors.transparent` 可保留圆角裁切/外边距但取消卡片底色。
+  final Color? contentBackgroundColor;
+
+  /// 内容卡片圆角；为 null 时使用 [defaultContentBorderRadius]。
+  final BorderRadiusGeometry? contentBorderRadius;
+
+  /// 是否启用内容卡片（默认 true）。
+  ///
+  /// false 时内容直接放在外层弹层内：不套内容卡片外边距/背景/圆角，
+  /// 用于全宽聊天面板、自带背景与圆角遮罩的复杂面板等特殊弹层。
+  final bool contentCard;
 
   @override
   Widget build(BuildContext context) {
@@ -236,56 +348,47 @@ class AppSheetScaffold extends StatelessWidget {
       availableHeight < preferredHeight ? availableHeight : preferredHeight,
     );
 
-    final hasHeader =
-        title != null || subtitle != null || icon != null || headerTrailing != null;
+    final hasDefaultHeader =
+        title != null ||
+        subtitle != null ||
+        icon != null ||
+        headerTrailing != null;
 
     Widget? contentWidget;
     if (content != null) {
-      final padded = contentPadding == null
-          ? content!
-          : Padding(padding: contentPadding!, child: content!);
-      contentWidget = scrollable ? SingleChildScrollView(child: padded) : padded;
+      final effectivePadding = contentPadding ?? defaultContentPadding;
+      Widget contentBody = Padding(padding: effectivePadding, child: content);
+      if (scrollable) {
+        contentBody = SingleChildScrollView(child: contentBody);
+      }
+      if (contentCard) {
+        // 默认内容卡片：独立圆角 + 裁切 + 浅主题色背景。
+        // 内容写在卡片内部（含 contentPadding），卡片与标题/操作区分离。
+        contentWidget = Padding(
+          padding: contentMargin ?? defaultContentMargin,
+          child: ClipRRect(
+            borderRadius: contentBorderRadius ?? defaultContentBorderRadius,
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              color: contentBackgroundColor ?? scheme.sheetContentSurface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              child: contentBody,
+            ),
+          ),
+        );
+      } else {
+        contentWidget = contentBody;
+      }
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.dialogSurface,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppRadius.xxl),
-        ),
-        border: Border(
-          top: AppBorders.sideOf(context, color: scheme.borderLight),
-        ),
-      ),
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 顶部拖拽指示条（视觉提示可下拉关闭）
-          if (showHandle)
-            Center(
-              child: Container(
-                margin: AppSpacing.onlyVerticalMD,
-                width: 32,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: scheme.outlineVariant,
-                  borderRadius: AppRadius.allXS,
-                ),
-              ),
-            ),
-
-          // 标题区（固定）
-          if (hasHeader)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.xl,
-                AppSpacing.lg,
-                AppSpacing.xl,
-                AppSpacing.md,
-              ),
-              child: Row(
+    const sheetRadius = BorderRadius.vertical(
+      top: Radius.circular(AppRadius.xxl),
+    );
+    final Widget? headerWidget =
+        header ??
+        (hasDefaultHeader
+            ? Row(
                 // 有尾部动作（如「测速」）时与标题块垂直居中，否则维持标题顶对齐。
                 crossAxisAlignment: headerTrailing != null
                     ? CrossAxisAlignment.center
@@ -333,38 +436,87 @@ class AppSheetScaffold extends StatelessWidget {
                     headerTrailing!,
                   ],
                 ],
-              ),
+              )
+            : null);
+
+    final EdgeInsetsGeometry effectiveActionsPadding =
+        actionsPadding ?? defaultActionsPadding;
+    Widget? footerWidget;
+    if (footer != null) {
+      footerWidget = SafeArea(
+        top: false,
+        child: Padding(padding: effectiveActionsPadding, child: footer),
+      );
+    } else if (actions.isNotEmpty) {
+      footerWidget = SafeArea(
+        top: false,
+        child: Padding(
+          padding: effectiveActionsPadding,
+          // Wrap instead of Row so three or more actions never overflow
+          // on narrow devices (they wrap to a second row instead).
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: actions,
+          ),
+        ),
+      );
+    }
+
+    // 外层弹层：统一顶部圆角 + 外层背景；显式 ClipRRect 确保即使宿主不是
+    // 标准 modal route / 主题 shape 变化，整张弹层仍严格保持圆角轮廓。
+    return ClipRRect(
+      borderRadius: sheetRadius,
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        color: scheme.sheetSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              top: AppBorders.sideOf(context, color: scheme.borderLight),
             ),
-
-          // 内容区：Flexible 让内容超限时收缩并由 SingleChildScrollView 内部滚动
-          if (contentWidget != null) Flexible(child: contentWidget),
-
-          // 操作区（固定，不随内容滚动）
-          if (actions.isNotEmpty)
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.xl,
-                  AppSpacing.md,
-                  AppSpacing.xl,
-                  AppSpacing.lg,
+          ),
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 顶部拖拽指示条（视觉提示可下拉关闭）
+              if (showHandle)
+                Center(
+                  child: Container(
+                    margin: AppSpacing.onlyVerticalMD,
+                    width: 32,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.outlineVariant,
+                      borderRadius: AppRadius.allXS,
+                    ),
+                  ),
                 ),
-                // Wrap instead of Row so three or more actions never overflow
-                // on narrow devices (they wrap to a second run instead).
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.sm,
-                  children: actions,
+
+              // Header 区域（固定，不进入内容卡片）
+              if (headerWidget != null)
+                Padding(
+                  padding: headerPadding ?? defaultHeaderPadding,
+                  child: headerWidget,
                 ),
-              ),
-            )
-          else
-            SizedBox(height: AppSpacing.lg + media.padding.bottom),
-        ],
+
+              // 内容区域（默认独立圆角卡片；超出限高由内部滚动消化）
+              if (contentWidget != null) Flexible(child: contentWidget),
+
+              // Footer / Actions 区域（固定，不进入内容卡片）
+              if (footerWidget != null)
+                footerWidget
+              else
+                SizedBox(height: AppSpacing.lg + media.padding.bottom),
+            ],
+          ),
+        ),
       ),
     );
   }
-
 }

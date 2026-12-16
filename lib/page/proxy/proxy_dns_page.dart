@@ -82,10 +82,8 @@ class _ProxyDnsPageState extends State<ProxyDnsPage> {
   Future<void> _openEditSheet() async {
     final saved = await AppSheet.showCustom<bool>(
       context: context,
-      builder: (sheetContext) => _DnsFormSheet(
-        facade: _facade,
-        initial: _snapshot?.config,
-      ),
+      builder: (sheetContext) =>
+          _DnsFormSheet(facade: _facade, initial: _snapshot?.config),
     );
     if (!mounted || saved != true) return;
     AppDialogs.showSuccess('DNS 配置已保存');
@@ -115,7 +113,13 @@ class _ProxyDnsPageState extends State<ProxyDnsPage> {
 
   Future<void> _copyText(String text, String label) async {
     if (text.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: text));
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (error) {
+      if (!mounted) return;
+      AppDialogs.showError('复制失败：$error');
+      return;
+    }
     if (!mounted) return;
     AppDialogs.showSuccess('已复制$label');
   }
@@ -257,8 +261,8 @@ class _ProxyDnsPageState extends State<ProxyDnsPage> {
               'fake-IP',
               stats.fakeIpActive
                   ? (stats.fakeIpRange?.isNotEmpty == true
-                      ? '启用（${stats.fakeIpRange}）'
-                      : '启用')
+                        ? '启用（${stats.fakeIpRange}）'
+                        : '启用')
                   : '未启用',
             ),
           ],
@@ -313,9 +317,8 @@ class _ProxyDnsPageState extends State<ProxyDnsPage> {
                   alignment: Alignment.centerLeft,
                   child: TextButton(
                     key: const Key('dns_queries_more'),
-                    onPressed: () => setState(
-                      () => _queryVisible += _pageChunk,
-                    ),
+                    onPressed: () =>
+                        setState(() => _queryVisible += _pageChunk),
                     child: Text(
                       '显示更多（已显示 ${shown.length} / 共 ${queries.length}）',
                     ),
@@ -417,9 +420,8 @@ class _ProxyDnsPageState extends State<ProxyDnsPage> {
                   alignment: Alignment.centerLeft,
                   child: TextButton(
                     key: const Key('dns_mappings_more'),
-                    onPressed: () => setState(
-                      () => _mappingVisible += _pageChunk,
-                    ),
+                    onPressed: () =>
+                        setState(() => _mappingVisible += _pageChunk),
                     child: Text(
                       '显示更多（已显示 ${shown.length} / 共 ${mappings.length}）',
                     ),
@@ -506,9 +508,8 @@ class _ModeBadge extends StatelessWidget {
       ),
       child: Text(
         mode,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: scheme.onPrimaryContainer,
-            ),
+        style: Theme.of(context).textTheme.labelMedium
+            ?.copyWith(color: scheme.onPrimaryContainer),
       ),
     );
   }
@@ -632,11 +633,14 @@ class _DnsFormSheetState extends State<_DnsFormSheet> {
     _fallback = TextEditingController(text: _join(initial?.fallback));
     _doh = TextEditingController(text: _join(initial?.doh));
     _dot = TextEditingController(text: _join(initial?.dot));
-    _bootstrap = TextEditingController(text: _join(initial?.defaultNameservers));
+    _bootstrap = TextEditingController(
+      text: _join(initial?.defaultNameservers),
+    );
     _fakeIpRange = TextEditingController(text: initial?.fakeIpRange ?? '');
     _fakeIpRangeV6 = TextEditingController(text: initial?.fakeIpRangeV6 ?? '');
-    _fakeIpTtl =
-        TextEditingController(text: initial?.fakeIpTtlMs?.toString() ?? '');
+    _fakeIpTtl = TextEditingController(
+      text: initial?.fakeIpTtlMs?.toString() ?? '',
+    );
     _fakeIpFilter = TextEditingController(text: _join(initial?.fakeIpFilter));
     _hosts = TextEditingController(text: _joinHosts(initial?.hosts));
     _filterMode = initial?.fakeIpFilterMode == 'whitelist'
@@ -975,10 +979,7 @@ class _BuildField extends StatelessWidget {
       minLines: 1,
       maxLines: maxLines,
       keyboardType: keyboardType,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-      ),
+      decoration: InputDecoration(labelText: label, hintText: hint),
     );
   }
 }
@@ -1009,7 +1010,11 @@ class _MessageState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: AppTypography.iconXXXL, color: scheme.onSurfaceVariant),
+            Icon(
+              icon,
+              size: AppTypography.iconXXXL,
+              color: scheme.onSurfaceVariant,
+            ),
             const SizedBox(height: AppSpacing.md),
             Text(title, style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),

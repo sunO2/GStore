@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use serde_yaml::Value as YamlValue;
+use serde_json::Value as YamlValue;
 
 use super::link::{b64_decode_flexible, parse_share_link};
 use super::{
@@ -35,6 +35,7 @@ pub(crate) struct ParsedContent {
     pub(crate) nodes: Vec<ProxyNode>,
     pub(crate) groups: Vec<ProxyGroup>,
     pub(crate) rules: Vec<String>,
+    pub(crate) ipv6: Option<bool>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -75,6 +76,13 @@ pub(crate) fn parse_subscription_text(
     ))
 }
 
+/// Capture the Clash top-level `ipv6: true|false` flag without admitting any
+/// other provider setting into the canonical model.
+fn parse_ipv6_flag(body: &str) -> Option<bool> {
+    let value: serde_yaml::Value = serde_yaml::from_str(body).ok()?;
+    value.get("ipv6").and_then(|v| v.as_bool())
+}
+
 fn looks_like_clash(body: &str) -> bool {
     body.lines().any(|line| {
         let line = line.trim_start();
@@ -88,7 +96,7 @@ fn parse_clash(
     body: &str,
     origin: &str,
 ) -> Result<ParsedContent, gstore_contract::error::ModuleError> {
-    let data = meow_config::subscription::parse_subscription_yaml(body)
+    let data = meow_config::subscription::parse_subscription_yaml(body, false)
         .map_err(|e| parse_failed(format!("Clash YAML parse error: {e}")))?;
     let mut nodes = Vec::new();
     let mut warnings = Vec::new();
@@ -112,6 +120,7 @@ fn parse_clash(
         nodes,
         groups,
         rules: data.rules,
+        ipv6: parse_ipv6_flag(body),
         warnings,
     })
 }
@@ -243,7 +252,7 @@ fn yaml_bool(value: &YamlValue) -> Option<bool> {
 
 fn yaml_string_list(value: &YamlValue) -> Option<Vec<String>> {
     match value {
-        YamlValue::Sequence(seq) => Some(seq.iter().filter_map(yaml_str).collect()),
+        YamlValue::Array(seq) => Some(seq.iter().filter_map(yaml_str).collect()),
         other => yaml_str(other).map(|text| {
             text.split(',')
                 .map(|part| part.trim().to_string())
@@ -259,8 +268,8 @@ fn yaml_map_str(
     inner: &str,
 ) -> Option<String> {
     map.get(outer)?
-        .as_mapping()?
-        .get(YamlValue::String(inner.to_string()))
+        .as_object()?
+        .get(inner)
         .and_then(yaml_str)
 }
 
@@ -271,10 +280,10 @@ fn yaml_nested_map_str(
     inner: &str,
 ) -> Option<String> {
     map.get(outer)?
-        .as_mapping()?
-        .get(YamlValue::String(middle.to_string()))?
-        .as_mapping()?
-        .get(YamlValue::String(inner.to_string()))
+        .as_object()?
+        .get(middle)?
+        .as_object()?
+        .get(inner)
         .and_then(yaml_str)
 }
 
@@ -320,6 +329,7 @@ fn parse_uri_list(
         nodes,
         groups: Vec::new(),
         rules: Vec::new(),
+        ipv6: None,
         warnings,
     })
 }

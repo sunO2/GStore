@@ -40,10 +40,15 @@ abstract class ProxyNodesFacade {
   Future<void> reconcileEngine(String profileId);
 }
 
+/// Optional per-node diagnostic probe capability (`node.probe`).
+abstract class ProxyNodeProbeFacade {
+  Future<NodeProbeResult> nodeProbe(NodeProbeRequest request);
+}
+
 /// 生产适配器：把 [ProxyNodesFacade] 转发到 [ProxyModule] 单例。
-class ProxyModuleNodesFacade implements ProxyNodesFacade {
+class ProxyModuleNodesFacade implements ProxyNodesFacade, ProxyNodeProbeFacade {
   ProxyModuleNodesFacade([ProxyModule? module])
-      : _module = module ?? ProxyModule.instance;
+    : _module = module ?? ProxyModule.instance;
 
   final ProxyModule _module;
 
@@ -63,6 +68,10 @@ class ProxyModuleNodesFacade implements ProxyNodesFacade {
 
   @override
   Future<NodeListResult> nodeList() => _module.nodeList();
+
+  @override
+  Future<NodeProbeResult> nodeProbe(NodeProbeRequest request) =>
+      _module.nodeProbe(request);
 
   @override
   Future<void> reconcileEngine(String profileId) =>

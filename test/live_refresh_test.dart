@@ -80,7 +80,7 @@ class _CountingDiscovery extends DiscoveryNotifier {
   int loads = 0;
 
   @override
-  Future<void> loadData() async {
+  Future<void> loadData({bool showLoading = true}) async {
     loads++;
   }
 }

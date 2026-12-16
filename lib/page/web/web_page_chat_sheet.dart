@@ -141,7 +141,8 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   Future<String> _runWebViewTool(Map<String, dynamic> params) async {
     final action = params['action']?.toString() ?? '';
     final pageHandler = widget.pageToolHandler;
-    final interactive = pageHandler != null &&
+    final interactive =
+        pageHandler != null &&
         const {'open', 'click', 'type', 'scroll', 'eval'}.contains(action);
     if (interactive) {
       _expandTimer?.cancel();
@@ -224,8 +225,9 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       // 不再追加用户气泡（恢复出来的消息里已经有）。
       final last = restored.last;
       if (ok && last.isUser && !last.isToolResult) {
-        final prompt =
-            last.text == _summaryDisplay ? _summaryPrompt : last.text;
+        final prompt = last.text == _summaryDisplay
+            ? _summaryPrompt
+            : last.text;
         await _controller.send(prompt, addUserMessage: false);
         _scrollToBottom();
       }
@@ -255,10 +257,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   Future<void> _askSummary() async {
     if (_summaryRequested || !_initialized) return;
     _summaryRequested = true;
-    await _controller.send(
-      _summaryPrompt,
-      displayText: _summaryDisplay,
-    );
+    await _controller.send(_summaryPrompt, displayText: _summaryDisplay);
     _scrollToBottom();
   }
 
@@ -390,26 +389,31 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final sheetHeight = math.max(
-      320.0,
-      media.size.height * 0.52,
-    );
+    final sheetHeight = math.max(320.0, media.size.height * 0.52);
     final meta = widget.pageMeta?.value;
-    final String liveUrl =
-        meta != null && meta.url.isNotEmpty ? meta.url : widget.url;
-    final String liveTitle =
-        meta != null && meta.title.isNotEmpty ? meta.title : widget.title;
+    final String liveUrl = meta != null && meta.url.isNotEmpty
+        ? meta.url
+        : widget.url;
+    final String liveTitle = meta != null && meta.title.isNotEmpty
+        ? meta.title
+        : widget.title;
     final host = Uri.tryParse(liveUrl)?.host ?? '';
     final busy = _controller.busy.value;
-    final subtitle =
-        [liveTitle, host].where((value) => value.trim().isNotEmpty).join(' · ');
+    final subtitle = [
+      liveTitle,
+      host,
+    ].where((value) => value.trim().isNotEmpty).join(' · ');
     final panel = AppSheetScaffold(
       title: '页面问答',
-      subtitle:
-          subtitle.length > 80 ? '${subtitle.substring(0, 79)}…' : subtitle,
+      subtitle: subtitle.length > 80
+          ? '${subtitle.substring(0, 79)}…'
+          : subtitle,
       icon: const Icon(TablerIcons.sparkles),
       maxHeightFactor: 0.94,
       scrollable: false,
+      // AgentSurface 全宽贴边布局，内容自行管理内边距；不套骨架内容卡片。
+      contentCard: false,
+      contentPadding: EdgeInsets.zero,
       showHandle: true,
       headerTrailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -465,10 +469,7 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
     final scheme = Theme.of(context).colorScheme;
     final busy = _controller.busy.value;
     return Padding(
-      padding: const EdgeInsets.only(
-        right: AppSpacing.lg,
-        bottom: 96,
-      ),
+      padding: const EdgeInsets.only(right: AppSpacing.lg, bottom: 96),
       child: Align(
         alignment: Alignment.bottomRight,
         child: Tooltip(
@@ -519,11 +520,7 @@ class _PageChatWelcome extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              TablerIcons.message_chatbot,
-              size: 44,
-              color: scheme.primary,
-            ),
+            Icon(TablerIcons.message_chatbot, size: 44, color: scheme.primary),
             const SizedBox(height: AppSpacing.md),
             Text('围绕这个页面提问', style: textTheme.titleMedium),
             const SizedBox(height: AppSpacing.xs),

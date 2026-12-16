@@ -122,8 +122,12 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       return;
     }
     debugPrint('FdroidRepoNotifier: loadRepository 被调用');
-    debugPrint('FdroidRepoNotifier: state.currentSource = ${state.currentSource}');
-    debugPrint('FdroidRepoNotifier: _manager.currentSource = ${manager?.currentSource}');
+    debugPrint(
+      'FdroidRepoNotifier: state.currentSource = ${state.currentSource}',
+    );
+    debugPrint(
+      'FdroidRepoNotifier: _manager.currentSource = ${manager?.currentSource}',
+    );
 
     if (state.currentSource == null) {
       debugPrint('FdroidRepoNotifier: currentSource 为 null，尝试从 manager 同步');
@@ -136,7 +140,9 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     }
 
     try {
-      appLog.info('FdroidRepoNotifier: 开始加载仓库: ${state.currentSource?.repoUrl}');
+      appLog.info(
+        'FdroidRepoNotifier: 开始加载仓库: ${state.currentSource?.repoUrl}',
+      );
       await service.loadRepository();
 
       await _loadStatistics();
@@ -177,7 +183,9 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     final synced = state.syncedThisSessionCount;
     if (synced == 0) return '无源完成同步';
     final incremental = state.incrementalSourcesCount;
-    return incremental > 0 ? '$synced 个源已同步，其中 $incremental 个走增量' : '$synced 个源已同步（全量）';
+    return incremental > 0
+        ? '$synced 个源已同步，其中 $incremental 个走增量'
+        : '$synced 个源已同步（全量）';
   }
 
   /// 添加自定义源（支持 fdroidrepos:// 深链 + 指纹确认）
@@ -206,10 +214,14 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       // 1) 指纹相同 → 同一个源，无论 URL/镜像怎么变
       // 2) 无指纹时退化为规范化地址比较
       final newKey = FdroidRustRepoManager.sourceIdentity(
-          fingerprint: result.fingerprint, repoUrl: url);
+        fingerprint: result.fingerprint,
+        repoUrl: url,
+      );
       for (final s in state.sources) {
         final k = FdroidRustRepoManager.sourceIdentity(
-            fingerprint: s.fingerprint, repoUrl: s.repoUrl);
+          fingerprint: s.fingerprint,
+          repoUrl: s.repoUrl,
+        );
         if (k == newKey) {
           AppDialogs.showError('该源已存在（${s.name}）：仓库身份相同，无需重复添加');
           return;
@@ -218,8 +230,11 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       // 3) 地址命中已有源的镜像 → 说明"这其实是某个源的镜像"，挂过去而不是新增一个"镜像源"
       FdroidSource? mirrorOwner;
       for (final s in state.sources) {
-        if (s.mirrors.any((m) => FdroidRustRepoManager.normalizeRepoUrl(m.url) ==
-            FdroidRustRepoManager.normalizeRepoUrl(url))) {
+        if (s.mirrors.any(
+          (m) =>
+              FdroidRustRepoManager.normalizeRepoUrl(m.url) ==
+              FdroidRustRepoManager.normalizeRepoUrl(url),
+        )) {
           mirrorOwner = s;
           break;
         }
@@ -227,19 +242,27 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       if (mirrorOwner != null) {
         final ok = await AppDialogs.showConfirmDialog(
           title: '这是镜像地址',
-          message: '该地址是「${mirrorOwner.name}」已配置的镜像。\n'
+          message:
+              '该地址是「${mirrorOwner.name}」已配置的镜像。\n'
               '按 F-Droid 的层级，镜像应挂在源下面而不是新增一个源。\n'
               '是否把它作为该源的镜像启用？',
         );
         if (ok != true) return;
-        final exists = mirrorOwner.mirrors
-            .any((m) => FdroidRustRepoManager.normalizeRepoUrl(m.url) ==
-                FdroidRustRepoManager.normalizeRepoUrl(url));
+        final exists = mirrorOwner.mirrors.any(
+          (m) =>
+              FdroidRustRepoManager.normalizeRepoUrl(m.url) ==
+              FdroidRustRepoManager.normalizeRepoUrl(url),
+        );
         if (!exists) {
-          await service.updateSource(mirrorOwner.copyWith(
-            mirrors: [...mirrorOwner.mirrors, FdroidMirror(url: url)],
-            useMirrors: true,
-          ));
+          await service.updateSource(
+            mirrorOwner.copyWith(
+              mirrors: [
+                ...mirrorOwner.mirrors,
+                FdroidMirror(url: url),
+              ],
+              useMirrors: true,
+            ),
+          );
         }
         AppDialogs.showSuccess('已挂到「${mirrorOwner.name}」的镜像列表');
         return;
@@ -289,7 +312,8 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
         fingerprint: result.fingerprint,
       );
       await service.updateSource(updated);
-      final identityChanged = FdroidRustRepoManager.sourceIdentity(
+      final identityChanged =
+          FdroidRustRepoManager.sourceIdentity(
             fingerprint: source.fingerprint,
             repoUrl: source.repoUrl,
           ) !=
@@ -297,9 +321,9 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
             fingerprint: result.fingerprint,
             repoUrl: result.url,
           );
-      AppDialogs.showSuccess(identityChanged
-          ? '已更新；仓库身份已变化，下次加载将写入新的数据槽'
-          : '已更新');
+      AppDialogs.showSuccess(
+        identityChanged ? '已更新；仓库身份已变化，下次加载将写入新的数据槽' : '已更新',
+      );
       state = state.copyWith(sources: _managerOrEmptySources());
     } catch (e) {
       AppDialogs.showError('更新失败: $e');
@@ -336,7 +360,9 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       final total = await service.loadAllEnabled();
       await _loadStatistics();
       await _prefetchAllBases();
-      AppDialogs.showSuccess('已加载 ${state.enabledSourcesCount} 个源，共 $total 个应用（${_syncSummaryLabel()}）');
+      AppDialogs.showSuccess(
+        '已加载 ${state.enabledSourcesCount} 个源，共 $total 个应用（${_syncSummaryLabel()}）',
+      );
     } catch (e) {
       appLog.error('FdroidRepoNotifier: 多源加载失败 - $e');
       AppDialogs.showError('加载失败: $e');
@@ -344,7 +370,10 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
   }
 
   /// 配置源的镜像（从属配置：启用/禁用、增删、从索引导入）
-  Future<void> configureMirrors(BuildContext context, FdroidSource source) async {
+  Future<void> configureMirrors(
+    BuildContext context,
+    FdroidSource source,
+  ) async {
     final result = await MirrorConfigDialog.show(context, source);
     if (result == null) return;
     final service = _service;
@@ -353,10 +382,9 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       return;
     }
     try {
-      await service.updateSource(source.copyWith(
-        mirrors: result.mirrors,
-        useMirrors: result.useMirrors,
-      ));
+      await service.updateSource(
+        source.copyWith(mirrors: result.mirrors, useMirrors: result.useMirrors),
+      );
       AppDialogs.showSuccess('镜像配置已保存');
     } catch (e) {
       AppDialogs.showError('保存失败: $e');
@@ -385,7 +413,8 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
   }
 
   /// 服务层当前的源列表（启用状态变更后同步到 UI 状态）
-  List<FdroidSource> _managerOrEmptySources() => _service?.sources ?? state.sources;
+  List<FdroidSource> _managerOrEmptySources() =>
+      _service?.sources ?? state.sources;
 
   /// 搜索应用
   Future<void> searchApps(String keyword) async {
@@ -408,23 +437,29 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
 
       final results = await service.searchApps(keyword, limit: 50);
       // 将 Map 转换为 FdroidApp 对象
-      final fdroidApps = results.map((map) => FdroidApp(
-        packageName: map['packageName'] ?? '',
-        name: map['name'] ?? '',
-        summary: map['summary'] ?? '',
-        icon: map['icon'] ?? '',
-        license: map['license'],
-        authorName: map['authorName'],
-        sourceCode: map['sourceCode'],
-        webSite: map['webSite'],
-        categories: map['categories']?.join(',') ?? '',
-        added: map['added'],
-        lastUpdated: map['lastUpdated'],
-        sourceId: map['sourceId'] as String?,
-        versions: FdroidAppVersion.parseAll(map['versions'] as String?),
-        suggestedVersionCode: _suggestedVersionCode(map['metadata'] as String?),
-        appMeta: FdroidAppMeta.parse(map['metadata'] as String?),
-      )).toList();
+      final fdroidApps = results
+          .map(
+            (map) => FdroidApp(
+              packageName: map['packageName'] ?? '',
+              name: map['name'] ?? '',
+              summary: map['summary'] ?? '',
+              icon: map['icon'] ?? '',
+              license: map['license'],
+              authorName: map['authorName'],
+              sourceCode: map['sourceCode'],
+              webSite: map['webSite'],
+              categories: map['categories']?.join(',') ?? '',
+              added: map['added'],
+              lastUpdated: map['lastUpdated'],
+              sourceId: map['sourceId'] as String?,
+              versions: FdroidAppVersion.parseAll(map['versions'] as String?),
+              suggestedVersionCode: _suggestedVersionCode(
+                map['metadata'] as String?,
+              ),
+              appMeta: FdroidAppMeta.parse(map['metadata'] as String?),
+            ),
+          )
+          .toList();
       _allResults = fdroidApps;
       await _loadDeviceSdk(); // minSdk 兼容判断需要设备 API level
       // 结果图标要按"各自所属源"的实际地址拼，先把基址备好
@@ -447,17 +482,24 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     final deviceAbi = _deviceAbi();
     final rows = <Widget>[
       ListTile(
+        contentPadding: EdgeInsets.zero,
         dense: true,
         leading: const Icon(TablerIcons.history),
         title: Text('版本（${versions.length}）'),
-        subtitle: Text(app.suggestedVersionCode == null
-            ? '按版本号从新到旧'
-            : '建议版本 ${app.suggestedVersionCode}（更高版本为测试/预览，不自动更新）'),
+        subtitle: Text(
+          app.suggestedVersionCode == null
+              ? '按版本号从新到旧'
+              : '建议版本 ${app.suggestedVersionCode}（更高版本为测试/预览，不自动更新）',
+        ),
       ),
     ];
     for (final v in versions.take(20)) {
-      final compatible = v.isCompatible(deviceAbi: deviceAbi, deviceSdk: _deviceSdkCache);
-      final isSuggested = app.suggestedVersionCode != null &&
+      final compatible = v.isCompatible(
+        deviceAbi: deviceAbi,
+        deviceSdk: _deviceSdkCache,
+      );
+      final isSuggested =
+          app.suggestedVersionCode != null &&
           v.versionCode == app.suggestedVersionCode;
       final parts = <String>[
         if (v.size > 0) '${(v.size / 1024 / 1024).toStringAsFixed(2)} MB',
@@ -466,19 +508,28 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
         if (v.releaseChannels.isNotEmpty) v.releaseChannels.join('/'),
         if (v.antiFeatures.isNotEmpty) '抗特性 ${v.antiFeatures.length}',
       ];
-      rows.add(ListTile(
-        dense: true,
-        leading: Icon(
-          compatible ? TablerIcons.circle_check : TablerIcons.ban,
-          size: 18,
+      rows.add(
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: Icon(
+            compatible ? TablerIcons.circle_check : TablerIcons.ban,
+            size: 18,
+          ),
+          title: Text('${v.versionName}（${v.versionCode}）'),
+          subtitle: Text(parts.isEmpty ? v.apkName : parts.join(' · ')),
+          trailing: isSuggested ? const Chip(label: Text('建议')) : null,
         ),
-        title: Text('${v.versionName}（${v.versionCode}）'),
-        subtitle: Text(parts.isEmpty ? v.apkName : parts.join(' · ')),
-        trailing: isSuggested ? const Chip(label: Text('建议')) : null,
-      ));
+      );
     }
     if (versions.length > 20) {
-      rows.add(ListTile(dense: true, title: Text('…还有 ${versions.length - 20} 个版本')));
+      rows.add(
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text('…还有 ${versions.length - 20} 个版本'),
+        ),
+      );
     }
     return rows;
   }
@@ -488,13 +539,17 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     // 图片地址规则：**用应用所属源的 repoUrl**（镜像只服务索引/diff 下载，不参与图片）。
     // 记一条日志便于真机核对地址（图片加载失败时可直接比对）。
     final icon = _assetUrl(app, app.icon);
-    appLog.info('Fdroid 详情: 图片基地址=${_assetBaseFor(app)}'
-        '（源=${_sourceNameOf(app)}）icon=${icon ?? '(无)'}');
+    appLog.info(
+      'Fdroid 详情: 图片基地址=${_assetBaseFor(app)}'
+      '（源=${_sourceNameOf(app)}）icon=${icon ?? '(无)'}',
+    );
     final meta = app.appMeta;
     final rows = <Widget>[];
 
     // 图标（真实渲染，失败降级占位）
-    if (icon != null) rows.add(_imageBlock('图标', icon, height: 96, fit: BoxFit.contain));
+    if (icon != null) {
+      rows.add(_imageBlock('图标', icon, height: 96, fit: BoxFit.contain));
+    }
 
     final feature = _assetUrl(app, meta.featureGraphic);
     if (feature != null) rows.add(_imageBlock('特色图', feature));
@@ -507,24 +562,38 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
         .whereType<String>()
         .toList();
     for (var i = 0; i < shots.length; i++) {
-      rows.add(_imageBlock('截图 ${i + 1}/${shots.length}', shots[i], height: 220, fit: BoxFit.contain));
+      rows.add(
+        _imageBlock(
+          '截图 ${i + 1}/${shots.length}',
+          shots[i],
+          height: 220,
+          fit: BoxFit.contain,
+        ),
+      );
     }
 
     if (meta.antiFeatures.isNotEmpty) {
-      rows.add(ListTile(
-        dense: true,
-        leading: const Icon(TablerIcons.alert_triangle),
-        title: const Text('抗特性'),
-        subtitle: Text(meta.antiFeatures.join(' / ')),
-      ));
+      rows.add(
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(TablerIcons.alert_triangle),
+          title: const Text('抗特性'),
+          subtitle: Text(meta.antiFeatures.join(' / ')),
+        ),
+      );
     }
     return rows;
   }
 
   /// 图片块：**真正渲染图片**（之前只显示 URL 文本 → 这就是"图片加载不出来"）
   /// 加载中/失败都有明确反馈；长按复制图片地址便于排查。
-  Widget _imageBlock(String label, String url,
-      {double height = 140, BoxFit fit = BoxFit.cover}) {
+  Widget _imageBlock(
+    String label,
+    String url, {
+    double height = 140,
+    BoxFit fit = BoxFit.cover,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -532,7 +601,10 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 16, bottom: 6),
-            child: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
           ),
           GestureDetector(
             onLongPress: () {
@@ -558,7 +630,10 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
                   height: height,
                   alignment: Alignment.center,
                   color: Theme.of(c).colorScheme.surfaceContainerHighest,
-                  child: const Text('图片加载失败（长按可复制地址）', style: TextStyle(fontSize: 12)),
+                  child: const Text(
+                    '图片加载失败（长按可复制地址）',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ),
               ),
             ),
@@ -567,7 +642,6 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
       ),
     );
   }
-
 
   /// 清空数据
   Future<void> clearData() async {
@@ -691,7 +765,8 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
   Future<void> _prefetchBases(Iterable<String?> sourceIds) async {
     final service = _service;
     if (service == null) return;
-    for (final id in sourceIds.whereType<String>().where((e) => e.isNotEmpty).toSet()) {
+    for (final id
+        in sourceIds.whereType<String>().where((e) => e.isNotEmpty).toSet()) {
       for (final s in state.sources) {
         if (FdroidRustRepoManager.identityMatches(s, id)) {
           await service.ensureBaseFor(s);
@@ -716,7 +791,6 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
     final p = path.startsWith('/') ? path : '/$path';
     return '$b$p';
   }
-
 
   /// 建议版本号（索引在应用级 metadata 里声明；用于 beta 语义：稳定版 vs 更新的测试版）
   static int? _suggestedVersionCode(String? metadataJson) {
@@ -767,36 +841,80 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
   Future<void> openAppDetail(FdroidApp app) async {
     // 多源路由：按 sourceId 找到来源源，决定后续查询/安装走哪个库
     final origin = _sourceOf(app);
-    appLog.info('FdroidRepoNotifier: 打开详情 ${app.packageName}（来源源=${origin?.name ?? "未知"}）');
+    appLog.info(
+      'FdroidRepoNotifier: 打开详情 ${app.packageName}（来源源=${origin?.name ?? "未知"}）',
+    );
 
     final rows = <Widget>[
       if (origin != null)
         ListTile(
+          contentPadding: EdgeInsets.zero,
           dense: true,
           leading: const Icon(TablerIcons.source_code),
           title: const Text('来源源'),
           subtitle: Text('${origin.name} · ${origin.repoUrl}'),
         ),
-      ListTile(dense: true, leading: const Icon(TablerIcons.tag), title: const Text('包名'), subtitle: Text(app.packageName)),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        leading: const Icon(TablerIcons.tag),
+        title: const Text('包名'),
+        subtitle: Text(app.packageName),
+      ),
       if ((app.summary).isNotEmpty)
-        ListTile(dense: true, leading: const Icon(TablerIcons.notes), title: const Text('摘要'), subtitle: Text(app.summary)),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(TablerIcons.notes),
+          title: const Text('摘要'),
+          subtitle: Text(app.summary),
+        ),
       if ((app.license ?? '').isNotEmpty)
-        ListTile(dense: true, leading: const Icon(TablerIcons.gavel), title: const Text('许可证'), subtitle: Text(app.license!)),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(TablerIcons.gavel),
+          title: const Text('许可证'),
+          subtitle: Text(app.license!),
+        ),
       if ((app.authorName ?? '').isNotEmpty)
-        ListTile(dense: true, leading: const Icon(TablerIcons.user), title: const Text('作者'), subtitle: Text(app.authorName!)),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(TablerIcons.user),
+          title: const Text('作者'),
+          subtitle: Text(app.authorName!),
+        ),
       if ((app.sourceCode ?? '').isNotEmpty)
-        ListTile(dense: true, leading: const Icon(TablerIcons.code), title: const Text('源码'), subtitle: Text(app.sourceCode!)),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(TablerIcons.code),
+          title: const Text('源码'),
+          subtitle: Text(app.sourceCode!),
+        ),
       if ((app.webSite ?? '').isNotEmpty)
-        ListTile(dense: true, leading: const Icon(TablerIcons.world), title: const Text('网站'), subtitle: Text(app.webSite!)),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(TablerIcons.world),
+          title: const Text('网站'),
+          subtitle: Text(app.webSite!),
+        ),
       if ((app.categories ?? const []).isNotEmpty)
-        ListTile(dense: true, leading: const Icon(TablerIcons.category), title: const Text('分类'), subtitle: Text(app.categories!.join(' / '))),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(TablerIcons.category),
+          title: const Text('分类'),
+          subtitle: Text(app.categories!.join(' / ')),
+        ),
       ..._versionRows(app),
       ..._extrasRows(app),
     ];
 
     await AppDialogs.showBottomSheet<void>(title: app.name, children: rows);
   }
-
 
   /// 应用所属源名称（多源下用于核对图片走的是哪个源）
   String _sourceNameOf(FdroidApp app) =>
@@ -806,5 +924,5 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
 /// F-Droid 仓库管理页 provider。
 final fdroidRepoProvider =
     NotifierProvider<FdroidRepoNotifier, FdroidRepoState>(
-  FdroidRepoNotifier.new,
-);
+      FdroidRepoNotifier.new,
+    );

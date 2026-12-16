@@ -16,25 +16,37 @@ datapath is reachable **without forking meow**.
 | | |
 |---|---|
 | Repo | `https://github.com/meow-rs/meow-rs.git` |
-| Rev (exact) | `0e718f587442caaac00b221efc91c84907aeb0e0` |
-| Short | `0e718f58` |
-| Version | `0.21.2` (`[workspace.package].version`) |
-| Pin style | `rev = "0e718f..."` on every dependency in `Cargo.toml` — **never a branch** |
-| Why not a tag | **No git tag exists at this rev.** Upstream publishes no `v*` tag at `0e718f58`; a floating branch would silently move. An exact `rev` is the only reproducible pin. |
+| Rev (exact) | `dfc021b3678d1c042c78fc3f88493f56b6efa769` |
+| Short | `dfc021b` |
+| Version | `0.31.3` (`[workspace.package].version`, tag `v0.31.3`) |
+| Pin style | `rev = "dfc021b..."` on every dependency in `Cargo.toml` — **never a branch** |
+| Why not a tag | Upstream now publishes `v0.31.3` at this rev, but every dependency stays pinned to the exact `rev` so the source bytes are reproducible even if a tag is moved. |
+
+Upgraded from `0.21.2` (`0e718f58`) to `0.31.3` (`dfc021b`); the full change
+inventory and API adaptations are in
+[`docs/meow-rs-upgrade-assessment.md`](../../docs/meow-rs-upgrade-assessment.md).
 
 Dependencies pinned to this rev (`rust/gstore_mod_proxy/Cargo.toml`):
-`meow-common`, `meow-tunnel`, `meow-config` (no-default-features),
-`meow-proxy` (no-default-features), `meow-dns` (no-default-features),
-`meow-api`, `meow-listener` (features `["listener-mixed"]`), and the netstack
+`meow-common` (features `["logbook", "traffic-ledger"]`), `meow-tunnel`,
+`meow-config` (no-default-features; features
+`ss,trojan,vless,vless-vision,vmess,hysteria2,dns-encrypted`),
+`meow-proxy` (no-default-features), `meow-dns` (no-default-features; feature
+`encrypted`), `meow-rules`, `meow-api`, `meow-listener` (features
+`["listener-mixed"]`), `meow-transport` (features `["tls"]`), and the netstack
 crate `meow-lwip` (lib name `lwip`, renamed to `meow_lwip` in our manifest so the
 spike can name it explicitly).
+
+`meow-common`'s `logbook` / `traffic-ledger` features pull `rusqlite 0.41`
+(bundled SQLite + `fallible_uint`); our direct `rusqlite` dependency is aligned
+to `0.41` to avoid the `links = "sqlite3"` conflict. `node.probe` adds direct
+`httparse 1`, `rand 0.9` and `parking_lot 0.12` (all already in the lockfile).
 
 ## 2. meow API surface actually available and callable
 
 meow is a **library-first** workspace. `gstore_mod_proxy/src/lib.rs::meow_api_surface()`
 address-takes every entry point the real module will use, so the Android link
 step genuinely resolves each one (LTO cannot drop address-taken fns). Concrete
-symbols (all public at `0e718f58`):
+symbols (all public at `dfc021b`):
 
 **Config build / subscription**
 - `meow_config::subscription::fetch_subscription`
@@ -42,7 +54,7 @@ symbols (all public at `0e718f58`):
 - `meow_config::rebuild_from_raw`
 
 **Tunnel dispatch**
-- `meow_tunnel::Tunnel::{new, inner, update_proxies, update_rules}`
+- `meow_tunnel::Tunnel::{new, inner, update_proxies(proxies, dialer_registry), update_rules}`
 - `meow_tunnel::tcp::handle_tcp`, `meow_tunnel::udp::handle_udp`
 - `meow_listener::MixedListener::{new, run}` (feature `listener-mixed`)
 
@@ -50,10 +62,17 @@ symbols (all public at `0e718f58`):
 - `meow_dns::Resolver`, `meow_dns::ResolverSlot`, `meow_dns::new_resolver_slot`
 - `Tunnel::new(resolver: Arc<meow_dns::Resolver>)` / `Tunnel::new_with_slot(ResolverSlot)`
 
-**Stats**
+**Stats / observability**
 - `meow_tunnel::statistics::Statistics` (published as `meow_tunnel::Statistics`),
   reachable as `tunnel.inner().stats: Arc<Statistics>`; per-connection
   `upload_bytes()` / `download_bytes()` / `snapshot()`.
+- `Tunnel::{set_connection_notes, flush_for_outbound_interface_change}`;
+  `Statistics::connection_detail` (notes + recently-closed ring).
+- `meow_common::logbook::{install, query, clear, event, engine_started,
+  engine_stopped, kind, Level}` and
+  `meow_common::traffic_ledger::{install, query, clear, flush, set_interface,
+  set_time_zone, TimeZone, GroupBy, Report}` (persistent stores under
+  `<data_dir>/logbook` and `<data_dir>/traffic`).
 
 **API server**
 - `meow_api::routes::create_router`, `meow_api::ApiServer::run`
@@ -103,10 +122,9 @@ gstore_mod_proxy
   unconditionally requires `meow-transport = { features = ["tls", "ws"] }`, which
   pulls `boring-sys`. This is why every built `.so` carries C++ symbols and the
   final `DT_NEEDED` includes `libc++_shared.so`.
-- **quiche is NOT compiled.** `hysteria2` (the only quiche user) is behind
-  `meow-proxy`'s defaults; we set `default-features = false`, so `quiche` is
-  absent from `Cargo.lock` and from every build log. quiche would only appear if
-  Hysteria2 support is later enabled — it shares BoringSSL, not a second TLS stack.
+- **quiche IS compiled now.** `hysteria2` is enabled in `meow-config` (needed
+  to build real Hysteria2 subscriptions), and its QUIC transport links
+  `quiche`, which shares the same BoringSSL build; it is not a second TLS stack.
 
 **Extra CI packages needed** (all present locally; build passed):
 `cmake` (3.22.1) + `ninja` (1.10.1) for BoringSSL; `libclang` for bindgen —
@@ -125,8 +143,8 @@ provided by the NDK itself at
 
 ## 4. Toolchain compatibility
 
-- meow workspace `rust-version = "1.89"` (`meow-rs/Cargo.toml`).
-- Installed: `rustc 1.92.0` / `cargo 1.92.0` → **1.92 >= 1.89 satisfies it.**
+- meow workspace `rust-version = "1.91"` (`meow-rs/Cargo.toml` at v0.31.3).
+- Installed: `rustc 1.92.0` / `cargo 1.92.0` → **1.92 >= 1.91 satisfies it.**
 - Android targets installed: `aarch64-linux-android`, `x86_64-linux-android`,
   `armv7-linux-androideabi`, `i686-linux-android`.
 - Project NDK: `26.3.11579264`.
@@ -356,14 +374,20 @@ dispatch.
 
 Both candidate symbols exist, are public at the pinned rev, compile, and
 **actually drive a dial**. The real signatures found in the checkout
-(`~/.cargo/git/checkouts/meow-rs-*/0e718f5`):
+(`~/.cargo/git/checkouts/meow-rs-*/dfc021b`):
 
 ```rust
 // crates/meow-tunnel/src/tunnel.rs
+pub struct ResolvedTarget {
+    pub adapter: Arc<dyn ProxyAdapter>,
+    pub rule_name: SmolStr,    // mihomo display name, e.g. "DomainSuffix"
+    pub rule_payload: SmolStr,
+    pub route: Arc<RouteTable>, // keep alive across the dial
+}
 pub async fn TunnelInner::resolve_proxy_lazy(
     &self,
     metadata: &mut Metadata,
-) -> Option<(Arc<dyn ProxyAdapter>, SmolStr /*rule*/, SmolStr /*payload*/)>;
+) -> Option<ResolvedTarget>;
 
 // crates/meow-common/src/adapter.rs
 #[async_trait]
@@ -376,11 +400,13 @@ pub trait ProxyAdapter: Send + Sync {
 How it was driven: a rule `DOMAIN-SUFFIX,upstream.test,DIRECT` is published with
 `Tunnel::update_rules`; after the request is decrypted, a `Metadata` with
 `host = "upstream.test"`, `dst_ip = 127.0.0.1`, `dst_port = <fixture>` is passed
-to `resolve_proxy_lazy`. Observed return: rule `"DOMAIN-SUFFIX"`, payload
+to `resolve_proxy_lazy`. Observed return: rule `"DomainSuffix"` (mihomo display
+name; `conn.rs` normalizes it back to wire spelling `DOMAIN-SUFFIX`), payload
 `"upstream.test"`, adapter name `"DIRECT"` — i.e. the match went **through the
 rules engine** and DIRECT is the rule *result*, not a self-built bare dial. The
-returned `Arc<dyn ProxyAdapter>` is then handed to `dial_tcp`, whose
-`Box<dyn ProxyConn>` is wrapped by a rustls client for the upstream hop.
+returned `ResolvedTarget.adapter` is then handed to `dial_tcp` (keeping
+`ResolvedTarget.route` alive for the dial), whose `Box<dyn ProxyConn>` is wrapped
+by a rustls client for the upstream hop.
 
 **Conclusion: the candidate API pair is usable — no fallback is needed.** A
 fallback is neither implemented nor required.

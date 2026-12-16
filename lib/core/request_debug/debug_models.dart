@@ -395,6 +395,95 @@ class DebugResponseOverride {
       );
 }
 
+// ==================== HTTPDNS 配置 ====================
+
+/// HTTPDNS 域名映射条目：把指定域名直接解析到给定的 IPv4 / IPv6 地址。
+///
+/// 仅影响请求连接目标 IP；请求 URL、`Host` 头、HTTPS SNI 与证书校验仍按
+/// 原始域名进行。`domain` 支持精确域名（`api.example.com`）与通配子域
+/// （`*.example.com`，只匹配子域名，不匹配裸域）。
+class DebugHttpDnsEntry {
+  const DebugHttpDnsEntry({
+    required this.domain,
+    this.ipv4,
+    this.ipv6,
+  });
+
+  /// 目标域名（精确或 `*.example.com`）。
+  final String domain;
+
+  /// 指定 IPv4 地址（可空；空串按未配置处理）。
+  final String? ipv4;
+
+  /// 指定 IPv6 地址（可空；空串按未配置处理）。
+  final String? ipv6;
+
+  DebugHttpDnsEntry copyWith({
+    String? domain,
+    Object? ipv4 = _unset,
+    Object? ipv6 = _unset,
+  }) =>
+      DebugHttpDnsEntry(
+        domain: domain ?? this.domain,
+        ipv4: identical(ipv4, _unset) ? this.ipv4 : ipv4 as String?,
+        ipv6: identical(ipv6, _unset) ? this.ipv6 : ipv6 as String?,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'domain': domain,
+        if (ipv4 != null && ipv4!.isNotEmpty) 'ipv4': ipv4,
+        if (ipv6 != null && ipv6!.isNotEmpty) 'ipv6': ipv6,
+      };
+
+  factory DebugHttpDnsEntry.fromJson(Map<String, dynamic> json) =>
+      DebugHttpDnsEntry(
+        domain: _asString(json['domain']),
+        ipv4: _asStringOrNull(json['ipv4']),
+        ipv6: _asStringOrNull(json['ipv6']),
+      );
+}
+
+/// 每请求 HTTPDNS 配置：启用后按 [entries] 将域名解析到用户指定 IP。
+///
+/// `enabled == false` 或 [entries] 为空时不生效（走系统默认 DNS）。字段可选，
+/// 旧数据缺省为 `null`（不启用），不单独升版。
+class DebugHttpDnsConfig {
+  const DebugHttpDnsConfig({
+    this.enabled = false,
+    this.entries = const <DebugHttpDnsEntry>[],
+  });
+
+  /// 是否启用 HTTPDNS 映射。
+  final bool enabled;
+
+  /// 域名映射表（同一域名建议只出现一次；解析器按精确优先、通配最长后缀）。
+  final List<DebugHttpDnsEntry> entries;
+
+  bool get isEmpty => entries.isEmpty;
+
+  bool get isActive => enabled && entries.isNotEmpty;
+
+  DebugHttpDnsConfig copyWith({
+    bool? enabled,
+    List<DebugHttpDnsEntry>? entries,
+  }) =>
+      DebugHttpDnsConfig(
+        enabled: enabled ?? this.enabled,
+        entries: entries ?? this.entries,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'entries': entries.map((e) => e.toJson()).toList(),
+      };
+
+  factory DebugHttpDnsConfig.fromJson(Map<String, dynamic> json) =>
+      DebugHttpDnsConfig(
+        enabled: _asBool(json['enabled'], fallback: false),
+        entries: _httpDnsEntries(json['entries']),
+      );
+}
+
 // ==================== 核心模型 ====================
 
 /// 请求。
@@ -419,6 +508,7 @@ class DebugRequest {
     this.followRedirects,
     this.useCookieJar,
     this.skipTlsVerify,
+    this.httpDns,
   })  : headers = headers ?? [],
         query = query ?? [],
         multipartFields = multipartFields ?? [],
@@ -470,6 +560,9 @@ class DebugRequest {
   /// 是否跳过 TLS 证书校验；`null`/`false` = 严格校验（默认）。
   final bool? skipTlsVerify;
 
+  /// 每请求 HTTPDNS 映射配置；`null` = 未配置（走系统默认 DNS）。
+  final DebugHttpDnsConfig? httpDns;
+
   /// 是否设置了用户可读的自定义名称 / 描述。
   ///
   /// 兼容旧数据：早先版本会把 URL 自动写进 `name`，这类值与 URL 相同或为
@@ -507,6 +600,7 @@ class DebugRequest {
     Object? followRedirects = _unset,
     Object? useCookieJar = _unset,
     Object? skipTlsVerify = _unset,
+    Object? httpDns = _unset,
   }) =>
       DebugRequest(
         id: id ?? this.id,
@@ -541,6 +635,9 @@ class DebugRequest {
         skipTlsVerify: identical(skipTlsVerify, _unset)
             ? this.skipTlsVerify
             : skipTlsVerify as bool?,
+        httpDns: identical(httpDns, _unset)
+            ? this.httpDns
+            : httpDns as DebugHttpDnsConfig?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -565,6 +662,7 @@ class DebugRequest {
         if (followRedirects != null) 'followRedirects': followRedirects,
         if (useCookieJar != null) 'useCookieJar': useCookieJar,
         if (skipTlsVerify != null) 'skipTlsVerify': skipTlsVerify,
+        if (httpDns != null) 'httpDns': httpDns!.toJson(),
       };
 
   factory DebugRequest.fromJson(Map<String, dynamic> json) => DebugRequest(
@@ -587,6 +685,7 @@ class DebugRequest {
         followRedirects: _asBoolOrNull(json['followRedirects']),
         useCookieJar: _asBoolOrNull(json['useCookieJar']),
         skipTlsVerify: _asBoolOrNull(json['skipTlsVerify']),
+        httpDns: _httpDns(json['httpDns']),
       );
 }
 
@@ -1078,6 +1177,18 @@ List<DebugQueryParam> _queries(Object? value) =>
 
 List<DebugCookie> _cookies(Object? value) =>
     _tolerantList(value, DebugCookie.fromJson);
+
+List<DebugHttpDnsEntry> _httpDnsEntries(Object? value) =>
+    _tolerantList(value, DebugHttpDnsEntry.fromJson);
+
+DebugHttpDnsConfig? _httpDns(Object? value) {
+  if (value is! Map) return null;
+  try {
+    return DebugHttpDnsConfig.fromJson(value.cast<String, dynamic>());
+  } catch (_) {
+    return null;
+  }
+}
 
 List<DebugMultipartField> _multipartFields(Object? value) =>
     _tolerantList(value, DebugMultipartField.fromJson);

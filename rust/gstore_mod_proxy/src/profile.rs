@@ -43,10 +43,11 @@
 //! `PROXY_PROFILE_SCHEMA_UNSUPPORTED` so an older module never corrupts data
 //! written by a newer one.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use gstore_contract::error::{ModuleError, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -99,6 +100,90 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// cannot interleave a payload write with an index write.
 fn lock_store() -> std::sync::MutexGuard<'static, ()> {
     STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Monotonic process-wide profile generation. Every profile write (and active
+/// profile pointer change) bumps this so derived caches (e.g. `config.rs`'s
+/// generated-config cache) can invalidate without touching the filesystem.
+static PROFILE_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Bounded process-wide cache of per-payload `profile.list` projections keyed
+/// by `(profiles dir, id)`. Entries are validated against file metadata so an
+/// external edit (including a corrupt rewrite) is always re-read.
+static PROFILE_LIST_CACHE: OnceLock<
+    Mutex<HashMap<(PathBuf, String), CachedPayloadEntry>>,
+> = OnceLock::new();
+const MAX_PROFILE_LIST_CACHE: usize = 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PayloadStamp {
+    len: u64,
+    modified_ns: u128,
+    #[cfg(unix)]
+    ctime_s: i64,
+    #[cfg(unix)]
+    ctime_ns: i64,
+}
+
+impl PayloadStamp {
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        let modified_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Self {
+                len: meta.len(),
+                modified_ns,
+                ctime_s: meta.ctime(),
+                ctime_ns: meta.ctime_nsec(),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {
+                len: meta.len(),
+                modified_ns,
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum CachedPayloadSummary {
+    Ok(ProfileSummary),
+    Err { code: String, message: String },
+}
+
+#[derive(Clone)]
+struct CachedPayloadEntry {
+    stamp: PayloadStamp,
+    created_hint: u64,
+    outcome: CachedPayloadSummary,
+}
+
+fn list_cache() -> &'static Mutex<HashMap<(PathBuf, String), CachedPayloadEntry>> {
+    PROFILE_LIST_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_list_cache() {
+    if let Some(cache) = PROFILE_LIST_CACHE.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+/// Current profile-store generation (increments on every profile write).
+pub(crate) fn generation() -> u64 {
+    PROFILE_GENERATION.load(Ordering::Acquire)
+}
+
+fn bump_generation() {
+    PROFILE_GENERATION.fetch_add(1, Ordering::AcqRel);
+    invalidate_list_cache();
 }
 
 /// Test-only fault injection for the atomic-write path.
@@ -524,10 +609,6 @@ fn validate_profile(profile: &mut ImportedProfile) -> Result<(), ModuleError> {
 /// Stable `profile.list` sort key: `(createdAtMs asc, id asc)`. Creation time
 /// is monotonic per profile and the id tie-break makes the order total and
 /// independent of filesystem/hash iteration order.
-fn sort_key(record: &StoredProfile) -> (u64, &str) {
-    (record.created_at_ms, record.id.as_str())
-}
-
 fn sort_index(index: &mut ProfileIndex) {
     index.profiles.sort_by(|a, b| {
         (a.created_at_ms, a.id.as_str()).cmp(&(b.created_at_ms, b.id.as_str()))
@@ -732,17 +813,25 @@ impl ProfileStore {
         if id.is_empty() || validate_id(id).is_err() {
             return;
         }
+        // No-op when the pointer already names this profile: avoids rewriting
+        // (and bumping the generation/cache) on repeated explicit generation.
+        if self.read_active_profile_id().as_deref() == Some(id) {
+            return;
+        }
         let payload = ActiveProfile {
             profile_id: id.to_string(),
         };
         let Ok(bytes) = serde_json::to_vec(&payload) else {
             return;
         };
-        if let Err(e) = self.atomic_write(&self.active_path, &bytes) {
-            crate::log_message(
-                2,
-                &format!("proxy: active profile persist id={id} failed: {}", e.message),
-            );
+        match self.atomic_write(&self.active_path, &bytes) {
+            Ok(()) => bump_generation(),
+            Err(e) => {
+                crate::log_message(
+                    2,
+                    &format!("proxy: active profile persist id={id} failed: {}", e.message),
+                );
+            }
         }
     }
 
@@ -950,16 +1039,87 @@ impl ProfileStore {
 
     // ---------------------------- operations ----------------------------
 
+    /// Parse one payload for `profile.list`, reusing the bounded process cache
+    /// when the file's stat stamp and index `createdAtMs` hint are unchanged.
+    /// Errors are cached as `(code, message)`; the caller reconstructs the
+    /// warning on every list so corrupt/missing semantics stay identical.
+    fn list_payload_summary(
+        &self,
+        summary: &ProfileSummary,
+    ) -> Result<ProfileSummary, (String, String)> {
+        validate_id(&summary.id).map_err(|e| (e.code.to_string(), e.message))?;
+        let path = self.payload_path(&summary.id);
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err((
+                    ERR_PROFILE_NOT_FOUND.to_string(),
+                    format!("profile not found: {}", summary.id),
+                ));
+            }
+            Err(e) => {
+                return Err((
+                    ERR_PROFILE_STORE_FAILED.to_string(),
+                    format!("read {}: {e}", path.display()),
+                ));
+            }
+        };
+        let stamp = PayloadStamp::from_metadata(&meta);
+        let key = (self.root.clone(), summary.id.clone());
+        let cache = list_cache();
+        {
+            let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = guard.get(&key) {
+                if entry.stamp == stamp && entry.created_hint == summary.created_at_ms {
+                    return match &entry.outcome {
+                        CachedPayloadSummary::Ok(value) => Ok(value.clone()),
+                        CachedPayloadSummary::Err { code, message } => {
+                            Err((code.clone(), message.clone()))
+                        }
+                    };
+                }
+            }
+        }
+        let outcome = match self.read_payload(&summary.id, summary.created_at_ms) {
+            Ok(record) => CachedPayloadSummary::Ok(ProfileSummary::from_record(&record)),
+            Err(e) => CachedPayloadSummary::Err {
+                code: e.code.to_string(),
+                message: e.message,
+            },
+        };
+        let result = match &outcome {
+            CachedPayloadSummary::Ok(value) => Ok(value.clone()),
+            CachedPayloadSummary::Err { code, message } => {
+                Err((code.clone(), message.clone()))
+            }
+        };
+        {
+            let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.len() >= MAX_PROFILE_LIST_CACHE {
+                guard.clear();
+            }
+            guard.insert(
+                key,
+                CachedPayloadEntry {
+                    stamp,
+                    created_hint: summary.created_at_ms,
+                    outcome,
+                },
+            );
+        }
+        result
+    }
+
     /// `profile.list`: enumerates payloads in stable order and reports corrupt
     /// siblings as warnings without failing.
     pub(crate) fn list(&self) -> Result<ProfileList, ModuleError> {
         let (index, mut warnings) = self.read_index_best_effort();
-        let mut records: Vec<StoredProfile> = Vec::new();
+        let mut profiles: Vec<ProfileSummary> = Vec::new();
         for summary in &index.profiles {
-            match self.read_payload(&summary.id, summary.created_at_ms) {
-                Ok(record) => records.push(record),
-                Err(e) => {
-                    let code = if e.code == ERR_PROFILE_NOT_FOUND {
+            match self.list_payload_summary(summary) {
+                Ok(value) => profiles.push(value),
+                Err((error_code, message)) => {
+                    let code = if error_code == ERR_PROFILE_NOT_FOUND {
                         ERR_PROFILE_MISSING
                     } else {
                         ERR_PROFILE_CORRUPT
@@ -968,14 +1128,14 @@ impl ProfileStore {
                         code: code.to_string(),
                         id: Some(summary.id.clone()),
                         file: Some(format!("{}.json", summary.id)),
-                        message: e.message,
+                        message,
                     });
                 }
             }
         }
-        records.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
-        let profiles: Vec<ProfileSummary> =
-            records.iter().map(ProfileSummary::from_record).collect();
+        profiles.sort_by(|a, b| {
+            (a.created_at_ms, a.id.as_str()).cmp(&(b.created_at_ms, b.id.as_str()))
+        });
         Ok(ProfileList {
             schema_version: SCHEMA_VERSION,
             revision: index.revision,
@@ -1054,6 +1214,7 @@ impl ProfileStore {
             return Err(e);
         }
         log_message(format!("profile.create id={id} nodes={}", record.profile.node_count));
+        bump_generation();
         Ok(record)
     }
 
@@ -1116,6 +1277,7 @@ impl ProfileStore {
             "profile.update id={} revision={} contentChanged={content_changed}",
             record.id, record.revision
         ));
+        bump_generation();
         Ok(record)
     }
 
@@ -1138,6 +1300,7 @@ impl ProfileStore {
         index.revision += 1;
         self.write_index(&index)?;
         log_message(format!("profile.delete id={}", req.id));
+        bump_generation();
         Ok(DeleteOutcome {
             ok: true,
             id: req.id,
@@ -1231,6 +1394,7 @@ impl ProfileStore {
             "profile.refresh id={} attempts={attempts} force={} url={redacted_url}",
             record.id, req.force
         ));
+        bump_generation();
         Ok(RefreshPlan {
             profile_id: record.id.clone(),
             refreshable: true,
@@ -1286,6 +1450,7 @@ impl ProfileStore {
             "profile.refresh success id={} nodes={} revision={}",
             record.id, record.profile.node_count, record.revision
         ));
+        bump_generation();
         Ok(record)
     }
 
@@ -1331,6 +1496,7 @@ impl ProfileStore {
             record.id,
             record.refresh.as_ref().map(|r| r.consecutive_failures).unwrap_or(0)
         ));
+        bump_generation();
         Ok(record)
     }
 
@@ -1375,6 +1541,7 @@ impl ProfileStore {
                 .and_then(|r| r.interval_ms)
                 .unwrap_or(0)
         ));
+        bump_generation();
         Ok(record)
     }
 }
@@ -1483,6 +1650,7 @@ pub(crate) mod tests {
             }],
             has_proxy_groups: true,
             rules: Vec::new(),
+            ipv6: None,
             userinfo: Some(SubscriptionUserinfo {
                 upload: Some(10),
                 download: Some(20),
@@ -1952,6 +2120,126 @@ pub(crate) mod tests {
         assert_eq!(store.read_active_profile_id(), None, "corrupt -> None");
         fs::write(dir.join(ACTIVE_PROFILE_FILE), br#"{"profileId":""}"#).unwrap();
         assert_eq!(store.read_active_profile_id(), None, "empty -> None");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `profile.list` cache must be invalidated by store writes and must still
+    /// notice external payload edits (valid or corrupt) through the file stamp.
+    #[test]
+    fn list_cache_tracks_writes_and_external_payload_edits() {
+        let dir = tmp_dir("list-cache");
+        let store = open(&dir);
+        let created = create(&store, "First", "text", None);
+        assert_eq!(store.list().unwrap().profiles[0].name, "First");
+
+        store
+            .update(
+                serde_json::to_vec(&serde_json::json!({"id": created.id, "name": "Renamed"}))
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.profiles[0].name, "Renamed", "update invalidates list cache");
+
+        // External rewrite of the payload (bypassing the store) must be seen.
+        let mut record = store.get(br#"{"id":"p1"}"#).unwrap();
+        record.profile.name = "External".to_string();
+        fs::write(
+            dir.join(PROFILES_DIR).join("p1.json"),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(
+            listed.profiles[0].name, "External",
+            "external payload edit must invalidate the stat-keyed cache"
+        );
+
+        // External corrupt rewrite must still produce the corrupt warning.
+        fs::write(dir.join(PROFILES_DIR).join("p1.json"), b"{bad").unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.count, 0);
+        assert!(listed
+            .warnings
+            .iter()
+            .any(|w| w.code == ERR_PROFILE_CORRUPT && w.id.as_deref() == Some("p1")));
+
+        // Delete invalidation followed by a fresh create with the next id.
+        let _ = store.delete(br#"{"id":"p1"}"#).unwrap();
+        assert_eq!(store.list().unwrap().count, 0);
+        let created2 = create(&store, "Second", "text", None);
+        assert_eq!(created2.id, "p2");
+        let listed = store.list().unwrap();
+        assert_eq!(listed.count, 1);
+        assert_eq!(listed.profiles[0].name, "Second");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every profile write path bumps the global generation used by the
+    /// generated-config cache.
+    #[test]
+    fn write_operations_bump_profile_generation() {
+        let dir = tmp_dir("generation");
+        let store = open(&dir);
+        let before = generation();
+        let created = create(&store, "Url", "url", Some("https://example.com/sub"));
+        assert!(generation() > before, "create bumps generation");
+
+        let before = generation();
+        store
+            .update(
+                serde_json::to_vec(&serde_json::json!({"id": created.id, "name": "Renamed"}))
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+        assert!(generation() > before, "update bumps generation");
+
+        let before = generation();
+        store
+            .refresh(
+                serde_json::to_vec(&serde_json::json!({"id": created.id}))
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+        assert!(generation() > before, "refresh begin bumps generation");
+
+        let before = generation();
+        store
+            .apply_refresh_success(&created.id, sample_profile("Url", "url", Some("https://example.com/sub")))
+            .unwrap();
+        assert!(generation() > before, "refresh success bumps generation");
+
+        let before = generation();
+        store
+            .apply_refresh_failure(&created.id, "E", "failed")
+            .unwrap();
+        assert!(generation() > before, "refresh failure bumps generation");
+
+        let before = generation();
+        store
+            .set_schedule(
+                serde_json::to_vec(&serde_json::json!({"id": created.id, "intervalMs": 60000}))
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+        assert!(generation() > before, "schedule bumps generation");
+
+        let before = generation();
+        store.write_active_profile_id(&created.id);
+        assert!(generation() > before, "active profile change bumps generation");
+        store.write_active_profile_id(&created.id);
+
+        let before = generation();
+        store
+            .delete(serde_json::to_vec(&serde_json::json!({"id": created.id})).unwrap().as_slice())
+            .unwrap();
+        assert!(generation() > before, "delete bumps generation");
 
         let _ = fs::remove_dir_all(&dir);
     }

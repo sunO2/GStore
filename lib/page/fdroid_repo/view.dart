@@ -26,9 +26,7 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
   void initState() {
     super.initState();
     // 首次挂载初始化（等价原 GetX onInit；幂等，重复调用自动跳过）
-    Future.microtask(
-      () => ref.read(fdroidRepoProvider.notifier).start(),
-    );
+    Future.microtask(() => ref.read(fdroidRepoProvider.notifier).start());
   }
 
   @override
@@ -137,8 +135,10 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text('合计', style: theme.textTheme.titleSmall),
-                    Text('${state.totalAppCount} 个应用',
-                        style: theme.textTheme.titleSmall),
+                    Text(
+                      '${state.totalAppCount} 个应用',
+                      style: theme.textTheme.titleSmall,
+                    ),
                   ],
                 ),
               ),
@@ -156,10 +156,7 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
   Widget _buildStatRow(ThemeData theme, FdroidSourceStat stat) {
     final sync = stat.lastSync;
     final detail = <String>[
-      [
-        stat.source.repoUrl,
-        if (!stat.enabled) '未启用',
-      ].join(' · '),
+      [stat.source.repoUrl, if (!stat.enabled) '未启用'].join(' · '),
       if (sync != null)
         '上次同步 ${_formatSyncTime(sync.at)} · ${sync.incremental ? '增量' : '全量'}'
             '${sync.totalApps != null ? ' · ${sync.totalApps} 个应用' : ''}'
@@ -182,8 +179,9 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
                 SizedBox(height: AppSpacing.xs),
                 Text(
                   detail,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -192,7 +190,9 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
           Text(
             '${stat.appCount} 个应用',
             style: theme.textTheme.titleMedium?.copyWith(
-              color: stat.appCount > 0 ? null : theme.colorScheme.onSurfaceVariant,
+              color: stat.appCount > 0
+                  ? null
+                  : theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -205,7 +205,8 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
     String two(int v) => v.toString().padLeft(2, '0');
     final now = DateTime.now();
     final hm = '${two(t.hour)}:${two(t.minute)}';
-    final sameDay = t.year == now.year && t.month == now.month && t.day == now.day;
+    final sameDay =
+        t.year == now.year && t.month == now.month && t.day == now.day;
     return sameDay ? hm : '${two(t.month)}-${two(t.day)} $hm';
   }
 
@@ -247,7 +248,10 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
               children: [
                 const Text(
                   '可用源',
-                  style: TextStyle(fontSize: AppTypography.sizeLG, fontWeight: AppTypography.weightBold),
+                  style: TextStyle(
+                    fontSize: AppTypography.sizeLG,
+                    fontWeight: AppTypography.weightBold,
+                  ),
                 ),
                 IconButton(
                   icon: const Icon(TablerIcons.plus),
@@ -276,7 +280,8 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
                   // 多源：勾选 = 是否启用（可同时启用多个），不再单选
                   Checkbox(
                     value: source.enabled,
-                    onChanged: (v) => notifier.setSourceEnabled(source, v ?? false),
+                    onChanged: (v) =>
+                        notifier.setSourceEnabled(source, v ?? false),
                   ),
                   PopupMenuButton<String>(
                     tooltip: '更多',
@@ -324,7 +329,9 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
               notifier.categoryFilter != null)
             Padding(
               padding: EdgeInsets.symmetric(
-                  horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.xs,
+              ),
               child: Wrap(
                 spacing: AppSpacing.xs,
                 runSpacing: AppSpacing.xs,
@@ -354,7 +361,11 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
             return ListTile(
               title: Text(app.name),
               subtitle: Text(app.packageName),
-              trailing: Text(app.summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: Text(
+                app.summary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               onTap: () => notifier.openAppDetail(app),
             );
           }).toList(),
@@ -368,7 +379,6 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage> {
     AppSheet.show<void>(
       context: context,
       title: '搜索应用',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: TextField(
         controller: notifier.searchController,
         decoration: const InputDecoration(

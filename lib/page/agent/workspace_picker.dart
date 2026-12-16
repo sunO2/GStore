@@ -23,10 +23,13 @@ Future<AgentWorkspaceInfo?> showAgentWorkspacePicker(
         children: [
           for (final item in workspaces)
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: Icon(
                 item.id == current.id
                     ? TablerIcons.folder_open
-                    : (item.isExternal ? TablerIcons.device_mobile : TablerIcons.folder),
+                    : (item.isExternal
+                          ? TablerIcons.device_mobile
+                          : TablerIcons.folder),
               ),
               title: Text(item.name),
               subtitle: Text(
@@ -44,11 +47,13 @@ Future<AgentWorkspaceInfo?> showAgentWorkspacePicker(
             ),
           const Divider(height: 1),
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(TablerIcons.plus),
             title: const Text('新建应用内工作区'),
             onTap: () => Navigator.pop(sheetContext, '__new__'),
           ),
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(TablerIcons.device_mobile),
             title: const Text('选择手机目录（SAF）'),
             subtitle: const Text('授权后可直接读写该目录'),

@@ -278,6 +278,8 @@ void main() {
       await tester.pumpWidget(_host(ProxyStatsPage(facade: facade)));
       await tester.pumpAndSettle();
 
+      // 页面标题按术语表统一为「流量统计」（与首页入口一致）。
+      expect(find.text('流量统计'), findsOneWidget);
       expect(facade.lastRequest?.sort, 'bytes');
 
       await tester.tap(find.byKey(const Key('stats_sort_connections')));

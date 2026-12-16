@@ -39,7 +39,8 @@ class BackupLogic extends ChangeNotifier {
       ModuleManager.instance.get<IBackupService>() as BackupService?;
 
   /// WebDAV 服务（注册表注入：webdav 模块下线时为 null → 相关功能软降级）
-  final IWebDavService? _webdavService = ModuleManager.instance.get<IWebDavService>();
+  final IWebDavService? _webdavService = ModuleManager.instance
+      .get<IWebDavService>();
 
   /// 初始化
   Future<void> _initialize() async {
@@ -67,10 +68,12 @@ class BackupLogic extends ChangeNotifier {
   Future<void> checkWebDavConfig() async {
     // webdav 模块下线 → 降级为未配置（不读 secure storage）
     if (_webdavService == null) {
-      _update(_state.copyWith(
-        hasWebDavConfig: false,
-        webDavStatus: WebDavConnectionStatus.notConfigured,
-      ));
+      _update(
+        _state.copyWith(
+          hasWebDavConfig: false,
+          webDavStatus: WebDavConnectionStatus.notConfigured,
+        ),
+      );
       return;
     }
     try {
@@ -82,17 +85,21 @@ class BackupLogic extends ChangeNotifier {
         _update(_state.copyWith(hasWebDavConfig: true));
         await testWebDavConnection();
       } else {
-        _update(_state.copyWith(
-          hasWebDavConfig: false,
-          webDavStatus: WebDavConnectionStatus.notConfigured,
-        ));
+        _update(
+          _state.copyWith(
+            hasWebDavConfig: false,
+            webDavStatus: WebDavConnectionStatus.notConfigured,
+          ),
+        );
       }
     } catch (e) {
       appLog.error('BackupLogic: 检查 WebDAV 配置失败 - $e');
-      _update(_state.copyWith(
-        hasWebDavConfig: false,
-        webDavStatus: WebDavConnectionStatus.notConfigured,
-      ));
+      _update(
+        _state.copyWith(
+          hasWebDavConfig: false,
+          webDavStatus: WebDavConnectionStatus.notConfigured,
+        ),
+      );
     }
   }
 
@@ -101,7 +108,9 @@ class BackupLogic extends ChangeNotifier {
     final webdav = _webdavService;
     // webdav 模块下线 → 降级为未配置
     if (webdav == null) {
-      _update(_state.copyWith(webDavStatus: WebDavConnectionStatus.notConfigured));
+      _update(
+        _state.copyWith(webDavStatus: WebDavConnectionStatus.notConfigured),
+      );
       return;
     }
     try {
@@ -109,14 +118,18 @@ class BackupLogic extends ChangeNotifier {
 
       final config = await WebDavConfigManager.instance.loadConfig();
       if (config == null) {
-        _update(_state.copyWith(webDavStatus: WebDavConnectionStatus.notConfigured));
+        _update(
+          _state.copyWith(webDavStatus: WebDavConnectionStatus.notConfigured),
+        );
         return;
       }
 
       final success = await webdav.testWebDavConnection(config);
 
       if (success) {
-        _update(_state.copyWith(webDavStatus: WebDavConnectionStatus.connected));
+        _update(
+          _state.copyWith(webDavStatus: WebDavConnectionStatus.connected),
+        );
         appLog.info('BackupLogic: WebDAV 连接测试成功');
       } else {
         _update(_state.copyWith(webDavStatus: WebDavConnectionStatus.failed));
@@ -183,7 +196,8 @@ class BackupLogic extends ChangeNotifier {
       if (!context.mounted) return true;
       final ok = await AppDialogs.showConfirmSheet(
         title: '用户脚本较大',
-        message: '用户脚本共 ${(bytes / 1024 / 1024).toStringAsFixed(1)}MB，'
+        message:
+            '用户脚本共 ${(bytes / 1024 / 1024).toStringAsFixed(1)}MB，'
             '备份包会明显变大。是否仍然包含？',
         confirmText: '继续导出',
       );
@@ -199,7 +213,8 @@ class BackupLogic extends ChangeNotifier {
   /// shared `BackupService.exportData` → `ConfigApi.export` route and forward
   /// `_state.includeAppConfig`; `apps.json` keeps the embedded `appConfig`.
   @visibleForTesting
-  Future<({Uint8List bytes, int originalSize})> buildLocalBackupArchive() async {
+  Future<({Uint8List bytes, int originalSize})>
+  buildLocalBackupArchive() async {
     final backup = _backupService;
     if (backup == null) {
       throw StateError('备份模块未启用');
@@ -234,9 +249,11 @@ class BackupLogic extends ChangeNotifier {
         final configJsonString = jsonEncode(appConfig);
         final configBytes = utf8.encode(configJsonString);
         archive.addFile(
-            ArchiveFile('app_config.json', configBytes.length, configBytes));
+          ArchiveFile('app_config.json', configBytes.length, configBytes),
+        );
         debugPrint(
-            'BackupLogic: app_config.json 已添加 (${configBytes.length} bytes)');
+          'BackupLogic: app_config.json 已添加 (${configBytes.length} bytes)',
+        );
         for (final key in configs.keys) {
           debugPrint('BackupLogic:   - $key');
         }
@@ -268,9 +285,7 @@ class BackupLogic extends ChangeNotifier {
         final files = await BrowserScriptRepository.instance.exportFiles();
         for (final entry in files.entries) {
           final name = 'userscripts/${entry.key}';
-          archive.addFile(
-            ArchiveFile(name, entry.value.length, entry.value),
-          );
+          archive.addFile(ArchiveFile(name, entry.value.length, entry.value));
         }
         if (files.isNotEmpty) {
           debugPrint('BackupLogic: 用户脚本 ${files.length} 个文件已打包');
@@ -287,7 +302,8 @@ class BackupLogic extends ChangeNotifier {
     final compressedBytes = gzip.encode(tarBytes);
 
     debugPrint(
-        'BackupLogic: 压缩完成: ${tarBytes.length} -> ${compressedBytes.length} bytes (${((1 - compressedBytes.length / tarBytes.length) * 100).toStringAsFixed(1)}% 压缩率)');
+      'BackupLogic: 压缩完成: ${tarBytes.length} -> ${compressedBytes.length} bytes (${((1 - compressedBytes.length / tarBytes.length) * 100).toStringAsFixed(1)}% 压缩率)',
+    );
 
     return (
       bytes: Uint8List.fromList(compressedBytes),
@@ -302,10 +318,15 @@ class BackupLogic extends ChangeNotifier {
     int originalSize,
   ) async {
     // 生成文件名（统一格式）
-    final timestamp = DateTime.now().toIso8601String().replaceAll(':', '-').split('.')[0];
+    final timestamp = DateTime.now()
+        .toIso8601String()
+        .replaceAll(':', '-')
+        .split('.')[0];
     final fileName = 'gstore_backup_$timestamp.tar.gz';
 
-    debugPrint('BackupLogic: 数据生成完成，准备保存文件: $fileName (${compressedBytes.length} bytes, 压缩率: ${((1 - compressedBytes.length / originalSize) * 100).toStringAsFixed(1)}%)');
+    debugPrint(
+      'BackupLogic: 数据生成完成，准备保存文件: $fileName (${compressedBytes.length} bytes, 压缩率: ${((1 - compressedBytes.length / originalSize) * 100).toStringAsFixed(1)}%)',
+    );
 
     // 使用 FilePicker 保存文件（需要传入数据）
     String? outputPath;
@@ -449,10 +470,7 @@ class BackupLogic extends ChangeNotifier {
   }
 
   /// 从文件导入
-  Future<void> importFromFile(
-    BuildContext context,
-    String filePath,
-  ) async {
+  Future<void> importFromFile(BuildContext context, String filePath) async {
     final backup = _backupService;
     // backup 模块下线 → 短路提示，不发起恢复
     if (backup == null) {
@@ -464,9 +482,11 @@ class BackupLogic extends ChangeNotifier {
 
       // 恢复期间显示不可取消的进度框（总数为未知 → 不确定态进度条）。
       // 日志仍由备份服务的 onLog 面板流式输出，二者互不影响。
-      final progress = ValueNotifier<({int done, int total, String message})>(
-        (done: 0, total: 0, message: '正在恢复备份…'),
-      );
+      final progress = ValueNotifier<({int done, int total, String message})>((
+        done: 0,
+        total: 0,
+        message: '正在恢复备份…',
+      ));
       AppDialogs.showProgress(progress: progress);
 
       // 使用 state 中的恢复模式
@@ -486,9 +506,9 @@ class BackupLogic extends ChangeNotifier {
         _update(_state.copyWith(isImporting: false));
 
         // 发送数据库变化事件
-        DatabaseEventBus.instance.send(const DatabaseChangeEvent(
-          type: DatabaseChangeType.batchImport,
-        ));
+        DatabaseEventBus.instance.send(
+          const DatabaseChangeEvent(type: DatabaseChangeType.batchImport),
+        );
 
         // 显示成功消息
         String message = '导入成功！已添加 ${result.addedCount} 个应用';
@@ -514,7 +534,10 @@ class BackupLogic extends ChangeNotifier {
   // ==================== WebDAV 功能 ====================
 
   /// 上传到 WebDAV（进度面板：日志流式输出）
-  Future<void> uploadToWebDav(BuildContext context, {bool compressed = false}) async {
+  Future<void> uploadToWebDav(
+    BuildContext context, {
+    bool compressed = false,
+  }) async {
     final webdav = _webdavService;
     // webdav 模块下线 → 降级提示，不发起上传
     if (webdav == null) {
@@ -589,11 +612,10 @@ class BackupLogic extends ChangeNotifier {
     // 阶段3 恢复；isImporting 保持 true 防重复触发）
     _update(_state.copyWith(isImporting: true));
     try {
-      final success = await showModalBottomSheet<bool>(
+      final success = await AppSheet.showCustom<bool>(
         context: context,
         isDismissible: false,
         enableDrag: false,
-        isScrollControlled: true,
         builder: (_) => BackupRestoreSheet(
           title: '从网盘恢复备份',
           prepareTask: (onLog) async {
@@ -630,9 +652,9 @@ class BackupLogic extends ChangeNotifier {
       // 面板关闭后：成功才刷新数据（失败/关闭不触发）
       if (success == true) {
         // 发送数据库变化事件
-        DatabaseEventBus.instance.send(const DatabaseChangeEvent(
-          type: DatabaseChangeType.batchImport,
-        ));
+        DatabaseEventBus.instance.send(
+          const DatabaseChangeEvent(type: DatabaseChangeType.batchImport),
+        );
         await loadStatistics();
       }
     } finally {

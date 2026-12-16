@@ -36,10 +36,7 @@ class _DownloadDetailSheet extends ConsumerWidget {
     final notifier = ref.read(downloadManagerProvider.notifier);
     final task = state.latestGroups
         .expand((group) => group)
-        .firstWhere(
-          (item) => _sameTask(item, initial),
-          orElse: () => initial,
-        );
+        .firstWhere((item) => _sameTask(item, initial), orElse: () => initial);
     final missing = isCompletedFileMissing(task, state.missingFileIds);
     final info = state.cachedAppInfo(task.appId);
     final channel = inferChannelLabel(task.url);
@@ -52,10 +49,7 @@ class _DownloadDetailSheet extends ConsumerWidget {
     final stats = <(String, String)>[
       ('文件大小', task.total > 0 ? _formatBytes(task.total) : '未知'),
       ('已下载', _formatBytes(task.received)),
-      (
-        '下载速度',
-        task.speedBps > 0 ? formatSpeed(task.speedBps) : '—',
-      ),
+      ('下载速度', task.speedBps > 0 ? formatSpeed(task.speedBps) : '—'),
       (
         '剩余时间',
         (task.etaSec ?? 0) > 0
@@ -63,8 +57,7 @@ class _DownloadDetailSheet extends ConsumerWidget {
             : '—',
       ),
       ('状态', statusLabel),
-      if (task.error case final error? when error.isNotEmpty)
-        ('错误信息', error),
+      if (task.error case final error? when error.isNotEmpty) ('错误信息', error),
       ('来源渠道', channel ?? '—'),
       ('创建时间', _formatDateTime(task.createdAt)),
       ('应用标识', task.appId),
@@ -73,7 +66,6 @@ class _DownloadDetailSheet extends ConsumerWidget {
     return AppSheetScaffold(
       title: '下载详情',
       icon: const Icon(TablerIcons.file_download),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -107,16 +99,8 @@ class _DownloadDetailSheet extends ConsumerWidget {
           _StatsGrid(items: stats),
           const SizedBox(height: AppSpacing.xl),
           _sectionTitle(context, '存储'),
-          _PathRow(
-            label: '保存路径',
-            value: task.filePath,
-            copyTooltip: '复制保存路径',
-          ),
-          _PathRow(
-            label: '下载链接',
-            value: task.url,
-            copyTooltip: '复制链接',
-          ),
+          _PathRow(label: '保存路径', value: task.filePath, copyTooltip: '复制保存路径'),
+          _PathRow(label: '下载链接', value: task.url, copyTooltip: '复制链接'),
           if (task.headers.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.xl),
             _sectionTitle(context, '请求头'),
@@ -222,7 +206,6 @@ class _DownloadDetailSheet extends ConsumerWidget {
     );
   }
 
-
   Widget _buildActions(
     BuildContext context,
     WidgetRef ref,
@@ -251,42 +234,42 @@ class _DownloadDetailSheet extends ConsumerWidget {
     final Widget? primary = switch (action) {
       null => null,
       DownloadAction.pause => round(
-          '暂停',
-          TablerIcons.player_pause,
-          () => unawaited(notifier.pauseDownload(task)),
-        ),
+        '暂停',
+        TablerIcons.player_pause,
+        () => unawaited(notifier.pauseDownload(task)),
+      ),
       DownloadAction.resume => round(
-          '继续',
-          TablerIcons.player_play,
-          () => unawaited(notifier.resumeDownload(task)),
-        ),
+        '继续',
+        TablerIcons.player_play,
+        () => unawaited(notifier.resumeDownload(task)),
+      ),
       DownloadAction.retry => round(
-          '重试',
-          TablerIcons.refresh,
-          () => unawaited(notifier.retryDownload(task)),
-        ),
+        '重试',
+        TablerIcons.refresh,
+        () => unawaited(notifier.retryDownload(task)),
+      ),
       DownloadAction.cancel => round(
-          '取消',
-          TablerIcons.circle_x,
-          () => notifier.cancelDownload(task),
-          color: scheme.error,
-        ),
+        '取消',
+        TablerIcons.circle_x,
+        () => notifier.cancelDownload(task),
+        color: scheme.error,
+      ),
       DownloadAction.install => FilledButton.tonalIcon(
-          onPressed: () => unawaited(notifier.installApp(task)),
-          icon: const Icon(
-            TablerIcons.device_mobile_down,
-            size: AppTypography.iconSM,
-          ),
-          label: const Text('安装'),
-          style: FilledButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.lg,
-              vertical: AppSpacing.sm,
-            ),
-            shape: const StadiumBorder(),
-          ),
+        onPressed: () => unawaited(notifier.installApp(task)),
+        icon: const Icon(
+          TablerIcons.device_mobile_down,
+          size: AppTypography.iconSM,
         ),
+        label: const Text('安装'),
+        style: FilledButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.sm,
+          ),
+          shape: const StadiumBorder(),
+        ),
+      ),
     };
 
     return Row(
@@ -300,10 +283,7 @@ class _DownloadDetailSheet extends ConsumerWidget {
             size: AppTypography.iconSM,
             color: scheme.error,
           ),
-          label: Text(
-            '删除记录',
-            style: TextStyle(color: scheme.error),
-          ),
+          label: Text('删除记录', style: TextStyle(color: scheme.error)),
         ),
       ],
     );
@@ -472,10 +452,7 @@ class _InfoPill extends StatelessWidget {
         children: [
           Icon(icon, size: AppTypography.iconXS, color: tint),
           const SizedBox(width: AppSpacing.xs),
-          Text(
-            text,
-            style: theme.textTheme.bodySmall?.copyWith(color: tint),
-          ),
+          Text(text, style: theme.textTheme.bodySmall?.copyWith(color: tint)),
         ],
       ),
     );
@@ -512,9 +489,9 @@ class _StatusPill extends StatelessWidget {
           Text(
             label,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: color,
-                  fontWeight: AppTypography.weightSemiBold,
-                ),
+              color: color,
+              fontWeight: AppTypography.weightSemiBold,
+            ),
           ),
         ],
       ),
@@ -619,7 +596,11 @@ class _SegmentSummary extends StatelessWidget {
 
     return Row(
       children: [
-        Icon(TablerIcons.layout_columns, size: AppTypography.iconSM, color: tint),
+        Icon(
+          TablerIcons.layout_columns,
+          size: AppTypography.iconSM,
+          color: tint,
+        ),
         const SizedBox(width: AppSpacing.xs),
         Expanded(
           child: Text(
@@ -653,8 +634,7 @@ class _SegmentTotals {
 
   int get percent =>
       total > 0 ? (received * 100 / total).round().clamp(0, 100) : 0;
-  double get progress =>
-      total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+  double get progress => total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
 
   static _SegmentTotals of(List<SegmentInfo> segments) {
     var received = 0;
@@ -699,8 +679,10 @@ class _ProgressSectionState extends State<_ProgressSection>
   /// 固定内容高度（环形 tab 的最高内容：环 144 + 字节/速度/提示）。
   static const double _contentHeight = 224;
 
-  late final TabController _tabController =
-      TabController(length: 2, vsync: this);
+  late final TabController _tabController = TabController(
+    length: 2,
+    vsync: this,
+  );
 
   @override
   void dispose() {
@@ -739,10 +721,7 @@ class _ProgressSectionState extends State<_ProgressSection>
           height: _contentHeight,
           child: TabBarView(
             controller: _tabController,
-            children: [
-              _buildRingTab(context),
-              _buildSegmentTab(context),
-            ],
+            children: [_buildRingTab(context), _buildSegmentTab(context)],
           ),
         ),
       ],
@@ -755,8 +734,9 @@ class _ProgressSectionState extends State<_ProgressSection>
     final task = widget.task;
     final kind = statusKindOf(task);
     final hasTotal = task.total > 0;
-    final progress =
-        hasTotal ? (task.received / task.total).clamp(0.0, 1.0) : 0.0;
+    final progress = hasTotal
+        ? (task.received / task.total).clamp(0.0, 1.0)
+        : 0.0;
     final percent = (progress * 100).round();
 
     return Column(
@@ -858,18 +838,14 @@ class _ProgressSectionState extends State<_ProgressSection>
               mainAxisExtent: 46,
             ),
             itemCount: segments.length,
-            itemBuilder: (context, index) => _SegmentCell(
-              segment: segments[index],
-              tint: widget.color,
-            ),
+            itemBuilder: (context, index) =>
+                _SegmentCell(segment: segments[index], tint: widget.color),
           ),
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
           '颜色越深 = 该段完成度越高',
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: scheme.outline,
-          ),
+          style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline),
         ),
       ],
     );
@@ -1000,7 +976,9 @@ class _RequestHeaders extends StatelessWidget {
         borderRadius: AppRadius.allMD,
       ),
       child: SelectableText(
-        headers.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n'),
+        headers.entries
+            .map((entry) => '${entry.key}: ${entry.value}')
+            .join('\n'),
         style: theme.textTheme.bodySmall?.copyWith(
           color: scheme.onSurfaceVariant,
           height: AppTypography.heightRelaxed,

@@ -73,8 +73,11 @@ class _McpServersPageState extends State<McpServersPage> {
   Future<void> _edit([McpServerConfig? existing]) async {
     final store = _store;
     if (store == null) return;
-    final result = await McpServerEditSheet.show(context,
-        store: store, existing: existing);
+    final result = await McpServerEditSheet.show(
+      context,
+      store: store,
+      existing: existing,
+    );
     if (result == null || !mounted) return;
     await _load();
     await _reconfigureAgent();
@@ -129,9 +132,8 @@ class _McpServersPageState extends State<McpServersPage> {
                 Text(
                   '仅支持远程 Streamable HTTP MCP 服务器。'
                   'MCP 工具默认按敏感操作处理，执行前会要求确认。',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 if (_store!.all.isEmpty)
@@ -139,18 +141,21 @@ class _McpServersPageState extends State<McpServersPage> {
                     padding: AppSpacing.onlyTopXL,
                     child: Column(
                       children: [
-                        Icon(TablerIcons.plug_off,
-                            size: 48, color: scheme.outline),
+                        Icon(
+                          TablerIcons.plug_off,
+                          size: 48,
+                          color: scheme.outline,
+                        ),
                         const SizedBox(height: AppSpacing.md),
-                        Text('还没有 MCP 服务器',
-                            style: Theme.of(context).textTheme.titleSmall),
+                        Text(
+                          '还没有 MCP 服务器',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
                         const SizedBox(height: AppSpacing.xs),
                         Text(
                           '添加一个远程 MCP 端点后，助手会自动发现其工具。',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
+                          style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: scheme.onSurfaceVariant),
                         ),
                         const SizedBox(height: AppSpacing.md),
@@ -163,13 +168,15 @@ class _McpServersPageState extends State<McpServersPage> {
                     ),
                   )
                 else
-                  ..._store!.all.map((server) => _McpServerTile(
-                        server: server,
-                        onOpen: () => _openDetail(server),
-                        onToggle: (v) => _toggle(server, v),
-                        onEdit: () => _edit(server),
-                        onDelete: () => _delete(server),
-                      )),
+                  ..._store!.all.map(
+                    (server) => _McpServerTile(
+                      server: server,
+                      onOpen: () => _openDetail(server),
+                      onToggle: (v) => _toggle(server, v),
+                      onEdit: () => _edit(server),
+                      onDelete: () => _delete(server),
+                    ),
+                  ),
               ],
             ),
     );
@@ -252,8 +259,10 @@ class _McpServerTileState extends State<_McpServerTile> {
               onTap: widget.onOpen,
               leading: CircleAvatar(
                 backgroundColor: scheme.primaryContainer,
-                child: Icon(TablerIcons.plug_connected,
-                    color: scheme.onPrimaryContainer),
+                child: Icon(
+                  TablerIcons.plug_connected,
+                  color: scheme.onPrimaryContainer,
+                ),
               ),
               title: Text(
                 widget.server.name,
@@ -266,16 +275,16 @@ class _McpServerTileState extends State<_McpServerTile> {
                     : '${widget.server.url} · ${tools.length} 个工具',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
+                style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Switch(
-                      value: widget.server.enabled, onChanged: widget.onToggle),
+                    value: widget.server.enabled,
+                    onChanged: widget.onToggle,
+                  ),
                   IconButton(
                     tooltip: _expanded ? '收起工具' : '展开工具',
                     onPressed: _toggleExpanded,
@@ -335,9 +344,7 @@ class _McpServerTileState extends State<_McpServerTile> {
           Expanded(
             child: Text(
               _error!,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
+              style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: scheme.error),
             ),
           ),
@@ -349,9 +356,7 @@ class _McpServerTileState extends State<_McpServerTile> {
     if (tools == null || tools.isEmpty) {
       return Text(
         '该服务器没有提供工具。',
-        style: Theme.of(context)
-            .textTheme
-            .bodySmall
+        style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: scheme.onSurfaceVariant),
       );
     }
@@ -510,16 +515,12 @@ class _McpServerDetailSheetState extends State<_McpServerDetailSheet> {
       title: server.name,
       subtitle: '远程 Streamable HTTP 端点',
       icon: const Icon(TablerIcons.plug_connected),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _InfoRow(label: '端点', value: server.url),
-          _InfoRow(
-            label: '状态',
-            value: server.enabled ? '已启用' : '已停用',
-          ),
+          _InfoRow(label: '状态', value: server.enabled ? '已启用' : '已停用'),
           _InfoRow(
             label: '请求头',
             value: server.headers.isEmpty ? '无' : '${server.headers.length} 个',
@@ -588,8 +589,11 @@ class _McpServerDetailSheetState extends State<_McpServerDetailSheet> {
         children: [
           Row(
             children: [
-              Icon(TablerIcons.circle_check_filled,
-                  size: AppTypography.iconMD, color: scheme.primary),
+              Icon(
+                TablerIcons.circle_check_filled,
+                size: AppTypography.iconMD,
+                color: scheme.primary,
+              ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
@@ -644,10 +648,7 @@ class _InfoRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: SelectableText(
-              value,
-              style: theme.textTheme.bodySmall,
-            ),
+            child: SelectableText(value, style: theme.textTheme.bodySmall),
           ),
         ],
       ),
@@ -657,11 +658,7 @@ class _InfoRow extends StatelessWidget {
 
 /// 添加/编辑 MCP 服务器弹层
 class McpServerEditSheet extends StatefulWidget {
-  const McpServerEditSheet({
-    super.key,
-    required this.store,
-    this.existing,
-  });
+  const McpServerEditSheet({super.key, required this.store, this.existing});
 
   final McpServerStore store;
   final McpServerConfig? existing;
@@ -797,7 +794,6 @@ class _McpServerEditSheetState extends State<McpServerEditSheet> {
       title: widget.existing == null ? '添加 MCP 服务器' : '编辑 MCP 服务器',
       subtitle: '远程 Streamable HTTP 端点',
       icon: const Icon(TablerIcons.plug_connected),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -860,10 +856,7 @@ class _McpServerEditSheetState extends State<McpServerEditSheet> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(
-          onPressed: _save,
-          child: const Text('保存'),
-        ),
+        FilledButton(onPressed: _save, child: const Text('保存')),
       ],
     );
   }

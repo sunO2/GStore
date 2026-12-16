@@ -181,7 +181,6 @@ class AppDialogs {
       actions: actions,
       scrollable: scrollable,
       maxHeightFactor: maxHeightFactor,
-      contentPadding: AppSpacing.onlyHorizontalXL,
     );
   }
 
@@ -212,7 +211,6 @@ class AppDialogs {
         title: title,
         icon: icon,
         iconColor: iconColor,
-        contentPadding: AppSpacing.onlyHorizontalXL,
         content: _buildContent(content, theme.textTheme),
         actions: [
           if (cancelText != null)
@@ -359,7 +357,7 @@ class AppDialogs {
     final textTheme = theme.textTheme;
     final messenger = explicitContext != null
         ? (ScaffoldMessenger.maybeOf(explicitContext) ??
-            scaffoldMessengerKey.currentState)
+              scaffoldMessengerKey.currentState)
         : scaffoldMessengerKey.currentState;
     if (messenger == null) {
       debugPrint(
@@ -419,9 +417,7 @@ class AppDialogs {
                     Icon(icon, size: 20, color: indicatorColor),
                     const SizedBox(width: AppSpacing.sm),
                   ],
-                  Expanded(
-                    child: Text(message, style: textTheme.bodySmall),
-                  ),
+                  Expanded(child: Text(message, style: textTheme.bodySmall)),
                 ],
               ),
             ],
@@ -447,7 +443,13 @@ class AppDialogs {
   /// 显示底部弹层（统一骨架 [AppSheetScaffold]）。
   ///
   /// [title] 弹层标题
-  /// [children] 内容组件列表（超出限高自动内部滚动）
+  /// [children] 内容组件列表（按 Column 纵向排列，超出限高自动内部滚动）
+  ///
+  /// [children] 放在统一内容卡片内：骨架默认提供卡片外边距（左右 8）与卡片
+  /// 内边距（上下左右 12），内容距弹层左右边缘共 20px，与标题/操作区对齐。
+  /// 因此 [children] 一般不要再自行包外层左右 20px padding，避免双重留白；
+  /// 需要贴卡片边缘的自定义面板请改用 [AppSheet.showCustom] 并显式控制
+  /// `contentPadding` / `contentCard`。关闭弹层并返回结果统一用 [popSheet]。
   ///
   /// 说明：[isScrollControlled] / [onClose] 仅为兼容旧签名保留。
   static Future<T?> showBottomSheet<T>({
@@ -478,8 +480,9 @@ class AppDialogs {
   /// 自身的 context，关闭/返回值统一走这里。传入 [context] 时优先使用其
   /// Navigator（不依赖全局 key）。
   static void popSheet<T>(T? result, {BuildContext? context}) {
-    final navigator =
-        context != null && context.mounted ? Navigator.maybeOf(context) : null;
+    final navigator = context != null && context.mounted
+        ? Navigator.maybeOf(context)
+        : null;
     (navigator ?? appNavigatorKey.currentState)?.pop<T?>(result);
   }
 
@@ -489,6 +492,10 @@ class AppDialogs {
   /// [items] 选择项列表
   /// [selectedItem] 当前选中的项
   /// [onItemSelected] 选中回调
+  ///
+  /// 布局：内容卡片默认水平外边距 8，卡片内不加额外 padding（InkWell 贴卡片
+  /// 边缘铺满宽度），行内水平 padding 12，使文字距弹层左缘 8 + 12 = 20，
+  /// 与标题区对齐且不产生双重留白。
   static Future<T?> showSelectionBottomSheet<T>({
     String? title,
     required List<T> items,
@@ -502,6 +509,9 @@ class AppDialogs {
       context: ctx,
       builder: (sheetContext) => AppSheetScaffold(
         title: title,
+        // 卡片外边距 8 保留；行组件自带水平 12 内边距，合计 20 与标题对齐，
+        // 同时让 InkWell 铺满卡片宽度。
+        contentPadding: EdgeInsets.zero,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -626,7 +636,9 @@ class AppDialogs {
     bool barrierDismissible = true,
   }) {
     if (!context.mounted) {
-      debugPrint('[AppDialogs] showFullscreenPreview: 传入的 BuildContext 已卸载，忽略本次调用');
+      debugPrint(
+        '[AppDialogs] showFullscreenPreview: 传入的 BuildContext 已卸载，忽略本次调用',
+      );
       return Future<T?>.value(null);
     }
     return m.showDialog<T>(
@@ -682,8 +694,7 @@ class AppDialogs {
     m.showDialog<void>(
       context: navigator.context,
       barrierDismissible: false,
-      builder: (dialogContext) =>
-          _buildProgressDialog(progress, dialogContext),
+      builder: (dialogContext) => _buildProgressDialog(progress, dialogContext),
     );
   }
 
@@ -723,10 +734,7 @@ class AppDialogs {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                Text(
-                  '${value.done}/$total',
-                  style: theme.textTheme.bodySmall,
-                ),
+                Text('${value.done}/$total', style: theme.textTheme.bodySmall),
               ],
             );
           },
@@ -753,10 +761,7 @@ class AppDialogs {
           children: [
             const AppLoading(size: AppLoadingSize.medium),
             const SizedBox(height: AppSpacing.lg),
-            Text(
-              message,
-              style: theme.textTheme.bodyMedium,
-            ),
+            Text(message, style: theme.textTheme.bodyMedium),
           ],
         ),
       ),
@@ -766,13 +771,7 @@ class AppDialogs {
 
 // ========== Snackbar 类型枚举 ==========
 
-enum _SnackbarType {
-  success,
-  error,
-  warning,
-  info,
-  normal,
-}
+enum _SnackbarType { success, error, warning, info, normal }
 
 // ========== 底部弹层选择项组件 ==========
 
@@ -794,7 +793,8 @@ class _SelectionItem extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+        // 卡片默认水平外边距 8 + 行内 12 = 距弹层左缘 20，与标题对齐。
+        padding: AppSpacing.allMD,
         decoration: BoxDecoration(
           border: Border(
             top: AppBorders.sideOf(
@@ -812,8 +812,9 @@ class _SelectionItem extends StatelessWidget {
                   color: isSelected
                       ? theme.colorScheme.primary
                       : theme.colorScheme.onSurface,
-                  fontWeight:
-                      isSelected ? AppTypography.weightMedium : AppTypography.weightRegular,
+                  fontWeight: isSelected
+                      ? AppTypography.weightMedium
+                      : AppTypography.weightRegular,
                 ),
               ),
             ),

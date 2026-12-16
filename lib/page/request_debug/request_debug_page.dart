@@ -121,8 +121,16 @@ class _RequestDebugPageState extends State<RequestDebugPage> {
   /// 窄屏自身可横向滚动，无需外层 `SingleChildScrollView`，选中宽标签
   /// 也不会拉伸其余标签。
   Widget _buildSectionSwitch(BuildContext context) {
+    // 头部紧凑化：仅保留较小的纵向内边距，减少顶部 4 分区切换区的占用，
+    // 同时保持可滚动标签栏与既有 `request-debug-segment-*` Key / 切换行为。
     return Padding(
-      padding: AppSpacing.allLG,
+      key: const Key('request-debug-section-switch-shell'),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.lg,
+        AppSpacing.xs,
+      ),
       child: AppTabBar<RequestDebugSection>(
         key: const Key('request-debug-section-switch'),
         value: _section,

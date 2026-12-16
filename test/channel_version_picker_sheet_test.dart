@@ -22,16 +22,8 @@ void main() {
       envs: ['sit', 'uat', 'prd'],
       buildCount: 5,
     ),
-    const VersionOption(
-      version: '1.1.0',
-      envs: ['sit', 'uat'],
-      buildCount: 3,
-    ),
-    const VersionOption(
-      version: '1.0.0',
-      envs: ['prd'],
-      buildCount: 8,
-    ),
+    const VersionOption(version: '1.1.0', envs: ['sit', 'uat'], buildCount: 3),
+    const VersionOption(version: '1.0.0', envs: ['prd'], buildCount: 8),
   ];
 
   final builds = [
@@ -56,20 +48,21 @@ void main() {
   ];
 
   /// 挂具：集成 showModalBottomSheet，捕获面板 pop 返回值
-  ({Widget app, Future<VersionSelection?> Function() open})
-      buildHarness({
+  ({Widget app, Future<VersionSelection?> Function() open}) buildHarness({
     String? currentEnv,
     String? currentVersion,
     List<VersionOption>? versionsOverride,
     Future<List<BuildOption>> Function({
       required String version,
       required String env,
-    })? onBuildHistory,
+    })?
+    onBuildHistory,
     void Function(
       BuildOption build, {
       required String version,
       required String env,
-    })? onBuildSelect,
+    })?
+    onBuildSelect,
     Future<List<VersionOption>> Function(String env)? onEnvChanged,
   }) {
     late Future<VersionSelection?> result;
@@ -120,6 +113,22 @@ void main() {
     expect(scaffold.maxHeightFactor, 0.7);
     expect(scaffold.showHandle, isTrue);
     expect(scaffold.scrollable, isFalse);
+    // 使用默认内容卡片（margin 8 + padding 12），不再双重水平 padding。
+    expect(scaffold.contentCard, isTrue);
+    expect(scaffold.contentPadding, isNull);
+    final scaffoldLeft = tester.getTopLeft(find.byType(AppSheetScaffold)).dx;
+    expect(
+      tester.getTopLeft(find.text('切换版本')).dx - scaffoldLeft,
+      closeTo(AppSpacing.xl, 0.5),
+    );
+    expect(
+      tester.getTopLeft(find.text('环境')).dx - scaffoldLeft,
+      closeTo(AppSpacing.xl, 0.5),
+    );
+    expect(
+      tester.getTopLeft(find.byType(ListView)).dx - scaffoldLeft,
+      closeTo(AppSpacing.xl, 0.5),
+    );
 
     // env chips
     for (final env in envs) {
@@ -182,8 +191,9 @@ void main() {
     expect(result.version, '1.1.0');
   });
 
-  testWidgets('④ 点历史构建 → onBuildHistory 被调 → 显示构建列表 → 点某项 → onBuildSelect',
-      (tester) async {
+  testWidgets('④ 点历史构建 → onBuildHistory 被调 → 显示构建列表 → 点某项 → onBuildSelect', (
+    tester,
+  ) async {
     final historyCalls = <({String version, String env})>[];
     final selectedBuilds = <BuildOption>[];
 
@@ -234,10 +244,7 @@ void main() {
   });
 
   testWidgets('⑥ 当前选择高亮（currentEnv/currentVersion）', (tester) async {
-    final h = buildHarness(
-      currentEnv: 'prd',
-      currentVersion: '1.0.0',
-    );
+    final h = buildHarness(currentEnv: 'prd', currentVersion: '1.0.0');
     await openSheet(tester, h.app);
 
     // 当前 env 高亮 → prd 被选中 → 版本列表按 prd 过滤
@@ -259,20 +266,13 @@ void main() {
     expect(confirm.onPressed, isNotNull);
   });
 
-  testWidgets('⑦ onEnvChanged 提供：点 env chip → 回调被调 + 加载态 + 版本列表刷新',
-      (tester) async {
+  testWidgets('⑦ onEnvChanged 提供：点 env chip → 回调被调 + 加载态 + 版本列表刷新', (
+    tester,
+  ) async {
     final envCalls = <String>[];
     final uatVersions = [
-      const VersionOption(
-        version: '2.0.0',
-        envs: ['uat'],
-        buildCount: 2,
-      ),
-      const VersionOption(
-        version: '1.5.0',
-        envs: ['uat'],
-        buildCount: 1,
-      ),
+      const VersionOption(version: '2.0.0', envs: ['uat'], buildCount: 2),
+      const VersionOption(version: '1.5.0', envs: ['uat'], buildCount: 1),
     ];
     final h = buildHarness(
       onEnvChanged: (env) async {
@@ -309,16 +309,8 @@ void main() {
   testWidgets('⑧ onEnvChanged 提供：切换后保留仍在新列表的已选版本', (tester) async {
     final h = buildHarness(
       onEnvChanged: (env) async => [
-        VersionOption(
-          version: '1.2.0',
-          envs: [env],
-          buildCount: 5,
-        ),
-        VersionOption(
-          version: '9.9.9',
-          envs: [env],
-          buildCount: 1,
-        ),
+        VersionOption(version: '1.2.0', envs: [env], buildCount: 5),
+        VersionOption(version: '9.9.9', envs: [env], buildCount: 1),
       ],
     );
     await openSheet(tester, h.app);
@@ -348,11 +340,7 @@ void main() {
   testWidgets('⑨ onEnvChanged 提供：新列表不含已选版本 → 清空选中', (tester) async {
     final h = buildHarness(
       onEnvChanged: (env) async => [
-        VersionOption(
-          version: '9.9.9',
-          envs: [env],
-          buildCount: 1,
-        ),
+        VersionOption(version: '9.9.9', envs: [env], buildCount: 1),
       ],
     );
     await openSheet(tester, h.app);
@@ -372,8 +360,7 @@ void main() {
     expect(confirm.onPressed, isNull);
   });
 
-  testWidgets('⑩ 无 onEnvChanged：点 env chip → 维持现状（本地过滤，无加载态）',
-      (tester) async {
+  testWidgets('⑩ 无 onEnvChanged：点 env chip → 维持现状（本地过滤，无加载态）', (tester) async {
     final h = buildHarness();
     await openSheet(tester, h.app);
 
@@ -388,8 +375,7 @@ void main() {
     expect(find.text('1.1.0'), findsNothing);
   });
 
-  testWidgets('⑪ 版本多（25+）→ 弹框不超屏、确认/取消按钮固定可见、列表内部滚动',
-      (tester) async {
+  testWidgets('⑪ 版本多（25+）→ 弹框不超屏、确认/取消按钮固定可见、列表内部滚动', (tester) async {
     final manyVersions = [
       for (var i = 0; i < 25; i++)
         VersionOption(version: '1.$i.0', envs: ['sit'], buildCount: 1),
@@ -420,8 +406,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('⑫ 点历史构建 → onBuildHistory 传当前选中 env + 该行 version',
-      (tester) async {
+  testWidgets('⑫ 点历史构建 → onBuildHistory 传当前选中 env + 该行 version', (
+    tester,
+  ) async {
     final historyCalls = <({String version, String env})>[];
     final h = buildHarness(
       onBuildHistory: ({required version, required env}) async {
@@ -445,8 +432,9 @@ void main() {
     expect(historyCalls.first.env, 'uat');
   });
 
-  testWidgets('⑬ 多行展开：onBuildSelect 携带各自行的 version/env（不复用最近展开）',
-      (tester) async {
+  testWidgets('⑬ 多行展开：onBuildSelect 携带各自行的 version/env（不复用最近展开）', (
+    tester,
+  ) async {
     final selected = <({int num, String version, String env})>[];
     final h = buildHarness(
       onBuildHistory: ({required version, required env}) async => builds,

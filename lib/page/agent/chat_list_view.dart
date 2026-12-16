@@ -1584,7 +1584,6 @@ void _showToolDetailSheet(BuildContext context, AgentMessage tool) {
     title: _timelineToolLabel(tool.toolType),
     icon: Icon(_timelineToolIcon(tool.toolType)),
     iconColor: _timelineToolColor(Theme.of(context).colorScheme, tool.toolType),
-    contentPadding: AppSpacing.onlyHorizontalXL,
     content: SelectableText(
       detailText,
       style: Theme.of(context).textTheme.bodySmall,

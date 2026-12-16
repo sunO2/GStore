@@ -148,6 +148,7 @@ class ProxyConnectController {
         profileId: profileId,
         stack: settings.stack,
         mtu: settings.mtu,
+        timezoneOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
       ),
     );
     // 新隧道默认 rule：连接成功后重放持久化的路由模式。

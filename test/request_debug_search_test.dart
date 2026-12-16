@@ -45,6 +45,7 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async =>
       const DebugResponse(statusCode: 200);
@@ -101,6 +102,19 @@ Widget _host(Widget child) => MaterialApp(
 
 DebugRequest _request(String id, {String name = '', String url = ''}) =>
     DebugRequest(id: id, name: name, url: url);
+
+/// 输入搜索关键字并等待防抖（默认 150ms）生效后再 settle。
+Future<void> _enterSearch(
+  WidgetTester tester,
+  String key,
+  String value,
+) async {
+  await tester.enterText(find.byKey(Key(key)), value);
+  if (value.trim().isNotEmpty) {
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+  await tester.pumpAndSettle();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -312,30 +326,48 @@ void main() {
       expect(find.text('https://example.com/users'), findsOneWidget);
       expect(find.text('https://example.com/health'), findsOneWidget);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-collection-search')),
-        'health',
+      await _enterSearch(tester, 'request-debug-collection-search', 'health');
+      expect(find.text('https://example.com/health'), findsOneWidget);
+      expect(find.text('https://example.com/users'), findsNothing);
+
+      await _enterSearch(
+        tester,
+        'request-debug-collection-search',
+        'no-such-thing',
       );
+      expect(find.text('未找到匹配的集合'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await _enterSearch(tester, 'request-debug-collection-search', '');
+      expect(find.text('https://example.com/users'), findsOneWidget);
+      expect(find.text('https://example.com/health'), findsOneWidget);
+      expect(find.text('未找到匹配的集合'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('搜索输入防抖生效，清空立即恢复', (tester) async {
+      await tester.pumpWidget(
+        _host(RequestDebugCollectionSection(facade: seeded())),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('request-debug-collection-search'));
+
+      await tester.enterText(field, 'health');
+      // 防抖窗口内仍保留旧结果（约 150ms）。
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.text('https://example.com/users'), findsOneWidget);
+      expect(find.text('https://example.com/health'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 200));
       await tester.pumpAndSettle();
       expect(find.text('https://example.com/health'), findsOneWidget);
       expect(find.text('https://example.com/users'), findsNothing);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-collection-search')),
-        'no-such-thing',
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('未找到匹配的集合'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      await tester.enterText(
-        find.byKey(const Key('request-debug-collection-search')),
-        '',
-      );
-      await tester.pumpAndSettle();
+      // 清空立即生效，无需等待防抖。
+      await tester.enterText(field, '');
+      await tester.pump();
       expect(find.text('https://example.com/users'), findsOneWidget);
       expect(find.text('https://example.com/health'), findsOneWidget);
-      expect(find.text('未找到匹配的集合'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -395,27 +427,19 @@ void main() {
       expect(find.text('https://example.com/users'), findsOneWidget);
       expect(find.text('https://example.com/health'), findsOneWidget);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-history-search')),
-        'health',
-      );
-      await tester.pumpAndSettle();
+      await _enterSearch(tester, 'request-debug-history-search', 'health');
       expect(find.text('https://example.com/health'), findsOneWidget);
       expect(find.text('https://example.com/users'), findsNothing);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-history-search')),
+      await _enterSearch(
+        tester,
+        'request-debug-history-search',
         'no-such-thing',
       );
-      await tester.pumpAndSettle();
       expect(find.text('未找到匹配的历史'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-history-search')),
-        '',
-      );
-      await tester.pumpAndSettle();
+      await _enterSearch(tester, 'request-debug-history-search', '');
       expect(find.text('https://example.com/users'), findsOneWidget);
       expect(find.text('https://example.com/health'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -440,27 +464,23 @@ void main() {
       expect(find.text('prod'), findsOneWidget);
       expect(find.text('dev'), findsOneWidget);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-environment-search')),
+      await _enterSearch(
+        tester,
+        'request-debug-environment-search',
         'token',
       );
-      await tester.pumpAndSettle();
       expect(find.text('dev'), findsOneWidget);
       expect(find.text('prod'), findsNothing);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-environment-search')),
+      await _enterSearch(
+        tester,
+        'request-debug-environment-search',
         'no-such-thing',
       );
-      await tester.pumpAndSettle();
       expect(find.text('未找到匹配的环境'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-environment-search')),
-        '',
-      );
-      await tester.pumpAndSettle();
+      await _enterSearch(tester, 'request-debug-environment-search', '');
       expect(find.text('prod'), findsOneWidget);
       expect(find.text('dev'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -495,27 +515,19 @@ void main() {
       expect(find.text('https://example.com/users'), findsOneWidget);
       expect(find.text('https://example.com/health'), findsOneWidget);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-rules-search')),
-        'health',
-      );
-      await tester.pumpAndSettle();
+      await _enterSearch(tester, 'request-debug-rules-search', 'health');
       expect(find.text('https://example.com/health'), findsOneWidget);
       expect(find.text('https://example.com/users'), findsNothing);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-rules-search')),
+      await _enterSearch(
+        tester,
+        'request-debug-rules-search',
         'no-such-thing',
       );
-      await tester.pumpAndSettle();
       expect(find.text('未找到匹配的规则'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.enterText(
-        find.byKey(const Key('request-debug-rules-search')),
-        '',
-      );
-      await tester.pumpAndSettle();
+      await _enterSearch(tester, 'request-debug-rules-search', '');
       expect(find.text('https://example.com/users'), findsOneWidget);
       expect(find.text('https://example.com/health'), findsOneWidget);
       expect(tester.takeException(), isNull);

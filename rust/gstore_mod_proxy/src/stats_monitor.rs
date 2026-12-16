@@ -13,10 +13,10 @@
 //! a supervisor TUN restart (which rebuilds the tunnel) keeps reporting the
 //! live engine without re-registering.
 //!
-//! Runs on one dedicated OS thread with the crate's bounded runtime
-//! ([`crate::bounded_runtime`], never `Runtime::new()`); [`stop`] signals and
-//! joins it, so no ticker outlives `core.stop` / `destroy` (the Final Wave
-//! checks bounded runtimes and clean shutdown).
+//! Runs on one dedicated OS thread with a current-thread tokio runtime (timer
+//! + select only, no worker pool)[`stop`] signals and joins it, so no ticker
+//! outlives `core.stop` / `destroy` (the Final Wave checks bounded runtimes and
+//! clean shutdown), then force-flushes stats/requests/captures persistence.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -94,11 +94,28 @@ pub(crate) fn start(instance_id: u64) {
     }
 }
 
-/// Stop and join the engine ticker. Returns whether one was running. Idempotent
-/// and safe to call from any teardown path.
+/// Force-flush all three persistence stores on teardown. Best-effort: a panic
+/// or SQLite error in one store must never prevent stopping the ticker or
+/// flushing the others.
+fn flush_all() {
+    let now = crate::now_ms();
+    if std::panic::catch_unwind(|| crate::stats::flush_now(now)).is_err() {
+        crate::log_message(2, "proxy.stats: stop flush failed (stats)");
+    }
+    if std::panic::catch_unwind(|| crate::requests::flush_now(now)).is_err() {
+        crate::log_message(2, "proxy.stats: stop flush failed (requests)");
+    }
+    if std::panic::catch_unwind(|| crate::captures::flush_now(now)).is_err() {
+        crate::log_message(2, "proxy.stats: stop flush failed (captures)");
+    }
+}
+
+/// Stop and join the engine ticker, then force-flush pending persistence.
+/// Returns whether a ticker was running. Idempotent and safe to call from any
+/// teardown path.
 pub(crate) fn stop() -> bool {
     let taken = cell().lock().unwrap_or_else(|e| e.into_inner()).take();
-    match taken {
+    let ran = match taken {
         Some(running) => {
             let _ = running.stop.send(());
             if running.thread.join().is_err() {
@@ -108,7 +125,9 @@ pub(crate) fn stop() -> bool {
             true
         }
         None => false,
-    }
+    };
+    flush_all();
+    ran
 }
 
 /// Whether the engine ticker is currently live. Test proof for the single-driver
@@ -145,7 +164,12 @@ pub(crate) fn held_instance_for_tests() -> Option<u64> {
 /// The dedicated thread body: a bounded-runtime interval loop, stopped by
 /// `stop`'s oneshot. Same cadence as the old TUN dispatch ticker.
 fn run(instance_id: u64, stop: tokio::sync::oneshot::Receiver<()>) {
-    let rt = match crate::bounded_runtime() {
+    // Timer/select only: a current-thread runtime avoids spawning a 4-worker
+    // pool per ticker start while keeping the dedicated OS thread + join seam.
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             crate::log_message(3, &format!("proxy.stats: ticker runtime build failed: {e}"));
@@ -194,6 +218,108 @@ mod tests {
         crate::rules::reset_for_tests();
         crate::conn::reset_for_tests();
         crate::stats::reset_for_tests();
+        crate::requests::reset_for_tests();
+        crate::captures::reset_for_tests();
+    }
+
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "gstore_stats_monitor_{tag}_{}_{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn fixture_conn(id: &str, domain: &str, now: u64) -> crate::conn::ConnRecord {
+        crate::conn::ConnRecord {
+            id: id.into(),
+            src: "10.10.0.2:40000".into(),
+            dst: "1.2.3.4:443".into(),
+            dst_ip: "1.2.3.4".into(),
+            dst_port: 443,
+            domain: domain.into(),
+            network: "tcp".into(),
+            rule: "DOMAIN-SUFFIX".into(),
+            rule_payload: domain.into(),
+            outbound: "proxy-a".into(),
+            started_at_ms: now,
+            upload_bytes: 7,
+            download_bytes: 9,
+        }
+    }
+
+    fn fixture_capture(now: u64) -> crate::mitm::CaptureRecord {
+        crate::mitm::CaptureRecord {
+            record_id: 0,
+            request_record_id: 0,
+            conn_id: "conn-flush".into(),
+            host: "flush.example".into(),
+            method: "GET".into(),
+            scheme: "https".into(),
+            url: "https://flush.example/".into(),
+            status_code: 200,
+            protocol: "h1".into(),
+            req_headers: "host: flush.example\r\n".into(),
+            resp_headers: "content-type: text/plain\r\n".into(),
+            req_body_preview: Vec::new(),
+            resp_body_preview: b"ok".to_vec(),
+            req_body: Vec::new(),
+            resp_body: b"ok".to_vec(),
+            req_bytes: 0,
+            resp_bytes: 2,
+            content_type: "text/plain".into(),
+            started_at_ms: now,
+            finished_at_ms: now + 1,
+            duration_ms: 1,
+            truncated: false,
+            mitm_failed: false,
+            failure_reason: String::new(),
+            ws_frames: Vec::new(),
+        }
+    }
+
+    /// `stop()` joins the ticker and force-flushes pending stats/requests/captures
+    /// rows to their SQLite stores.
+    #[test]
+    fn stop_flushes_pending_stats_requests_and_captures() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        cleanup();
+        let now = crate::now_ms();
+        let stats_dir = unique_temp_dir("stop_stats");
+        let requests_dir = unique_temp_dir("stop_requests");
+        let captures_dir = unique_temp_dir("stop_captures");
+        crate::stats::configure(stats_dir.to_str().unwrap());
+        crate::requests::configure_at(requests_dir.to_str().unwrap(), now);
+        crate::captures::configure_at(captures_dir.to_str().unwrap(), now);
+
+        let conn = fixture_conn("conn-1", "flush.example", now);
+        crate::stats::observe_for_tests(std::slice::from_ref(&conn), &[], now);
+        crate::requests::record_open(&conn, now);
+        crate::captures::ingest(fixture_capture(now));
+
+        assert!(crate::stats::has_pending_for_tests());
+        assert_eq!(crate::requests::pending_len_for_tests(), 1);
+        assert_eq!(crate::captures::db_row_count_for_tests(), Some(0));
+
+        start(42);
+        assert!(stop());
+        assert_eq!(running_count(), 0);
+
+        assert!(!crate::stats::has_pending_for_tests());
+        assert_eq!(crate::requests::pending_len_for_tests(), 0);
+        assert_eq!(crate::requests::db_row_count_for_tests(), Some(1));
+        assert_eq!(crate::captures::db_row_count_for_tests(), Some(1));
+        let stats_db = rusqlite::Connection::open(stats_dir.join("proxy_stats.db")).unwrap();
+        let rows: i64 = stats_db
+            .query_row("SELECT COUNT(*) FROM domain_stats", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1, "stats dirty domain flushed on stop");
+
+        cleanup();
     }
 
     /// The engine ticker aggregates a live connection **without any TUN**, which

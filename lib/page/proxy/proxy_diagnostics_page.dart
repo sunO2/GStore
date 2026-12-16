@@ -17,6 +17,8 @@
 /// 门面经构造函数注入，测试无需原生模块。
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
@@ -32,6 +34,9 @@ import 'proxy_diagnostics_facade.dart';
 
 /// 日志级别过滤的「全部」哨兵值（`log.get` 不传 `level`）。
 const String _kLogLevelAll = 'all';
+
+/// 日志 / 规则首屏最多渲染条数（避免一次性构建大量行）；超出提供「显示更多」。
+const int _kDiagnosticsDisplayLimit = 20;
 
 /// 诊断页。
 class ProxyDiagnosticsPage extends StatefulWidget {
@@ -58,11 +63,18 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
   String? _logError;
   bool _logBusy = false;
   String _logLevelFilter = _kLogLevelAll;
+  int _logVisibleLimit = _kDiagnosticsDisplayLimit;
+
+  // 持久事件日志（logbook.*，可选能力）。
+  LogbookPage? _logbookPage;
+  String? _logbookError;
+  bool _logbookBusy = false;
 
   // 规则。
   RulesSnapshot? _rules;
   String? _rulesError;
   bool _rulesBusy = false;
+  int _rulesVisibleLimit = _kDiagnosticsDisplayLimit;
 
   // config 触发。
   GeneratedConfig? _configResult;
@@ -75,6 +87,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
     _facade = widget.facade ?? ProxyModuleDiagnosticsFacade();
     _refreshClashStatus();
     _loadLogs();
+    _loadLogbook();
     _loadRules();
   }
 
@@ -145,10 +158,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
       final result = await _facade.clashApiStop();
       if (!mounted) return;
       setState(() {
-        _clashStatus = ClashApiStatus(
-          enabled: result.enabled,
-          bound: false,
-        );
+        _clashStatus = ClashApiStatus(enabled: result.enabled, bound: false);
         _clashBusy = false;
       });
       AppDialogs.showSuccess(result.wasRunning ? '诊断控制器已停止' : '诊断控制器本就未运行');
@@ -199,6 +209,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
       if (!mounted) return;
       setState(() {
         _logPage = page;
+        _logVisibleLimit = _kDiagnosticsDisplayLimit;
         _logBusy = false;
       });
     } on ProxyModuleException catch (error) {
@@ -245,6 +256,159 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
     }
   }
 
+  // ==================== 持久事件日志（logbook.*） ====================
+
+  ProxyLogbookFacade? get _logbookFacade {
+    final facade = _facade;
+    return facade is ProxyLogbookFacade ? facade as ProxyLogbookFacade : null;
+  }
+
+  Future<void> _loadLogbook() async {
+    final logbook = _logbookFacade;
+    if (logbook == null) return;
+    setState(() {
+      _logbookBusy = true;
+      _logbookError = null;
+    });
+    try {
+      final page = await logbook.logbookGet(
+        const LogbookGetRequest(limit: 100),
+      );
+      if (!mounted) return;
+      setState(() {
+        _logbookPage = page;
+        _logbookBusy = false;
+      });
+    } on ProxyModuleException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _logbookError = error.message;
+        _logbookBusy = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _logbookError = '事件日志读取失败：$error';
+        _logbookBusy = false;
+      });
+    }
+  }
+
+  Future<void> _clearLogbook() async {
+    final logbook = _logbookFacade;
+    if (logbook == null) return;
+    final ok = await AppDialogs.showConfirmSheet(
+      title: '清空事件日志',
+      message: '将清空持久保存的引擎事件日志（7 天保留），确定继续吗？',
+      confirmText: '清空',
+      isDangerous: true,
+      icon: const Icon(TablerIcons.trash),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await logbook.logbookClear();
+      if (!mounted) return;
+      AppDialogs.showSuccess('事件日志已清空');
+      await _loadLogbook();
+    } on ProxyModuleException catch (error) {
+      if (!mounted) return;
+      AppDialogs.showError(error.message, title: '清空失败');
+    } catch (error) {
+      if (!mounted) return;
+      AppDialogs.showError('清空失败：$error');
+    }
+  }
+
+  Widget _buildLogbookCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final page = _logbookPage;
+    final entries = page?.entries ?? const <LogbookEntry>[];
+    final visible = entries.take(_kDiagnosticsDisplayLimit).toList();
+    return _SectionCard(
+      icon: TablerIcons.book,
+      title: '事件日志（持久）',
+      trailing: page == null
+          ? null
+          : Text(
+              page.enabled ? 'rev ${page.rev}' : '未启用',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+      children: [
+        Text(
+          '记录引擎启停、配置切换、网络接口变化等里程碑事件（7 天保留，不含访问目标）。',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Row(
+          children: [
+            FilledButton.tonalIcon(
+              key: const Key('diagnostics_logbook_refresh'),
+              onPressed: _logbookBusy ? null : _loadLogbook,
+              icon: const Icon(TablerIcons.refresh, size: AppTypography.iconSM),
+              label: const Text('刷新'),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            TextButton.icon(
+              key: const Key('diagnostics_logbook_clear'),
+              onPressed: _logbookBusy ? null : _clearLogbook,
+              icon: Icon(
+                TablerIcons.trash,
+                size: AppTypography.iconSM,
+                color: scheme.error,
+              ),
+              label: Text('清空', style: TextStyle(color: scheme.error)),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        if (_logbookError != null)
+          Text(
+            _logbookError!,
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          )
+        else if (_logbookBusy && page == null)
+          const Center(child: AppLoading(size: AppLoadingSize.small))
+        else if (entries.isEmpty)
+          Text(
+            '暂无事件',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          )
+        else ...[
+          for (final entry in visible)
+            Padding(
+              key: ValueKey<String>('diagnostics_logbook_entry_${entry.id}'),
+              padding: AppSpacing.onlyVerticalXS,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${entry.kind} · ${entry.level}${entry.subject.isEmpty ? '' : ' · ${entry.subject}'}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.primary,
+                    ),
+                  ),
+                  Text(entry.message, style: theme.textTheme.bodySmall),
+                  Text(
+                    entry.time,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
   // ==================== 规则查看器 ====================
 
   Future<void> _loadRules() async {
@@ -257,6 +421,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
       if (!mounted) return;
       setState(() {
         _rules = rules;
+        _rulesVisibleLimit = _kDiagnosticsDisplayLimit;
         _rulesBusy = false;
       });
     } on ProxyModuleException catch (error) {
@@ -297,6 +462,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
       if (!mounted) return;
       setState(() {
         _rules = rules;
+        _rulesVisibleLimit = _kDiagnosticsDisplayLimit;
         _rulesBusy = false;
       });
       AppDialogs.showSuccess('规则已重新加载');
@@ -401,6 +567,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
             onPressed: () {
               _refreshClashStatus();
               _loadLogs();
+              _loadLogbook();
               _loadRules();
             },
           ),
@@ -412,6 +579,10 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
           _buildClashApiCard(context),
           const SizedBox(height: AppSpacing.lg),
           _buildLogsCard(context),
+          if (_logbookFacade != null) ...<Widget>[
+            const SizedBox(height: AppSpacing.lg),
+            _buildLogbookCard(context),
+          ],
           const SizedBox(height: AppSpacing.lg),
           _buildRulesCard(context),
           const SizedBox(height: AppSpacing.lg),
@@ -428,8 +599,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
     return _SectionCard(
       icon: TablerIcons.activity,
       title: 'Clash 诊断控制器',
-      trailing:
-          const _DiagnosticsOnlyBadge(key: Key('clash_diag_only_badge')),
+      trailing: const _DiagnosticsOnlyBadge(key: Key('clash_diag_only_badge')),
       children: [
         Text(
           '启用 meow 内置的 mihomo 兼容回环控制器，仅供诊断 / 第三方面板排查使用。'
@@ -465,22 +635,25 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
             FilledButton.tonalIcon(
               key: const Key('diagnostics_clash_start'),
               onPressed: _clashBusy ? null : _startClashApi,
-              icon: const Icon(TablerIcons.player_play,
-                  size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.player_play,
+                size: AppTypography.iconSM,
+              ),
               label: const Text('启动（仅诊断）'),
             ),
             OutlinedButton.icon(
               key: const Key('diagnostics_clash_stop'),
               onPressed: _clashBusy ? null : _stopClashApi,
-              icon: const Icon(TablerIcons.player_stop,
-                  size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.player_stop,
+                size: AppTypography.iconSM,
+              ),
               label: const Text('停止'),
             ),
             TextButton.icon(
               key: const Key('diagnostics_clash_refresh'),
               onPressed: _clashBusy ? null : _refreshClashStatus,
-              icon: const Icon(TablerIcons.refresh,
-                  size: AppTypography.iconSM),
+              icon: const Icon(TablerIcons.refresh, size: AppTypography.iconSM),
               label: const Text('刷新状态'),
             ),
           ],
@@ -494,6 +667,8 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
     final scheme = theme.colorScheme;
     final page = _logPage;
     final records = page?.records ?? const <LogRecord>[];
+    final visibleCount = math.min(records.length, _logVisibleLimit);
+    final visibleRecords = records.take(visibleCount).toList(growable: false);
     return _SectionCard(
       icon: TablerIcons.file_text,
       title: '日志查看器',
@@ -509,39 +684,43 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
       children: [
         Align(
           alignment: Alignment.centerLeft,
-          child: AppSegmentedButton<String>(
-            key: const Key('diagnostics_log_level_selector'),
-            value: _logLevelFilter,
-            enabled: !_logBusy,
-            density: AppSegmentedButton.mediumDensity,
-            segments: const <AppSegment<String>>[
-              AppSegment(
-                value: _kLogLevelAll,
-                label: '全部',
-                key: Key('diagnostics_log_level_all'),
-              ),
-              AppSegment(
-                value: 'debug',
-                label: 'DEBUG',
-                key: Key('diagnostics_log_level_debug'),
-              ),
-              AppSegment(
-                value: 'info',
-                label: 'INFO',
-                key: Key('diagnostics_log_level_info'),
-              ),
-              AppSegment(
-                value: 'warn',
-                label: 'WARN',
-                key: Key('diagnostics_log_level_warn'),
-              ),
-              AppSegment(
-                value: 'error',
-                label: 'ERROR',
-                key: Key('diagnostics_log_level_error'),
-              ),
-            ],
-            onChanged: _selectLogLevel,
+          child: SingleChildScrollView(
+            key: const Key('diagnostics_log_level_scroll'),
+            scrollDirection: Axis.horizontal,
+            child: AppSegmentedButton<String>(
+              key: const Key('diagnostics_log_level_selector'),
+              value: _logLevelFilter,
+              enabled: !_logBusy,
+              density: AppSegmentedButton.mediumDensity,
+              segments: const <AppSegment<String>>[
+                AppSegment(
+                  value: _kLogLevelAll,
+                  label: '全部',
+                  key: Key('diagnostics_log_level_all'),
+                ),
+                AppSegment(
+                  value: 'debug',
+                  label: 'DEBUG',
+                  key: Key('diagnostics_log_level_debug'),
+                ),
+                AppSegment(
+                  value: 'info',
+                  label: 'INFO',
+                  key: Key('diagnostics_log_level_info'),
+                ),
+                AppSegment(
+                  value: 'warn',
+                  label: 'WARN',
+                  key: Key('diagnostics_log_level_warn'),
+                ),
+                AppSegment(
+                  value: 'error',
+                  label: 'ERROR',
+                  key: Key('diagnostics_log_level_error'),
+                ),
+              ],
+              onChanged: _selectLogLevel,
+            ),
           ),
         ),
         const SizedBox(height: AppSpacing.md),
@@ -550,16 +729,18 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
             FilledButton.tonalIcon(
               key: const Key('diagnostics_log_refresh'),
               onPressed: _logBusy ? null : _loadLogs,
-              icon: const Icon(TablerIcons.refresh,
-                  size: AppTypography.iconSM),
+              icon: const Icon(TablerIcons.refresh, size: AppTypography.iconSM),
               label: const Text('刷新'),
             ),
             const SizedBox(width: AppSpacing.sm),
             TextButton.icon(
               key: const Key('diagnostics_log_clear'),
               onPressed: _logBusy ? null : _clearLogs,
-              icon: Icon(TablerIcons.trash,
-                  size: AppTypography.iconSM, color: scheme.error),
+              icon: Icon(
+                TablerIcons.trash,
+                size: AppTypography.iconSM,
+                color: scheme.error,
+              ),
               label: Text('清空日志', style: TextStyle(color: scheme.error)),
             ),
           ],
@@ -584,12 +765,28 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
               ),
             ),
           )
-        else
-          for (final record in records)
+        else ...[
+          for (final record in visibleRecords)
             _LogRecordTile(
               key: ValueKey<String>('diagnostics_log_record_${record.cursor}'),
               record: record,
             ),
+          if (records.length > visibleRecords.length)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('diagnostics_log_show_more'),
+                onPressed: () => setState(
+                  () => _logVisibleLimit += _kDiagnosticsDisplayLimit,
+                ),
+                icon: const Icon(
+                  TablerIcons.chevron_down,
+                  size: AppTypography.iconSM,
+                ),
+                label: const Text('显示更多'),
+              ),
+            ),
+        ],
       ],
     );
   }
@@ -599,6 +796,8 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
     final scheme = theme.colorScheme;
     final snapshot = _rules;
     final rules = snapshot?.rules ?? const <RuleLine>[];
+    final visibleCount = math.min(rules.length, _rulesVisibleLimit);
+    final visibleRules = rules.take(visibleCount).toList(growable: false);
     return _SectionCard(
       icon: TablerIcons.list_check,
       title: '规则查看器',
@@ -613,7 +812,11 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
             ),
       children: [
         if (snapshot != null)
-          _kv(theme, '最终规则', snapshot.finalTarget.isEmpty ? 'DIRECT' : snapshot.finalTarget),
+          _kv(
+            theme,
+            '最终规则',
+            snapshot.finalTarget.isEmpty ? 'DIRECT' : snapshot.finalTarget,
+          ),
         if (snapshot != null && snapshot.errors.isNotEmpty)
           _kv(theme, '解析错误', '${snapshot.errors.length} 条'),
         const SizedBox(height: AppSpacing.sm),
@@ -646,12 +849,28 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
               ),
             ),
           )
-        else
-          for (final rule in rules)
+        else ...[
+          for (final rule in visibleRules)
             _RuleTile(
               key: ValueKey<String>('diagnostics_rule_${rule.index}'),
               rule: rule,
             ),
+          if (rules.length > visibleRules.length)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('diagnostics_rules_show_more'),
+                onPressed: () => setState(
+                  () => _rulesVisibleLimit += _kDiagnosticsDisplayLimit,
+                ),
+                icon: const Icon(
+                  TablerIcons.chevron_down,
+                  size: AppTypography.iconSM,
+                ),
+                label: const Text('显示更多'),
+              ),
+            ),
+        ],
       ],
     );
   }
@@ -663,12 +882,11 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
     return _SectionCard(
       icon: TablerIcons.settings_cog,
       title: '配置生成 / 应用',
-      trailing:
-          const _DiagnosticsOnlyBadge(key: Key('config_diag_only_badge')),
+      trailing: const _DiagnosticsOnlyBadge(key: Key('config_diag_only_badge')),
       children: [
         Text(
-          '手动触发 `config.generate`（渲染受控模板）或 `config.apply`（热应用到'
-          '运行中引擎）。生成结果可能含代理凭证，因此**只展示摘要，绝不渲染正文**。',
+          '手动触发 config.generate（渲染受控模板）或 config.apply（热应用到'
+          '运行中引擎）。生成结果可能含代理凭证，因此只展示摘要，绝不渲染正文。',
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -691,15 +909,16 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
             FilledButton.tonalIcon(
               key: const Key('diagnostics_config_generate'),
               onPressed: _configBusy ? null : _generateConfig,
-              icon: const Icon(TablerIcons.file_code,
-                  size: AppTypography.iconSM),
+              icon: const Icon(
+                TablerIcons.file_code,
+                size: AppTypography.iconSM,
+              ),
               label: const Text('生成配置'),
             ),
             OutlinedButton.icon(
               key: const Key('diagnostics_config_apply'),
               onPressed: _configBusy ? null : _applyConfig,
-              icon: const Icon(TablerIcons.rocket,
-                  size: AppTypography.iconSM),
+              icon: const Icon(TablerIcons.rocket, size: AppTypography.iconSM),
               label: const Text('应用配置'),
             ),
           ],
@@ -725,7 +944,11 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _kv(theme, '格式', result.format.isEmpty ? '—' : result.format),
-                _kv(theme, '模板', result.template.isEmpty ? '—' : result.template),
+                _kv(
+                  theme,
+                  '模板',
+                  result.template.isEmpty ? '—' : result.template,
+                ),
                 if (result.profileId != null)
                   _kv(theme, '订阅 id', result.profileId!),
                 _kv(theme, 'hash', result.hash.isEmpty ? '—' : result.hash),
@@ -799,7 +1022,7 @@ class _RulesReloadSheetState extends State<_RulesReloadSheet> {
   Widget build(BuildContext context) {
     return AppSheetScaffold(
       title: '重新加载规则',
-      subtitle: '粘贴内联 Clash config（`rules:` 段）；留空则取消。',
+      subtitle: '粘贴内联 Clash config（rules: 段）；留空则取消。',
       icon: const Icon(TablerIcons.file_code),
       content: TextField(
         key: const Key('diagnostics_rules_config_field'),
@@ -827,7 +1050,8 @@ class _RulesReloadSheetState extends State<_RulesReloadSheet> {
 }
 
 /// 「仅用于诊断」徽标：主题令牌着色，避免误把该能力当正常业务。
-class _DiagnosticsOnlyBadge extends StatelessWidget {  const _DiagnosticsOnlyBadge({super.key});
+class _DiagnosticsOnlyBadge extends StatelessWidget {
+  const _DiagnosticsOnlyBadge({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -843,9 +1067,8 @@ class _DiagnosticsOnlyBadge extends StatelessWidget {  const _DiagnosticsOnlyBad
       ),
       child: Text(
         '仅用于诊断',
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: scheme.onTertiaryContainer,
-            ),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: scheme.onTertiaryContainer),
       ),
     );
   }
@@ -901,12 +1124,7 @@ class _LogRecordTile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              message,
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
+          Expanded(child: Text(message, style: theme.textTheme.bodySmall)),
           const SizedBox(width: AppSpacing.sm),
           Text(
             '#${record.cursor}',
@@ -995,13 +1213,13 @@ class _SectionCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon,
-                    size: AppTypography.iconMD,
-                    color: theme.colorScheme.primary),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(title, style: theme.textTheme.titleSmall),
+                Icon(
+                  icon,
+                  size: AppTypography.iconMD,
+                  color: theme.colorScheme.primary,
                 ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
                 if (trailing != null)
                   LayoutBuilder(
                     builder: (context, constraints) => ConstrainedBox(

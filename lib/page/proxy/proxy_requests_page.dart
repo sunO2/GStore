@@ -24,6 +24,7 @@ import 'proxy_capture_ca_gate.dart';
 import 'proxy_capture_debug_bridge.dart';
 import 'proxy_capture_detail_page.dart';
 import 'proxy_capture_settings_page.dart';
+import 'proxy_page_visibility.dart';
 import 'proxy_requests_export.dart';
 import 'proxy_requests_facade.dart';
 import 'proxy_requests_model.dart';
@@ -32,6 +33,12 @@ import 'proxy_requests_widgets.dart';
 
 /// 实时兜底轮询周期（脏信号为主、此定时器仅兜底）。
 const Duration _fallbackInterval = Duration(seconds: 2);
+
+/// 搜索/筛选文本输入防抖（避免每个按键都做全量投影或后端重拉）。
+const Duration _searchDebounceDuration = Duration(milliseconds: 220);
+
+/// `proxy.request` 脏事件合并防抖（事件风暴只补拉一次）。
+const Duration _eventDebounceDuration = Duration(milliseconds: 200);
 
 /// 时间范围选项（`sinceMs` 由当前时间回推）。
 class _RangeOption {
@@ -94,6 +101,34 @@ class _ExportTarget {
   final List<String> allowedExtensions;
 }
 
+/// 一次全量请求拉取结果（跨页累计 + 去重）。
+class _RequestsLoad {
+  const _RequestsLoad({
+    required this.records,
+    required this.last,
+    required this.hasMore,
+  });
+
+  final List<RequestRecord> records;
+  final RequestPage? last;
+  final bool hasMore;
+}
+
+/// 一次全量抓包拉取结果；失败不抛出，由调用方降级。
+class _CapturesLoad {
+  const _CapturesLoad({
+    required this.records,
+    required this.last,
+    required this.hasMore,
+    required this.failed,
+  });
+
+  final List<CaptureRecord> records;
+  final CapturePage? last;
+  final bool hasMore;
+  final bool failed;
+}
+
 /// 导出格式选项行（统一弹层内容；避免 [ListTile] 对 Material 祖先的依赖）。
 class _ExportOption extends StatelessWidget {
   const _ExportOption({
@@ -117,7 +152,8 @@ class _ExportOption extends StatelessWidget {
       onTap: onTap,
       borderRadius: AppRadius.allMD,
       child: Padding(
-        padding: AppSpacing.allMD,
+        // 左右内边距由弹层内容卡片统一提供，此处只给舒适的行高。
+        padding: AppSpacing.onlyVerticalMD,
         child: Row(
           children: [
             ColoredAliIcon(
@@ -184,6 +220,7 @@ class ProxyRequestsPage extends StatefulWidget {
     this.captureDeleteFacade,
     this.captureActionBinder,
     this.initialDomain,
+    this.captureSettingsBuilder,
   });
 
   /// 收集页门面（测试可注入假实现；为空时用生产适配器）。
@@ -222,12 +259,15 @@ class ProxyRequestsPage extends StatefulWidget {
   /// 初始域名筛选（下钻接缝）：非空时预填搜索框并按该域名本地过滤。
   final String? initialDomain;
 
+  /// 抓包设置页构建接缝（测试注入；为空时打开生产 [ProxyCaptureSettingsPage]）。
+  final WidgetBuilder? captureSettingsBuilder;
+
   @override
   State<ProxyRequestsPage> createState() => _ProxyRequestsPageState();
 }
 
 class _ProxyRequestsPageState extends State<ProxyRequestsPage>
-    with WidgetsBindingObserver {
+    with ProxyPageVisibilityMixin<ProxyRequestsPage> {
   late final ProxyRequestsFacade _facade;
   late final Stream<ProxyEvent> _events;
   late final ProxyRequestsSaveFile _saveFile;
@@ -245,6 +285,10 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
 
   StreamSubscription<ProxyEvent>? _eventSub;
   Timer? _fallbackTimer;
+  Timer? _eventDebounce;
+  Timer? _searchDebounce;
+  Timer? _appFilterDebounce;
+  Timer? _outboundFilterDebounce;
 
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _filterAppController = TextEditingController();
@@ -252,11 +296,21 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       TextEditingController();
 
   bool _live = true;
-  bool _visible = true;
   bool _loading = true;
   bool _pullInFlight = false;
+  bool _pendingReload = false;
+  bool _pendingReloadSilent = true;
+  bool _pendingPoll = false;
+
+  /// 拉取代次：筛选变化 / 新全量重载排队时递增，旧响应落地前比对丢弃。
+  int _generation = 0;
   bool _exporting = false;
   bool _loadingMore = false;
+
+  /// 投影缓存：数据（requests/captures）未变时不重复 join；筛选/排序未变时
+  /// 不重复过滤/排序。所有变更点显式失效。
+  List<ProxyRequestRow>? _allRowsCache;
+  List<ProxyRequestRow>? _visibleRowsCache;
 
   /// 跨页累计的请求骨架 / 抓包详情（按 `recordId` 去重）。
   List<RequestRecord> _requests = <RequestRecord>[];
@@ -300,7 +354,6 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _facade = widget.facade ?? ProxyModuleRequestsFacade();
     _caGate = _facade is ProxyCaptureCaGate
         ? _facade as ProxyCaptureCaGate
@@ -317,7 +370,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       _searchQuery = initialDomain.toLowerCase();
     }
     _eventSub = _events.listen(_onEvent);
-    if (_live) _startFallback();
+    if (_live && isPageVisible) _startFallback();
     unawaited(_load());
     unawaited(_ensureAppIdentities());
   }
@@ -325,9 +378,16 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   @override
   void dispose() {
     _stopFallback();
+    _eventDebounce?.cancel();
+    _eventDebounce = null;
+    _searchDebounce?.cancel();
+    _searchDebounce = null;
+    _appFilterDebounce?.cancel();
+    _appFilterDebounce = null;
+    _outboundFilterDebounce?.cancel();
+    _outboundFilterDebounce = null;
     _eventSub?.cancel();
     _eventSub = null;
-    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     _filterAppController.dispose();
     _filterOutboundController.dispose();
@@ -335,46 +395,45 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 页面不可见（后台 / 暂停）时停表；恢复前台且实时开启时续上。
-    final visible = state == AppLifecycleState.resumed;
-    if (visible == _visible) return;
-    _visible = visible;
-    if (!_visible) {
+  void onPageVisibilityChanged(bool visible) {
+    if (!visible) {
       _stopFallback();
-    } else if (_live) {
+      _eventDebounce?.cancel();
+      _eventDebounce = null;
+      return;
+    }
+    if (_live) {
       _startFallback();
+      // 回到前台 / 详情页返回：静默补一次。
+      unawaited(_poll());
     }
   }
 
   // ==================== 实时 ====================
 
-  /// 脏信号（`proxy.request`）→ 增量拉取（**拉取为准**）。
+  /// 脏信号（`proxy.request`）→ 防抖合并后增量拉取（**拉取为准**）。
   ///
-  /// 实时关闭 / 页面不可见 / 被详情页覆盖时忽略；[dispose] 取消订阅。
+  /// 实时关闭 / 页面不可见 / 被详情页覆盖时忽略；[dispose] 取消订阅与定时器。
   void _onEvent(ProxyEvent event) {
+    if (event is! ProxyRequestEvent) return;
     if (!_shouldPoll) return;
-    if (event is ProxyRequestEvent) {
+    _eventDebounce?.cancel();
+    _eventDebounce = Timer(_eventDebounceDuration, () {
+      _eventDebounce = null;
+      if (!_shouldPoll) return;
       unawaited(_poll());
-    }
+    });
   }
 
   /// 是否应当拉取：页面存活、前台、实时开启，且当前路由仍在前台
   /// （push 详情页后请求页仍挂载，不加 `isCurrent` 会在后台每 2 秒重建一次）。
-  bool get _shouldPoll {
-    if (!mounted || !_visible || !_live) return false;
-    final route = ModalRoute.of(context);
-    return route == null || route.isCurrent;
-  }
+  bool get _shouldPoll => mounted && isPageVisible && _live;
 
   void _startFallback() {
     _fallbackTimer?.cancel();
-    _fallbackTimer = Timer.periodic(
-      _fallbackInterval,
-      (_) {
-        if (_shouldPoll) unawaited(_poll());
-      },
-    );
+    _fallbackTimer = Timer.periodic(_fallbackInterval, (_) {
+      if (_shouldPoll) unawaited(_poll());
+    });
   }
 
   void _stopFallback() {
@@ -385,10 +444,14 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   void _toggleLive() {
     setState(() => _live = !_live);
     if (_live) {
-      _startFallback();
-      unawaited(_poll());
+      if (isPageVisible) {
+        _startFallback();
+        unawaited(_poll());
+      }
     } else {
       _stopFallback();
+      _eventDebounce?.cancel();
+      _eventDebounce = null;
     }
   }
 
@@ -403,14 +466,28 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   /// 加载失败（非 Android / 插件缺失 / 测试环境）时不改变任何现有展示。
   Future<void> _ensureAppIdentities() async {
     await ProxyAppIdentityResolver.instance.ensureLoaded();
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(_invalidateVisibleCache);
+    }
   }
 
   /// 全量重载：清空累计、从 `cursor = 0` 起前向翻页到耗尽（有界），
   /// 按 `recordId` 去重后落地。筛选变化 / 刷新 / 首屏走此路径。
   Future<void> _reload({required bool silent}) async {
-    if (_pullInFlight) return;
+    if (!mounted) return;
+    if (_pullInFlight) {
+      // 不静默丢弃：标记 latest pending 全量重载，并在当前拉取结束后补跑。
+      _pendingReloadSilent = _pendingReload
+          ? (_pendingReloadSilent && silent)
+          : silent;
+      _pendingReload = true;
+      _pendingPoll = false;
+      // 旧筛选/旧数据上的在途响应必须丢弃。
+      _generation++;
+      return;
+    }
     _pullInFlight = true;
+    final generation = ++_generation;
     if (!silent) {
       setState(() {
         _loading = true;
@@ -418,63 +495,168 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       });
     }
     try {
-      final loaded = <RequestRecord>[];
-      RequestPage? last;
-      int? cursor;
-      var hasMore = false;
-      var pages = 0;
-      do {
-        final page = await _facade.requestsGet(_buildRequest(cursor: cursor));
-        last = page;
-        loaded.addAll(page.records);
-        if (page.records.isNotEmpty) {
-          cursor = page.records.last.recordId;
-        }
-        hasMore = page.records.length >= kProxyRequestsPageLimit &&
-            cursor != null &&
-            cursor < page.nextCursor;
-      } while (hasMore && ++pages < kProxyRequestsMaxAutoPages);
-
-      final records = mergeById<RequestRecord>(
-        const <RequestRecord>[],
-        loaded,
-        (record) => record.recordId,
-      );
-      if (!mounted) return;
+      // requests / captures / capture.config 并行拉取；请求与抓包仍各自独立
+      // 分页、按 recordId 去重。
+      final results = await Future.wait<Object?>([
+        _fetchAllRequests(),
+        _fetchAllCaptures(),
+        _readCaptureConfig(),
+      ]);
+      if (!mounted || generation != _generation) return;
+      final requestsResult = results[0] as _RequestsLoad;
+      final capturesResult = results[1] as _CapturesLoad;
+      final config = results[2] as CaptureConfig?;
       setState(() {
-        _requests = records;
-        _requestsPage = last;
-        _requestsHasMore = hasMore;
+        _requests = requestsResult.records;
+        _requestsPage = requestsResult.last;
+        _requestsHasMore = requestsResult.hasMore;
+        if (!capturesResult.failed) {
+          _captures = capturesResult.records;
+          _capturesPage = capturesResult.last;
+          _capturesHasMore = capturesResult.hasMore;
+          _capturesDegraded = false;
+        } else {
+          _capturesDegraded = true;
+        }
+        if (config != null) {
+          _captureConfig = config;
+          _captureEnabled = config.enabled;
+        }
         _loading = false;
         _error = null;
+        _invalidateDataCache();
       });
-      await _fetchAux();
     } on ProxyModuleException catch (error) {
-      if (!mounted || silent) return;
+      if (!mounted || generation != _generation) return;
+      if (silent) {
+        if (_loading) setState(() => _loading = false);
+        return;
+      }
       setState(() {
         _error = error.message;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted || silent) return;
+      if (!mounted || generation != _generation) return;
+      if (silent) {
+        if (_loading) setState(() => _loading = false);
+        return;
+      }
       setState(() {
         _error = '请求列表加载失败：$error';
         _loading = false;
       });
     } finally {
       _pullInFlight = false;
+      _drainPendingPulls();
+    }
+  }
+
+  /// 前向游标全量翻页拉取 requests（有界），按 recordId 去重。
+  Future<_RequestsLoad> _fetchAllRequests() async {
+    final loaded = <RequestRecord>[];
+    RequestPage? last;
+    int? cursor;
+    var hasMore = false;
+    var pages = 0;
+    do {
+      final page = await _facade.requestsGet(_buildRequest(cursor: cursor));
+      last = page;
+      loaded.addAll(page.records);
+      if (page.records.isNotEmpty) {
+        cursor = page.records.last.recordId;
+      }
+      hasMore =
+          page.records.length >= kProxyRequestsPageLimit &&
+          cursor != null &&
+          cursor < page.nextCursor;
+    } while (hasMore && ++pages < kProxyRequestsMaxAutoPages);
+
+    return _RequestsLoad(
+      records: mergeById<RequestRecord>(
+        const <RequestRecord>[],
+        loaded,
+        (record) => record.recordId,
+      ),
+      last: last,
+      hasMore: hasMore,
+    );
+  }
+
+  /// 前向游标全量翻页拉取 captures（有界）；失败返回 `failed` 供降级展示。
+  Future<_CapturesLoad> _fetchAllCaptures() async {
+    try {
+      final loaded = <CaptureRecord>[];
+      CapturePage? last;
+      int? cursor;
+      var hasMore = false;
+      var pages = 0;
+      do {
+        final page = await _facade.capturesGet(
+          _buildCapturesRequest(cursor: cursor),
+        );
+        last = page;
+        loaded.addAll(page.records);
+        if (page.records.isNotEmpty) {
+          cursor = page.records.last.recordId;
+        }
+        hasMore =
+            page.records.length >= kProxyCapturesPageLimit &&
+            cursor != null &&
+            cursor < page.nextCursor;
+      } while (hasMore && ++pages < kProxyRequestsMaxAutoPages);
+      return _CapturesLoad(
+        records: mergeById<CaptureRecord>(
+          const <CaptureRecord>[],
+          loaded,
+          (capture) => capture.recordId,
+        ),
+        last: last,
+        hasMore: hasMore,
+        failed: false,
+      );
+    } catch (_) {
+      return const _CapturesLoad(
+        records: <CaptureRecord>[],
+        last: null,
+        hasMore: false,
+        failed: true,
+      );
+    }
+  }
+
+  /// 在途拉取结束后消费 latest-pending 队列：全量重载优先于增量轮询。
+  void _drainPendingPulls() {
+    if (!mounted || _pullInFlight) return;
+    if (_pendingReload) {
+      final silent = _pendingReloadSilent;
+      _pendingReload = false;
+      _pendingReloadSilent = true;
+      _pendingPoll = false;
+      unawaited(_reload(silent: silent));
+      return;
+    }
+    if (_pendingPoll) {
+      _pendingPoll = false;
+      if (_shouldPoll) unawaited(_poll());
     }
   }
 
   /// 增量拉取：以当前累计的最后一条 `recordId` 为游标，只取更新的页并合并去重。
   /// 实时脏信号 / 兜底轮询 / 「加载更多」走此路径。
   Future<void> _poll() async {
-    if (_pullInFlight) return;
+    if (!mounted) return;
+    if (_pullInFlight) {
+      // 在途期间收到事件：不丢失，结束后尾随补拉一次。
+      _pendingPoll = true;
+      return;
+    }
     _pullInFlight = true;
+    final generation = ++_generation;
     try {
       final reqCursor = _requests.isEmpty ? null : _requests.last.recordId;
       final page = await _facade.requestsGet(_buildRequest(cursor: reqCursor));
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final merged = mergeById(
         _requests,
         page.records,
@@ -484,46 +666,50 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       // 没有新行、保留计数未变、且没有待清除的错误 → 不重建。兜底轮询每
       // 2 秒跑一次，空闲时无条件 setState 会让整页（含 _allRows 投影 +
       // 排序）空转。
-      final unchanged = merged.length == _requests.length &&
+      final unchanged =
+          merged.length == _requests.length &&
           page.retained == _requestsPage?.retained &&
           _error == null;
-      if (unchanged) {
-        await _pollCaptures();
-        return;
+      if (!unchanged) {
+        setState(() {
+          _requests = merged;
+          _requestsPage = page;
+          _requestsHasMore =
+              page.records.length >= kProxyRequestsPageLimit &&
+              mergedCursor != null &&
+              mergedCursor < page.nextCursor;
+          // 首次整页加载失败后，若后续实时 / 兜底拉取成功，必须清除错误态，
+          // 否则列表永久冻结在「请求列表不可用」。
+          _error = null;
+          _invalidateDataCache();
+        });
       }
-      setState(() {
-        _requests = merged;
-        _requestsPage = page;
-        _requestsHasMore = page.records.length >= kProxyRequestsPageLimit &&
-            mergedCursor != null &&
-            mergedCursor < page.nextCursor;
-        // 首次整页加载失败后，若后续实时 / 兜底拉取成功，必须清除错误态，
-        // 否则列表永久冻结在「请求列表不可用」。
-        _error = null;
-      });
-      await _pollCaptures();
+      await _pollCaptures(generation: generation);
     } on ProxyModuleException catch (_) {
       // 静默：保留现有数据。
     } catch (_) {
       // 静默：保留现有数据。
     } finally {
       _pullInFlight = false;
+      _drainPendingPulls();
     }
   }
 
-  Future<void> _pollCaptures() async {
+  Future<void> _pollCaptures({required int generation}) async {
     final capCursor = _captures.isEmpty ? null : _captures.last.recordId;
     try {
-      final page =
-          await _facade.capturesGet(_buildCapturesRequest(cursor: capCursor));
-      if (!mounted) return;
+      final page = await _facade.capturesGet(
+        _buildCapturesRequest(cursor: capCursor),
+      );
+      if (!mounted || generation != _generation) return;
       final merged = mergeById(
         _captures,
         page.records,
         (capture) => capture.recordId,
       );
       // 同上：无新行、保留计数未变且未处于降级态时不重建。
-      final unchanged = merged.length == _captures.length &&
+      final unchanged =
+          merged.length == _captures.length &&
           page.retained == _capturesPage?.retained &&
           !_capturesDegraded;
       if (unchanged) return;
@@ -531,9 +717,10 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
         _captures = merged;
         _capturesPage = page;
         _capturesDegraded = false;
+        _invalidateDataCache();
       });
     } catch (_) {
-      if (!mounted || _capturesDegraded) return;
+      if (!mounted || generation != _generation || _capturesDegraded) return;
       setState(() => _capturesDegraded = true);
     }
   }
@@ -549,56 +736,22 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
     }
   }
 
-  /// `captures.get` + `capture.config.get` 的 best-effort 叠加（失败静默降级）。
-  Future<void> _fetchAux() async {
+  /// 读取抓包配置（best-effort；失败返回 `null`）。
+  Future<CaptureConfig?> _readCaptureConfig() async {
     try {
-      final loaded = <CaptureRecord>[];
-      CapturePage? last;
-      int? cursor;
-      var hasMore = false;
-      var pages = 0;
-      do {
-        final page =
-            await _facade.capturesGet(_buildCapturesRequest(cursor: cursor));
-        last = page;
-        loaded.addAll(page.records);
-        if (page.records.isNotEmpty) {
-          cursor = page.records.last.recordId;
-        }
-        hasMore = page.records.length >= kProxyCapturesPageLimit &&
-            cursor != null &&
-            cursor < page.nextCursor;
-      } while (hasMore && ++pages < kProxyRequestsMaxAutoPages);
-
-      if (!mounted) return;
-      setState(() {
-        _captures = mergeById<CaptureRecord>(
-          const <CaptureRecord>[],
-          loaded,
-          (capture) => capture.recordId,
-        );
-        _capturesPage = last;
-        _capturesHasMore = hasMore;
-        _capturesDegraded = false;
-      });
+      return await _facade.captureConfigGet();
     } catch (_) {
-      if (!mounted) return;
-      setState(() => _capturesDegraded = true);
+      return null;
     }
-    await _fetchCaptureConfig();
   }
 
   Future<void> _fetchCaptureConfig() async {
-    try {
-      final config = await _facade.captureConfigGet();
-      if (!mounted) return;
-      setState(() {
-        _captureConfig = config;
-        _captureEnabled = config.enabled;
-      });
-    } catch (_) {
-      // 忽略：开关展示为未知/关闭。
-    }
+    final config = await _readCaptureConfig();
+    if (!mounted || config == null) return;
+    setState(() {
+      _captureConfig = config;
+      _captureEnabled = config.enabled;
+    });
   }
 
   RequestGetRequest _buildRequest({int? cursor}) {
@@ -670,12 +823,18 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
   // ==================== 抓包开关（迷你） ====================
 
   /// CA 拦截弹层「去设置」：打开抓包设置页（可进入「证书管理」）。
-  void _openCaptureSettings() {
-    Navigator.of(context).push(
+  ///
+  /// 返回后重新读取 `capture.config.get`，同步用户可能修改过的抓包配置。
+  Future<void> _openCaptureSettings() async {
+    final builder = widget.captureSettingsBuilder;
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => const ProxyCaptureSettingsPage(),
+        builder: (context) =>
+            builder?.call(context) ?? const ProxyCaptureSettingsPage(),
       ),
     );
+    if (!mounted) return;
+    await _fetchCaptureConfig();
   }
 
   /// 列表页「抓包」迷你开关：开启前复用首页 CA 门控（无根证书则拦截并引导）。
@@ -683,23 +842,28 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
     if (_captureBusy) return;
     final current = _captureEnabled ?? false;
     final next = !current;
-    if (next) {
-      final gate = _caGate;
-      if (gate != null) {
-        final result = await ensureCaptureCaGate(
-          captureCaGet: gate.captureCaGet,
-          onOpenCaptureSettings: _openCaptureSettings,
-        );
-        if (!mounted || !result.allowed) return;
-      }
-    }
-    setState(() {
-      _captureBusy = true;
-      _captureEnabled = next;
-    });
+    // 门控 await 之前即加锁，防止连点重复弹门控/重复下发。
+    setState(() => _captureBusy = true);
     try {
-      final config = (_captureConfig ?? const CaptureConfig())
-          .copyWith(enabled: next);
+      if (next) {
+        final gate = _caGate;
+        if (gate != null) {
+          final result = await ensureCaptureCaGate(
+            captureCaGet: gate.captureCaGet,
+            onOpenCaptureSettings: () => unawaited(_openCaptureSettings()),
+          );
+          if (!mounted) return;
+          if (!result.allowed) {
+            setState(() => _captureBusy = false);
+            return;
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() => _captureEnabled = next);
+      final config = (_captureConfig ?? const CaptureConfig()).copyWith(
+        enabled: next,
+      );
       final applied = await _facade.captureConfigSet(config);
       if (!mounted) return;
       setState(() {
@@ -833,10 +997,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       if (!mounted) return;
       setState(() => _exporting = false);
       final suffix = saved > 1 ? '（CSV + JSON）' : '';
-      AppDialogs.showSuccess(
-        '已导出 ${result.rows} 条请求记录$suffix',
-        title: '导出成功',
-      );
+      AppDialogs.showSuccess('已导出 ${result.rows} 条请求记录$suffix', title: '导出成功');
     } catch (error) {
       if (!mounted) return;
       setState(() => _exporting = false);
@@ -846,15 +1007,19 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
 
   // ==================== 数据叠加（展示层 join，不落盘） ====================
 
-  /// 骨架行 + 孤儿 capture 行（未套用筛选、未截断）。
-  List<ProxyRequestRow> _allRows() => buildProxyRequestRows(
-        requests: _requests,
-        captures: _captures,
-      );
+  /// 骨架行 + 孤儿 capture 行（未套用筛选、未截断）；数据未变时复用缓存。
+  List<ProxyRequestRow> _allRows() {
+    return _allRowsCache ??= buildProxyRequestRows(
+      requests: _requests,
+      captures: _captures,
+    );
+  }
 
   /// 当前窗口经本地筛选后的行（同时转发后端可支持的过滤字段）。
   List<ProxyRequestRow> _visibleRows(List<ProxyRequestRow> allRows) {
-    return visibleProxyRequestRows(
+    final cached = _visibleRowsCache;
+    if (cached != null) return cached;
+    final rows = visibleProxyRequestRows(
       allRows: allRows,
       searchQuery: _searchQuery,
       nowMs: DateTime.now().millisecondsSinceEpoch,
@@ -868,6 +1033,17 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       rangeMs: _rangeMs,
       sortMode: _sortMode,
     );
+    _visibleRowsCache = rows;
+    return rows;
+  }
+
+  void _invalidateDataCache() {
+    _allRowsCache = null;
+    _visibleRowsCache = null;
+  }
+
+  void _invalidateVisibleCache() {
+    _visibleRowsCache = null;
   }
 
   bool get _hasActiveFilters =>
@@ -882,13 +1058,55 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
 
   /// 任一筛选变化：本地重算 + best-effort 后端重拉（转发可支持的字段）。
   void _onFilterChanged() {
-    setState(() {});
+    setState(_invalidateVisibleCache);
     unawaited(_reload(silent: true));
   }
 
-  void _applySearch() => setState(() {});
+  /// 搜索输入防抖：连续输入只在停顿后更新一次查询并重算可见行。
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    final query = value.trim().toLowerCase();
+    _searchDebounce = Timer(_searchDebounceDuration, () {
+      _searchDebounce = null;
+      if (!mounted || query == _searchQuery) return;
+      setState(() {
+        _searchQuery = query;
+        _invalidateVisibleCache();
+      });
+    });
+  }
+
+  /// 应用筛选文本输入防抖（本地筛选，不触发后端重拉）。
+  void _onAppFilterChanged(String value) {
+    _appFilterDebounce?.cancel();
+    final query = value.trim().toLowerCase();
+    _appFilterDebounce = Timer(_searchDebounceDuration, () {
+      _appFilterDebounce = null;
+      if (!mounted || query == _appQuery) return;
+      setState(() {
+        _appQuery = query;
+        _invalidateVisibleCache();
+      });
+    });
+  }
+
+  /// 出站筛选文本输入防抖（本地筛选 + 后端可支持下重拉）。
+  void _onOutboundFilterChanged(String value) {
+    _outboundFilterDebounce?.cancel();
+    final query = value.trim().toLowerCase();
+    _outboundFilterDebounce = Timer(_searchDebounceDuration, () {
+      _outboundFilterDebounce = null;
+      if (!mounted || query == _outboundQuery) return;
+      _outboundQuery = query;
+      _onFilterChanged();
+    });
+  }
 
   void _resetFilters() {
+    _appFilterDebounce?.cancel();
+    _appFilterDebounce = null;
+    _outboundFilterDebounce?.cancel();
+    _outboundFilterDebounce = null;
     _filterAppController.clear();
     _filterOutboundController.clear();
     setState(() {
@@ -900,6 +1118,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       _appQuery = '';
       _outboundQuery = '';
       _rangeMs = 0;
+      _invalidateVisibleCache();
     });
   }
 
@@ -931,7 +1150,10 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       ],
     );
     if (selected == null || !mounted) return;
-    setState(() => _sortMode = selected);
+    setState(() {
+      _sortMode = selected;
+      _invalidateVisibleCache();
+    });
   }
 
   /// 长按行：复制域名 / URL、分享文本、删除该抓包记录。
@@ -1025,6 +1247,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
         _captures = _captures
             .where((item) => item.recordId != capture.recordId)
             .toList();
+        _invalidateDataCache();
       });
       AppDialogs.showSuccess('已删除该记录');
       await _reload(silent: true);
@@ -1047,7 +1270,10 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       content: StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           void sync(VoidCallback change) {
-            setState(change);
+            setState(() {
+              change();
+              _invalidateVisibleCache();
+            });
             setSheetState(() {});
             unawaited(_reload(silent: true));
           }
@@ -1114,11 +1340,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
                 child: TextField(
                   key: const Key('requests_filter_app'),
                   controller: _filterAppController,
-                  onChanged: (value) {
-                    setState(() {
-                      _appQuery = value.trim().toLowerCase();
-                    });
-                  },
+                  onChanged: _onAppFilterChanged,
                   decoration: const InputDecoration(
                     isDense: true,
                     hintText: '包名 / 应用名 / UID 子串',
@@ -1131,10 +1353,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
                 child: TextField(
                   key: const Key('requests_filter_outbound'),
                   controller: _filterOutboundController,
-                  onChanged: (value) {
-                    _outboundQuery = value.trim().toLowerCase();
-                    _onFilterChanged();
-                  },
+                  onChanged: _onOutboundFilterChanged,
                   decoration: const InputDecoration(
                     isDense: true,
                     hintText: '出站子串',
@@ -1146,7 +1365,9 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
                 title: '时间范围',
                 child: _FilterChips<int>(
                   keyPrefix: 'requests_filter_range',
-                  options: _rangeOptions.map((option) => option.rangeMs).toList(),
+                  options: _rangeOptions
+                      .map((option) => option.rangeMs)
+                      .toList(),
                   selected: _rangeMs,
                   labelOf: (value) => _rangeOptions
                       .firstWhere((option) => option.rangeMs == value)
@@ -1159,8 +1380,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
                 label: const Text('仅错误'),
                 avatar: const Icon(TablerIcons.alert_triangle),
                 selected: _errorsOnly,
-                onSelected: (value) =>
-                    sync(() => _errorsOnly = value),
+                onSelected: (value) => sync(() => _errorsOnly = value),
               ),
             ],
           );
@@ -1225,9 +1445,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(
-            child: _buildTopChips(context, allRows.length),
-          ),
+          SliverToBoxAdapter(child: _buildTopChips(context, allRows.length)),
           SliverToBoxAdapter(child: _buildSearchBar(context)),
           SliverToBoxAdapter(child: _buildAnalysis(context)),
           ..._buildContentSlivers(context, allRows),
@@ -1320,10 +1538,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
             child: TextField(
               key: const Key('requests_search'),
               controller: _searchController,
-              onChanged: (value) {
-                _searchQuery = value.trim().toLowerCase();
-                _applySearch();
-              },
+              onChanged: _onSearchChanged,
               decoration: const InputDecoration(
                 isDense: true,
                 hintText: '域名 / IP / 方法 / 路径',
@@ -1420,10 +1635,12 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
       0,
       (sum, record) => sum + record.uploadBytes + record.downloadBytes,
     );
-    final active =
-        records.where((record) => record.closeReason == 'open').length;
-    final unknownDomains =
-        records.where((record) => !record.domainKnown).length;
+    final active = records
+        .where((record) => record.closeReason == 'open')
+        .length;
+    final unknownDomains = records
+        .where((record) => !record.domainKnown)
+        .length;
     final unknownRatio = records.isEmpty
         ? 0
         : ((unknownDomains / records.length) * 100).round();
@@ -1553,9 +1770,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
           child: ProxyRequestsEmptyState(
             icon: hasAny ? TablerIcons.filter_off : TablerIcons.history_off,
             title: hasAny ? '无匹配请求' : '暂无请求记录',
-            message: hasAny
-                ? '当前筛选条件没有匹配的请求。'
-                : '调试引擎尚未采集到请求。',
+            message: hasAny ? '当前筛选条件没有匹配的请求。' : '代理引擎尚未采集到请求。',
           ),
         ),
       ];
@@ -1623,9 +1838,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
             color: theme.colorScheme.primary,
           ),
           const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text('实时请求', style: theme.textTheme.titleSmall),
-          ),
+          Expanded(child: Text('实时请求', style: theme.textTheme.titleSmall)),
           Text(
             '$count',
             style: theme.textTheme.labelMedium?.copyWith(
@@ -1674,8 +1887,7 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
           onSaveToDebug: binder.onSaveToDebug,
           onCreateRewriteRule: binder.onCreateRewriteRule,
           onUseAsRewriteResponse: binder.onUseAsRewriteResponse,
-          onResendToDebug: (detail) =>
-              unawaited(_resendToRequestDebug(detail)),
+          onResendToDebug: (detail) => unawaited(_resendToRequestDebug(detail)),
         ),
       ),
     );

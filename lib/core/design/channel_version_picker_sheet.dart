@@ -30,12 +30,14 @@ class ChannelVersionPickerSheet {
     Future<List<BuildOption>> Function({
       required String version,
       required String env,
-    })? onBuildHistory,
+    })?
+    onBuildHistory,
     void Function(
       BuildOption build, {
       required String version,
       required String env,
-    })? onBuildSelect,
+    })?
+    onBuildSelect,
     Future<List<VersionOption>> Function(String env)? onEnvChanged,
   }) {
     return AppSheet.showCustom<VersionSelection>(
@@ -116,14 +118,16 @@ class _ChannelVersionPickerSheet extends StatefulWidget {
   final Future<List<BuildOption>> Function({
     required String version,
     required String env,
-  })? onBuildHistory;
+  })?
+  onBuildHistory;
 
   /// 选中某个历史构建 → 下载；携带该行所属 version/env（多行展开时不复用最近展开）
   final void Function(
     BuildOption build, {
     required String version,
     required String env,
-  })? onBuildSelect;
+  })?
+  onBuildSelect;
   final Future<List<VersionOption>> Function(String env)? onEnvChanged;
 
   @override
@@ -131,7 +135,8 @@ class _ChannelVersionPickerSheet extends StatefulWidget {
       _ChannelVersionPickerSheetState();
 }
 
-class _ChannelVersionPickerSheetState extends State<_ChannelVersionPickerSheet> {
+class _ChannelVersionPickerSheetState
+    extends State<_ChannelVersionPickerSheet> {
   late String _selectedEnv;
   String? _selectedVersion;
 
@@ -240,12 +245,8 @@ class _ChannelVersionPickerSheetState extends State<_ChannelVersionPickerSheet> 
   void _confirm() {
     final version = _selectedVersion;
     if (version == null) return;
-    Navigator.of(context).pop(
-      VersionSelection(
-        env: _selectedEnv,
-        version: version,
-      ),
-    );
+    Navigator.of(context)
+        .pop(VersionSelection(env: _selectedEnv, version: version));
   }
 
   @override
@@ -262,124 +263,120 @@ class _ChannelVersionPickerSheetState extends State<_ChannelVersionPickerSheet> 
       // 版本列表自带滚动区，故关闭外层滚动以免嵌套。
       maxHeightFactor: 0.7,
       scrollable: false,
+      // 头部固定区和版本列表不再各自加左右 XL；统一由内容卡片默认
+      // margin 8 + padding 12 = 20 对齐标题区，避免双重留白。
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // ===== 固定头部：env chips =====
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.xl,
-              0,
-              AppSpacing.xl,
-              0,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // env 独立选择（chips）：与标签同行排布，保持紧凑
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(
-                      '环境',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // env 独立选择（chips）：与标签同行排布，保持紧凑
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Text(
+                    '环境',
+                    style: textTheme.labelLarge?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
                     ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: Wrap(
-                        spacing: AppSpacing.sm,
-                        runSpacing: AppSpacing.xs,
-                        children: [
-                          for (final env in widget.envs)
-                            ChoiceChip(
-                              label: Text(env),
-                              selected: _selectedEnv == env,
-                              onSelected: (_) => _selectEnv(env),
-                              selectedColor: colorScheme.secondaryContainer,
-                              checkmarkColor: colorScheme.onSecondaryContainer,
-                              labelStyle: textTheme.labelSmall,
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                    AppRadius.radiusButton),
-                                side: BorderSide(
-                                  color: _selectedEnv == env
-                                      ? colorScheme.secondary
-                                      : colorScheme.outlineVariant,
-                                ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        for (final env in widget.envs)
+                          ChoiceChip(
+                            label: Text(env),
+                            selected: _selectedEnv == env,
+                            onSelected: (_) => _selectEnv(env),
+                            selectedColor: colorScheme.secondaryContainer,
+                            checkmarkColor: colorScheme.onSecondaryContainer,
+                            labelStyle: textTheme.labelSmall,
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.radiusButton,
+                              ),
+                              side: BorderSide(
+                                color: _selectedEnv == env
+                                    ? colorScheme.secondary
+                                    : colorScheme.outlineVariant,
                               ),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                // 版本标题
-                Text(
-                  '版本',
-                  style: textTheme.labelLarge?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
                   ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              // 版本标题
+              Text(
+                '版本',
+                style: textTheme.labelLarge?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
                 ),
-                const SizedBox(height: AppSpacing.sm),
-              ],
-            ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
           ),
 
           // ===== 版本列表（独立滚动区）=====
           Expanded(
             child: _loadingEnv
-                ? const Center(
-                    child: AppLoading(size: AppLoadingSize.small),
-                  )
+                ? const Center(child: AppLoading(size: AppLoadingSize.small))
                 : filtered.isEmpty
-                    ? Center(
-                        child: Text(
-                          '该环境暂无版本',
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: AppSpacing.onlyHorizontalXL,
-                        itemCount: filtered.length,
-                        itemBuilder: (context, index) {
-                          final version = filtered[index];
-                          return Column(
-                            children: [
-                              _VersionRow(
-                                version: version,
-                                isSelected:
-                                    _selectedVersion == version.version,
-                                isLoading: _loadingHistoryKey ==
-                                    _historyKey(
-                                        version.version, _selectedEnv),
-                                history: _history[_historyKey(
-                                    version.version, _selectedEnv)],
-                                onTap: () => setState(() {
-                                  _selectedVersion = version.version;
-                                }),
-                                onHistoryTap: () => _loadHistory(version),
-                                onBuildSelect: widget.onBuildSelect == null
-                                    ? null
-                                    : (build) => widget.onBuildSelect!(
-                                          build,
-                                          version: version.version,
-                                          env: _selectedEnv,
-                                        ),
-                              ),
-                              const Divider(height: 1),
-                            ],
-                          );
-                        },
+                ? Center(
+                    child: Text(
+                      '该环境暂无版本',
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
                       ),
+                    ),
+                  )
+                : ListView.builder(
+                    // 卡片内边距已提供左右 12，列表不再叠加水平 padding。
+                    padding: EdgeInsets.zero,
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final version = filtered[index];
+                      return Column(
+                        children: [
+                          _VersionRow(
+                            version: version,
+                            isSelected: _selectedVersion == version.version,
+                            isLoading:
+                                _loadingHistoryKey ==
+                                _historyKey(version.version, _selectedEnv),
+                            history:
+                                _history[_historyKey(
+                                  version.version,
+                                  _selectedEnv,
+                                )],
+                            onTap: () => setState(() {
+                              _selectedVersion = version.version;
+                            }),
+                            onHistoryTap: () => _loadHistory(version),
+                            onBuildSelect: widget.onBuildSelect == null
+                                ? null
+                                : (build) => widget.onBuildSelect!(
+                                    build,
+                                    version: version.version,
+                                    env: _selectedEnv,
+                                  ),
+                          ),
+                          const Divider(height: 1),
+                        ],
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -433,9 +430,7 @@ class _VersionRow extends StatelessWidget {
               children: [
                 // 单选圆点
                 Icon(
-                  isSelected
-                      ? TablerIcons.circle_dot
-                      : TablerIcons.circle,
+                  isSelected ? TablerIcons.circle_dot : TablerIcons.circle,
                   size: AppTypography.iconMD,
                   color: isSelected
                       ? colorScheme.primary
@@ -527,8 +522,6 @@ class _BuildRow extends StatelessWidget {
     return '${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
         '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
   }
-
-  
 
   @override
   Widget build(BuildContext context) {

@@ -40,16 +40,9 @@ Future<List<String>?> showMoreActionsSheet(
   required List<String> currentTags,
   required List<MoreActionItem> actions,
 }) {
-  return showModalBottomSheet<List<String>>(
+  return AppSheet.showCustom<List<String>>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Theme.of(context).colorScheme.dialogSurface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(
-        top: Radius.circular(AppRadius.radiusSheet),
-      ),
-    ),
-    builder: (context) => _MoreActionsSheet(
+    builder: (_) => _MoreActionsSheet(
       appName: appName,
       presetTags: presetTags,
       currentTags: currentTags,
@@ -145,179 +138,138 @@ class _MoreActionsSheetState extends State<_MoreActionsSheet> {
     final textTheme = Theme.of(context).textTheme;
 
     // 自定义标签 = 已选中且不在预置列表中的标签（预置标签通过 FilterChip 展示选中态）
-    final customTags =
-        _selectedTags.where((t) => !widget.presetTags.contains(t)).toList();
+    final customTags = _selectedTags
+        .where((t) => !widget.presetTags.contains(t))
+        .toList();
 
-    return Padding(
-      // 键盘弹出时上推面板，避免输入框被遮挡
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: AppSpacing.allXL,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 标题
-              Text(
-                widget.appName,
-                style: textTheme.titleLarge?.copyWith(
-                  fontWeight: AppTypography.weightSemiBold,
-                ),
+    return AppSheetScaffold(
+      title: widget.appName,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 预置分类
+          if (widget.presetTags.isNotEmpty) ...[
+            Text(
+              '预置分类',
+              style: textTheme.labelLarge?.copyWith(
+                color: colorScheme.onSurfaceVariant,
               ),
-              const SizedBox(height: AppSpacing.lg),
-
-              // 预置分类
-              if (widget.presetTags.isNotEmpty) ...[
-                Text(
-                  '预置分类',
-                  style: textTheme.labelLarge?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.xs,
-                  children: [
-                    for (final tag in widget.presetTags)
-                      FilterChip(
-                        label: Text(tag),
-                        selected: _selectedTags.contains(tag),
-                        onSelected: (_) => _togglePreset(tag),
-                        selectedColor: colorScheme.secondaryContainer,
-                        checkmarkColor: colorScheme.onSecondaryContainer,
-                        // 紧凑小巧：缩小高度/内边距/字号，视觉更精致
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        labelPadding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm,
-                        ),
-                        labelStyle: textTheme.labelSmall,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            AppRadius.radiusButton,
-                          ),
-                          side: BorderSide(
-                            color: _selectedTags.contains(tag)
-                                ? colorScheme.secondary
-                                : colorScheme.outlineVariant,
-                          ),
-                        ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final tag in widget.presetTags)
+                  FilterChip(
+                    label: Text(tag),
+                    selected: _selectedTags.contains(tag),
+                    onSelected: (_) => _togglePreset(tag),
+                    selectedColor: colorScheme.secondaryContainer,
+                    checkmarkColor: colorScheme.onSecondaryContainer,
+                    // 紧凑小巧：缩小高度/内边距/字号，视觉更精致
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelPadding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                    ),
+                    labelStyle: textTheme.labelSmall,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        AppRadius.radiusButton,
                       ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.lg),
+                      side: BorderSide(
+                        color: _selectedTags.contains(tag)
+                            ? colorScheme.secondary
+                            : colorScheme.outlineVariant,
+                      ),
+                    ),
+                  ),
               ],
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
 
-              // 自定义标签输入
-              TextField(
-                controller: _inputController,
-                decoration: InputDecoration(
-                  hintText: '自定义标签',
-                  hintStyle: textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                  suffixIcon: IconButton(
-                    icon: const Icon(TablerIcons.plus),
-                    tooltip: '添加标签',
-                    onPressed: _addCustomTag,
-                  ),
-                  isDense: true,
-                ),
-                onSubmitted: (_) => _addCustomTag(),
+          // 自定义标签输入
+          TextField(
+            controller: _inputController,
+            decoration: InputDecoration(
+              hintText: '自定义标签',
+              hintStyle: textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
               ),
+              suffixIcon: IconButton(
+                icon: const Icon(TablerIcons.plus),
+                tooltip: '添加标签',
+                onPressed: _addCustomTag,
+              ),
+              isDense: true,
+            ),
+            onSubmitted: (_) => _addCustomTag(),
+          ),
 
-              // 自定义标签（可移除，横向滑动填充避免过多标签超出边界）
-              if (customTags.isNotEmpty) ...[
-                const SizedBox(height: AppSpacing.md),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final tag in customTags) ...[
-                        InputChip(
-                          label: Text(tag),
-                          onDeleted: () => _removeTag(tag),
-                          backgroundColor: colorScheme.secondaryContainer,
-                          deleteIconColor: colorScheme.onSecondaryContainer,
-                          labelStyle: textTheme.labelSmall?.copyWith(
-                            color: colorScheme.onSecondaryContainer,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: AppSpacing.xxl),
-
-              // 分隔线 + 动作宫格（actions 为空时整块隐藏）
-              if (widget.actions.isNotEmpty) ...[
-                const Divider(),
-                const SizedBox(height: AppSpacing.lg),
-                Text(
-                  '操作',
-                  style: textTheme.labelLarge?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                GridView.count(
-                  crossAxisCount: 4,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: AppSpacing.sm,
-                  crossAxisSpacing: AppSpacing.sm,
-                  childAspectRatio: 1.1,
-                  children: [
-                    for (final action in widget.actions)
-                      _ActionTile(
-                        action: action,
-                        onTap: () => _runAction(action),
-                      ),
-                  ],
-                ),
-              ],
-
-              const SizedBox(height: AppSpacing.lg),
-
-              // 操作按钮
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          // 自定义标签（可移除，横向滑动填充避免过多标签超出边界）
+          if (customTags.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
                 children: [
-                  TextButton(
-                    onPressed: _clearAll,
-                    child: const Text('清空'),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('取消'),
+                  for (final tag in customTags) ...[
+                    InputChip(
+                      label: Text(tag),
+                      onDeleted: () => _removeTag(tag),
+                      backgroundColor: colorScheme.secondaryContainer,
+                      deleteIconColor: colorScheme.onSecondaryContainer,
+                      labelStyle: textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSecondaryContainer,
                       ),
-                      const SizedBox(width: AppSpacing.sm),
-                      FilledButton(
-                        onPressed: _confirm,
-                        child: const Text('确定'),
-                      ),
-                    ],
-                  ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
                 ],
               ),
-            ],
-          ),
-        ),
+            ),
+          ],
+
+          // 分隔线 + 动作宫格（actions 为空时整块隐藏）
+          if (widget.actions.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.lg),
+            const Divider(),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              '操作',
+              style: textTheme.labelLarge?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            GridView.count(
+              crossAxisCount: 4,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: AppSpacing.sm,
+              crossAxisSpacing: AppSpacing.sm,
+              childAspectRatio: 1.1,
+              children: [
+                for (final action in widget.actions)
+                  _ActionTile(action: action, onTap: () => _runAction(action)),
+              ],
+            ),
+          ],
+        ],
       ),
+      actions: [
+        TextButton(onPressed: _clearAll, child: const Text('清空')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _confirm, child: const Text('确定')),
+      ],
     );
   }
 }

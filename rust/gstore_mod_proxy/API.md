@@ -46,11 +46,18 @@ call(instance, method, payload, payload_len, out_data, out_len) -> c_int
 | `init()` | process-global init; no side effects in Todo 2 |
 | `create(config)` | `config` = `ModuleContext` JSON (`data_dir`/`cache_dir`/`db_path`/`abi`/`app_version`); returns `instance_id`. **No threads spawned in Todo 2.** |
 | `call(instance, method, payload)` | dispatch table below |
-| `cancel(instance, requestId)` | cancels an in-flight long call; no-op until streaming work lands |
+| `cancel(instance, requestId)` | **best-effort, instance-scoped**: signals every in-flight long operation currently registered for the instance (`node.delay_test` / subscription `import_url` / `profile.refresh` / `profile.refresh_all`). The C ABI does not correlate requests, so `requestId` is accepted for logging only and ignored for matching. Cancelled operations return structured errors (`PROXY_SUB_FETCH_FAILED` with a `cancelled...` message, per-node `cancelled` delay results) and never panic; cancelling with nothing in flight succeeds as a no-op |
 | `destroy(instance)` | idempotent; tears down instance state (fd/thread teardown arrives in Todo 6) |
 | `shutdown()` | clears all instances |
 | `alloc` / `free` | module-owned memory; host must free module output with module `free` |
 | `on_event(moduleId, kind, data)` | host → module downlink (v2); consumed kinds below |
+
+`cancel(instance, requestId)` is **best-effort and instance-wide** rather than a
+single-call cancellation: the host call carries no operation/request correlation,
+so all cancellable operations active on that instance at the moment of the call
+are signalled. `profile.refresh_all` checks cancellation between profiles and
+returns the results/skips already collected; subscription fetches abort
+promptly across connect/TLS/write/read/redirect and surface `PROXY_SUB_FETCH_FAILED`.
 
 ### Envelope status codes used by this module
 
@@ -97,7 +104,7 @@ failure burst, the verbatim last failure and the pending backoff (all process-gl
 { "ok": true, "data": {
   "module": "proxy", "moduleVersion": "0.1.0", "apiVersion": 1,
   "minHostAbi": 3, "hostAbi": 3,
-  "meowRev": "0e718f587442caaac00b221efc91c84907aeb0e0",
+  "meowRev": "dfc021b3678d1c042c78fc3f88493f56b6efa769",
   "targetArch": "aarch64"
 } }
 ```
@@ -106,7 +113,7 @@ failure burst, the verbatim last failure and the pending backoff (all process-gl
 
 | method | request | data |
 |---|---|---|
-| `core.start` | `{ "mode": "off"\|"vpn"\|"lanProxy", "profileId"?: string, "stack"?: string, "mtu"?: number, "dns"?: object, "rules"?: [string] }` | `{ "state":"running"\|"stopped", "mode":"vpn", "instanceId": number, "spawned": bool, "idempotent": bool, "profileId"?: string, "proxies"?: number, "groups"?: number, "rules"?: number, "overlays"?: { "stack": string, "mtu": number }, "warnings"?: [Warning] }` |
+| `core.start` | `{ "mode": "off"\|"vpn"\|"lanProxy", "profileId"?: string, "stack"?: string, "mtu"?: number, "dns"?: object, "rules"?: [string], "timezoneOffsetSeconds"?: number }` | `{ "state":"running"\|"stopped", "mode":"vpn", "instanceId": number, "spawned": bool, "idempotent": bool, "profileId"?: string, "proxies"?: number, "groups"?: number, "rules"?: number, "overlays"?: { "stack": string, "mtu": number }, "warnings"?: [Warning] }` |
 | `core.stop` | *(none)* | `{ "state": "stopped", "mode": "off", "previous": "vpn", "idempotent": false }` |
 | `core.restart` | same as `core.start` | `{ "state":"running", "mode":"vpn", "spawned": bool, "restarted": true, ... }` |
 | `core.set_mode` | `{ "mode": "off"\|"vpn"\|"lanProxy" }` | `{ "ok": true, "mode": "vpn", "previous": "off", "idempotent": bool, "state": "running" }` |
@@ -430,6 +437,14 @@ generated config with `"applied": false` (mirrors `node.list`, which never
 errors when stopped), so a subscription switch made while disconnected still
 reaches the offline `node.select` / `node.delay_test` paths.
 
+Generated YAML includes `ipv6: true|false` from the stored profile's top-level
+`ipv6` flag (default `true`); the `profile.import_*` canonical model carries it
+as `ipv6` (`null`/absent when the source did not specify it). `GenerateRequest`
+(and `core.start`/`config.apply`/`profile.export_clash`) accept
+`timezoneOffsetSeconds` for the traffic ledger's local day buckets. The engine
+also enables meow's connection notes (`connection-notes: true` semantics) so
+`conn.detail` can return the per-connection trace.
+
 Template guarantees are in §13.
 
 ### 2.6 `node.*` — selection & latency (Todo 10)
@@ -439,6 +454,7 @@ Template guarantees are in §13.
 | `node.select` | `{ "group": string, "node": string }` | `{ "ok": true, "group": string, "node": string, "active": string }` |
 | `node.delay_test` | `{ "node"?: string, "group"?: string, "targets"?: [string], "url"?: string, "expectedStatus"?: string, "timeoutMs"?: 10000 }` | `{ "results": [ DelayResult ], "url": string, "timeoutMs": number, "group"?: string }` |
 | `node.list` | *(none)* | `{ "engineRunning": bool, "groups": [NodeGroupInfo], "current": NodeCurrent\|null }` |
+| `node.probe` | `{ "node": string, "kind": "http-get"\|"udp-latency"\|"nat"\|"download"\|"upload", "arg"?: string }` | `{ "node": string, "kind": string, "ok": true, "result": object }` \| `{ "node": string, "kind": string, "ok": false, "code": string, "error": string }` |
 
 `node.list` is the **read-only live selection view** used by the home status
 card's 「当前节点」 row. It never errors when the engine is stopped: with no live
@@ -514,6 +530,19 @@ Selector precedence for the probe set: `group` (optionally narrowed by `node`) �
 own per-node `not found` result rather than failing the whole call, and a call
 with an empty/absent probe selector is `INVALID_ARGUMENT` (422).
 
+`node.probe` runs one diagnostic probe through the named node's adapter directly
+(rules are bypassed). `http-get` performs an HTTP(S) GET of `arg` (default
+`https://www.gstatic.com/generate_204`) and returns `result.status`/`result.body`
+(body capped at 64 KiB); `udp-latency` measures the first DNS reply over the
+node's UDP relay (`result.ms`); `nat` runs RFC 5780 STUN mapping/filtering
+discovery (`result.mapping`, `result.filtering`, `result.mapped`, `result.server`,
+`result.note`); `download`/`upload` report a Cloudflare speed-test sample
+(`result.bytes`, `result.ms`). Probe failures are data (`ok:false` with `code`
+such as `timeout`, `udp-unsupported`, `failed`, `bad-request`, `no-reply`), not
+module errors. A missing node is `PROXY_NODE_NOT_FOUND`; with a stopped engine
+the probe is built from the stored profile, or `PROXY_NOT_CONFIGURED` when no
+profile is stored.
+
 ### 2.7 `dns.*` — resolver settings & cache (Todo 8)
 
 | method | request | data |
@@ -528,6 +557,18 @@ rebuilds the meow resolver, and installs it. Invalid nameserver/DoH/DoT URLs,
 a bad fake-IP range, or an empty nameserver list return
 `PROXY_DNS_CONFIG_INVALID` (422). `dns.clear_cache` also flushes every fake-IP
 allocation.
+
+Rebuilding preserves resolver state: when the new config keeps the same fake-IP
+range (v4/v6), meow's existing `Pool` is reused instead of allocating a fresh
+cursor (clients holding fake-IP answers keep reversing correctly); the reverse
+cache is snapshotted into the new resolver and the module's recent mapping ring
+is carried over. If configured upstreams fail to bootstrap (for example an
+unreachable DoH/DoT upstream or a non-plain `defaultNameservers` entry), the
+resolver is rebuilt once over the built-in plain-UDP pool
+(`223.5.5.5`, `119.29.29.29`, fallback `1.1.1.1`, `8.8.8.8`) while keeping the
+requested mode/fake-IP/hosts/ipv6 settings; the `dns.get` `stats` object then
+reports `bootstrapFallback: true`. The same fallback applies to
+`ensure_engine` on engine start rather than degrading to an empty resolver.
 
 `DnsConfig` (all fields optional on input; `dns.get` returns the effective set):
 
@@ -587,6 +628,18 @@ side channel only — the datapath never waits on it.
 | `log.get` | `{ "sinceCursor"?: 0, "limit"?: 200, "level"?: "debug"\|"info"\|"warn"\|"error" }` | `LogPage` |
 | `log.set_level` | `{ "level": "debug"\|"info"\|"warn"\|"error" }` | `{ "ok": true, "level": "info" }` |
 | `log.clear` | *(none)* | `{ "ok": true }` |
+| `logbook.get` | `{ "limit"?: number, "before"?: number, "since"?: number, "level"?: "info"\|"warning"\|"error", "kind"?: string, "subject"?: string }` | `{ "enabled": bool, "entries": [LogbookEntry], "rev": number, "more": bool }` |
+| `logbook.clear` | *(none)* | `{ "ok": true }` |
+
+`logbook.*` reads the persistent meow logbook at `<data_dir>/logbook` (7-day
+retention, 2 MiB cap): notable engine/control-plane events (`engine.start`,
+`engine.stop`, `engine.unclean-exit`, `config.change`, `subscription.update`,
+`network.interface`, …), never user destinations. `logbook.get` filters by level
+(minimum), kind/area, subject, and pages with `before` (older than id) or polls
+with `since` (written after rev); entries are newest first and are meow's
+`Entry` objects (`id`, `rev`, `time`, `last?`, `count`, `kind`, `level`,
+`subject?`, `message`, `fields?`). `logbook.clear` removes entries and records a
+`logbook.cleared` marker.
 
 `log.get` returns retained records with a cursor **strictly greater** than
 `sinceCursor`, oldest first, capped at `limit` (clamped to N). Pass the returned
@@ -651,6 +704,28 @@ same record is emitted as the `proxy.dns` event.
 | `stats.traffic.get` | `{ "topDomains"?: 5 }` | `TrafficSnapshot` |
 | `stats.get` (alias) | as `stats.domain.get` | `DomainPage` |
 | `stats.reset` (alias) | as `stats.domain.reset` | `{ "ok": true, "cleared": 0 }` |
+| `stats.ledger.get` | `{ "from"?: "YYYY-MM-DD", "to"?: "YYYY-MM-DD", "by"?: "host"\|"app"\|"policy"\|"interface", "host"?: string, "app"?: string, "policy"?: string, "interface"?: string }` | `{ "enabled": bool, "from": string, "to": string, "by": string, "upload": number, "download": number, "requests": number, "rows": [LedgerRow] }` |
+| `stats.ledger.clear` | *(none)* | `{ "ok": true }` |
+
+`stats.ledger.get` answers from the persistent 62-day traffic ledger at
+`<data_dir>/traffic` (one row per local day × host/app/policy/interface).
+`from`/`to` default to the last 30 local days (inclusive); ranges are capped at
+731 days and invalid dates return `PROXY_LEDGER_QUERY_INVALID` (422). Rows are
+ordered largest total first:
+
+```json
+{ "name": "example.com", "upload": 0, "download": 0, "requests": 0,
+  "viaUpload": 0, "viaDownload": 0, "viaRequests": 0 }
+```
+
+`via*` is non-zero only when grouping by `policy` and the flow's
+`dialer-proxy` hop was carried through that policy. `enabled:false` together
+with an empty report is returned only on an unreadable directory. The ledger is
+flushed every 60 s, on interface changes, on clear, and when the engine stops;
+`<dataDir>/logbook` and `<dataDir>/traffic` are also fed by engine lifecycle and
+network-change events. `stats.ledger.clear` clears the ledger and its pending
+counters. Timezone for local days defaults to UTC and is set from
+`core.start`/`config.apply` `timezoneOffsetSeconds`.
 
 `DomainPage`:
 ```json
@@ -723,6 +798,7 @@ fake-IP or sniffed domain is attributed when known.
 | method | request | data |
 |---|---|---|
 | `conn.list` | `{ "offset"?: 0, "limit"?: 256, "domain"?: string, "outbound"?: string }` | `ConnPage` |
+| `conn.detail` | `{ "id": string }` | `{ "connection": ConnInfo, "closed": bool, "end"?: string, "notes": [string], "ipInfo"?: { "country"?: string, "asn"?: number, "org"?: string } }` |
 | `conn.close` | `{ "id": string }` | `{ "ok": true, "id": string, "closed": bool, "alreadyClosed": bool }` |
 | `conn.close_all` | *(none)* | `{ "ok": true, "closed": 0 }` |
 
@@ -740,16 +816,37 @@ fake-IP or sniffed domain is attributed when known.
   "offset": 0, "limit": 256, "hasMore": false, "capacity": 1024 }
 ```
 
-Byte accounting and the connection lifecycle are **meow's**: every TCP flow is
-inserted into `Statistics::connections` (a live `DashMap<Uuid, ConnectionInfo>`
-keyed by UUID) by `tcp::route_inbound_tcp`, counters are bumped by the relay, and
-the entry is removed when the flow ends. The module keeps a **bounded
-projection** rebuilt from that table on every `conn.list`, capped at
-`capacity = 1024`; if more than the cap are live the oldest-started entries are
-dropped from the view (meow still accounts their bytes). `startedAtMs` is parsed
-from meow's RFC3339 `ConnectionInfo.start`. `outbound` is the first proxy in
-meow's connection `chains` (else `DIRECT`). Only TCP flows are tracked; UDP
-sessions live in meow's NAT table and are not in `conn.list`.
+Byte accounting and the connection lifecycle are **meow's**: every TCP flow and
+(since meow 0.31) every controller-visible UDP flow is inserted into
+`Statistics::connections` (a live `DashMap<Uuid, ConnectionInfo>` keyed by
+UUID). TCP rows are filed by `tcp::route_inbound_tcp` and UDP rows by
+`dial_udp_tracked`/`begin_udp_flow`; counters are bumped by the relay /
+`CountedPacketConn`, and the entry is removed when the flow ends or its NAT
+session is closed. The module keeps a **bounded projection** rebuilt from that
+table on every `conn.list`, capped at `capacity = 1024`; if more than the cap
+are live the oldest-started entries are dropped from the view (meow still
+accounts their bytes). `startedAtMs` is parsed from meow's RFC3339
+`ConnectionInfo.start`. `outbound` is the first proxy in meow's connection
+`chains` (else `DIRECT`). `rule` is reported in the config spelling
+(`DOMAIN-SUFFIX`, `MATCH`, …): meow 0.31 returns mihomo display names
+(`DomainSuffix`, `Match`), and `conn.rs` normalizes known rule types back to
+`RuleType::as_str` for a byte-compatible wire contract.
+
+**UDP connections.** `network` is `"udp"` for a UDP NAT session; its upload /
+download counters are the datagrams counted by meow's `CountedPacketConn`.
+`conn.close` on a UDP id calls `Statistics::close_connection`, which removes the
+row **and** closes the matching NAT session (`udp_nat` binding), so the next
+datagram for that `(src, dst)` starts a fresh flow. `conn.close_all` closes both
+TCP and UDP rows/sessions. Outbound datagrams are dialed by
+`meow_tunnel::udp::handle_udp`; a per-session reply reader (borrowed from
+meow-android's tun2socks loop) reads `UdpSession::conn` and writes replies back
+to the TUN via the lwIP `UdpSendHalf`, using the original destination as the
+reply source so fake-IP and proxied reply addresses match the client socket.
+Readers are pinned across idle-check ticks (stream-framed packet conns must not
+have a read cancelled mid-datagram) and exit when the NAT session leaves the
+table, goes idle (`DEFAULT_UDP_IDLE`), or the datapath shuts down. TCP-only TLS/HTTP capture and request-body recording
+(§9.8) are unchanged; a UDP flow is visible/trackable in the connection list but
+not decrypted or sniffed.
 
 **Ids.** `ConnInfo.id` is meow's `ConnectionInfo.id` rendered as an opaque
 canonical **UUID string** (v4). It is stable for the life of the flow and is the
@@ -789,6 +886,17 @@ cannot crash the tunnel loop. Semantics:
 `conn.close_all` signals every tracked flow, marks them all closed, returns the
 count, and emits a single `proxy.conn` event with `action:"close_all"` when it
 closed at least one.
+
+**`conn.detail`.** Answers from meow's `Statistics::connection_detail` for a
+live or recently closed connection (not-found/unknown id →
+`PROXY_CONN_NOT_FOUND`; malformed/non-UUID id → `INVALID_ARGUMENT`). `notes` is
+the ordered per-connection trace recorded by meow when connection notes are
+enabled (fake-IP reversal, DNS lookups, matched rule, dial, close); `closed`
+and `end` (RFC3339) are set for a connection retained in the recently-closed
+ring. `ipInfo` is an **offline** lookup of the destination IP against
+`<data_dir>/geo/country.mmdb` and `<data_dir>/geo/GeoLite2-ASN.mmdb` (country
+ISO code, ASN number, organisation); it is omitted when the databases are
+absent or the IP is not found, and no network I/O is performed.
 
 ### 2.11 `rules.*` — rule set (Todo 9)
 
@@ -1032,7 +1140,7 @@ envelope (`core.*`, `stats.*`, `conn.*`) and module events.
 | `dstIp` | string | bare IP (IPv6 without brackets) |
 | `dstPort` | number | destination port |
 | `src` | string | `ip:port` |
-| `network` | string | `"tcp"` / `"udp"` (production capture is TCP-only, §2.10) |
+| `network` | string | `"tcp"` / `"udp"` (both tracked since meow 0.31, §2.10; TLS/HTTP capture remains TCP-only) |
 | `uid` | number? | owning Android UID; `null` when unknown |
 | `packages` | string[] | packages for `uid` |
 | `uidState` | string | `"known"` / `"pending"` / `"unknown"` |
@@ -1599,14 +1707,22 @@ side filters on the `proxy.` prefix. `instanceId` is always present.
 > The Dart event registry therefore excludes `proxy.log` even though the log
 > records themselves are typed (`LogRecord`).
 
-## 4. Host → module events (`on_event`)
+## 4. Host → module events
+
+`vpn.network_changed` (Kotlin `nativeVpnEvent("network_changed", detail)`):
+`detail` is a JSON object `{ "event": "available"|"lost", "interface":
+"Wi-Fi"|"Cellular"|"Ethernet"|"Other"|"None" }`. The proxy module flushes
+meow's outbound-interface state (`Tunnel::flush_for_outbound_interface_change`:
+reachable adapter pools, tracked TCP flows, UDP sessions, pooled DNS), updates
+the traffic-ledger interface label, and records a `network.interface` logbook
+event. `on_event(moduleId, kind, data)` consumes:
 
 | kind | payload | meaning |
 |---|---|---|
 | `db.changed` | `{ "type": string, "data": any }` | data-store change |
 | `module.lifecycle` | `{ "module": string, "lifecycle": string }` | module up/down |
 | `vpn.stop` | `{}` | host/Kotlin-initiated teardown: stop the TUN reader loop **without** a supervisor restart (Todo 24). The host broadcasts it from `nativeStopTunnel` and waits (bounded) for `proxy.tun.released` before Kotlin closes the PFD. |
-| `vpn.network_changed` | `{}` | underlying network handover (Wi-Fi↔cellular / airplane mode); Kotlin already rebuilt the default interface via `setUnderlyingNetworks(null)` — the datapath keeps running (Todo 24). |
+| `vpn.network_changed` | `{ "event": "available"\|"lost", "interface": "Wi-Fi"\|"Cellular"\|"Ethernet"\|"Other"\|"None" }` (or legacy plain text) | underlying network handover (Wi-Fi↔cellular / airplane mode); the module flushes stale outbound bindings and updates the ledger interface label; the datapath keeps running (Todo 24). |
 | `proxy.uid.query` | `{ "queries": [ { "recordId": 0, "protocol": "tcp", "srcIp": string, "srcPort": 0, "dstIp": string, "dstPort": 0 } ] }` | **module → host** (this table's only reverse lane): the module asks the host to resolve the Android owner UID for a TCP flow. The host **consumes and drops** it — it is **never** forwarded into the Dart event ring (Todo 11/13). |
 | `uid.result` | `{ "results": [ { "recordId": 0, "uid": 0, "packages": [] } ] }` | host → module reply to `proxy.uid.query`, delivered on the module's `on_event` (Todo 11/13). |
 
@@ -1963,7 +2079,8 @@ destination IP with `domainKnown:false`. `crate::sniff` closes that gap for TCP:
 - The TCP accept loop in `dispatch::spawn` builds **one** `sniff::Sniffer`
   (`SnifferConfig::default()` with `enable:true`) and shares it across flows. For
   every accepted connection it prefetches the client's first flight and tries
-  `meow_common::sniffer::{sniff_tls,sniff_http}` before handing the flow to the
+  meow 0.31's `meow_common::sniffer::{tls::inspect_tls, http::inspect_http}`
+  (`SniffResult::{Host, NeedMore, NoMatch}`) before handing the flow to the
   tunnel.
 - **Prefetch-and-replay.** meow's own `SnifferRuntime` uses
   `tokio::net::TcpStream::peek`, which our channel-based `meow_lwip::TcpStream`
@@ -1971,13 +2088,15 @@ destination IP with `domainKnown:false`. `crate::sniff` closes that gap for TCP:
   replays it verbatim through `sniff::PrefixedStream` before the live stream, so
   the tunnel observes an unmodified byte sequence (no drop, no reorder).
 - **Bounds.** A single overall per-flow deadline (`SniffPlan.timeout`), at most
-  `8192` bytes buffered, and early stop once a full TLS record is buffered
-  (`buf.len() >= 5 + record_len`) or an HTTP header terminator (`\r\n\r\n`) is
-  seen. A **capture-enabled** port (a TLS port in `tlsPorts`, or a fixed HTTP
-  capture port) waits up to `400 ms`; every other sniff port waits `100 ms`.
-  The deadline is an upper bound, not a fixed delay: a normal first flight that
+  `8192` bytes buffered. The prefetch loop keeps reading while `inspect_*`
+  returns `NeedMore` (a ClientHello split across **multiple TLS records** or a
+  partial HTTP request line/headers), and stops early on `Host` or `NoMatch` —
+  so non-HTTP/non-TLS traffic on a sniffed port does not wait out the deadline.
+  A **capture-enabled** port (a TLS port in `tlsPorts`, or a fixed HTTP capture
+  port) waits up to `400 ms`; every other sniff port waits `100 ms`. The
+  deadline is an upper bound, not a fixed delay: a normal first flight that
   already carries the full ClientHello or request line short-circuits well before
-  it (early stop).
+  it.
 - **Ports.** `dispatch::sniff_plan` derives the mapping from the live capture
   config. **Gate rule (both branches require a known host + an allowlist hit):**
   TLS: `port ∈ tlsPorts`; HTTP: `port ∈ {80,8080,8880}` **and not in
@@ -1991,24 +2110,32 @@ destination IP with `domainKnown:false`. `crate::sniff` closes that gap for TCP:
 - **Configuration applies to newly created flows only.** Toggling capture or
   editing `tlsPorts` steers how *future* connections are sniffed; connections
   that were already established keep the behavior they started with.
-- **Routing is unchanged.** The result is written to `metadata.sniff_host` only.
-  `metadata.host` and `override_destination` are **not** touched, so rule
-  matching/dialing still targets the original destination; `sniff_host` is a
-  display/attribution source (`Metadata::rule_host` prefers it over `host`, and
-  `conn.rs` records it as the connection domain). Sniffing is strictly a
-  **best-effort second source** that complements fake-IP, not a replacement.
+- **Routing is unchanged by the sniffer.** The result is written to
+  `metadata.sniff_host` only; `override_destination` stays `false` and the
+  module never rewrites `metadata.host`. `sniff_host` is a display/attribution
+  source (`Metadata::rule_host` prefers it over `host`, and `conn.rs` records it
+  as the connection domain). meow 0.31's `pre_handle_metadata` still resolves a
+  fake-IP destination back to its mapped hostname (and may use `sniff_host` to
+  rescue an unmapped fake-IP destination that has no host), but it never
+  overrides an explicit destination host with a conflicting sniffed name.
+  Sniffing is strictly a **best-effort second source** that complements fake-IP,
+  not a replacement.
 - **Not covered (falls back to the IP with `domainKnown:false`):** ECH/ESNI
   handshakes (no SNI in cleartext), QUIC/HTTP3, which is UDP and deliberately
-  **out of scope** here (`handle_udp` is untouched), protocols on ports outside
-  the lists above, and non-TLS/non-HTTP payloads.
+  **out of scope** for sniffing/decryption here (`handle_udp` is untouched;
+  UDP flows still appear in active connections, §2.10), protocols on ports
+  outside the lists above, and non-TLS/non-HTTP payloads.
 
 **Verification.** `(cd rust/gstore_mod_proxy && cargo test)` proves:
 `PrefixedStream` replays `prefix + inner` in order; `sniff_prefix` extracts a
-synthetic TLS SNI and returns the prefix byte-identical; it extracts an HTTP
-`Host`; a `plan=None` (no port mapping) reads **0 bytes**; a disabled sniffer
-likewise reads **0 bytes**; and a silent client returns within `timeout + slack`
-with no host and no panic. All sniffing here is host-side; on-device dispatch
-stays **UNVERIFIED** (no adb device).
+synthetic TLS SNI and returns the prefix byte-identical; it assembles a
+ClientHello split across **two TLS records** (with short reads) via
+`inspect_tls` `NeedMore`; it extracts an HTTP `Host` row-by-row from a partial
+HTTP request; `NoMatch` stops the read loop after the first non-matching chunk;
+a `plan=None` (no port mapping) reads **0 bytes**; a disabled sniffer likewise
+reads **0 bytes**; and a silent client returns within `timeout + slack` with no
+host and no panic. All sniffing here is host-side; on-device dispatch stays
+**UNVERIFIED** (no adb device).
 
 ### 9.8 (g) Plaintext HTTP capture (fixed HTTP ports; no CA)
 
@@ -2216,9 +2343,16 @@ deterministic order across calls (`sync_order_is_stable_across_calls_for_paginat
 and the same flow over the real C ABI including the `proxy.conn {action:"close"}`
 event (`abi_conn_list_filter_pagination_and_close`).
 
+meow 0.31 adds controller-visible UDP flows to `Statistics::connections`;
+`udp_flow_is_visible_and_closable_through_connection_table` proves a real UDP
+NAT session surfaces in the projection with `network:"udp"`, a normalized rule
+(`MATCH`), and disappears when closed via `conn.close`. Sniffer tests also cover
+multi-record TLS ClientHello assembly, partial HTTP requests, and `NoMatch`
+early stop.
+
 **UNVERIFIED**: real upstream latency (tests use hanging stubs and loopback, no
-network); on-device selection/routing (no adb device); UDP connections are not
-in `conn.list` (meow tracks UDP in a NAT table with no byte counters).
+network); on-device selection/routing and UDP close behavior (no adb device;
+host tests prove the table/projection/NAT-binding path).
 
 ## 12. Persistent profile store (Todo 12)
 

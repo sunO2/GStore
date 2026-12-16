@@ -26,6 +26,7 @@ import 'package:gstore/core/request_debug/debug_response.dart';
 import 'package:gstore/core/request_debug/debug_sender.dart';
 import 'package:gstore/core/request_debug/request_debug_facade.dart';
 import 'package:gstore/core/request_debug/request_debug_store.dart';
+import 'package:gstore/page/request_debug/debug_kv_editor.dart';
 import 'package:gstore/page/request_debug/request_editor_page.dart';
 
 /// 假发送器：不触碰网络。
@@ -45,6 +46,7 @@ class _FakeSender implements DebugSender {
     Duration? timeout,
     bool useCookies = true,
     bool skipTlsVerify = false,
+    DebugHttpDnsConfig? httpDns,
     DebugCancellationToken? cancelToken,
   }) async =>
       const DebugResponse(statusCode: 200, bodyText: 'ok', sizeBytes: 2);
@@ -433,7 +435,7 @@ void main() {
         collectionId: collection.id,
       );
 
-      // 长按 → 行操作弹层（Wave 7：contentPadding == onlyHorizontalXL）。
+      // 长按 → 行操作弹层（内容距弹层左缘 = 卡片 margin 8 + padding 12 = 20）。
       await tester.longPress(
         find.byKey(const Key('request-editor-param-name-0')),
       );
@@ -668,6 +670,47 @@ void main() {
         findsNothing,
         reason: 'Cookie 段不得渲染启用开关（DebugCookie 无 enabled）',
       );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('KV 编辑器 · 重复键检测', () {
+    testWidgets('重复非空键标记，唯一键与空键不标记', (tester) async {
+      final rows = <DebugKvRow>[
+        DebugKvRow(id: 'r0', name: 'a', value: '1'),
+        DebugKvRow(id: 'r1', name: 'a', value: '2'),
+        DebugKvRow(id: 'r2', name: 'b', value: '3'),
+        DebugKvRow(id: 'r3', name: '', value: '4'),
+        DebugKvRow(id: 'r4', name: '', value: '5'),
+      ];
+      addTearDown(() {
+        for (final row in rows) {
+          row.dispose();
+        }
+      });
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: DebugKvEditor(
+            rows: rows,
+            keyPrefix: 'test-kv',
+            nameHint: '键',
+            addLabel: '添加',
+            addKey: const Key('test-kv-add'),
+            onRemove: (_) {},
+            onReordered: (_, __) {},
+            onAdd: () {},
+            onBulkEdit: () {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('test-kv-dup-0')), findsOneWidget);
+      expect(find.byKey(const Key('test-kv-dup-1')), findsOneWidget);
+      expect(find.byKey(const Key('test-kv-dup-2')), findsNothing);
+      expect(find.byKey(const Key('test-kv-dup-3')), findsNothing);
+      expect(find.byKey(const Key('test-kv-dup-4')), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

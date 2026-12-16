@@ -94,12 +94,12 @@ class _TagPickerDialogState extends State<_TagPickerDialog> {
     final textTheme = Theme.of(context).textTheme;
 
     // 自定义标签 = 已选中且不在预置列表中的标签（预置标签通过 FilterChip 展示选中态）
-    final customTags =
-        _selectedTags.where((t) => !widget.presetTags.contains(t)).toList();
+    final customTags = _selectedTags
+        .where((t) => !widget.presetTags.contains(t))
+        .toList();
 
     return AppSheetScaffold(
       title: '添加分类标签',
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -171,18 +171,12 @@ class _TagPickerDialogState extends State<_TagPickerDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: _clearAll,
-          child: const Text('清空'),
-        ),
+        TextButton(onPressed: _clearAll, child: const Text('清空')),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(
-          onPressed: _confirm,
-          child: const Text('确定'),
-        ),
+        FilledButton(onPressed: _confirm, child: const Text('确定')),
       ],
     );
   }

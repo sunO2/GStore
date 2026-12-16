@@ -205,6 +205,23 @@ impl DnsConfig {
         Ok(())
     }
 
+    /// Built-in plain-UDP fallback pool used when the configured upstreams
+    /// fail to bootstrap (e.g. a profile DNS overlay with unreachable DoH/DoT
+    /// resolvers or a non-plain default-nameserver). Preserves the resolver
+    /// mode, fake-IP range/filter, hosts and ipv6 flag; only the upstream
+    /// server lists are replaced by stable CN-reachable plain UDP servers.
+    pub(crate) fn builtin_fallback(&self) -> DnsConfig {
+        let mut fallback = self.clone();
+        fallback.nameservers = vec!["223.5.5.5".to_string(), "119.29.29.29".to_string()];
+        fallback.fallback = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
+        fallback.doh.clear();
+        fallback.dot.clear();
+        // Plain IP primaries need no bootstrap servers; an invalid bootstrap
+        // list would fail the fallback build too.
+        fallback.default_nameservers.clear();
+        fallback
+    }
+
     /// Main nameserver set actually handed to meow (plain + DoH + DoT).
     fn main_urls(&self) -> Result<Vec<NameServerUrl>, ModuleError> {
         let mut out = Vec::new();
@@ -266,6 +283,9 @@ pub struct DnsMapping {
 
 pub(crate) struct DnsEngine {
     config: DnsConfig,
+    /// True when the configured upstreams failed bootstrap and the resolver
+    /// was built over [`DnsConfig::builtin_fallback`] instead.
+    bootstrap_fallback: bool,
     resolver: Arc<Resolver>,
     records: Mutex<VecDeque<DnsQueryRecord>>,
     mappings: Mutex<VecDeque<DnsMapping>>,
@@ -309,9 +329,10 @@ pub(crate) fn config() -> DnsConfig {
 /// sockets per exchange, on whichever runtime runs the query).
 pub(crate) fn set_config(cfg: DnsConfig) -> Result<Arc<DnsEngine>, ModuleError> {
     cfg.validate()?;
+    let prior = engine();
     let rt = crate::bounded_runtime()
         .map_err(|e| ModuleError::internal(format!("dns runtime build: {e}")))?;
-    let engine = rt.block_on(DnsEngine::build(cfg))?;
+    let engine = rt.block_on(DnsEngine::build_with_prior(cfg, prior.as_deref()))?;
     drop(rt);
     *config_cell().lock().unwrap_or_else(|e| e.into_inner()) = Some(engine.config.clone());
     let engine = Arc::new(engine);
@@ -326,30 +347,51 @@ pub(crate) async fn ensure_engine() -> Arc<DnsEngine> {
         return e;
     }
     let cfg = config();
-    match DnsEngine::build(cfg).await {
+    match DnsEngine::build_with_prior(cfg.clone(), None).await {
         Ok(engine) => {
             let engine = Arc::new(engine);
             *engine_cell().lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&engine));
             engine
         }
         Err(e) => {
-            crate::log_message(3, &format!("proxy: DNS engine build failed, using empty resolver: {e}"));
-            let resolver = Arc::new(Resolver::new(
-                Vec::new(),
-                Vec::new(),
-                DnsMode::Normal,
-                DomainTrie::new(),
-                false,
-                false,
-            ));
-            Arc::new(DnsEngine {
-                config: DnsConfig::default(),
-                resolver,
-                records: Mutex::new(VecDeque::new()),
-                mappings: Mutex::new(VecDeque::new()),
-                queries: AtomicU64::new(0),
-                failures: AtomicU64::new(0),
-            })
+            // The configured config may itself be structurally invalid (e.g.
+            // a bad fake-IP range). Retry with the built-in pool before ever
+            // degrading to an empty resolver.
+            crate::log_message(
+                3,
+                &format!("proxy: DNS engine build failed, retrying built-in DNS pool: {e}"),
+            );
+            match DnsEngine::build_with_prior(cfg.builtin_fallback(), None).await {
+                Ok(engine) => {
+                    let engine = Arc::new(engine);
+                    *engine_cell().lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Arc::clone(&engine));
+                    return engine;
+                }
+                Err(e2) => {
+                    crate::log_message(
+                        3,
+                        &format!("proxy: built-in DNS fallback also failed, using empty resolver: {e2}"),
+                    );
+                    let resolver = Arc::new(Resolver::new(
+                        Vec::new(),
+                        Vec::new(),
+                        DnsMode::Normal,
+                        DomainTrie::new(),
+                        false,
+                        false,
+                    ));
+                    Arc::new(DnsEngine {
+                        config: cfg,
+                        bootstrap_fallback: true,
+                        resolver,
+                        records: Mutex::new(VecDeque::new()),
+                        mappings: Mutex::new(VecDeque::new()),
+                        queries: AtomicU64::new(0),
+                        failures: AtomicU64::new(0),
+                    })
+                }
+            }
         }
     }
 }
@@ -362,9 +404,46 @@ fn install_socket_factory() {
 }
 
 impl DnsEngine {
+    #[cfg(test)]
     async fn build(config: DnsConfig) -> Result<Self, ModuleError> {
-        install_socket_factory();
+        Self::build_with_prior(config, None).await
+    }
 
+    /// Build a resolver, preserving the fake-IP pools and reverse cache of a
+    /// previous generation when the fake-IP ranges still match. If the
+    /// configured upstreams fail to bootstrap, retry once over the built-in
+    /// plain-DNS pool (`bootstrapFallback: true`) rather than failing the
+    /// engine or leaving DNS dead.
+    async fn build_with_prior(
+        config: DnsConfig,
+        prior: Option<&DnsEngine>,
+    ) -> Result<Self, ModuleError> {
+        install_socket_factory();
+        match Self::build_resolver(config.clone(), prior).await {
+            Ok(engine) => Ok(engine),
+            Err(first) => {
+                let fallback_cfg = config.builtin_fallback();
+                crate::log_message(
+                    2,
+                    &format!(
+                        "proxy: DNS bootstrap failed ({first}); falling back to built-in DNS pool [{}]",
+                        fallback_cfg.nameservers.join(",")
+                    ),
+                );
+                let mut engine = Self::build_resolver(fallback_cfg, prior).await?;
+                // Report the requested config back to callers while the
+                // resolver runs over the built-in pool.
+                engine.config = config;
+                engine.bootstrap_fallback = true;
+                Ok(engine)
+            }
+        }
+    }
+
+    async fn build_resolver(
+        config: DnsConfig,
+        prior: Option<&DnsEngine>,
+    ) -> Result<Self, ModuleError> {
         let mode = config.mode.to_mode();
         let main = config.main_urls()?;
         let fallback = config.fallback_urls()?;
@@ -388,15 +467,25 @@ impl DnsEngine {
         if mode == DnsMode::FakeIp {
             if let Some(range) = &config.fake_ip_range {
                 let net = parse_net(range)?;
-                let pool = Pool::new(net, Arc::new(MemoryStore::new(FAKEIP_STORE_SIZE)))
-                    .map_err(|e| ModuleError::new(StatusCode::InvalidArgument, ERR_DNS_CONFIG_INVALID, format!("fakeIpRange '{range}': {e}")))?;
-                resolver.set_fakeip_v4(Arc::new(pool));
+                let pool = match prior.and_then(|p| p.resolver.fakeip_pool_over(net)) {
+                    Some(reused) => reused,
+                    None => Arc::new(
+                        Pool::new(net, Arc::new(MemoryStore::new(FAKEIP_STORE_SIZE)))
+                            .map_err(|e| ModuleError::new(StatusCode::InvalidArgument, ERR_DNS_CONFIG_INVALID, format!("fakeIpRange '{range}': {e}")))?,
+                    ),
+                };
+                resolver.set_fakeip_v4(pool);
             }
             if let Some(range) = &config.fake_ip_range_v6 {
                 let net = parse_net(range)?;
-                let pool = Pool::new(net, Arc::new(MemoryStore::new(FAKEIP_STORE_SIZE)))
-                    .map_err(|e| ModuleError::new(StatusCode::InvalidArgument, ERR_DNS_CONFIG_INVALID, format!("fakeIpRangeV6 '{range}': {e}")))?;
-                resolver.set_fakeip_v6(Arc::new(pool));
+                let pool = match prior.and_then(|p| p.resolver.fakeip_pool_over(net)) {
+                    Some(reused) => reused,
+                    None => Arc::new(
+                        Pool::new(net, Arc::new(MemoryStore::new(FAKEIP_STORE_SIZE)))
+                            .map_err(|e| ModuleError::new(StatusCode::InvalidArgument, ERR_DNS_CONFIG_INVALID, format!("fakeIpRangeV6 '{range}': {e}")))?,
+                    ),
+                };
+                resolver.set_fakeip_v6(pool);
             }
             if !config.fake_ip_filter.is_empty() {
                 resolver.set_fakeip_skipper(Skipper::new(
@@ -409,6 +498,10 @@ impl DnsEngine {
             }
         }
 
+        if let Some(prior) = prior {
+            resolver.restore_reverse_cache(prior.resolver.reverse_cache_snapshot());
+        }
+
         let resolver = Arc::new(resolver);
         // Route outbound hostname dials (proxy server hostnames, DoH/DoT
         // upstream hostnames) through this resolver instead of libc.
@@ -416,11 +509,18 @@ impl DnsEngine {
             &resolver,
         ))));
 
+        let mappings = prior
+            .map(|p| {
+                let ring = p.mappings.lock().unwrap_or_else(|e| e.into_inner());
+                ring.iter().cloned().collect::<VecDeque<DnsMapping>>()
+            })
+            .unwrap_or_default();
         Ok(Self {
             config,
+            bootstrap_fallback: false,
             resolver,
             records: Mutex::new(VecDeque::new()),
-            mappings: Mutex::new(VecDeque::new()),
+            mappings: Mutex::new(mappings),
             queries: AtomicU64::new(0),
             failures: AtomicU64::new(0),
         })
@@ -576,6 +676,7 @@ impl DnsEngine {
             "cacheEntries": self.resolver.dns_results(None, usize::MAX).len(),
             "fakeIpActive": self.resolver.fake_ip_active_for("example.com") || self.resolver.fake_ip_v4_net().is_some(),
             "fakeIpRange": self.resolver.fake_ip_v4_net().map(|n| n.to_string()),
+            "bootstrapFallback": self.bootstrap_fallback,
         })
     }
 
@@ -1007,6 +1108,76 @@ mod tests {
         let err = result.expect_err("untrusted DoH stub must fail closed");
         assert_eq!(err.code, ERR_DNS_TIMEOUT);
         assert!(engine.stats_json()["failures"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn builtin_fallback_keeps_mode_fakeip_and_hosts() {
+        let mut cfg = DnsConfig::default();
+        cfg.mode = DnsModeKind::RedirHost;
+        cfg.nameservers = vec!["https://dns.example/dns-query".to_string()];
+        cfg.doh = vec!["https://dns.example/dns-query".to_string()];
+        cfg.dot = vec!["tls://8.8.8.8:853".to_string()];
+        cfg.default_nameservers = vec!["tls://1.1.1.1:853".to_string()];
+        cfg.fake_ip_range = Some("198.19.0.0/16".to_string());
+        cfg.hosts.insert("a.example".to_string(), vec!["1.2.3.4".to_string()]);
+        let fb = cfg.builtin_fallback();
+        assert_eq!(fb.mode, DnsModeKind::RedirHost);
+        assert_eq!(fb.nameservers, vec!["223.5.5.5", "119.29.29.29"]);
+        assert_eq!(fb.fallback, vec!["1.1.1.1", "8.8.8.8"]);
+        assert!(fb.doh.is_empty() && fb.dot.is_empty() && fb.default_nameservers.is_empty());
+        assert_eq!(fb.fake_ip_range, cfg.fake_ip_range);
+        assert_eq!(fb.hosts, cfg.hosts);
+    }
+
+    #[test]
+    fn dns_set_prior_generation_reuses_fakeip_pool_and_mappings() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = crate::bounded_runtime().unwrap();
+        rt.block_on(async {
+            let mut cfg = DnsConfig::default();
+            cfg.nameservers = vec!["udp://127.0.0.1:53".to_string()];
+            let first = DnsEngine::build_with_prior(cfg.clone(), None).await.unwrap();
+            first.record_mapping("example.com", "198.18.0.7".parse().unwrap());
+            let net = "198.18.0.0/16".parse::<IpNet>().unwrap();
+            assert!(first.resolver.fakeip_pool_over(net).is_some());
+
+            let second = DnsEngine::build_with_prior(cfg.clone(), Some(&first)).await.unwrap();
+            let first_pool = first.resolver.fakeip_pool_over(net).unwrap();
+            let second_pool = second.resolver.fakeip_pool_over(net).unwrap();
+            assert!(Arc::ptr_eq(&first_pool, &second_pool), "fake-IP pool must be reused across dns.set");
+            let domain = second.domain_for_ip("198.18.0.7".parse().unwrap());
+            assert!(domain.is_some(), "mapping ring must survive rebuild");
+            assert_eq!(domain.unwrap().domain, "example.com");
+
+            // A changed range must allocate a fresh pool.
+            let mut moved = cfg.clone();
+            moved.fake_ip_range = Some("198.19.0.0/16".to_string());
+            let third = DnsEngine::build_with_prior(moved, Some(&second)).await.unwrap();
+            let moved_net = "198.19.0.0/16".parse::<IpNet>().unwrap();
+            assert!(third.resolver.fakeip_pool_over(moved_net).is_some());
+            assert_ne!(
+                third.resolver.fakeip_pool_over(moved_net).unwrap().ipnet(),
+                second.resolver.fakeip_pool_over(net).unwrap().ipnet()
+            );
+        });
+    }
+
+    #[test]
+    fn bootstrap_failure_falls_back_to_builtin_dns_pool() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = crate::bounded_runtime().unwrap();
+        rt.block_on(async {
+            let mut cfg = DnsConfig::default();
+            cfg.mode = DnsModeKind::Normal;
+            cfg.nameservers = vec!["udp://1.1.1.1:53".to_string()];
+            cfg.default_nameservers = vec!["https://dns.example/dns-query".to_string()];
+            let engine = DnsEngine::build_with_prior(cfg.clone(), None)
+                .await
+                .expect("built-in fallback must keep the resolver alive");
+            assert!(engine.bootstrap_fallback);
+            assert_eq!(engine.config().nameservers, cfg.nameservers);
+            assert_eq!(engine.stats_json()["bootstrapFallback"], true);
+        });
     }
 
     /// A stub UDP resolver: answers every A query with one fixed address.

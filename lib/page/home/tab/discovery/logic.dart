@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
@@ -278,7 +277,9 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   void selectAllInView() {
     final appsWithChannel = getDisplayApps();
     state = state.copyWith(
-      selectedApps: {for (var (app, code) in appsWithChannel) '$code:${app.appId}'},
+      selectedApps: {
+        for (var (app, code) in appsWithChannel) '$code:${app.appId}',
+      },
     );
   }
 
@@ -334,7 +335,8 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         final channelInstance = _channelManager?.getChannelByCode(channelCode);
         // Rust lane code 无 Dart 渠道实例；聚合层用原始 appId 落库，仍可入库。
         final isLane = channelInstance == null && _isRustLaneCode(channelCode);
-        final facadeEligible = channelInstance == null &&
+        final facadeEligible =
+            channelInstance == null &&
             (_channelManager?.facadeEligible(channelCode) ?? false);
         if (channelInstance != null || isLane || facadeEligible) {
           try {
@@ -370,18 +372,19 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
       if (_disposed) return;
       // 清空选择并退出多选
-      state = state.copyWith(
-        selectedApps: const {},
-        isMultiSelectMode: false,
-      );
+      state = state.copyWith(selectedApps: const {}, isMultiSelectMode: false);
 
       // 显示结果
       if (failCount == 0) {
-        AppDialogs.showSuccess('成功: $successCount, 失败: $failCount',
-            title: '批量添加完成');
+        AppDialogs.showSuccess(
+          '成功: $successCount, 失败: $failCount',
+          title: '批量添加完成',
+        );
       } else {
-        AppDialogs.showWarning('成功: $successCount, 失败: $failCount',
-            title: '批量添加完成');
+        AppDialogs.showWarning(
+          '成功: $successCount, 失败: $failCount',
+          title: '批量添加完成',
+        );
       }
     } catch (e) {
       appLog.error('DiscoveryNotifier: 批量添加失败 - $e');
@@ -491,9 +494,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       onChannelLoaded: (code, apps) {
         if (_disposed || generation != _loadGeneration) return;
         _invalidateChannelCodesCache();
-        state = state.copyWith(
-          channelApps: {...state.channelApps, code: apps},
-        );
+        state = state.copyWith(channelApps: {...state.channelApps, code: apps});
       },
     );
     if (_disposed || generation != _loadGeneration) return;
@@ -532,7 +533,10 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
 
   /// 切换渠道筛选
   void selectChannel(String? code) {
-    state = state.copyWith(selectedChannel: code, clearSelectedChannel: code == null);
+    state = state.copyWith(
+      selectedChannel: code,
+      clearSelectedChannel: code == null,
+    );
   }
 
   /// 切换显示模式
@@ -554,10 +558,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       title: '选择搜索渠道',
       content: availableChannels.isEmpty
           ? const Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: AppSpacing.xl,
-                vertical: AppSpacing.md,
-              ),
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
               child: Text('没有可用的渠道'),
             )
           : Column(
@@ -565,6 +566,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: availableChannels.map((channel) {
                 return ListTile(
+                  contentPadding: EdgeInsets.zero,
                   leading: Icon(discoveryChannelTypeIcon(channel.info.type)),
                   title: Text(channel.info.name),
                   subtitle: Text(channel.info.description),
@@ -593,6 +595,8 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         title: channel.info.name,
         maxHeightFactor: 0.88,
         scrollable: false,
+        contentPadding: EdgeInsets.zero,
+        contentCard: false,
         content: SizedBox(
           height: MediaQuery.sizeOf(context).height * 0.62,
           child: searchWidget,
@@ -617,13 +621,15 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// [ChannelManager.getChannelByCode] 命中——否则点卡片「入库」会静默 no-op
   /// （用户报告「无法入库」）。聚合层 [IAggregateService] 对无渠道实例的 code
   /// 用原始 appId 落库，因此 lane code 直接走聚合即可。
-  Future<void> toggleApp(BuildContext context, String code, AppSummary appInfo) async {
+  Future<void> toggleApp(
+    BuildContext context,
+    String code,
+    AppSummary appInfo,
+  ) async {
     if (!_canWriteCode(code)) return;
     final key = '$code:${appInfo.appId}';
     if (_disposed || state.pendingApps.contains(key)) return;
-    state = state.copyWith(
-      pendingApps: {...state.pendingApps, key},
-    );
+    state = state.copyWith(pendingApps: {...state.pendingApps, key});
 
     try {
       // 走 AddedAppsFacade：Rust `LibraryService.toggle` 写渠道元数据
@@ -685,7 +691,10 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   /// 读取当前标签 -> 加载预置分类（本地库 AppCategory.description，失败回退内置列表）
   /// -> 展示对话框 -> 用户确认后整体保存（替换语义）。
   Future<void> showTagPickerForApp(
-      BuildContext context, String code, AppSummary appInfo) async {
+    BuildContext context,
+    String code,
+    AppSummary appInfo,
+  ) async {
     // 关键：标签 key 必须与聚合库一致——addApp 落库用的是 canonicalAppId 规范化后的 appId
     // （如 GitHub 收录后为真实包名），原始 appId（如 owner/repo）作 key 会匹配不到聚合库
     final manager = _channelManager;
@@ -699,14 +708,13 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     final canonicalId = isLane
         ? appInfo.appId
         : (manager != null
-            ? await manager.canonicalAppIdByCode(code, appInfo)
-            : appInfo.appId);
+              ? await manager.canonicalAppIdByCode(code, appInfo)
+              : appInfo.appId);
     if (_disposed) return;
 
     // 读取当前标签（用规范化 appId）；读路径与写路径同源：走 AddedAppsFacade
     // （flag on 读 Rust core / flag off 回落旧 backend），不再直读旧聚合服务。
-    final currentTags =
-        await AddedAppsFacade.instance.tags(code, canonicalId);
+    final currentTags = await AddedAppsFacade.instance.tags(code, canonicalId);
     if (_disposed) return;
 
     // 加载预置分类：走 CatalogFacade（flag on 读 Rust core / flag off 回落旧
@@ -808,8 +816,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       // flag off 回落 Dart IChannel.addApp（各渠道内部处理保存逻辑）。
       final result = await manager.addAppByCode(code, app);
       if (!result.success) {
-        appLog.error(
-            'DiscoveryNotifier: $code 保存搜索结果失败 - ${result.error}');
+        appLog.error('DiscoveryNotifier: $code 保存搜索结果失败 - ${result.error}');
         return SearchSaveFailed(
           SearchSaveFailed.writeFailed,
           result.error ?? '保存失败',
@@ -866,9 +873,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         final apps = await rustLane.storedApps(code);
         if (_disposed) return;
         _invalidateChannelCodesCache();
-        state = state.copyWith(
-          channelApps: {...state.channelApps, code: apps},
-        );
+        state = state.copyWith(channelApps: {...state.channelApps, code: apps});
       } catch (e) {
         appLog.error('DiscoveryNotifier: 刷新 Rust 脚本渠道应用失败 - $e');
       }
@@ -877,8 +882,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     final manager = _channelManager;
     if (manager == null) return;
     try {
-      final result =
-          await manager.getAllAppsByCode(code, forceRefresh: true);
+      final result = await manager.getAllAppsByCode(code, forceRefresh: true);
       if (_disposed) return;
       if (result.success && result.data != null) {
         _invalidateChannelCodesCache();
@@ -913,8 +917,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         // 经 ChannelManager 门面路由：flag on 走 core，flag off 回落 Dart IChannel。
         final result = await _channelManager!.removeAppByCode(code, appId);
         if (!result.success) {
-          appLog.error(
-              'DiscoveryNotifier: $code 移除应用失败 - ${result.error}');
+          appLog.error('DiscoveryNotifier: $code 移除应用失败 - ${result.error}');
           if (showSnack && !_disposed) {
             AppDialogs.showError('${result.error ?? '未知错误'}', title: '移除失败');
           }
@@ -973,10 +976,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         children: [
           // 应用信息头
           Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.xl,
-              vertical: AppSpacing.sm,
-            ),
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
             child: Row(
               children: [
                 AppIcon(url: app.icon, width: 40, height: 40),
@@ -1007,10 +1007,9 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
           const Divider(height: 1),
           // 添加到首页 / 从首页移除
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: Icon(
-              isAdded
-                  ? TablerIcons.circle_minus
-                  : TablerIcons.circle_plus,
+              isAdded ? TablerIcons.circle_minus : TablerIcons.circle_plus,
               color: theme.colorScheme.primary,
             ),
             title: Text(isAdded ? '从首页移除' : '添加到首页'),
@@ -1021,6 +1020,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
           ),
           // 从渠道删除（危险操作：统一走 AppDialogs 确认 sheet）
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: Icon(TablerIcons.trash, color: theme.colorScheme.error),
             title: Text(
               '从渠道删除',
@@ -1040,6 +1040,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
           ),
           // 批量管理
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: Icon(
               TablerIcons.list_check,
               color: theme.colorScheme.secondary,
@@ -1174,10 +1175,10 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
   Future<List<String>> _loadSelectedChannelCodes() async {
     List<String> result;
     try {
-      final saved =
-          await ConfigService.instance.getT<List<String>>(ConfigKeys.selectedChannels);
-      result =
-          (saved != null && saved.isNotEmpty) ? saved : const ['fdroid'];
+      final saved = await ConfigService.instance.getT<List<String>>(
+        ConfigKeys.selectedChannels,
+      );
+      result = (saved != null && saved.isNotEmpty) ? saved : const ['fdroid'];
     } catch (e) {
       appLog.error('DiscoveryNotifier: 读取选中渠道失败 - $e');
       result = const ['fdroid'];
@@ -1240,13 +1241,15 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       // 按 channelCode 去重——enabledChannels 中 custom 槽位存最后一个 JS 渠道，
       // dynamicChannels 含全部 JS 渠道（含 custom 槽位那个），去重避免重复搜索。
       final searched = <String>{};
-      for (var channel in _channelManager?.enabledChannels ?? const <IChannel>[]) {
+      for (var channel
+          in _channelManager?.enabledChannels ?? const <IChannel>[]) {
         final code = channelCode(channel);
         if (searched.add(code)) {
           await _searchInChannel(code, keyword);
         }
       }
-      for (var channel in _channelManager?.dynamicChannels ?? const <IChannel>[]) {
+      for (var channel
+          in _channelManager?.dynamicChannels ?? const <IChannel>[]) {
         final code = channelCode(channel);
         if (searched.add(code)) {
           await _searchInChannel(code, keyword);
@@ -1268,9 +1271,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       final apps = await searchChannelApps(code, keyword);
       if (_disposed) return;
       _invalidateChannelCodesCache();
-      state = state.copyWith(
-        channelApps: {...state.channelApps, code: apps},
-      );
+      state = state.copyWith(channelApps: {...state.channelApps, code: apps});
     } catch (e) {
       appLog.error('DiscoveryNotifier: 搜索 $code 失败 - $e');
     }
@@ -1293,8 +1294,11 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
       return rustLane.searchApps(code, keyword);
     }
     if (_channelManager == null) return const [];
-    final result = await _channelManager!
-        .searchAppsByCode(code, keyword, forceRefresh: true);
+    final result = await _channelManager!.searchAppsByCode(
+      code,
+      keyword,
+      forceRefresh: true,
+    );
     if (result.success && result.data != null) return result.data!;
     return const [];
   }
@@ -1317,6 +1321,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(TablerIcons.checks),
             title: const Text('全选当前页面'),
             onTap: () {
@@ -1325,6 +1330,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
             },
           ),
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(TablerIcons.circle_plus),
             title: const Text('批量添加已选'),
             onTap: () {
@@ -1333,6 +1339,7 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
             },
           ),
           ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(TablerIcons.circle_minus),
             title: const Text('批量移除已选'),
             onTap: () {
@@ -1416,16 +1423,14 @@ class DiscoveryNotifier extends AutoDisposeNotifier<DiscoveryState> {
     }
     if (_disposed) return;
     // 清空选择并退出多选
-    state = state.copyWith(
-      selectedApps: const {},
-      isMultiSelectMode: false,
-    );
+    state = state.copyWith(selectedApps: const {}, isMultiSelectMode: false);
 
     AppDialogs.showInfo('成功: $successCount, 失败: $failCount', title: '移除完成');
   }
 }
 
 /// 发现页 provider（页面级 autoDispose：切走销毁，回来重建加载）。
-final discoveryProvider = NotifierProvider.autoDispose<DiscoveryNotifier, DiscoveryState>(
-  DiscoveryNotifier.new,
-);
+final discoveryProvider =
+    NotifierProvider.autoDispose<DiscoveryNotifier, DiscoveryState>(
+      DiscoveryNotifier.new,
+    );

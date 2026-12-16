@@ -8,10 +8,7 @@ import 'package:gstore/page/home/logic.dart';
 class EmptyStateWidget extends ConsumerWidget {
   final VoidCallback onImportSample;
 
-  const EmptyStateWidget({
-    super.key,
-    required this.onImportSample,
-  });
+  const EmptyStateWidget({super.key, required this.onImportSample});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -30,16 +27,16 @@ class EmptyStateWidget extends ConsumerWidget {
             Text(
               '还没有添加任何应用',
               style: AppTypography.titleMedium.copyWith(
-                    color: AppColors.textSecondary,
-                  ),
+                color: AppColors.textSecondary,
+              ),
             ),
             const SizedBox(height: AppSpacing.sm),
             Text(
               '3种方式快速添加应用：',
               style: AppTypography.bodyMedium.copyWith(
-                    color: AppColors.textSecondary,
-                    fontWeight: AppTypography.weightMedium,
-                  ),
+                color: AppColors.textSecondary,
+                fontWeight: AppTypography.weightMedium,
+              ),
             ),
             const SizedBox(height: AppSpacing.lg),
             _buildQuickAddOption(
@@ -125,24 +122,21 @@ class EmptyStateWidget extends ConsumerWidget {
                   Text(
                     title,
                     style: AppTypography.titleSmall.copyWith(
-                          fontWeight: AppTypography.weightSemiBold,
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
+                      fontWeight: AppTypography.weightSemiBold,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   Text(
                     description,
                     style: AppTypography.bodySmall.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
             ),
-            const Icon(
-              TablerIcons.chevron_right,
-              color: AppColors.grey400,
-            ),
+            const Icon(TablerIcons.chevron_right, color: AppColors.grey400),
           ],
         ),
       ),
@@ -154,15 +148,11 @@ class EmptyStateWidget extends ConsumerWidget {
       context: context,
       title: '快速搜索应用',
       icon: const Icon(TablerIcons.search),
-      contentPadding: AppSpacing.onlyHorizontalXL,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '点击上方的"快速搜索"按钮，然后：',
-            style: AppTypography.bodyMedium,
-          ),
+          const Text('点击上方的"快速搜索"按钮，然后：', style: AppTypography.bodyMedium),
           const SizedBox(height: AppSpacing.md),
           _buildGuideStep(context, '1', '选择要搜索的渠道'),
           _buildGuideStep(context, '2', '输入应用名称关键词'),
@@ -171,8 +161,8 @@ class EmptyStateWidget extends ConsumerWidget {
           Text(
             '💡 提示：也可以切换到"发现"页面浏览更多应用',
             style: AppTypography.bodySmall.copyWith(
-                  color: AppColors.textSecondary,
-                ),
+              color: AppColors.textSecondary,
+            ),
           ),
         ],
       ),
@@ -209,12 +199,7 @@ class EmptyStateWidget extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Text(
-              text,
-              style: AppTypography.bodyMedium,
-            ),
-          ),
+          Expanded(child: Text(text, style: AppTypography.bodyMedium)),
         ],
       ),
     );
