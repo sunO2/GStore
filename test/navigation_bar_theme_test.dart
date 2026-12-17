@@ -145,6 +145,18 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('⑤ 底部导航胶囊使用视觉近似磨砂（无 BackdropFilter）',
+        (tester) async {
+      await pumpHome(tester);
+
+      expect(find.byType(AppFrostedCapsule), findsOneWidget);
+      expect(
+        find.byType(BackdropFilter),
+        findsNothing,
+        reason: '胶囊不应在列表滚动时触发每帧实时背景模糊',
+      );
+    });
+
     testWidgets('④ 四个 tab 图标中心与等分中心对齐（偏移测量）', (tester) async {
       // 固定视口，消除设备尺寸对等分中心的影响
       tester.view.physicalSize = const Size(400, 800);

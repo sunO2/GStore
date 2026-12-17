@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_gen_ai_chat_ui/flutter_gen_ai_chat_ui.dart'
@@ -8,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gstore/page/home/logic.dart';
 import 'package:gstore/core/core.dart';
-import 'package:gstore/core/design/app_borders.dart';
 
 import 'logic.dart';
 import 'agent_surface.dart';
@@ -728,8 +725,9 @@ class _AgentPageState extends ConsumerState<AgentPage>
     );
   }
 
-  /// 悬浮磨砂输入栏：与底部导航胶囊同款磨砂（BackdropFilter + 半透明主题底）
-  /// [showBack] 为 true（AI tab 激活、胶囊滑出）时，左侧显示"返回来源 tab"按钮
+  /// 悬浮磨砂输入栏：与底部导航胶囊同款视觉近似磨砂（主题渐变 + 静态噪点，
+  /// 不做每帧背景模糊）[showBack] 为 true（AI tab 激活、胶囊滑出）时，
+  /// 左侧显示"返回来源 tab"按钮
   Widget _buildFloatingInput(
     BuildContext context, {
     bool showBack = false,
@@ -741,125 +739,96 @@ class _AgentPageState extends ConsumerState<AgentPage>
       padding: const EdgeInsets.symmetric(
         horizontal: AppBottomCapsule.horizontalMargin,
       ),
-      // 外描边与首页导航胶囊同款（必须在 ClipRRect 外层，内层会被磨砂/圆角
-      // 裁掉），这样两个胶囊切换时边框也能对上。
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppBottomCapsule.radius),
-          border: AppBorders.all(
-            context,
-            color: scheme.outlineVariant.withValues(alpha: 0.6),
-          ),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(AppBottomCapsule.radius),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(
-              sigmaX: AppShadows.backdropBlurSigma,
-              sigmaY: AppShadows.backdropBlurSigma,
-            ),
-            child: Container(
-              key: const Key('agent-input-capsule'),
-              // 与首页导航胶囊等高（单行时 64）：切入 AI tab 时两者位置/高度
-              // 完全一致，切换看起来像同一个胶囊在变形；多行输入时随内容增高。
-              constraints: const BoxConstraints(
-                minHeight: AppBottomCapsule.height,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-              decoration: BoxDecoration(
-                // 半透明磨砂底（alpha 0.65：更透，背后消息滚动可见）
-                color: scheme.surface.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(AppBottomCapsule.radius),
-              ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // 文本变化只重建输入胶囊，不触发整页重建
-                  return ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: logic.inputController,
-                    builder: (context, value, _) {
-                      final wraps = _inputWrapsToMultipleLines(
-                        context,
-                        value.text,
-                        constraints.maxWidth,
-                        showBack: showBack,
-                      );
-                      // 单行：按钮在胶囊内垂直居中，输入框文字再上移 4dp
-                      // （视觉更居中）；多行：文字顶边距固定 18，底部固定留出
-                      // 工作区胶囊的高度（26），胶囊随行数增高。
-                      return Stack(
-                        children: [
-                          Padding(
-                            padding: wraps
-                                ? const EdgeInsets.only(top: 18, bottom: 26)
-                                : const EdgeInsets.all(12),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                // 返回来源 tab 按钮（与发送按钮对称；仅胶囊滑出时显示）
-                                if (showBack) ...[
-                                  _buildBackButton(context),
-                                  const SizedBox(width: AppSpacing.xs),
-                                ],
-                                Expanded(
-                                  // 单行时给输入框底部补 8dp，使文字比按钮中线
-                                  // 高 4dp（按钮仍居中于胶囊）；多行时不需要
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      bottom: wraps ? 0 : 8,
+      // 与首页导航胶囊同款：等高/同圆角/同描边，切换时边框与位置能对上。
+      child: AppFrostedCapsule(
+        child: Container(
+          key: const Key('agent-input-capsule'),
+          // 与首页导航胶囊等高（单行时 64）：切入 AI tab 时两者位置/高度
+          // 完全一致，切换看起来像同一个胶囊在变形；多行输入时随内容增高。
+          constraints: const BoxConstraints(minHeight: AppBottomCapsule.height),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // 文本变化只重建输入胶囊，不触发整页重建
+              return ValueListenableBuilder<TextEditingValue>(
+                valueListenable: logic.inputController,
+                builder: (context, value, _) {
+                  final wraps = _inputWrapsToMultipleLines(
+                    context,
+                    value.text,
+                    constraints.maxWidth,
+                    showBack: showBack,
+                  );
+                  // 单行：按钮在胶囊内垂直居中，输入框文字再上移 4dp
+                  // （视觉更居中）；多行：文字顶边距固定 18，底部固定留出
+                  // 工作区胶囊的高度（26），胶囊随行数增高。
+                  return Stack(
+                    children: [
+                      Padding(
+                        padding: wraps
+                            ? const EdgeInsets.only(top: 18, bottom: 26)
+                            : const EdgeInsets.all(12),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            // 返回来源 tab 按钮（与发送按钮对称；仅胶囊滑出时显示）
+                            if (showBack) ...[
+                              _buildBackButton(context),
+                              const SizedBox(width: AppSpacing.xs),
+                            ],
+                            Expanded(
+                              // 单行时给输入框底部补 8dp，使文字比按钮中线
+                              // 高 4dp（按钮仍居中于胶囊）；多行时不需要
+                              child: Padding(
+                                padding: EdgeInsets.only(bottom: wraps ? 0 : 8),
+                                child: TextField(
+                                  key: const Key('agent-input-field'),
+                                  controller: logic.inputController,
+                                  focusNode: _inputFocusNode,
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                  // 多行自动换行：1 行起，最高 4 行（超出内部滚动）
+                                  minLines: 1,
+                                  maxLines: 4,
+                                  keyboardType: TextInputType.multiline,
+                                  textInputAction: TextInputAction.newline,
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    hintText: '输入你的需求...',
+                                    hintStyle: TextStyle(
+                                      color: scheme.onSurfaceVariant,
                                     ),
-                                    child: TextField(
-                                      key: const Key('agent-input-field'),
-                                      controller: logic.inputController,
-                                      focusNode: _inputFocusNode,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodyMedium,
-                                      // 多行自动换行：1 行起，最高 4 行（超出内部滚动）
-                                      minLines: 1,
-                                      maxLines: 4,
-                                      keyboardType: TextInputType.multiline,
-                                      textInputAction: TextInputAction.newline,
-                                      decoration: InputDecoration(
-                                        isDense: true,
-                                        hintText: '输入你的需求...',
-                                        hintStyle: TextStyle(
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                        // 无内框/无填充：显式覆盖全局主题的
-                                        // OutlineInputBorder，输入区直接透出磨砂底色
-                                        filled: false,
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        disabledBorder: InputBorder.none,
-                                        // 不加垂直内边距：文字上下留白由布局均分
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              horizontal: AppSpacing.lg,
-                                            ),
-                                      ),
+                                    // 无内框/无填充：显式覆盖全局主题的
+                                    // OutlineInputBorder，输入区直接透出磨砂底色
+                                    filled: false,
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    disabledBorder: InputBorder.none,
+                                    // 不加垂直内边距：文字上下留白由布局均分
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.lg,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: AppSpacing.xs),
-                                _buildSendButton(isGenerating),
-                              ],
+                              ),
                             ),
-                          ),
-                          // 工作区胶囊：浮在输入框底部与胶囊底部之间的空隙中居中
-                          if (logic.service != null)
-                            _buildWorkspaceInlineLabel(
-                              context,
-                              logic,
-                              showBack: showBack,
-                            ),
-                        ],
-                      );
-                    },
+                            const SizedBox(width: AppSpacing.xs),
+                            _buildSendButton(isGenerating),
+                          ],
+                        ),
+                      ),
+                      // 工作区胶囊：浮在输入框底部与胶囊底部之间的空隙中居中
+                      if (logic.service != null)
+                        _buildWorkspaceInlineLabel(
+                          context,
+                          logic,
+                          showBack: showBack,
+                        ),
+                    ],
                   );
                 },
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),

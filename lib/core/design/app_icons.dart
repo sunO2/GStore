@@ -168,42 +168,56 @@ class AppIcon extends StatelessWidget {
     // 解码 + 纹理上传尖峰。
     final decodePx = (width * MediaQuery.devicePixelRatioOf(context)).round();
 
-    final clip = ClipRRect(
-      borderRadius: BorderRadius.circular(borderRadius),
-      child: _isLocalPath
-          // 本地文件路径（如应用图标缓存 app_icons/*.png）
-          ? Image.file(
-              File(url!.startsWith('file://') ? url!.substring(7) : url!),
-              width: width,
-              height: height,
-              fit: fit,
-              cacheWidth: decodePx,
-              errorBuilder: (_, __, ___) => _default(scheme),
-            )
-          // 网络 URL
-          : CachedNetworkImage(
-              imageUrl: url!,
-              width: width,
-              height: height,
-              fit: fit,
-              memCacheWidth: decodePx,
-              memCacheHeight: decodePx,
-              maxWidthDiskCache: decodePx,
-              // 默认 500ms，快速滚动时几十个图标会同时淡入
-              fadeInDuration: const Duration(milliseconds: 120),
-              placeholder: (_, __) => Container(
+    // 本地文件路径（如应用图标缓存 app_icons/*.png）或网络 URL。
+    //
+    // 网络图标直接用 CachedNetworkImageProvider + Image，而不是
+    // CachedNetworkImage：后者在 OctoImage 中为每张异步加载的图片始终保留
+    // FadeTransition / OpacityLayer（默认图占位还会跑 1s 淡出），快速滑动
+    // 一段网格会同时积累几十个合成层和动画，在 120Hz 等高刷设备上挤压帧预算。
+    // 这里保留磁盘缓存与按物理像素解码，但图标就绪即显示、不做淡入淡出。
+    final Widget image = _isLocalPath
+        ? Image.file(
+            File(url!.startsWith('file://') ? url!.substring(7) : url!),
+            width: width,
+            height: height,
+            fit: fit,
+            cacheWidth: decodePx,
+            filterQuality: FilterQuality.low,
+            errorBuilder: (_, __, ___) => _default(scheme),
+          )
+        : Image(
+            image: ResizeImage.resizeIfNeeded(
+              decodePx,
+              decodePx,
+              CachedNetworkImageProvider(
+                url!,
+                maxWidth: decodePx,
+                maxHeight: decodePx,
+              ),
+            ),
+            width: width,
+            height: height,
+            fit: fit,
+            filterQuality: FilterQuality.low,
+            // 就绪前显示纯色占位；frame 到达后直接替换，不启动淡入动画。
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) return child;
+              return Container(
                 width: width,
                 height: height,
                 color: scheme.surfaceContainerHighest,
-              ),
-              errorWidget: (_, __, ___) => _default(scheme),
-            ),
-    );
+              );
+            },
+            errorBuilder: (_, __, ___) => _default(scheme),
+          );
 
-    if (!showDefaultIcon && url == null) {
-      return clip;
-    }
-    return clip;
+    // 调用方已有父级裁剪（如 AppCardWidget 的圆角 ClipRRect）时会传
+    // borderRadius: 0；此时不要再套一层无意义的 ClipRRect。
+    if (borderRadius <= 0) return image;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: image,
+    );
   }
 
   /// 默认图标（安卓）

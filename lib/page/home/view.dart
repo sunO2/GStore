@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gstore/page/home/tab/mine/view.dart';
@@ -10,7 +8,6 @@ import 'package:gstore/page/home/tab/discovery/view.dart';
 import 'logic.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
-import 'package:gstore/core/design/app_borders.dart';
 
 /// tab 切换交叉淡入（M3 fadeThrough，无平移）：
 /// - 两段式（from/to 均非空）：源页随 fade 0→0.5 淡出，
@@ -260,7 +257,7 @@ class _HomePageState extends ConsumerState<HomePage>
             ),
           ],
         ),
-        // 悬浮磨砂导航胶囊：BackdropFilter 磨砂 + 半透明主题底 + 圆角悬浮（M3 主题令牌）
+        // 悬浮磨砂导航胶囊：视觉近似磨砂（主题色渐变 + 静态噪点，无实时背景模糊）
         // AI 助手页激活时下沉滑出（聚焦模式，由输入栏左侧"返回"按钮接管导航）
         bottomNavigationBar: AnimatedSlide(
           duration: const Duration(milliseconds: 200),
@@ -278,158 +275,147 @@ class _HomePageState extends ConsumerState<HomePage>
                     AppBottomCapsule.horizontalMargin,
                     AppBottomCapsule.bottomMargin,
                   ),
-                  child: Container(
-                    // 细描边层次试验：描边必须在 ClipRRect 外层（内层会被
-                    // 磨砂/圆角裁掉），圆角半径与内层完全一致避免错位。
-                    // outlineVariant 深浅色自适应；宽度随主题 borderStyle
-                    // （AppBorders，无边框档真不绘制）。
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(
-                        AppBottomCapsule.radius,
-                      ),
-                      border: AppBorders.all(
-                        context,
-                        color: Theme.of(context)
-                            .colorScheme
-                            .outlineVariant
-                            .withValues(alpha: 0.6),
-                      ),
-                    ),
-                    child: ClipRRect(
-                      // 大圆角胶囊（高度 64 时近似全圆）
-                      borderRadius: BorderRadius.circular(
-                        AppBottomCapsule.radius,
-                      ),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(
-                          sigmaX: AppShadows.backdropBlurSigma,
-                          sigmaY: AppShadows.backdropBlurSigma,
-                        ),
-                        child: Builder(builder: (context) {
-                          // 局部压缩胶囊高度（M3 默认 80 → 64，更紧凑）。
-                          // 必须 copyWith 合并应用主题已定义的 navigationBarTheme，
-                          // 否则会整体替换掉 backgroundColor/elevation/indicatorColor/
-                          // iconTheme/labelTextStyle，选中态退回 M3 默认（secondaryContainer）。
-                          return Theme(
-                            data: Theme.of(context).copyWith(
-                              navigationBarTheme: Theme.of(context)
-                                  .navigationBarTheme
-                                  .copyWith(height: AppBottomCapsule.height),
+                  child: AppFrostedCapsule(
+                    child: Builder(
+                      builder: (context) {
+                        // 局部压缩胶囊高度（M3 默认 80 → 64，更紧凑）。
+                        // 必须 copyWith 合并应用主题已定义的 navigationBarTheme，
+                        // 否则会整体替换掉 backgroundColor/elevation/indicatorColor/
+                        // iconTheme/labelTextStyle，选中态退回 M3 默认（secondaryContainer）。
+                        // 胶囊底色由 AppFrostedCapsule 提供，NavigationBar 自身设为透明。
+                        final theme = Theme.of(context);
+                        final scheme = theme.colorScheme;
+                        final navTheme = theme.navigationBarTheme;
+                        return Theme(
+                          data: theme.copyWith(
+                            navigationBarTheme: navTheme.copyWith(
+                              height: AppBottomCapsule.height,
+                              backgroundColor: scheme.surface.withValues(
+                                alpha: 0.0,
+                              ),
                             ),
-                            child: NavigationBar(
-                              selectedIndex: _displayIndex(index),
-                              onDestinationSelected: (display) {
-                                // 视图内跳转：两段式交叉淡入（中点由 _onFadeTick 瞬移）
-                                // display 下标 → raw 下标（AI 隐藏时 display2=我的→raw3）
-                                _crossFadeTo(_rawIndex(display));
-                              },
-                              destinations: [
-                                NavigationDestination(
-                                  // 选中项图标微放大（AnimatedScale 包在 AnimatedSwitcher 外，
-                                  // 两动画独立叠加：切换淡入淡出 + 缩放）
-                                  icon: SizedBox(
-                                    width: 32,
-                                    height: 24,
-                                    child: Center(
-                                      child: AnimatedScale(
-                                        scale: (index == 0) ? 1.15 : 1.0,
-                                        duration: AppAnimation.fast,
-                                        curve: AppAnimation.curve,
-                                        child: AnimatedSwitcher(
-                                          duration: AppAnimations.normal,
-                                          // 选中态用 home_2：TablerIcons.home_filled 的码位 U+FE2B 落在
-                                          // U+FE20–FE2F（Combining Diacritical Marks for Symbols），会被文字排版
-                                          // 当作组合符号，导致图标渲染在选中胶囊的左边缘。home_2 在私用区，安全。
-                                          child: Icon(
-                                            (index == 0)
-                                                ? TablerIcons.home_2
-                                                : TablerIcons.home,
-                                            key: ValueKey(index == 0 ? 0 : 1),
-                                          ),
+                          ),
+                          child: NavigationBar(
+                            selectedIndex: _displayIndex(index),
+                            onDestinationSelected: (display) {
+                              // 视图内跳转：两段式交叉淡入（中点由 _onFadeTick 瞬移）
+                              // display 下标 → raw 下标（AI 隐藏时 display2=我的→raw3）
+                              _crossFadeTo(_rawIndex(display));
+                            },
+                            destinations: [
+                              NavigationDestination(
+                                // 选中项图标微放大（AnimatedScale 包在 AnimatedSwitcher 外，
+                                // 两动画独立叠加：切换淡入淡出 + 缩放）
+                                icon: SizedBox(
+                                  width: 32,
+                                  height: 24,
+                                  child: Center(
+                                    child: AnimatedScale(
+                                      scale: (index == 0) ? 1.15 : 1.0,
+                                      duration: AppAnimation.fast,
+                                      curve: AppAnimation.curve,
+                                      child: AnimatedSwitcher(
+                                        duration: AppAnimations.normal,
+                                        // 选中态用 home_2：TablerIcons.home_filled 的码位 U+FE2B 落在
+                                        // U+FE20–FE2F（Combining Diacritical Marks for Symbols），会被文字排版
+                                        // 当作组合符号，导致图标渲染在选中胶囊的左边缘。home_2 在私用区，安全。
+                                        child: Icon(
+                                          (index == 0)
+                                              ? TablerIcons.home_2
+                                              : TablerIcons.home,
+                                          key: ValueKey(index == 0 ? 0 : 1),
                                         ),
                                       ),
                                     ),
                                   ),
-                                  label: "首页",
                                 ),
+                                label: "首页",
+                              ),
+                              NavigationDestination(
+                                icon: SizedBox(
+                                  width: 32,
+                                  height: 24,
+                                  child: Center(
+                                    child: AnimatedScale(
+                                      scale: (index == 1) ? 1.15 : 1.0,
+                                      duration: AppAnimation.fast,
+                                      curve: AppAnimation.curve,
+                                      child: AnimatedSwitcher(
+                                        duration: AppAnimations.normal,
+                                        child: (index == 1)
+                                            ? const Icon(
+                                                TablerIcons.compass_filled,
+                                                key: ValueKey(2),
+                                              )
+                                            : const Icon(
+                                                TablerIcons.compass,
+                                                key: ValueKey(3),
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                label: "发现",
+                              ),
+                              // AI 助手入口随 agent_tools 模块上下线显隐
+                              if (_agentModuleEnabled)
                                 NavigationDestination(
                                   icon: SizedBox(
                                     width: 32,
                                     height: 24,
                                     child: Center(
                                       child: AnimatedScale(
-                                        scale: (index == 1) ? 1.15 : 1.0,
+                                        scale: (index == 2) ? 1.15 : 1.0,
                                         duration: AppAnimation.fast,
                                         curve: AppAnimation.curve,
                                         child: AnimatedSwitcher(
                                           duration: AppAnimations.normal,
-                                          child: (index == 1)
+                                          child: (index == 2)
                                               ? const Icon(
-                                                  TablerIcons.compass_filled,
-                                                  key: ValueKey(2))
-                                              : const Icon(TablerIcons.compass,
-                                                  key: ValueKey(3)),
+                                                  TablerIcons
+                                                      .message_chatbot_filled,
+                                                  key: ValueKey(6),
+                                                )
+                                              : const Icon(
+                                                  TablerIcons.message_chatbot,
+                                                  key: ValueKey(7),
+                                                ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                  label: "发现",
+                                  label: "AI 助手",
                                 ),
-                                // AI 助手入口随 agent_tools 模块上下线显隐
-                                if (_agentModuleEnabled)
-                                  NavigationDestination(
-                                    icon: SizedBox(
-                                      width: 32,
-                                      height: 24,
-                                      child: Center(
-                                        child: AnimatedScale(
-                                          scale: (index == 2) ? 1.15 : 1.0,
-                                          duration: AppAnimation.fast,
-                                          curve: AppAnimation.curve,
-                                          child: AnimatedSwitcher(
-                                            duration: AppAnimations.normal,
-                                            child: (index == 2)
-                                                ? const Icon(
-                                                    TablerIcons
-                                                        .message_chatbot_filled,
-                                                    key: ValueKey(6))
-                                                : const Icon(
-                                                    TablerIcons.message_chatbot,
-                                                    key: ValueKey(7)),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    label: "AI 助手",
-                                  ),
-                                NavigationDestination(
-                                  icon: SizedBox(
-                                    width: 32,
-                                    height: 24,
-                                    child: Center(
-                                      child: AnimatedScale(
-                                        scale: (index == 3) ? 1.15 : 1.0,
-                                        duration: AppAnimation.fast,
-                                        curve: AppAnimation.curve,
-                                        child: AnimatedSwitcher(
-                                          duration: AppAnimations.normal,
-                                          child: (index == 3)
-                                              ? const Icon(
-                                                  TablerIcons.user_filled,
-                                                  key: ValueKey(4))
-                                              : const Icon(TablerIcons.user,
-                                                  key: ValueKey(5)),
-                                        ),
+                              NavigationDestination(
+                                icon: SizedBox(
+                                  width: 32,
+                                  height: 24,
+                                  child: Center(
+                                    child: AnimatedScale(
+                                      scale: (index == 3) ? 1.15 : 1.0,
+                                      duration: AppAnimation.fast,
+                                      curve: AppAnimation.curve,
+                                      child: AnimatedSwitcher(
+                                        duration: AppAnimations.normal,
+                                        child: (index == 3)
+                                            ? const Icon(
+                                                TablerIcons.user_filled,
+                                                key: ValueKey(4),
+                                              )
+                                            : const Icon(
+                                                TablerIcons.user,
+                                                key: ValueKey(5),
+                                              ),
                                       ),
                                     ),
                                   ),
-                                  label: "我的",
                                 ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ),
+                                label: "我的",
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
