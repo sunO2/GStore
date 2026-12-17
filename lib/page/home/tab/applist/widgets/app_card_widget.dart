@@ -19,9 +19,6 @@ class AppCardWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final channelColor = AppColors.getChannelBrandColor(app.channel.name);
-    final channelShortName = _getChannelShortName(app.channel);
-
     // 外层 PressableScale 仅做按压反馈（onTap 仍由内层 GestureDetector 承接）
     return PressableScale(
       child: GestureDetector(
@@ -80,29 +77,6 @@ class AppCardWidget extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // 渠道角标
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: Container(
-                      padding: AppSpacing.horizontalXS_verticalXS,
-                      decoration: BoxDecoration(
-                        color: AppColors.withOpacity(channelColor, 0.9),
-                        borderRadius: const BorderRadius.only(
-                          topRight: Radius.circular(0),
-                          topLeft: Radius.circular(AppSpacing.xs),
-                          bottomLeft: Radius.circular(AppSpacing.xs),
-                          bottomRight: Radius.circular(AppSpacing.lg),
-                        ),
-                      ),
-                      child: Text(
-                        channelShortName,
-                        style: AppTypography.labelSmall.copyWith(
-                          color: AppColors.white,
-                        ),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -142,24 +116,5 @@ class AppCardWidget extends StatelessWidget {
       ),
     ),
     );
-  }
-
-  String _getChannelShortName(ChannelType type) {
-    switch (type) {
-      case ChannelType.localDb:
-        return 'DB';
-      case ChannelType.gstore:
-        return 'GS';
-      case ChannelType.github:
-        return 'GH';
-      case ChannelType.http:
-        return 'API';
-      case ChannelType.vivo:
-        return 'vivo';
-      case ChannelType.fdroid:
-        return 'FD';
-      default:
-        return 'APP';
-    }
   }
 }
