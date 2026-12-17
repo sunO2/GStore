@@ -159,10 +159,18 @@ class ModuleManagePage extends ConsumerWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                TablerIcons.puzzle,
-                size: AppTypography.iconMD,
-                color: loaded ? scheme.primary : scheme.outline,
+              BrandBadge3D(
+                size: 40,
+                textureIcon: _rustPluginIcon(plugin.name),
+                textureIconColor: loaded ? scheme.primary : scheme.outline,
+                fallbackChild: Icon(
+                  _rustPluginIcon(plugin.name),
+                  size: AppTypography.iconSM,
+                  color: loaded ? scheme.primary : scheme.outline,
+                ),
+                autoRotate: false,
+                tapToSpin: true,
+                semanticLabel: plugin.title,
               ),
               const SizedBox(width: AppSpacing.md),
               Expanded(
@@ -434,10 +442,17 @@ class ModuleManagePage extends ConsumerWidget {
       moduleManageProvider.select((s) => s.toggling.contains(entry.name)),
     );
     return SwitchListTile(
-      secondary: Icon(
-        _iconOf(entry.name),
-        size: AppTypography.iconMD,
-        color: Theme.of(context).colorScheme.primary,
+      secondary: BrandBadge3D(
+        size: 40,
+        textureIcon: _iconOf(entry.name),
+        textureIconColor: Theme.of(context).colorScheme.primary,
+        fallbackChild: Icon(
+          _iconOf(entry.name),
+          size: AppTypography.iconSM,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        autoRotate: false,
+        semanticLabel: entry.title,
       ),
       title: Text(entry.title),
       subtitle: Text(_subtitleOf(entry)),
@@ -450,10 +465,17 @@ class ModuleManagePage extends ConsumerWidget {
   /// 系统模块：Switch 禁用置灰（不可关）
   Widget _buildSystemTile(BuildContext context, ModuleEntry entry) {
     return SwitchListTile(
-      secondary: Icon(
-        TablerIcons.lock,
-        size: AppTypography.iconMD,
-        color: Theme.of(context).colorScheme.outline,
+      secondary: BrandBadge3D(
+        size: 40,
+        textureIcon: TablerIcons.lock,
+        textureIconColor: Theme.of(context).colorScheme.outline,
+        fallbackChild: Icon(
+          TablerIcons.lock,
+          size: AppTypography.iconSM,
+          color: Theme.of(context).colorScheme.outline,
+        ),
+        autoRotate: false,
+        semanticLabel: entry.title,
       ),
       title: Text(entry.title),
       subtitle: Text('${entry.description} · ${entry.note}'),
@@ -481,5 +503,15 @@ class ModuleManagePage extends ConsumerWidget {
         'aggregate' => TablerIcons.apps_filled,
         'agent_tools' => TablerIcons.robot,
         _ => TablerIcons.puzzle_filled,
+      };
+
+  /// 原生插件名 → 图标
+  IconData _rustPluginIcon(String name) => switch (name) {
+        'qr' => TablerIcons.qrcode,
+        'analyzer' => TablerIcons.analyze,
+        'repo' => TablerIcons.database,
+        'download' => TablerIcons.download,
+        'llm' => TablerIcons.robot,
+        _ => TablerIcons.puzzle,
       };
 }

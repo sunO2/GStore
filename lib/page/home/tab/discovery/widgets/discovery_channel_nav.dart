@@ -118,10 +118,18 @@ class _SidebarItem extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    entry.icon,
-                    size: AppTypography.iconLG,
-                    color: foreground,
+                  BrandBadge3D(
+                    size: 32,
+                    textureIcon: entry.icon,
+                    textureIconColor: foreground,
+                    autoRotate: false,
+                    tapToSpin: false,
+                    semanticLabel: entry.label,
+                    fallbackChild: Icon(
+                      entry.icon,
+                      size: AppTypography.iconLG,
+                      color: foreground,
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   Text(

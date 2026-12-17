@@ -20,6 +20,8 @@ import 'package:gstore/core/script/script_api.dart';
 import 'package:gstore/core/rust/generated/bridge.dart' as rust;
 import 'package:gstore/core/service/core_snapshot_backup.dart';
 import 'package:gstore/core/webview/browser_script_repository.dart';
+import 'package:gstore/core/webview/web_userscript.dart'
+    show kWebUserScriptMaxBytes;
 import 'package:gstore/core/service/legacy_write_guard.dart';
 
 import 'backup/backup_archive_codec.dart';
@@ -52,7 +54,10 @@ class BackupService implements IBackupService {
   static const int maxAppsJsonBytes = 16 * 1024 * 1024;
   static const int maxAppConfigJsonBytes = 16 * 1024 * 1024;
   static const int maxChannelZipEntryBytes = 32 * 1024 * 1024;
-  static const int maxUserScriptEntryBytes = 4 * 1024 * 1024;
+
+  /// 单个用户脚本条目上限必须与脚本库自身的单脚本上限保持一致，
+  /// 否则应用内合法保存的大脚本（例如 5~8MB）可以导出备份却无法还原。
+  static const int maxUserScriptEntryBytes = kWebUserScriptMaxBytes;
 
   /// 测试注入：覆盖导入边界，避免单测分配数百 MB 数据。
   @visibleForTesting
@@ -1909,7 +1914,7 @@ class BackupService implements IBackupService {
     if (entries.isEmpty) return 0;
     try {
       final restored = await BrowserScriptRepository.instance
-          .importFiles(entries, overwrite: true);
+          .importFiles(entries, overwrite: true, preserveLocalState: false);
       appLog.info('BackupService: 用户脚本库恢复 $restored 个');
       return restored;
     } catch (e) {

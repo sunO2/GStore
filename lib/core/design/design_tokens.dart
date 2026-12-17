@@ -15,3 +15,4 @@ export 'app_markdown_code_block.dart';
 export 'app_sheet.dart';
 export 'app_dialogs.dart';
 export 'app_bottom_capsule.dart';
+export 'brand_badge_3d.dart';

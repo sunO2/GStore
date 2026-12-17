@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:cached_network_image/cached_network_image.dart';
 // 全仓库仍使用 flutter/material.dart；迁移 material_ui 单独排期。
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -449,6 +452,19 @@ class UserScriptAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final letterAvatar = _buildLetterAvatar(context);
+    final provider = _iconProvider(script.icon);
+    if (provider == null) return letterAvatar;
+    return BrandBadge3D(
+      size: size,
+      textureProvider: provider,
+      autoRotate: false,
+      tapToSpin: false,
+      fallbackChild: letterAvatar,
+    );
+  }
+
+  Widget _buildLetterAvatar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final name = script.name.trim();
     final letter = name.isEmpty ? '?' : name.substring(0, 1).toUpperCase();
@@ -469,5 +485,29 @@ class UserScriptAvatar extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// 仅接受合法的 http(s) 地址或本地文件路径，其余返回 null。
+  ImageProvider? _iconProvider(String raw) {
+    final icon = raw.trim();
+    if (icon.isEmpty) return null;
+    if (icon.startsWith('http://') || icon.startsWith('https://')) {
+      final uri = Uri.tryParse(icon);
+      if (uri == null || uri.host.isEmpty) return null;
+      return CachedNetworkImageProvider(icon);
+    }
+    if (icon.startsWith('file://')) {
+      try {
+        final path = Uri.parse(icon).toFilePath();
+        if (path.isEmpty) return null;
+        return FileImage(File(path));
+      } catch (_) {
+        return null;
+      }
+    }
+    if (icon.startsWith('/')) {
+      return FileImage(File(icon));
+    }
+    return null;
   }
 }

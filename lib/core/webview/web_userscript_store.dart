@@ -23,6 +23,11 @@ class WebUserScriptStore {
 
   List<WebUserScript> get enabledScripts => _repository.enabledScripts;
 
+  /// 脚本库内容变化通知（安装/删除/恢复备份/切换启用/值变更等）。
+  void addListener(VoidCallback listener) => _repository.addListener(listener);
+  void removeListener(VoidCallback listener) =>
+      _repository.removeListener(listener);
+
   /// 当前 URL 命中的脚本（含已停用的，用于「本页使用的脚本」面板）。
   List<WebUserScript> scriptsForUrl(String? url) =>
       _repository.scriptsForUrl(url);

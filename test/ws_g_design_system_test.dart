@@ -409,14 +409,21 @@ void main() {
     String read(String path) => File(path).readAsStringSync();
 
     test(
-        'detail/widgets.dart 不再裸 showDialog / CircularProgressIndicator / Colors.*',
+        'detail/widgets.dart（含 readme_view.dart）不再裸 showDialog / CircularProgressIndicator / Colors.*',
         () {
-      final source = read('lib/page/detail/widgets.dart');
-      expect(RegExp(r'\bshowDialog\s*\(').hasMatch(source), isFalse);
-      expect(source.contains('CircularProgressIndicator'), isFalse);
-      expect(RegExp(r'(?<!App)Colors\.').hasMatch(source), isFalse);
-      expect(source.contains('showFullscreenPreview'), isTrue);
-      expect(source.contains('AppLoading'), isTrue);
+      final widgetsSource = read('lib/page/detail/widgets.dart');
+      final readmeSource = read('lib/page/detail/readme_view.dart');
+      for (final source in <String>[widgetsSource, readmeSource]) {
+        expect(RegExp(r'\bshowDialog\s*\(').hasMatch(source), isFalse);
+        expect(source.contains('CircularProgressIndicator'), isFalse);
+        expect(RegExp(r'(?<!App)Colors\.').hasMatch(source), isFalse);
+      }
+      expect(readmeSource.contains('showFullscreenPreview'), isTrue);
+      expect(
+        widgetsSource.contains('AppLoading') ||
+            readmeSource.contains('AppLoading'),
+        isTrue,
+      );
     });
 
     test('agent/view.dart 会话列表走统一 AppSheet，且无 AppColors/Colors 硬编码', () {

@@ -317,6 +317,54 @@ void main() {
       expect(repo.scripts.single.enabled, isFalse);
     });
 
+    test('importFiles preserveLocalState=false 还原备份的启用状态与存储值', () async {
+      final repo = repository();
+      final local = await repo.install(_parse(name: '备份脚本', version: '1.0.0'));
+      await repo.setEnabled(local.id, false);
+      await repo.setValue(local.id, 'localOnly', 'old');
+
+      final source = repository();
+      final backedUp = await source.install(
+        _parse(name: '备份脚本', version: '2.0.0'),
+      );
+      await source.setValue(backedUp.id, 'fromBackup', true);
+      final files = {
+        for (final entry in (await source.exportFiles()).entries)
+          'userscripts/${entry.key}': entry.value,
+      };
+
+      expect(
+        await repo.importFiles(
+          files,
+          overwrite: true,
+          preserveLocalState: false,
+        ),
+        1,
+      );
+      final restored = repo.scripts.single;
+      expect(restored.version, '2.0.0');
+      expect(restored.enabled, isTrue);
+      expect(restored.values, {'fromBackup': true});
+    });
+
+    test('脚本库变更通知监听者（导入/启停/删除）', () async {
+      final repo = repository();
+      var notifications = 0;
+      repo.addListener(() => notifications++);
+
+      final script = await repo.install(_parse(name: '通知测试'));
+      expect(notifications, 1);
+      await repo.setEnabled(script.id, false);
+      expect(notifications, 2);
+
+      final files = await repo.exportFiles();
+      await repo.importFiles(files, overwrite: true);
+      expect(notifications, 3);
+
+      await repo.remove(script.id);
+      expect(notifications, 4);
+    });
+
     test('importFiles 忽略越界路径与缺失的脚本体', () async {
       final repo = repository();
       final bad = jsonEncode({

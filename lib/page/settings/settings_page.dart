@@ -300,7 +300,16 @@ class _SettingsPageState extends State<SettingsPage> {
           // 已导入渠道包管理（列表 + 环境变量编辑 + 删除）
           ListTile(
             key: const Key('script_channel_manage_entry'),
-            leading: const Icon(TablerIcons.code, size: AppTypography.iconMD),
+            leading: const BrandBadge3D(
+              size: 40,
+              textureIcon: TablerIcons.code,
+              autoRotate: false,
+              tapToSpin: false,
+              fallbackChild: Icon(
+                TablerIcons.code,
+                size: AppTypography.iconMD,
+              ),
+            ),
             title: const Text('已导入渠道'),
             subtitle: Text('${_importedChannelCount()} 个渠道包'),
             trailing: const Icon(
@@ -614,6 +623,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                   child: Row(
                     children: [
+                      const BrandBadge3D(
+                        size: 36,
+                        textureIcon: TablerIcons.puzzle_filled,
+                        autoRotate: false,
+                        tapToSpin: true,
+                        fallbackChild: Icon(
+                          TablerIcons.puzzle_filled,
+                          size: AppTypography.iconMD,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

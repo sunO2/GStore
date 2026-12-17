@@ -31,6 +31,7 @@ import 'package:gstore/core/webview/webview_scripts.dart';
 import 'package:gstore/core/webview/webview_warmup.dart';
 import 'package:gstore/core/webview/web_home.dart';
 import 'package:gstore/core/webview/web_userscript.dart';
+import 'package:gstore/core/webview/web_userscript_store.dart';
 import 'package:gstore/core/webview/web_view_settings.dart';
 import 'package:gstore/core/webview/webview_bridge_security.dart';
 import 'package:gstore/core/webview/webview_url_normalizer.dart';
@@ -204,6 +205,7 @@ class BrowserTabPageState extends State<BrowserTabPage> {
     // 标签页状态（地址/标题/站点色/历史）是唯一数据源，外部（取色、前进后退、
     // 标签页卡片）改了它，这里就刷新一次，不依赖「碰巧来了个 setState」。
     widget.tab.addListener(_onTabStateChanged);
+    WebUserScriptStore.instance.addListener(_onUserScriptsChanged);
     _restoreHistory();
     _atHome = _startsAtHome;
     _currentUrl = _initialUrl ?? (_startsAtHome ? kWebHomeOrigin : '');
@@ -280,6 +282,7 @@ class BrowserTabPageState extends State<BrowserTabPage> {
   @override
   void dispose() {
     widget.tab.removeListener(_onTabStateChanged);
+    WebUserScriptStore.instance.removeListener(_onUserScriptsChanged);
     // 销毁后让所有进行中的异步回调失效，并清掉分片下载/脚本令牌/抓包缓存。
     _siteColors.invalidate();
     _downloads.clearBlobTransfers();
@@ -307,6 +310,18 @@ class BrowserTabPageState extends State<BrowserTabPage> {
   void _onTabStateChanged() {
     if (!mounted) return;
     setState(() {});
+  }
+
+  /// 脚本库内容变化（备份还原/管理页安装删除/切换启用等）：刷新当前页
+  /// 命中列表并重新注入，避免已保活的 WebView 继续使用旧脚本列表。
+  void _onUserScriptsChanged() {
+    if (!mounted) return;
+    final next = _userScripts.scriptsForUrl(_currentUrl);
+    setState(() {
+      _scriptsReady = true;
+      _pageScripts = next;
+    });
+    unawaited(_refreshUserScripts());
   }
 
   /// 当前地址（shell 用来做标签页卡片）。

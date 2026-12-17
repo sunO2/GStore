@@ -158,10 +158,11 @@ void main() {
 
     // 两个区块都已渲染（非 loading 分支）
     expect(find.byType(DownloadsSection), findsOneWidget);
-    expect(find.byType(ReadmeSection), findsOneWidget);
+    expect(find.byType(ReadmeSliverSection), findsOneWidget);
 
     final downloadsDy = tester.getTopLeft(find.byType(DownloadsSection)).dy;
-    final readmeDy = tester.getTopLeft(find.byType(ReadmeSection)).dy;
+    // ReadmeSliverSection 自身是 sliver 组合节点，比较其标题文本的屏幕位置
+    final readmeDy = tester.getTopLeft(find.text('详细介绍')).dy;
     expect(downloadsDy, lessThan(readmeDy));
     expect(tester.takeException(), isNull);
   });
@@ -179,10 +180,10 @@ void main() {
 
     // 下载骨架（loading 分支）仍在渲染
     expect(find.byType(DownloadsSection), findsOneWidget);
-    expect(find.byType(ReadmeSection), findsOneWidget);
+    expect(find.byType(ReadmeSliverSection), findsOneWidget);
 
     final downloadsDy = tester.getTopLeft(find.byType(DownloadsSection)).dy;
-    final readmeDy = tester.getTopLeft(find.byType(ReadmeSection)).dy;
+    final readmeDy = tester.getTopLeft(find.text('详细介绍')).dy;
     expect(downloadsDy, lessThan(readmeDy));
     expect(tester.takeException(), isNull);
   });
@@ -206,7 +207,7 @@ void main() {
 
     final developerDy = tester.getTopLeft(find.byType(DeveloperSection)).dy;
     final downloadsDy = tester.getTopLeft(find.byType(DownloadsSection)).dy;
-    final readmeDy = tester.getTopLeft(find.byType(ReadmeSection)).dy;
+    final readmeDy = tester.getTopLeft(find.text('详细介绍')).dy;
     expect(developerDy, lessThan(downloadsDy));
     expect(downloadsDy, lessThan(readmeDy));
     expect(tester.takeException(), isNull);

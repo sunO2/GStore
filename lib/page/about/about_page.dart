@@ -47,11 +47,54 @@ class _AboutPageState extends State<AboutPage> {
           _buildDiagnosticsCard(context),
           const SizedBox(height: AppSpacing.xxl),
           Center(
-            child: Text(
-              'GStore · Flutter + Rust',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.md,
+              runSpacing: AppSpacing.sm,
+              children: [
+                BrandBadge3D(
+                  semanticLabel: 'GStore',
+                  textureAsset: 'assets/app/gstore_monochrome.png',
+                  rotationPhase: 0.0,
+                  fallbackChild: Image.asset(
+                    'assets/app/gstore_monochrome.png',
+                    width: 40,
+                    height: 40,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                    excludeFromSemantics: true,
                   ),
+                ),
+                const _BrandDot(),
+                BrandBadge3D(
+                  semanticLabel: 'Flutter',
+                  textureAsset: 'assets/app/flutter_logo.png',
+                  rotationPhase: 0.12,
+                  fallbackChild: Image.asset(
+                    'assets/app/flutter_logo.png',
+                    width: 26,
+                    height: 26,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                    excludeFromSemantics: true,
+                  ),
+                ),
+                const _BrandDot(),
+                BrandBadge3D(
+                  semanticLabel: 'Rust',
+                  textureAsset: 'assets/app/rust_logo.png',
+                  rotationPhase: 0.24,
+                  fallbackChild: Image.asset(
+                    'assets/app/rust_logo.png',
+                    width: 26,
+                    height: 26,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                    excludeFromSemantics: true,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -125,6 +168,25 @@ class _AboutPageState extends State<AboutPage> {
             onTap: () => context.push(AppRoute.databaseManage),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 图标之间的分隔圆点，延续 `GStore · Flutter + Rust` 的视觉分隔。
+class _BrandDot extends StatelessWidget {
+  const _BrandDot();
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: Container(
+        width: 4,
+        height: 4,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.outline,
+          shape: BoxShape.circle,
+        ),
       ),
     );
   }

@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,7 +30,7 @@ import 'package:gstore/core/webview/web_userscript.dart';
 /// 所有写操作都经过同一条串行链（[_enqueueWrite]），并采用
 /// 「写临时文件 → rename」的方式落盘，避免中途崩溃留下半截文件。
 /// `index.json` 最后写，因此即使写入中断，旧索引仍然可用。
-class BrowserScriptRepository {
+class BrowserScriptRepository extends ChangeNotifier {
   BrowserScriptRepository({
     Future<Directory> Function()? supportDirectory,
   }) : _supportDirectory = supportDirectory ?? _defaultSupportDirectory;
@@ -59,7 +58,9 @@ class BrowserScriptRepository {
   static Future<Directory> _defaultSupportDirectory() async {
     try {
       return await getApplicationSupportDirectory();
-    } on MissingPluginException catch (error) {
+    } catch (error) {
+      // flutter_test 默认 PathProviderPlatform 未实现会抛 UnimplementedError；
+      // 缺少插件时抛 MissingPluginException。两者都降级到临时目录。
       debugPrint('BrowserScriptRepository: 缺少 path_provider，改用临时目录 - $error');
       return Directory(p.join(Directory.systemTemp.path, 'gstore-support'));
     }
@@ -365,6 +366,7 @@ class BrowserScriptRepository {
       );
       _scripts.add(script);
       await _persistAll(await _rootDir());
+      notifyListeners();
       return (script: script, updated: false);
     }
 
@@ -381,6 +383,7 @@ class BrowserScriptRepository {
     );
     _scripts[index] = merged;
     await _persistAll(await _rootDir());
+    notifyListeners();
     return (script: merged, updated: true);
   }
 
@@ -409,6 +412,7 @@ class BrowserScriptRepository {
     );
     _scripts[index] = merged;
     await _persistAll(await _rootDir());
+    notifyListeners();
     return merged;
   }
 
@@ -419,6 +423,7 @@ class BrowserScriptRepository {
     if (_scripts[index].enabled == enabled) return;
     _scripts[index] = _scripts[index].copyWith(enabled: enabled);
     await _persistAll(await _rootDir());
+    notifyListeners();
   }
 
   Future<void> remove(String id) async {
@@ -431,6 +436,7 @@ class BrowserScriptRepository {
     await _deleteIfExists(root, _preludeRelativePath(id));
     await _deleteIfExists(root, _valuesRelativePath(id));
     await _persistAll(root);
+    notifyListeners();
   }
 
   Future<String> readCode(String id) async {
@@ -489,6 +495,7 @@ class BrowserScriptRepository {
   Future<int> importFiles(
     Map<String, List<int>> files, {
     bool overwrite = true,
+    bool preserveLocalState = true,
   }) async {
     final normalized = <String, List<int>>{};
     for (final entry in files.entries) {
@@ -552,15 +559,21 @@ class BrowserScriptRepository {
         if (existing >= 0) {
           if (!overwrite) continue;
           final old = _scripts[existing];
-          _scripts[existing] = script.copyWith(
-            id: old.id,
-            enabled: old.enabled,
-            installedAt:
-                old.installedAt > 0 ? old.installedAt : script.installedAt,
-            // 包里没带 values 时保留本地值，避免恢复旧备份把新数据清空。
-            values: script.values.isEmpty ? old.values : script.values,
-            updatedAt: now,
-          );
+          _scripts[existing] = preserveLocalState
+              ? script.copyWith(
+                  id: old.id,
+                  enabled: old.enabled,
+                  installedAt:
+                      old.installedAt > 0 ? old.installedAt : script.installedAt,
+                  // 包里没带 values 时保留本地值，避免恢复旧备份把新数据清空。
+                  values: script.values.isEmpty ? old.values : script.values,
+                  updatedAt: now,
+                )
+              : script.copyWith(
+                  id: old.id,
+                  installedAt: script.installedAt,
+                  updatedAt: script.updatedAt,
+                );
         } else {
           _scripts.add(
             script.copyWith(
@@ -580,6 +593,7 @@ class BrowserScriptRepository {
 
     if (imported > 0) {
       await _persistAll(await _rootDir());
+      notifyListeners();
     }
     return imported;
   }
@@ -632,6 +646,7 @@ class BrowserScriptRepository {
     _root = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_legacyPrefsKey);
+    notifyListeners();
   }
 
   List<WebUserScript> _select(Iterable<String>? ids) {

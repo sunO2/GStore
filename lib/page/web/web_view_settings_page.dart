@@ -65,10 +65,22 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
             _searchHistoryCount = WebSearchHistoryStore.instance.entries.length,
       );
     });
+    WebUserScriptStore.instance.addListener(_onUserScriptsChanged);
     WebUserScriptStore.instance.load().then((_) {
       if (!mounted) return;
       setState(() => _scriptCount = WebUserScriptStore.instance.scripts.length);
     });
+  }
+
+  @override
+  void dispose() {
+    WebUserScriptStore.instance.removeListener(_onUserScriptsChanged);
+    super.dispose();
+  }
+
+  void _onUserScriptsChanged() {
+    if (!mounted) return;
+    setState(() => _scriptCount = WebUserScriptStore.instance.scripts.length);
   }
 
   /// 「地址栏可检索」的当前选择摘要。

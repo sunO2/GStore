@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_html/flutter_html.dart';
@@ -159,11 +161,16 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         !state.readmeLoading &&
         !state.statisticsLoading;
 
+    final hasReadme = _hasReadmeSection(state, detail);
+
     // 懒加载（slivers）：详情内容可能长达数屏（10+ 下载项、截图、README）。
     // 旧实现 `SingleChildScrollView + Column` 会把**整棵**子树在每帧全部绘制，
     // 滚动与路由转场（整页缩放/平移）时光栅线程出现 20–40ms 长帧。
     // SliverList 只构建/布局/绘制视口内的区块，进入详情页的首帧构建与转场光栅
     // 成本随可见内容而非页面总高度增长。
+    //
+    // README 不再作为外层 SliverList 的单个 child：改由独立的块级 sliver
+    // （ReadmeSliverSection）在最后渲染，内部按 chunk 懒构建，避免长文整篇构建。
     final children = <Widget>[
       _buildHeader(context, logic, state),
       const SizedBox(height: AppSpacing.sm),
@@ -179,13 +186,44 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: AppSpacing.allLG,
+          // 有 README 时底部间距交给 README sliver 的 padding 收尾，避免
+          // 两段 SliverPadding 叠加多出 16。
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.lg,
+            AppSpacing.lg,
+            hasReadme ? 0 : AppSpacing.lg,
+          ),
           sliver: SliverList(
             delegate: SliverChildListDelegate(children),
           ),
         ),
+        if (hasReadme && detail != null)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              0,
+              AppSpacing.lg,
+              AppSpacing.lg,
+            ),
+            sliver: ReadmeSliverSection(
+              info: detail,
+              loading: state.readmeLoading,
+              onLinkTap: state.readmeLoading
+                  ? null
+                  : (url) => logic.openBrowser(url),
+            ),
+          ),
       ],
     );
+  }
+
+  /// README 区块显示条件：加载中、正文非空或截图非空；顺序固定在列表最后。
+  bool _hasReadmeSection(DetailState state, IDetailInfo? detail) {
+    if (detail == null) return false;
+    return state.readmeLoading ||
+        (detail.readme?.isNotEmpty ?? false) ||
+        (detail.screenshots?.isNotEmpty ?? false);
   }
 
   Widget _buildHeader(
@@ -334,42 +372,87 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     );
   }
 
-  /// 头部图标：已安装应用点按启动 / 长按进入系统应用详情；未安装仅静态展示。
+  /// 头部图标：已安装应用点按启动 / 长按进入系统应用详情；未安装点按旋转徽章。
   Widget _buildHeaderIcon(
     BuildContext context,
     String icon,
     String? installedPackageName,
   ) {
+    final hasIcon = icon.isNotEmpty;
+    final packageName = (installedPackageName != null &&
+            installedPackageName.isNotEmpty)
+        ? installedPackageName
+        : null;
+    final fallbackChild = hasIcon
+        ? AppIcon(
+            url: icon,
+            width: AppSpacing.xxxl * 2,
+            height: AppSpacing.xxxl * 2,
+            borderRadius: 0,
+          )
+        : Container(
+            width: AppSpacing.xxxl * 2,
+            height: AppSpacing.xxxl * 2,
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: Icon(
+              TablerIcons.apps_filled,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          );
+
+    final badge = BrandBadge3D(
+      semanticLabel: hasIcon ? null : '应用图标',
+      textureProvider: hasIcon ? _headerIconProvider(icon) : null,
+      textureIcon: hasIcon ? null : TablerIcons.apps_filled,
+      textureIconColor: hasIcon
+          ? null
+          : Theme.of(context).colorScheme.onSurfaceVariant,
+      fallbackChild: fallbackChild,
+      size: AppSpacing.xxxl * 2,
+      autoRotate: false,
+      spinOnAppear: true,
+      tapToSpin: true,
+      tapSpinDuration: const Duration(milliseconds: 1300),
+      padding: 0,
+      onTap: packageName == null
+          ? null
+          : () => unawaited(_launchInstalledApp(packageName)),
+    );
+
     final iconWidget = Hero(
       tag: icon,
       child: ClipRRect(
         borderRadius: AppRadius.allMD,
-        child: icon.isNotEmpty
-            ? AppIcon(
-                url: icon,
-                width: AppSpacing.xxxl * 2,
-                height: AppSpacing.xxxl * 2,
-                borderRadius: 0,
-              )
-            : Container(
-                width: AppSpacing.xxxl * 2,
-                height: AppSpacing.xxxl * 2,
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: Icon(
-                  TablerIcons.apps_filled,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
+        child: badge,
       ),
     );
-    if (installedPackageName == null || installedPackageName.isEmpty) {
+    if (packageName == null) {
       return iconWidget;
     }
     return GestureDetector(
-      onTap: () => unawaited(_launchInstalledApp(installedPackageName)),
-      onLongPress: () => InstalledApps.openSettings(installedPackageName),
+      onLongPress: () => InstalledApps.openSettings(packageName),
       child: iconWidget,
     );
+  }
+
+  /// 将详情页图标地址解析为 [ImageProvider]：本地路径用 [FileImage]，
+  /// 其余按网络 URL 交给 [CachedNetworkImageProvider]。
+  ImageProvider _headerIconProvider(String icon) {
+    if (icon.startsWith('/') || icon.startsWith('file://')) {
+      String path = icon;
+      if (icon.startsWith('file://')) {
+        try {
+          path = Uri.parse(icon).toFilePath();
+        } catch (_) {
+          path = icon.substring(7);
+        }
+        if (path.isEmpty) {
+          path = icon.substring(7);
+        }
+      }
+      return FileImage(File(path));
+    }
+    return CachedNetworkImageProvider(icon);
   }
 
   /// 启动已安装应用；失败时提示。
@@ -475,19 +558,15 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     // 区块渲染顺序：固定为「基础区块（sections 中非下载/README，按到达顺序）→
     // downloads → readme」——下载永远在 README 前，加载中/加载后位置一致，永不跳动。
     // （README 304 命中近瞬时先完成 append 时，不再把下载挤到下方）
-    // 下载/README 区块以独立字段（downloadsLoading/readmeLoading）兜底：
-    // 加载中即使 sections 尚未声明也要渲染骨架，完成且空则不渲染——
-    // 避免"加载完成后区块才凭空出现"的闪烁。List 而非 Set：基础区块显式过滤
-    // 下载/README 后各区块单实例，顺序由固定拼装保证。
+    // 下载以独立字段（downloadsLoading）兜底：加载中即使 sections 尚未声明也要
+    // 渲染骨架，完成且空则不渲染——避免"加载完成后区块才凭空出现"的闪烁。
+    // README 作为独立 sliver 追加在列表 sliver 之后（见 _buildBody），不在此列表内。
+    // List 而非 Set：基础区块显式过滤下载/README 后各区块单实例，顺序由固定拼装保证。
     final sectionTypes = <DetailSection>[
       ...detail.sections.where(
           (s) => s != DetailSection.downloads && s != DetailSection.readme),
       if (state.downloadsLoading || detail.downloads.isNotEmpty)
         DetailSection.downloads,
-      if (state.readmeLoading ||
-          (detail.readme?.isNotEmpty ?? false) ||
-          (detail.screenshots?.isNotEmpty ?? false))
-        DetailSection.readme,
     ];
 
     for (var sectionType in sectionTypes) {
@@ -500,27 +579,17 @@ class _DetailPageState extends ConsumerState<DetailPage> {
           // 统计已并入 AppInfoSection 展开区，不再单独渲染
           break;
         case DetailSection.screenshots:
-          // 截图已统一内嵌详细介绍卡（ReadmeSection 复用 _ScreenshotGallery），
+          // 截图已统一内嵌详细介绍卡（ReadmeSliverSection 复用 _ScreenshotGallery），
           // 不再单独渲染独立截图卡片
           break;
         case DetailSection.readme:
-          // 加载中 → 轻量占位；完成且非空 → 正文；完成空 → 不进入此分支。
-          // 区块首次出现时做一次渐进入场（loading→内容切换保持原逻辑，动画仅作用于首现）
-          sections.add(
-            _FadeSlideIn(
-              child: state.readmeLoading
-                  ? ReadmeSection(info: detail, loading: true)
-                  : ReadmeSection(
-                      info: detail,
-                      onLinkTap: (url) => logic.openBrowser(url),
-                    ),
-            ),
-          );
+          // README 由 _buildBody 以独立块级 sliver（ReadmeSliverSection）渲染在末尾
           break;
         case DetailSection.downloads:
           // 加载中 → 骨架占位；完成非空 → 列表；完成空 → 不进入此分支
           sections.add(
             _FadeSlideIn(
+              key: const ValueKey('detail-downloads-section'),
               child: state.downloadsLoading
                   ? DownloadsSection(info: detail, loading: true)
                   : DownloadsSection(
@@ -569,7 +638,7 @@ BorderSide border(BuildContext context) => AppBorders.sideOf(
 class _FadeSlideIn extends StatefulWidget {
   final Widget child;
 
-  const _FadeSlideIn({required this.child});
+  const _FadeSlideIn({super.key, required this.child});
 
   @override
   State<_FadeSlideIn> createState() => _FadeSlideInState();

@@ -303,5 +303,24 @@ void main() {
       service.debugMaxUserScriptEntryBytes = 16;
       await expectBackupException(service.importBackupBytes(archive));
     });
+
+    test('accepts userscript entry larger than old 4MB cap (single script limit)',
+        () async {
+      // 回归：应用内单个用户脚本上限为 8MB；备份单项限制曾错误设为 4MB，
+      // 导致合法保存的 5~8MB 脚本可导出却无法还原。
+      const bigScriptBytes = 6368798; // 报告中的失败条目大小
+      final archive = buildTarGz({
+        'apps.json': utf8.encode(jsonEncode(appsJson())),
+        'userscripts/scripts/5a1fdd83.user.js':
+            List<int>.filled(bigScriptBytes, 0x2f),
+      });
+
+      final result = await service.importBackupBytes(
+        archive,
+        restoreAppConfig: false,
+      );
+      expect(result.success, isTrue);
+      expect(await backend.totalCount(), 1);
+    });
   });
 }

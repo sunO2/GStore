@@ -25,10 +25,22 @@ class _WebUserScriptsPageState extends State<WebUserScriptsPage> {
   @override
   void initState() {
     super.initState();
+    WebUserScriptStore.instance.addListener(_onScriptsChanged);
     WebUserScriptStore.instance.load().then((_) {
       if (!mounted) return;
       setState(() => _ready = true);
     });
+  }
+
+  @override
+  void dispose() {
+    WebUserScriptStore.instance.removeListener(_onScriptsChanged);
+    super.dispose();
+  }
+
+  void _onScriptsChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   /// 用户脚本由「页面问答 + browser-userscript Skill」生成并安装。
