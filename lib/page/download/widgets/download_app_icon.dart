@@ -1,8 +1,8 @@
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/service/app_icon_service.dart';
@@ -14,6 +14,9 @@ import 'package:gstore/core/service/app_icon_service.dart';
 /// 2. 合法 http(s) 图标 URL → [CachedNetworkImage]
 /// 3. 已安装应用图标（[AppIconService]，仅 Android）
 /// 4. 应用名首字母头像（兜底，保证任何情况下都有"正常"图标，而不是空白/机器人）
+///
+/// 图片按 `size * devicePixelRatio` 限定解码尺寸，避免列表小图标按原图解码；
+/// 已安装图标解析结果做有界 LRU 缓存，避免滚动/重建反复触发平台调用。
 class DownloadAppIcon extends StatelessWidget {
   const DownloadAppIcon({
     super.key,
@@ -28,11 +31,72 @@ class DownloadAppIcon extends StatelessWidget {
   final String? iconUrl;
   final double size;
 
+  /// 已安装应用图标解析缓存上限（LRU）。
+  static const int maxInstalledIconCacheEntries = 128;
+
+  /// packageName → 解析结果（可能为 null）的 Future，去重并发/重复解析。
+  static final LinkedHashMap<String, Future<String?>> _installedIconCache =
+      LinkedHashMap<String, Future<String?>>();
+
+  /// 仅测试注入：替代平台通道解析已安装图标（测试宿主非 Android）。
+  @visibleForTesting
+  static Future<String?> Function(String appId)? debugInstalledIconResolver;
+
+  /// 仅测试：读取当前缓存条目数。
+  @visibleForTesting
+  static int get debugInstalledIconCacheLength => _installedIconCache.length;
+
+  /// 仅测试：清空已安装应用图标缓存。
+  @visibleForTesting
+  static void resetInstalledIconCacheForTesting() {
+    _installedIconCache.clear();
+  }
+
+  /// 解析已安装应用图标路径（带 LRU 缓存）。
+  ///
+  /// 命中时把条目移到末尾标记为最近使用；插入超过上限时淘汰最久未用条目。
+  static Future<String?> resolveInstalledIconPath(String appId) {
+    final cached = _installedIconCache.remove(appId);
+    if (cached != null) {
+      _installedIconCache[appId] = cached;
+      return cached;
+    }
+    final future = _loadInstalledIconPath(appId);
+    _installedIconCache[appId] = future;
+    if (_installedIconCache.length > maxInstalledIconCacheEntries) {
+      _installedIconCache.remove(_installedIconCache.keys.first);
+    }
+    return future;
+  }
+
+  static Future<String?> _loadInstalledIconPath(String appId) async {
+    final override = debugInstalledIconResolver;
+    if (override != null) {
+      try {
+        final path = await override(appId);
+        return (path == null || path.isEmpty) ? null : path;
+      } catch (_) {
+        return null;
+      }
+    }
+    // 测试宿主 / 非 Android 不触碰平台通道，直接走首字母头像。
+    if (!Platform.isAndroid) return null;
+    try {
+      final path = await AppIconService.instance.getInstalledAppIcon(appId);
+      return (path == null || path.isEmpty) ? null : path;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final url = iconUrl?.trim() ?? '';
     final localPath = _localPathOf(url);
     final networkUrl = _networkUrlOf(url);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final rawDecodePx = (size * dpr).round();
+    final decodePx = rawDecodePx < 1 ? 1 : rawDecodePx;
 
     return SizedBox(
       width: size,
@@ -43,19 +107,36 @@ class DownloadAppIcon extends StatelessWidget {
             ? Image.file(
                 File(localPath),
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) =>
-                    _InstalledIconFallback(appId: appId, appName: appName),
+                cacheWidth: decodePx,
+                cacheHeight: decodePx,
+                errorBuilder: (_, __, ___) => _InstalledIconFallback(
+                  appId: appId,
+                  appName: appName,
+                  decodeSize: decodePx,
+                ),
               )
             : networkUrl != null
-                ? CachedNetworkImage(
-                    imageUrl: networkUrl,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) =>
-                        const AppLoading(size: AppLoadingSize.small),
-                    errorWidget: (_, __, ___) =>
-                        _InstalledIconFallback(appId: appId, appName: appName),
-                  )
-                : _InstalledIconFallback(appId: appId, appName: appName),
+            ? CachedNetworkImage(
+                imageUrl: networkUrl,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                memCacheWidth: decodePx,
+                memCacheHeight: decodePx,
+                maxWidthDiskCache: decodePx,
+                maxHeightDiskCache: decodePx,
+                placeholder: (_, __) => const _NetworkIconPlaceholder(),
+                errorWidget: (_, __, ___) => _InstalledIconFallback(
+                  appId: appId,
+                  appName: appName,
+                  decodeSize: decodePx,
+                ),
+              )
+            : _InstalledIconFallback(
+                appId: appId,
+                appName: appName,
+                decodeSize: decodePx,
+              ),
       ),
     );
   }
@@ -74,15 +155,32 @@ class DownloadAppIcon extends StatelessWidget {
   }
 }
 
+/// 网络图标加载中的静态轻量占位（无无限动画，避免列表加载持续触发帧）。
+class _NetworkIconPlaceholder extends StatelessWidget {
+  const _NetworkIconPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ColoredBox(
+      key: const Key('download_app_icon_placeholder'),
+      color: scheme.surfaceContainerHighest,
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
 /// 已安装应用图标兜底：解析失败 / 非 Android 时显示应用名首字母头像。
 class _InstalledIconFallback extends StatefulWidget {
   const _InstalledIconFallback({
     required this.appId,
     required this.appName,
+    required this.decodeSize,
   });
 
   final String appId;
   final String appName;
+  final int decodeSize;
 
   @override
   State<_InstalledIconFallback> createState() => _InstalledIconFallbackState();
@@ -107,15 +205,9 @@ class _InstalledIconFallbackState extends State<_InstalledIconFallback> {
   }
 
   Future<void> _resolve() async {
-    // 测试宿主 / 非 Android 不触碰平台通道，直接走首字母头像。
-    if (!Platform.isAndroid) return;
-    String? path;
-    try {
-      path = await AppIconService.instance.getInstalledAppIcon(widget.appId);
-    } catch (_) {
-      path = null;
-    }
-    if (!mounted || path == null) return;
+    final appId = widget.appId;
+    final path = await DownloadAppIcon.resolveInstalledIconPath(appId);
+    if (!mounted || widget.appId != appId || path == null) return;
     setState(() => _installedPath = path);
   }
 
@@ -128,6 +220,8 @@ class _InstalledIconFallbackState extends State<_InstalledIconFallback> {
     return Image.file(
       File(path),
       fit: BoxFit.cover,
+      cacheWidth: widget.decodeSize,
+      cacheHeight: widget.decodeSize,
       errorBuilder: (_, __, ___) => _MonogramAvatar(name: widget.appName),
     );
   }
@@ -154,9 +248,9 @@ class _MonogramAvatar extends StatelessWidget {
         letter,
         maxLines: 1,
         style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: scheme.onPrimaryContainer,
-              fontWeight: AppTypography.weightSemiBold,
-            ),
+          color: scheme.onPrimaryContainer,
+          fontWeight: AppTypography.weightSemiBold,
+        ),
       ),
     );
   }

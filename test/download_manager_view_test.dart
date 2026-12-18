@@ -48,7 +48,10 @@ class _TestDownloadNotifier extends DownloadManagerNotifier {
   }
 
   @override
-  Future<void> deleteDownload(DownloadTask downStatus) async {
+  Future<void> deleteDownload(
+    DownloadTask downStatus, {
+    bool deleteFile = true,
+  }) async {
     deleted.add(downStatus);
   }
 }
@@ -197,7 +200,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('筛选 chips 渲染（全部/下载中/已完成/失败）且切换生效', (tester) async {
+  testWidgets('筛选 chips 渲染（全部/进行中/已完成/失败）且切换生效', (tester) async {
     _useTallView(tester);
 
     notifier.seed([
@@ -219,7 +222,7 @@ void main() {
 
     // 4 个筛选 chip 全部渲染
     expect(find.byType(FilterChip), findsNWidgets(4));
-    for (final label in ['全部', '下载中', '已完成', '失败']) {
+    for (final label in ['全部', '进行中', '已完成', '失败']) {
       expect(find.widgetWithText(FilterChip, label), findsOneWidget);
     }
 
@@ -275,8 +278,10 @@ void main() {
       matching: find.text('下载中'),
     );
     expect(inCard, findsNWidgets(1));
-    // 全局另有 1 个「下载中」筛选 chip
-    expect(find.text('下载中'), findsNWidgets(2));
+    // 全局只有卡片头一处「下载中」（筛选 chip 已改名为「进行中」）
+    expect(inCard, findsNWidgets(1));
+    expect(find.text('下载中'), findsNWidgets(1));
+    expect(find.widgetWithText(FilterChip, '进行中'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

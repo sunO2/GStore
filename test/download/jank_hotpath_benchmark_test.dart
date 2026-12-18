@@ -170,5 +170,9 @@ void main() {
         reason: 'no per-task subscriptions on the fixed code');
     expect(service.watchAllCalls, 1,
         reason: 'exactly one list-level subscription');
+    expect(listTasksCalls, 0,
+        reason: 'live progress updates must not trigger full list reloads');
+    expect(stateEmissions, lessThanOrEqualTo(m * t),
+        reason: 'each changed row publishes at most one state update');
   });
 }

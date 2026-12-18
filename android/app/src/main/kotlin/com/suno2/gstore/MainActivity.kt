@@ -444,6 +444,35 @@ class MainActivity : FlutterActivity() {
                         result.error("SHARE_FILE", "分享文件失败: ${e.message}", null)
                     }
                 }
+                // 打开已下载文件：ACTION_VIEW + FileProvider Uri。
+                "openFile" -> {
+                    val path = call.argument<String>("path")
+                    if (path.isNullOrBlank()) {
+                        result.error("ARG", "path required", null)
+                        return@setMethodCallHandler
+                    }
+                    val file = File(path)
+                    if (!file.exists()) {
+                        result.error("NOTFOUND", "文件不存在: $path", null)
+                        return@setMethodCallHandler
+                    }
+                    val mimeType = call.argument<String>("mimeType")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: "application/octet-stream"
+                    try {
+                        val uri = FileProvider.getUriForFile(this, "$packageName.fileProvider", file)
+                        val view = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(view)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "openFile 失败: ${e.message}")
+                        result.error("OPEN_FILE", "打开文件失败: ${e.message}", null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

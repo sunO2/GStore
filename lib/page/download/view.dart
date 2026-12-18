@@ -13,6 +13,69 @@ import 'package:gstore/page/download/widgets/download_app_icon.dart';
 import 'package:gstore/page/download/widgets/download_detail_sheet.dart';
 import 'package:gstore/page/download/widgets/download_hero_card.dart';
 
+/// 筛选标签文案（[DownloadFilter.downloading] 实际包含下载中/连接中/暂停/
+/// 排队/已取消，因此显示为「进行中」）。
+String _filterLabel(DownloadFilter filter) {
+  switch (filter) {
+    case DownloadFilter.all:
+      return '全部';
+    case DownloadFilter.downloading:
+      return '进行中';
+    case DownloadFilter.completed:
+      return '已完成';
+    case DownloadFilter.failed:
+      return '失败';
+  }
+}
+
+/// 当前文本缩放因子（以 body 14sp 为基准），用于给固定高度的 sliver 头
+/// 计算能容纳大字体所需的最小高度。
+double _textScaleFactorOf(BuildContext context) {
+  final scaler = MediaQuery.textScalerOf(context);
+  final scale = scaler.scale(14) / 14;
+  if (!scale.isFinite) return 1;
+  return scale.clamp(1.0, 3.0).toDouble();
+}
+
+double _filterChipHeight(double scale) =>
+    AppSpacing.massive + (scale - 1) * 32;
+
+/// 组标题：优先应用信息缓存名称，其次任务 appName，再回退文件名 / resourceId。
+String _groupTitle(DownloadTask item, AppInfo? info) {
+  final infoName = info?.name.trim() ?? '';
+  if (infoName.isNotEmpty) return infoName;
+  final appName = item.appName.trim();
+  if (appName.isNotEmpty) return appName;
+  final fileName = item.fileName.trim();
+  if (fileName.isNotEmpty) return fileName;
+  final resourceId = item.resourceId.trim();
+  if (resourceId.isNotEmpty) return resourceId;
+  return '下载任务';
+}
+
+/// 多文件组等待态文案：全部 paused → 已暂停；全部 cancelled → 已取消；
+/// 混合 → 等待中。
+String _waitingStatusLabel(List<DownloadTask> items) {
+  var paused = 0;
+  var cancelled = 0;
+  for (final item in items) {
+    if (item.status == DownloadStatusEnum.paused) {
+      paused++;
+    } else if (item.status == DownloadStatusEnum.cancelled) {
+      cancelled++;
+    }
+  }
+  if (cancelled == 0) return '已暂停';
+  if (paused == 0) return '已取消';
+  return '等待中';
+}
+
+IconData _waitingStatusIcon(List<DownloadTask> items) {
+  final label = _waitingStatusLabel(items);
+  if (label == '已取消') return TablerIcons.circle_x;
+  return TablerIcons.player_pause;
+}
+
 class DownloadManager extends ConsumerStatefulWidget {
   const DownloadManager({super.key});
 
@@ -21,19 +84,14 @@ class DownloadManager extends ConsumerStatefulWidget {
 }
 
 class _DownloadManagerState extends ConsumerState<DownloadManager> {
-  /// 多文件组的展开状态（key: appId_version，与分组 key 一致）
-  final Set<String> _expandedKeys = {};
-
   /// 列表滚动控制器（筛选切换时回到顶部，避免停留在旧偏移）。
   final ScrollController _scrollController = ScrollController();
 
-  /// 页面控制器与状态（build 时从 ref 取，供各构建子方法使用）
-  DownloadManagerNotifier get notifier =>
-      ref.read(downloadManagerProvider.notifier);
-  DownloadPageState get state => ref.watch(downloadManagerProvider);
-
   /// 是否已经触发过首次加载（转场监听可能被多次 didChangeDependencies 触发）。
   bool _loadStarted = false;
+
+  DownloadManagerNotifier get _notifier =>
+      ref.read(downloadManagerProvider.notifier);
 
   @override
   void didChangeDependencies() {
@@ -75,82 +133,128 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
     super.dispose();
   }
 
+  /// 批量操作回调统一入口：busy 时忽略，避免重复触发。
+  void _runBatch(
+    Future<void> Function(DownloadManagerNotifier notifier) action,
+  ) {
+    if (!mounted) return;
+    if (ref.read(downloadManagerProvider).batchBusy) return;
+    unawaited(action(ref.read(downloadManagerProvider.notifier)));
+  }
+
   @override
   Widget build(BuildContext context) {
-    // 英雄卡读数取「未筛选」的原始分组：切换筛选不改变总速度/总计数。
-    final overview = summarizeOverview(state.latestGroups);
+    // 外壳只选择少量结构字段：单任务进度变化（分组/顺序不变）不会重建整页。
+    final shell = ref.watch(
+      downloadManagerProvider.select(
+        (s) => (
+          groupKeys: s.effectiveGroupKeys,
+          hasLoaded: s.hasLoaded,
+          isLoading: s.isLoading,
+          errorMessage: s.errorMessage,
+          hasData: s.groups.isNotEmpty,
+          batchBusy: s.batchBusy,
+        ),
+      ),
+    );
+
+    final firstLoading =
+        !shell.hasLoaded && (shell.isLoading || shell.errorMessage == null);
+    final firstError = !shell.hasLoaded && shell.errorMessage != null;
+
+    final Widget body;
+    if (firstLoading) {
+      body = const _DownloadLoadingState();
+    } else if (firstError) {
+      body = _DownloadErrorState(
+        message: shell.errorMessage ?? '加载下载任务失败',
+        onRetry: () => unawaited(_notifier.loadTasks(force: true)),
+      );
+    } else {
+      body = _buildLoadedBody(
+        context,
+        groupKeys: shell.groupKeys,
+        hasData: shell.hasData,
+        errorMessage: shell.hasLoaded ? shell.errorMessage : null,
+      );
+    }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('下载管理'),
-        actions: [
-          IconButton(
-            key: const Key('download_settings_button'),
-            icon: const Icon(TablerIcons.settings),
-            tooltip: '下载设置',
-            onPressed: () => showDownloadSettingsSheet(context),
-          ),
-          // 批量操作（暂停全部/取消排队/重试失败）+ 清理：放入导航头部，
-          // 避免 body 中条件显示整行导致布局跳动。
-          PopupMenuButton<String>(
-            icon: const Icon(TablerIcons.dots_vertical),
-            tooltip: '更多操作',
-            onSelected: (value) {
-              switch (value) {
-                case 'pause_all':
-                  notifier.pauseAll();
-                  break;
-                case 'cancel_queued':
-                  notifier.cancelAllQueued();
-                  break;
-                case 'retry_failed':
-                  notifier.retryAllFailed();
-                  break;
-                case 'clear_completed':
-                  notifier.clearCompleted();
-                  break;
-                case 'clear_all':
-                  notifier.clearAll();
-                  break;
-              }
-            },
-            itemBuilder: (context) => _buildMoreMenuItems(context),
-          ),
-        ],
-      ),
-      body: CustomScrollView(
+      appBar: _buildAppBar(context, batchBusy: shell.batchBusy),
+      body: body,
+    );
+  }
+
+  PreferredSizeWidget _buildAppBar(
+    BuildContext context, {
+    required bool batchBusy,
+  }) {
+    return AppBar(
+      title: const Text('下载管理'),
+      actions: [
+        IconButton(
+          key: const Key('download_settings_button'),
+          icon: const Icon(TablerIcons.settings),
+          tooltip: '下载设置',
+          onPressed: () => showDownloadSettingsSheet(context),
+        ),
+        // 批量操作（暂停全部/取消排队/重试失败）+ 清理：放入导航头部，
+        // 避免 body 中条件显示整行导致布局跳动。
+        PopupMenuButton<String>(
+          key: const Key('download_more_menu'),
+          icon: const Icon(TablerIcons.dots_vertical),
+          tooltip: '更多操作',
+          onSelected: (value) {
+            if (value == 'pause_all') {
+              _runBatch((n) => n.pauseAll());
+            } else if (value == 'cancel_queued') {
+              _runBatch((n) => n.cancelAllQueued());
+            } else if (value == 'retry_failed') {
+              _runBatch((n) => n.retryAllFailed());
+            } else if (value == 'clear_completed') {
+              _runBatch((n) => n.clearCompleted());
+            } else if (value == 'clear_all') {
+              _runBatch((n) => n.clearAll());
+            }
+          },
+          itemBuilder: (context) =>
+              _buildMoreMenuItems(context, batchBusy: batchBusy),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLoadedBody(
+    BuildContext context, {
+    required List<String> groupKeys,
+    required bool hasData,
+    required String? errorMessage,
+  }) {
+    return RefreshIndicator(
+      onRefresh: () => _notifier.loadTasks(force: true),
+      child: CustomScrollView(
         controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          // 实时吞吐英雄卡：挂在 sliver 头部，高度随滚动连续收起（原生手势）。
-          if (overview.hasTasks)
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _DownloadHeroHeaderDelegate(
-                overview: overview,
-                onPauseAll: () => notifier.pauseAll(),
-                onResumeAll: () => notifier.resumeAll(),
-              ),
-            ),
+          // 实时吞吐英雄卡：独立 Consumer，只监听 overview 标量。
+          const _HeroSliver(),
 
           // 筛选标签固定在英雄卡下方（内容滚动时保持可见）。
-          SliverPersistentHeader(
-            pinned: true,
-            delegate: _FixedHeaderDelegate(
-              extent: AppSpacing.massive + AppSpacing.md,
-              child: Column(
-                children: [
-                  _buildFilterChips(context),
-                  const SizedBox(height: AppSpacing.md),
-                ],
+          _FilterHeaderSliver(scrollController: _scrollController),
+
+          if (errorMessage != null)
+            SliverToBoxAdapter(
+              child: _RefreshErrorBanner(
+                message: errorMessage,
+                onRetry: () => unawaited(_notifier.loadTasks(force: true)),
               ),
             ),
-          ),
 
           // 下载列表
-          if (state.groups.isEmpty)
-            SliverFillRemaining(
+          if (!hasData || groupKeys.isEmpty)
+            const SliverFillRemaining(
               hasScrollBody: false,
-              child: _buildEmptyState(context),
+              child: _DownloadEmptyState(),
             )
           else
             SliverPadding(
@@ -160,13 +264,24 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
                 AppSpacing.lg,
                 AppSpacing.lg,
               ),
-              sliver: SliverList.builder(
-                itemCount: state.groups.length,
-                itemBuilder: (context, index) {
-                  final items = state.groups[index];
-                  final info = state.cachedAppInfo(items[0].appId);
-                  return _buildDownloadGroup(context, items, info);
-                },
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final groupKey = groupKeys[index];
+                    return DownloadGroupCard(
+                      key: ValueKey(groupKey),
+                      groupKey: groupKey,
+                    );
+                  },
+                  childCount: groupKeys.length,
+                  findChildIndexCallback: (key) {
+                    if (key is ValueKey<String>) {
+                      final index = groupKeys.indexOf(key.value);
+                      return index < 0 ? null : index;
+                    }
+                    return null;
+                  },
+                ),
               ),
             ),
         ],
@@ -174,111 +289,275 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
     );
   }
 
-  /// 构建筛选标签（药丸 chip + 计数徽标）
-  Widget _buildFilterChips(BuildContext context) {
+  /// 构建头部"更多操作"菜单项：批量操作（暂停全部/取消排队/重试失败）按存在性
+  /// 条件显示，末尾固定清理项。batchBusy 时禁用全部菜单项。
+  List<PopupMenuEntry<String>> _buildMoreMenuItems(
+    BuildContext context, {
+    required bool batchBusy,
+  }) {
+    final groups = ref.read(downloadManagerProvider).groups;
+    final hasDownloading = groups.any((g) => g.any((item) =>
+        item.status == DownloadStatusEnum.downloading ||
+        item.status == DownloadStatusEnum.connecting));
+    final hasQueued = groups
+        .any((g) => g.any((item) => item.status == DownloadStatusEnum.queued));
+    final hasFailed = groups
+        .any((g) => g.any((item) => item.status == DownloadStatusEnum.failed));
     final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final currentFilter = state.filter;
-    final counts = _filterCounts();
+    final enabled = !batchBusy;
 
-    return SizedBox(
-      height: AppSpacing.massive,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-        children: DownloadFilter.values.map((filter) {
-          final isSelected = currentFilter == filter;
-          final count = counts[filter] ?? 0;
-          return Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.sm),
-            child: FilterChip(
-              showCheckmark: false,
-              label: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(_getFilterLabel(filter)),
-                  const SizedBox(width: AppSpacing.xs),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? scheme.primary.withValues(alpha: 0.16)
-                          : scheme.surfaceContainerHighest,
-                      borderRadius: AppRadius.allCircle,
-                    ),
-                    child: Text(
-                      '$count',
-                      style: text.labelSmall?.copyWith(
-                        color: isSelected
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                        fontWeight: AppTypography.weightSemiBold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              selected: isSelected,
-              onSelected: (_) {
-                notifier.setFilter(filter);
-                // 筛选后内容变化，直接回到顶部（英雄卡恢复完整模式）。
-                if (_scrollController.hasClients) {
-                  _scrollController.jumpTo(0);
-                }
-              },
-              selectedColor: scheme.primaryContainer,
-              backgroundColor: scheme.surfaceContainerLow,
-              checkmarkColor: scheme.primary,
-              shape: const StadiumBorder(),
-              side: BorderSide(
-                color: isSelected ? scheme.primary : scheme.outlineVariant,
-              ),
-              labelStyle: text.labelLarge?.copyWith(
-                color: isSelected
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurfaceVariant,
-                fontWeight: AppTypography.weightMedium,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.xs,
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  /// 各筛选条件的任务条数（按未筛选的原始分组统计）
-  Map<DownloadFilter, int> _filterCounts() {
-    var all = 0;
-    var downloading = 0;
-    var completed = 0;
-    var failed = 0;
-    for (final group in state.latestGroups) {
-      for (final item in group) {
-        all++;
-        if (matchesFilter(item, DownloadFilter.downloading)) downloading++;
-        if (matchesFilter(item, DownloadFilter.completed)) completed++;
-        if (matchesFilter(item, DownloadFilter.failed)) failed++;
-      }
+    PopupMenuItem<String> item({
+      required String value,
+      required Widget child,
+      Key? key,
+    }) {
+      return PopupMenuItem<String>(
+        key: key,
+        value: value,
+        enabled: enabled,
+        child: child,
+      );
     }
-    return {
-      DownloadFilter.all: all,
-      DownloadFilter.downloading: downloading,
-      DownloadFilter.completed: completed,
-      DownloadFilter.failed: failed,
-    };
-  }
 
-  /// 构建空状态：柔和渐变圆形插画 + 下载图标
-  Widget _buildEmptyState(BuildContext context) {
+    return <PopupMenuEntry<String>>[
+      if (hasDownloading)
+        item(
+          key: const ValueKey('download_menu_pause_all'),
+          value: 'pause_all',
+          child: const Row(
+            children: [
+              Icon(TablerIcons.player_pause, size: AppTypography.iconSM),
+              SizedBox(width: AppSpacing.md),
+              Text('暂停全部'),
+            ],
+          ),
+        ),
+      if (hasQueued)
+        item(
+          key: const ValueKey('download_menu_cancel_queued'),
+          value: 'cancel_queued',
+          child: Row(
+            children: [
+              Icon(
+                TablerIcons.circle_x,
+                size: AppTypography.iconSM,
+                color: scheme.error,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              const Text('取消排队'),
+            ],
+          ),
+        ),
+      if (hasFailed)
+        item(
+          key: const ValueKey('download_menu_retry_failed'),
+          value: 'retry_failed',
+          child: const Row(
+            children: [
+              Icon(TablerIcons.refresh, size: AppTypography.iconSM),
+              SizedBox(width: AppSpacing.md),
+              Text('重试失败'),
+            ],
+          ),
+        ),
+      if (hasDownloading || hasQueued || hasFailed) const PopupMenuDivider(),
+      item(
+        key: const ValueKey('download_menu_clear_completed'),
+        value: 'clear_completed',
+        child: const Row(
+          children: [
+            Icon(TablerIcons.clear_all),
+            SizedBox(width: AppSpacing.md),
+            Text('清理已完成'),
+          ],
+        ),
+      ),
+      item(
+        key: const ValueKey('download_menu_clear_all'),
+        value: 'clear_all',
+        child: Row(
+          children: [
+            Icon(TablerIcons.trash_x, color: scheme.error),
+            const SizedBox(width: AppSpacing.md),
+            Text('清空全部', style: TextStyle(color: scheme.error)),
+          ],
+        ),
+      ),
+    ];
+  }
+}
+
+/// 首次加载占位（静态骨架，避免额外动画帧）。
+class _DownloadLoadingState extends StatelessWidget {
+  const _DownloadLoadingState();
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Center(
+      key: const Key('download_loading_skeleton'),
+      child: Semantics(
+        label: '正在加载下载任务',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: AppSpacing.huge * 2,
+              height: AppSpacing.huge * 2,
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                TablerIcons.download,
+                size: AppTypography.iconXL,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              '正在加载下载任务…',
+              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 首次加载失败态：错误提示 + 重试按钮。
+class _DownloadErrorState extends StatelessWidget {
+  const _DownloadErrorState({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      key: const Key('download_error_state'),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xxl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              TablerIcons.alert_circle,
+              size: AppTypography.iconXXXL,
+              color: scheme.error,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              '加载下载任务失败',
+              textAlign: TextAlign.center,
+              style: text.titleMedium?.copyWith(
+                color: scheme.onSurface,
+                fontWeight: AppTypography.weightSemiBold,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton.tonalIcon(
+              key: const Key('download_retry_button'),
+              onPressed: onRetry,
+              icon: const Icon(TablerIcons.refresh, size: AppTypography.iconSM),
+              label: const Text('重试'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 已有旧数据时刷新失败：轻量错误条，不清空现有列表。
+class _RefreshErrorBanner extends StatelessWidget {
+  const _RefreshErrorBanner({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      key: const Key('download_refresh_error'),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.lg,
+        AppSpacing.xs,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: AppRadius.allMD,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              TablerIcons.alert_triangle,
+              size: AppTypography.iconSM,
+              color: scheme.onErrorContainer,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: text.bodySmall?.copyWith(
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: onRetry,
+              child: Text(
+                '重试',
+                style: text.labelLarge?.copyWith(
+                  color: scheme.onErrorContainer,
+                  fontWeight: AppTypography.weightSemiBold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 空状态：柔和渐变圆形插画 + 下载图标。
+class _DownloadEmptyState extends StatelessWidget {
+  const _DownloadEmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Center(
+      key: const Key('download_empty_state'),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -330,24 +609,302 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
       ),
     );
   }
+}
 
-  /// 构建下载分组卡片
-  Widget _buildDownloadGroup(
+/// 实时吞吐英雄卡区域：只 select effectiveOverview 的标量记录。
+class _HeroSliver extends ConsumerWidget {
+  const _HeroSliver();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final overview = ref.watch(
+      downloadManagerProvider.select((s) {
+        final o = s.effectiveOverview;
+        return (
+          hasTasks: o.hasTasks,
+          speedBps: o.totalSpeedBps,
+          active: o.active,
+          queued: o.queued,
+          completed: o.completed,
+          failed: o.failed,
+          waiting: o.waiting,
+          canPause: o.canPause,
+          canResume: o.canResume,
+        );
+      }),
+    );
+    if (!overview.hasTasks) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+
+    final scale = _textScaleFactorOf(context);
+    final cardMax = 226 + (scale - 1) * 140;
+    final cardMin = 66 + (scale - 1) * 36;
+
+    void pauseAll() {
+      if (ref.read(downloadManagerProvider).batchBusy) return;
+      unawaited(ref.read(downloadManagerProvider.notifier).pauseAll());
+    }
+
+    void resumeAll() {
+      if (ref.read(downloadManagerProvider).batchBusy) return;
+      unawaited(ref.read(downloadManagerProvider.notifier).resumeAll());
+    }
+
+    return SliverPersistentHeader(
+      pinned: true,
+      delegate: _DownloadHeroHeaderDelegate(
+        overview: DownloadOverview(
+          totalSpeedBps: overview.speedBps,
+          active: overview.active,
+          queued: overview.queued,
+          completed: overview.completed,
+          failed: overview.failed,
+          waiting: overview.waiting,
+        ),
+        maxExtent: _DownloadHeroHeaderDelegate.outerTop +
+            cardMax +
+            _DownloadHeroHeaderDelegate.outerBottom,
+        minExtent: _DownloadHeroHeaderDelegate.outerTop +
+            cardMin +
+            _DownloadHeroHeaderDelegate.outerBottom,
+        onPauseAll: pauseAll,
+        onResumeAll: resumeAll,
+      ),
+    );
+  }
+}
+
+/// 筛选条头部：动态高度适配大字体。
+class _FilterHeaderSliver extends StatelessWidget {
+  const _FilterHeaderSliver({required this.scrollController});
+
+  final ScrollController scrollController;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = _textScaleFactorOf(context);
+    final chipHeight = _filterChipHeight(scale);
+    final extent = chipHeight + AppSpacing.md;
+    return SliverPersistentHeader(
+      pinned: true,
+      delegate: _FixedHeaderDelegate(
+        extent: extent,
+        child: Column(
+          children: [
+            SizedBox(
+              height: chipHeight,
+              child: _FilterChipsBar(scrollController: scrollController),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 筛选 chips：只 select 当前 filter 与 effectiveFilterCounts。
+class _FilterChipsBar extends ConsumerWidget {
+  const _FilterChipsBar({required this.scrollController});
+
+  final ScrollController scrollController;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final selection = ref.watch(
+      downloadManagerProvider.select(
+        (s) => (filter: s.filter, counts: s.effectiveFilterCounts),
+      ),
+    );
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final currentFilter = selection.filter;
+    final counts = selection.counts;
+
+    return ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      children: [
+        for (final filter in DownloadFilter.values)
+          _buildChip(
+            context,
+            ref,
+            filter,
+            currentFilter: currentFilter,
+            counts: counts,
+            scheme: scheme,
+            text: text,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildChip(
     BuildContext context,
-    List<DownloadTask> items,
-    AppInfo? info,
+    WidgetRef ref,
+    DownloadFilter filter, {
+    required DownloadFilter currentFilter,
+    required Map<DownloadFilter, int> counts,
+    required ColorScheme scheme,
+    required TextTheme text,
+  }) {
+    final isSelected = currentFilter == filter;
+    final count = counts[filter] ?? 0;
+    final label = _filterLabel(filter);
+    return Padding(
+      padding: const EdgeInsets.only(right: AppSpacing.sm),
+      child: FilterChip(
+        key: ValueKey('download_filter_${filter.name}'),
+        showCheckmark: false,
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label),
+            const SizedBox(width: AppSpacing.xs),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+              ),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? scheme.primary.withValues(alpha: 0.16)
+                    : scheme.surfaceContainerHighest,
+                borderRadius: AppRadius.allCircle,
+              ),
+              child: Text(
+                '$count',
+                style: text.labelSmall?.copyWith(
+                  color: isSelected
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
+                  fontWeight: AppTypography.weightSemiBold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        selected: isSelected,
+        onSelected: (_) {
+          if (filter == currentFilter) return;
+          ref.read(downloadManagerProvider.notifier).setFilter(filter);
+          // 筛选后内容变化，直接回到顶部（英雄卡恢复完整模式）。
+          if (scrollController.hasClients) {
+            scrollController.jumpTo(0);
+          }
+        },
+        selectedColor: scheme.primaryContainer,
+        backgroundColor: scheme.surfaceContainerLow,
+        checkmarkColor: scheme.primary,
+        shape: const StadiumBorder(),
+        side: BorderSide(
+          color: isSelected ? scheme.primary : scheme.outlineVariant,
+        ),
+        labelStyle: text.labelLarge?.copyWith(
+          color: isSelected
+              ? scheme.onPrimaryContainer
+              : scheme.onSurfaceVariant,
+          fontWeight: AppTypography.weightMedium,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
+        ),
+      ),
+    );
+  }
+}
+
+/// 单个下载分组卡片：按 groupKey 独立 select，任务进度变化只重建所属组。
+class DownloadGroupCard extends ConsumerStatefulWidget {
+  const DownloadGroupCard({
+    super.key,
+    required this.groupKey,
+  });
+
+  final String groupKey;
+
+  /// 测试接缝：记录分组卡片 build 次数，验证局部重建。
+  @visibleForTesting
+  static void Function(String groupKey)? onGroupBuildForTest;
+
+  @override
+  ConsumerState<DownloadGroupCard> createState() => _DownloadGroupCardState();
+}
+
+class _DownloadGroupCardState extends ConsumerState<DownloadGroupCard> {
+  bool _expanded = false;
+
+  void _toggle() {
+    setState(() => _expanded = !_expanded);
+  }
+
+  void _runServiceAction(
+    Future<void> Function(DownloadManagerNotifier notifier) action,
   ) {
+    if (!mounted) return;
+    unawaited(action(ref.read(downloadManagerProvider.notifier)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    DownloadGroupCard.onGroupBuildForTest?.call(widget.groupKey);
+
+    final items = ref.watch(
+      downloadManagerProvider.select((s) => s.groupFor(widget.groupKey)),
+    );
+    final summary = ref.watch(
+      downloadManagerProvider
+          .select((s) => s.groupSummaryFor(widget.groupKey)),
+    );
+    final appId = items.isEmpty ? '' : items.first.appId;
+    final info = ref.watch(
+      downloadManagerProvider.select((s) => s.cachedAppInfo(appId)),
+    );
+    final missingFileIds = ref.watch(
+      downloadManagerProvider.select((s) => s.missingFileIds),
+    );
+    if (items.isEmpty) return const SizedBox.shrink();
+
     final scheme = Theme.of(context).colorScheme;
     final isMulti = items.length > 1;
-    final groupKey = '${items[0].appId}_${items[0].version}';
-    final isExpanded = _expandedKeys.contains(groupKey);
-    // 组聚合状态：折叠态展示条数/总大小/聚合进度/失败数，不再用组内第一条代表整组
-    final summary = summarizeGroup(items, state.missingFileIds);
+    final isExpanded = _expanded;
+
+    final expandedBody = (!isMulti || isExpanded)
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 文件行：多文件组点击卡片头展开显示；单文件组直接显示
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: scheme.outlineVariant.withValues(alpha: 0.4),
+                    indent: AppSpacing.lg,
+                    endIndent: AppSpacing.lg,
+                  ),
+                _buildDownloadItem(
+                  context,
+                  items[i],
+                  showFileName: isMulti,
+                  missingFileIds: missingFileIds,
+                ),
+              ],
+            ],
+          )
+        : _buildGroupSummary(
+            context,
+            items,
+            summary,
+          );
 
     // 外层 PressableScale 仅做按压反馈；多文件组展开/收起由内部 header
-    // GestureDetector 承接，单文件组无点击动作
+    // GestureDetector 承接，单文件组无点击动作。
     return PressableScale(
       child: AppCard(
+        key: ValueKey('download_card_${widget.groupKey}'),
         // 单文件组整卡可点击 → 下载详情；多文件组由头部负责展开/收起。
         onTap: isMulti
             ? null
@@ -370,40 +927,20 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
               info,
               summary: summary,
               isExpanded: isExpanded,
+              missingFileIds: missingFileIds,
             ),
 
             // 折叠区：收起显示组聚合摘要、展开显示组内每条文件行，二者互斥。
-            // 共用一个 AnimatedSize，让高度切换有过渡（原来直接替换，很生硬）。
-            AnimatedSize(
-              duration: AppAnimation.medium,
-              curve: AppAnimation.curve,
-              alignment: Alignment.topCenter,
-              child: (!isMulti || isExpanded)
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // 文件行：多文件组点击卡片头展开显示；单文件组直接显示
-                        for (var i = 0; i < items.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              color:
-                                  scheme.outlineVariant.withValues(alpha: 0.4),
-                              indent: AppSpacing.lg,
-                              endIndent: AppSpacing.lg,
-                            ),
-                          _buildDownloadItem(
-                            context,
-                            items[i],
-                            showFileName: isMulti,
-                          ),
-                        ],
-                      ],
-                    )
-                  : _buildGroupSummary(context, items, summary),
-            ),
+            // 仅多文件组使用 AnimatedSize，单文件组直接渲染。
+            if (isMulti)
+              AnimatedSize(
+                duration: AppAnimation.medium,
+                curve: AppAnimation.curve,
+                alignment: Alignment.topCenter,
+                child: expandedBody,
+              )
+            else
+              expandedBody,
           ],
         ),
       ),
@@ -423,7 +960,6 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
     DownloadGroupSummary summary,
   ) {
     final scheme = Theme.of(context).colorScheme;
-    final groupKey = '${items[0].appId}_${items[0].version}';
     final failedItems = items
         .where((item) => item.status == DownloadStatusEnum.failed)
         .toList();
@@ -433,7 +969,7 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
           context,
           label: '重试失败',
           icon: TablerIcons.refresh,
-          onPressed: () => _retryFailedInGroup(failedItems),
+          onPressed: () => unawaited(_retryFailedInGroup(failedItems)),
         ),
       _ => null,
     };
@@ -454,7 +990,11 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
         metas.add(('等待下载槽位', TablerIcons.playlist, null));
         metas.add(('${summary.completed}/${summary.total} 已完成', null, null));
       case DownloadGroupKind.waiting:
-        metas.add(('已暂停', TablerIcons.player_pause, null));
+        metas.add((
+          _waitingStatusLabel(items),
+          _waitingStatusIcon(items),
+          null,
+        ));
         metas.add(('${summary.completed}/${summary.total} 已完成', null, null));
       case DownloadGroupKind.failed:
         if (summary.completed > 0) {
@@ -472,7 +1012,7 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
       case DownloadGroupKind.completed:
         if (summary.totalBytes > 0) {
           metas.add((
-            _formatFileSize(summary.totalBytes),
+            formatBytes(summary.totalBytes),
             TablerIcons.folder,
             null,
           ));
@@ -519,7 +1059,7 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
               Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => setState(() => _toggleGroup(groupKey)),
+                  onTap: _toggle,
                   child: Wrap(
                     spacing: AppSpacing.sm,
                     runSpacing: AppSpacing.xs,
@@ -582,15 +1122,9 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
 
   /// 重试组内全部失败任务
   Future<void> _retryFailedInGroup(List<DownloadTask> failed) async {
+    final notifier = ref.read(downloadManagerProvider.notifier);
     for (final item in failed) {
       await notifier.retryDownload(item);
-    }
-  }
-
-  /// 多文件组的展开/收起
-  void _toggleGroup(String groupKey) {
-    if (!_expandedKeys.remove(groupKey)) {
-      _expandedKeys.add(groupKey);
     }
   }
 
@@ -601,11 +1135,17 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
     AppInfo? info, {
     required DownloadGroupSummary summary,
     required bool isExpanded,
+    required Set<int> missingFileIds,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final appName = info?.name ?? items[0].appName;
+    final appName = _groupTitle(items.first, info);
     final isMulti = summary.isMulti;
-    final groupKey = '${items[0].appId}_${items[0].version}';
+    final version = items.first.version.trim();
+    final subtitle = isMulti
+        ? (version.isEmpty
+            ? '共 ${summary.total} 个文件'
+            : '$version · 共 ${summary.total} 个文件')
+        : version;
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(
@@ -619,7 +1159,7 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
           _buildAppIcon(
             context,
             info,
-            appId: items[0].appId,
+            appId: items.first.appId,
             appName: appName,
           ),
           const SizedBox(width: AppSpacing.md),
@@ -636,26 +1176,26 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
                         fontWeight: AppTypography.weightSemiBold,
                       ),
                 ),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  isMulti
-                      ? '${items[0].version} · 共 ${summary.total} 个文件'
-                      : items[0].version,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                ),
+                if (subtitle.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
               ],
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
           // 多文件组用聚合状态徽标（只看第一条会把组内失败藏起来）
           if (isMulti)
-            _buildGroupStatusBadge(context, summary)
+            _buildGroupStatusBadge(context, items, summary)
           else
-            _buildStatusBadge(context, items[0], state.missingFileIds),
+            _buildStatusBadge(context, items[0], missingFileIds),
           // 多文件组：展开指示（箭头随展开状态旋转过渡）
           if (isMulti) ...[
             const SizedBox(width: AppSpacing.xs),
@@ -678,16 +1218,22 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
     if (!isMulti) return header;
 
     // 多文件组：点击卡片头展开/收起文件行
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _toggleGroup(groupKey)),
-      child: header,
+    return Semantics(
+      button: true,
+      expanded: isExpanded,
+      label: '$appName，共 ${summary.total} 个文件',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggle,
+        child: header,
+      ),
     );
   }
 
-  /// 多文件组的聚合状态徽标：展示整组状态而不是组内第一条
+  /// 多文件组的聚合状态徽标：展示整组状态而不是组内第一条。
   Widget _buildGroupStatusBadge(
     BuildContext context,
+    List<DownloadTask> items,
     DownloadGroupSummary summary,
   ) {
     final scheme = Theme.of(context).colorScheme;
@@ -700,7 +1246,10 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
       DownloadGroupKind.completed => ('已完成', scheme.tertiary),
       DownloadGroupKind.failed => ('失败', scheme.error),
       DownloadGroupKind.queued => ('排队中', scheme.secondary),
-      DownloadGroupKind.waiting => ('等待中', scheme.onSurfaceVariant),
+      DownloadGroupKind.waiting => (
+          _waitingStatusLabel(items),
+          scheme.onSurfaceVariant,
+        ),
     };
     return _statusChip(context, label: label, color: color);
   }
@@ -729,52 +1278,63 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
     BuildContext context,
     DownloadTask downStatus, {
     required bool showFileName,
+    required Set<int> missingFileIds,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final action = _buildPrimaryAction(context, downStatus);
+    final action = _buildPrimaryAction(context, downStatus, missingFileIds);
 
-    return GestureDetector(
-      key: Key(
-        'download_item_${downStatus.id ?? downStatus.fileName}',
-      ),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => showDownloadDetailSheet(context, downStatus),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.md,
-          AppSpacing.lg,
-          AppSpacing.md,
+    return Semantics(
+      button: true,
+      label: '${downStatus.fileName} 下载详情',
+      child: GestureDetector(
+        key: Key(
+          'download_item_${downStatus.id ?? downStatus.fileName}',
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 多文件组才有必要显示文件名（单文件时与应用名重复）
-            if (showFileName) ...[
-              Text(
-                downStatus.fileName,
-                style: text.bodyMedium?.copyWith(
-                  color: scheme.onSurface,
-                  fontWeight: AppTypography.weightMedium,
+        behavior: HitTestBehavior.opaque,
+        onTap: () => showDownloadDetailSheet(context, downStatus),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.md,
+            AppSpacing.lg,
+            AppSpacing.md,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 多文件组才有必要显示文件名（单文件时与应用名重复）
+              if (showFileName) ...[
+                Text(
+                  downStatus.fileName,
+                  style: text.bodyMedium?.copyWith(
+                    color: scheme.onSurface,
+                    fontWeight: AppTypography.weightMedium,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: AppSpacing.sm),
-            ],
-            // 进度/大小 + 圆形暂停/继续/重试/取消按钮（图标更轻，不再占一整行）
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(child: _buildTransferMeta(context, downStatus)),
-                if (action != null) ...[
-                  const SizedBox(width: AppSpacing.md),
-                  action,
-                ],
+                const SizedBox(height: AppSpacing.sm),
               ],
-            ),
-          ],
+              // 进度/大小 + 圆形暂停/继续/重试/取消按钮（图标更轻，不再占一整行）
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: _buildTransferMeta(
+                      context,
+                      downStatus,
+                      missingFileIds,
+                    ),
+                  ),
+                  if (action != null) ...[
+                    const SizedBox(width: AppSpacing.md),
+                    action,
+                  ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -787,8 +1347,9 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
   Widget? _buildPrimaryAction(
     BuildContext context,
     DownloadTask item,
+    Set<int> missingFileIds,
   ) {
-    if (isCompletedFileMissing(item, state.missingFileIds)) {
+    if (isCompletedFileMissing(item, missingFileIds)) {
       return null;
     }
 
@@ -803,13 +1364,29 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
       DownloadAction.install => ('安装', TablerIcons.device_mobile_down, null),
       DownloadAction.cancel => ('取消', TablerIcons.circle_x, scheme.error),
     };
-    final onPressed = switch (action) {
-      DownloadAction.pause => () => notifier.pauseDownload(item),
-      DownloadAction.resume => () => notifier.resumeDownload(item),
-      DownloadAction.retry => () => notifier.retryDownload(item),
-      DownloadAction.install => () => notifier.installApp(item),
-      DownloadAction.cancel => () => notifier.cancelDownload(item),
-    };
+    final VoidCallback onPressed;
+    switch (action) {
+      case DownloadAction.pause:
+        onPressed = () => _runServiceAction(
+              (notifier) => notifier.pauseDownload(item),
+            );
+      case DownloadAction.resume:
+        onPressed = () => _runServiceAction(
+              (notifier) => notifier.resumeDownload(item),
+            );
+      case DownloadAction.retry:
+        onPressed = () => _runServiceAction(
+              (notifier) => notifier.retryDownload(item),
+            );
+      case DownloadAction.install:
+        onPressed = () => _runServiceAction(
+              (notifier) => notifier.installApp(item),
+            );
+      case DownloadAction.cancel:
+        onPressed = () => _runServiceAction(
+              (notifier) => notifier.cancelDownload(item),
+            );
+    }
 
     return DownloadRoundActionButton(
       icon: icon,
@@ -852,16 +1429,17 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
     Set<int> missingFileIds,
   ) {
     final scheme = Theme.of(context).colorScheme;
-    // 已完成但文件已被删除 → 降级为"已删除"（红色，与失败同级警示）
-    if (isCompletedFileMissing(item, missingFileIds)) {
-      return _statusChip(context, label: '已删除', color: scheme.error);
-    }
-    final (label, color) = switch (statusKindOf(item)) {
-      DownloadStatusKind.downloading => ('下载中', scheme.primary),
-      DownloadStatusKind.completed => ('已完成', scheme.tertiary),
-      DownloadStatusKind.failed => ('失败', scheme.error),
-      DownloadStatusKind.queued => ('排队中', scheme.secondary),
-      DownloadStatusKind.waiting => ('等待中', scheme.onSurfaceVariant),
+    final missing = isCompletedFileMissing(item, missingFileIds);
+    final label = downloadStatusLabel(item, missing: missing);
+    final color = switch (item.status) {
+      DownloadStatusEnum.downloading || DownloadStatusEnum.connecting =>
+        scheme.primary,
+      DownloadStatusEnum.completed =>
+        missing ? scheme.error : scheme.tertiary,
+      DownloadStatusEnum.failed => scheme.error,
+      DownloadStatusEnum.queued => scheme.secondary,
+      DownloadStatusEnum.paused || DownloadStatusEnum.cancelled =>
+        scheme.onSurfaceVariant,
     };
 
     return _statusChip(context, label: label, color: color);
@@ -909,12 +1487,16 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
   /// 文件行传输信息：进度条（可下载时）+ 一行「已下载/总量 … 速度/剩余/百分比」。
   ///
   /// 完成后只保留文件总大小，避免 100% 等多余信息。
-  Widget _buildTransferMeta(BuildContext context, DownloadTask data) {
+  Widget _buildTransferMeta(
+    BuildContext context,
+    DownloadTask data,
+    Set<int> missingFileIds,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final isDownloading = data.status == DownloadStatusEnum.downloading;
     final isFailed = data.status == DownloadStatusEnum.failed ||
-        isCompletedFileMissing(data, state.missingFileIds);
+        isCompletedFileMissing(data, missingFileIds);
     final hasTotal = data.total > 0;
     final progress =
         hasTotal ? (data.received / data.total).clamp(0.0, 1.0) : 0.0;
@@ -948,9 +1530,9 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
               child: hasTotal
                   ? Text(
                       isComplete
-                          ? _formatFileSize(data.total)
-                          : '${_formatFileSize(data.received)} / '
-                              '${_formatFileSize(data.total)}',
+                          ? formatBytes(data.total)
+                          : '${formatBytes(data.received)} / '
+                              '${formatBytes(data.total)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text.bodySmall?.copyWith(
@@ -983,103 +1565,6 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
       ],
     );
   }
-
-  /// 构建头部"更多操作"菜单项：批量操作（暂停全部/取消排队/重试失败）按存在性
-  /// 条件显示，末尾固定清理项。放入 AppBar 后不再有 body 中整行显示/隐藏的布局跳动。
-  List<PopupMenuEntry<String>> _buildMoreMenuItems(BuildContext context) {
-    final groups = state.groups;
-    final hasDownloading = groups.any((g) => g.any((item) =>
-        item.status == DownloadStatusEnum.downloading ||
-        item.status == DownloadStatusEnum.connecting));
-    final hasQueued = groups
-        .any((g) => g.any((item) => item.status == DownloadStatusEnum.queued));
-    final hasFailed = groups
-        .any((g) => g.any((item) => item.status == DownloadStatusEnum.failed));
-    final scheme = Theme.of(context).colorScheme;
-
-    final items = <PopupMenuEntry<String>>[
-      if (hasDownloading)
-        PopupMenuItem(
-          value: 'pause_all',
-          child: Row(
-            children: [
-              Icon(TablerIcons.player_pause, size: AppTypography.iconSM),
-              const SizedBox(width: AppSpacing.md),
-              const Text('暂停全部'),
-            ],
-          ),
-        ),
-      if (hasQueued)
-        PopupMenuItem(
-          value: 'cancel_queued',
-          child: Row(
-            children: [
-              Icon(TablerIcons.circle_x,
-                  size: AppTypography.iconSM, color: scheme.error),
-              const SizedBox(width: AppSpacing.md),
-              const Text('取消排队'),
-            ],
-          ),
-        ),
-      if (hasFailed)
-        PopupMenuItem(
-          value: 'retry_failed',
-          child: Row(
-            children: [
-              Icon(TablerIcons.refresh, size: AppTypography.iconSM),
-              const SizedBox(width: AppSpacing.md),
-              const Text('重试失败'),
-            ],
-          ),
-        ),
-      if (hasDownloading || hasQueued || hasFailed) const PopupMenuDivider(),
-      const PopupMenuItem(
-        value: 'clear_completed',
-        child: Row(
-          children: [
-            Icon(TablerIcons.clear_all),
-            SizedBox(width: AppSpacing.md),
-            Text('清理已完成'),
-          ],
-        ),
-      ),
-      PopupMenuItem(
-        value: 'clear_all',
-        child: Row(
-          children: [
-            Icon(TablerIcons.trash_x, color: scheme.error),
-            const SizedBox(width: AppSpacing.md),
-            Text('清空全部', style: TextStyle(color: scheme.error)),
-          ],
-        ),
-      ),
-    ];
-    return items;
-  }
-
-  /// 获取筛选标签文本
-  String _getFilterLabel(DownloadFilter filter) {
-    switch (filter) {
-      case DownloadFilter.all:
-        return '全部';
-      case DownloadFilter.downloading:
-        return '下载中';
-      case DownloadFilter.completed:
-        return '已完成';
-      case DownloadFilter.failed:
-        return '失败';
-    }
-  }
-
-  /// 格式化文件大小
-  String _formatFileSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
-  }
 }
 
 /// 实时吞吐英雄卡的 pinned sliver 头：高度随滚动偏移连续收缩。
@@ -1089,25 +1574,24 @@ class _DownloadManagerState extends ConsumerState<DownloadManager> {
 class _DownloadHeroHeaderDelegate extends SliverPersistentHeaderDelegate {
   _DownloadHeroHeaderDelegate({
     required this.overview,
+    required this.maxExtent,
+    required this.minExtent,
     required this.onPauseAll,
     required this.onResumeAll,
   });
 
-  /// 卡片完整高度（展开态）与简化高度（收起态）。
-  static const double _cardMaxExtent = 226;
-  static const double _cardMinExtent = 66;
-  static const double _outerTop = AppSpacing.sm;
-  static const double _outerBottom = AppSpacing.md;
+  static const double outerTop = AppSpacing.sm;
+  static const double outerBottom = AppSpacing.md;
 
   final DownloadOverview overview;
   final VoidCallback onPauseAll;
   final VoidCallback onResumeAll;
 
   @override
-  double get maxExtent => _outerTop + _cardMaxExtent + _outerBottom;
+  final double maxExtent;
 
   @override
-  double get minExtent => _outerTop + _cardMinExtent + _outerBottom;
+  final double minExtent;
 
   @override
   Widget build(
@@ -1128,9 +1612,9 @@ class _DownloadHeroHeaderDelegate extends SliverPersistentHeaderDelegate {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.lg,
-            _outerTop,
+            outerTop,
             AppSpacing.lg,
-            _outerBottom,
+            outerBottom,
           ),
           child: DownloadHeroCard(
             speedBps: overview.totalSpeedBps,
@@ -1152,8 +1636,18 @@ class _DownloadHeroHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant _DownloadHeroHeaderDelegate oldDelegate) {
-    // 速度/计数实时变化 → 重建头内容（进度刷新本来就会触发）。
-    return true;
+    return oldDelegate.maxExtent != maxExtent ||
+        oldDelegate.minExtent != minExtent ||
+        oldDelegate.overview.totalSpeedBps != overview.totalSpeedBps ||
+        oldDelegate.overview.active != overview.active ||
+        oldDelegate.overview.queued != overview.queued ||
+        oldDelegate.overview.completed != overview.completed ||
+        oldDelegate.overview.failed != overview.failed ||
+        oldDelegate.overview.waiting != overview.waiting ||
+        oldDelegate.overview.canPause != overview.canPause ||
+        oldDelegate.overview.canResume != overview.canResume ||
+        oldDelegate.onPauseAll != onPauseAll ||
+        oldDelegate.onResumeAll != onResumeAll;
   }
 }
 
@@ -1186,5 +1680,7 @@ class _FixedHeaderDelegate extends SliverPersistentHeaderDelegate {
   }
 
   @override
-  bool shouldRebuild(covariant _FixedHeaderDelegate oldDelegate) => true;
+  bool shouldRebuild(covariant _FixedHeaderDelegate oldDelegate) {
+    return oldDelegate.extent != extent || oldDelegate.child != child;
+  }
 }

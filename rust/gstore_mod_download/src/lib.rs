@@ -16,8 +16,8 @@
 //! | `download.list` | `{statuses?:[int]}` | `[TaskDto]` |
 //! | `download.get` | `{id}` | `TaskDto` \| `null` |
 //! | `download.pause` / `resume` / `cancel` / `retry` / `remove` | `{id}` | `{ok:true}` |
-//! | `download.stats` | — | `{active,queued,completed,failed,maxConcurrent,speedLimitBps}` |
-//! | `download.config` | `{maxConcurrent?,speedLimitBps?,connections?}` | 当前配置 |
+//! | `download.stats` | — | `{active,queued,connecting,downloading,paused,completed,failed,cancelled,maxConcurrent,speedLimitBps,proxyApplied}` |
+//! | `download.config` | `{maxConcurrent?,speedLimitBps?,connections?}` | 当前配置（connections 夹到 1..=16，maxConcurrent 夹到 1..=10）|
 //!
 //! 事件：`download.progress`（节流）/ `download.done`（终态），载荷为 JSON 且含 `taskId`。
 
@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use gstore_contract::abi::{
     ABI_ERR_ABI_MISMATCH, ABI_ERR_CONFIG_INVALID, ABI_ERR_DETAIL, ABI_ERR_INTERNAL,
@@ -55,6 +55,20 @@ use scheduler::{NewTask, Scheduler, SchedulerConfig, TaskEmitter};
 /// 事件类型（宿主/Dart 侧按此过滤）
 const EVT_PROGRESS: &str = "download.progress";
 const EVT_DONE: &str = "download.done";
+
+/// Hard bounds shared by `download.config` writes and the config parser.
+const MIN_CONNECTIONS: u32 = 1;
+const MAX_CONNECTIONS: u32 = 16;
+const MIN_MAX_CONCURRENT: usize = 1;
+const MAX_MAX_CONCURRENT: usize = 10;
+
+fn clamp_connections(value: u32) -> u32 {
+    value.clamp(MIN_CONNECTIONS, MAX_CONNECTIONS)
+}
+
+fn clamp_max_concurrent(value: usize) -> usize {
+    value.clamp(MIN_MAX_CONCURRENT, MAX_MAX_CONCURRENT)
+}
 
 /// This module consumes the ABI v5 config vtable, so configuration is a hard
 /// dependency: a v4 host must reject it at probe time instead of silently
@@ -291,6 +305,8 @@ fn bind_config(entry: &GStoreModuleEntry) {
 /// （`ModuleContext` 只在 create 时用于解析任务库路径，之后不再需要，故不驻留。）
 pub struct DownloadInstance {
     scheduler: Arc<Scheduler>,
+    /// 与调度器共享的任务库连接（`download.stats` 用它做 SQL 聚合）。
+    conn: store::SharedConn,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -326,23 +342,29 @@ fn log_message(level: c_int, msg: &str) {
 }
 
 /// 静默 panic hook（与 repo 模块同策略：避免 Android 上 backtrace 符号化器把 panic
-/// 放大成 SIGSEGV）。每个 C ABI 入口都重装，防止被 FRB 覆盖。
+/// 放大成 SIGSEGV）。
+///
+/// 只安装一次（`Once`）：每次 C ABI 调用都重新 `set_var`/分配 hook 既浪费，
+/// 也可能在并发入口间互相覆盖；首次安装后沿用同一个静默 hook。
 fn install_panic_hook() {
-    let _ = std::env::set_var("RUST_BACKTRACE", "0");
-    std::panic::set_hook(Box::new(|info| {
-        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
-            (*s).to_string()
-        } else if let Some(s) = info.payload().downcast_ref::<String>() {
-            s.clone()
-        } else {
-            "unknown panic".to_string()
-        };
-        let loc = info
-            .location()
-            .map(|l| format!("{}:{}", l.file(), l.line()))
-            .unwrap_or_else(|| "?".to_string());
-        log_message(3, &format!("download module panic at {loc}: {msg}"));
-    }));
+    static PANIC_HOOK: Once = Once::new();
+    PANIC_HOOK.call_once(|| {
+        let _ = std::env::set_var("RUST_BACKTRACE", "0");
+        std::panic::set_hook(Box::new(|info| {
+            let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unknown panic".to_string()
+            };
+            let loc = info
+                .location()
+                .map(|l| format!("{}:{}", l.file(), l.line()))
+                .unwrap_or_else(|| "?".to_string());
+            log_message(3, &format!("download module panic at {loc}: {msg}"));
+        }));
+    });
 }
 
 /// 事件出口实现：把调度器事件桥到 C ABI `emit_event`。
@@ -414,6 +436,7 @@ fn create_impl(config: *const u8, config_len: usize) -> Result<u64, c_int> {
 
     let id = NEXT_INSTANCE.fetch_add(1, Ordering::SeqCst);
     let emitter: Arc<dyn TaskEmitter> = Arc::new(HostEmitter { instance_id: id });
+    let stats_conn = conn.clone();
     let scheduler = Scheduler::new(
         conn,
         runtime.handle().clone(),
@@ -423,6 +446,7 @@ fn create_impl(config: *const u8, config_len: usize) -> Result<u64, c_int> {
 
     let inst = Arc::new(DownloadInstance {
         scheduler,
+        conn: stats_conn,
         _runtime: runtime,
     });
     instances()
@@ -531,49 +555,57 @@ struct ConfigReq {
 
 fn scheduler_of(instance_id: u64) -> Result<SchedArc, c_int> {
     let inst = {
-        let guard = instances().lock().unwrap();
+        let guard = instances()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.get(&instance_id).cloned()
     };
-    inst.map(|i| SchedArc(i.scheduler.clone()))
-        .ok_or(ABI_ERR_NO_INSTANCE)
+    inst.map(|i| SchedArc {
+        scheduler: i.scheduler.clone(),
+        conn: i.conn.clone(),
+    })
+    .ok_or(ABI_ERR_NO_INSTANCE)
 }
 
 /// 调度器的薄包装：`add`/`resume` 需要 `&Arc<Self>`，包一层便于在 `call_impl` 里直接调用。
-struct SchedArc(Arc<Scheduler>);
+struct SchedArc {
+    scheduler: Arc<Scheduler>,
+    conn: store::SharedConn,
+}
 
 impl SchedArc {
     fn add(&self, spec: NewTask) -> Result<Task, ModuleError> {
-        self.0.add(spec)
+        self.scheduler.add(spec)
     }
     fn resume(&self, id: u64) -> Result<(), ModuleError> {
-        self.0.resume(id)
+        self.scheduler.resume(id)
     }
     fn pause(&self, id: u64) -> Result<(), ModuleError> {
-        self.0.pause(id)
+        self.scheduler.pause(id)
     }
     fn cancel(&self, id: u64) -> Result<(), ModuleError> {
-        self.0.cancel(id)
+        self.scheduler.cancel(id)
     }
     fn retry(&self, id: u64) -> Result<(), ModuleError> {
-        self.0.retry(id)
+        self.scheduler.retry(id)
     }
     fn restart(&self, id: u64) -> Result<(), ModuleError> {
-        self.0.restart(id)
+        self.scheduler.restart(id)
     }
     fn remove(&self, id: u64) -> Result<(), ModuleError> {
-        self.0.remove(id)
+        self.scheduler.remove(id)
     }
     fn get(&self, id: u64) -> Result<Option<Task>, ModuleError> {
-        self.0.get(id)
+        self.scheduler.get(id)
     }
     fn list(&self, filter: &[TaskStatus]) -> Result<Vec<Task>, ModuleError> {
-        self.0.list(filter)
+        self.scheduler.list(filter)
     }
     fn config(&self) -> SchedulerConfig {
-        self.0.config()
+        self.scheduler.config()
     }
     fn set_config(&self, cfg: SchedulerConfig) {
-        self.0.set_config(cfg)
+        self.scheduler.set_config(cfg)
     }
 }
 
@@ -625,7 +657,7 @@ fn call_impl(
                 to_json(&TaskDto::from(&task))
             }
             "download.list" => {
-                let req: ListReq = parse_json(bytes).unwrap_or(ListReq { statuses: vec![] });
+                let req: ListReq = parse_json(bytes)?;
                 let filter: Vec<TaskStatus> = req.statuses.iter().map(|i| TaskStatus::from_i32(*i)).collect();
                 let list = handle.list(&filter)?;
                 to_json(&list.iter().map(TaskDto::from).collect::<Vec<_>>())
@@ -668,16 +700,20 @@ fn call_impl(
                 Ok(br#"{"ok":true}"#.to_vec())
             }
             "download.config" => {
-                let req: ConfigReq = parse_json(bytes).unwrap_or_default();
+                let req: ConfigReq = parse_json(bytes)?;
+                let max_concurrent = req.max_concurrent.map(clamp_max_concurrent);
+                let connections = req.connections.map(clamp_connections);
+                let speed_limit_bps = req.speed_limit_bps;
+
                 let mut writes: Vec<(&str, serde_json::Value)> = Vec::new();
-                if let Some(v) = req.max_concurrent {
-                    writes.push((config::KEY_MAX_CONCURRENT, serde_json::json!(v.max(1))));
+                if let Some(v) = max_concurrent {
+                    writes.push((config::KEY_MAX_CONCURRENT, serde_json::json!(v)));
                 }
-                if let Some(v) = req.speed_limit_bps {
+                if let Some(v) = speed_limit_bps {
                     writes.push((config::KEY_SPEED_LIMIT_BPS, serde_json::json!(v)));
                 }
-                if let Some(v) = req.connections {
-                    writes.push((config::KEY_DEFAULT_CONNECTIONS, serde_json::json!(v.max(1))));
+                if let Some(v) = connections {
+                    writes.push((config::KEY_DEFAULT_CONNECTIONS, serde_json::json!(v)));
                 }
 
                 if let Some(addr) = config_api() {
@@ -689,20 +725,20 @@ fn call_impl(
                         })?;
                         apply_snapshot_from(addr);
                     }
-                } else if req.max_concurrent.is_some()
-                    || req.speed_limit_bps.is_some()
-                    || req.connections.is_some()
+                } else if max_concurrent.is_some()
+                    || speed_limit_bps.is_some()
+                    || connections.is_some()
                 {
                     // No host config vtable: preserve the legacy in-memory behaviour.
                     let mut cfg = handle.config();
-                    if let Some(v) = req.max_concurrent {
-                        cfg.max_concurrent = v.max(1);
+                    if let Some(v) = max_concurrent {
+                        cfg.max_concurrent = v;
                     }
-                    if let Some(v) = req.speed_limit_bps {
+                    if let Some(v) = speed_limit_bps {
                         cfg.speed_limit_bps = if v == 0 { None } else { Some(v) };
                     }
-                    if let Some(v) = req.connections {
-                        cfg.default_connections = v.max(1);
+                    if let Some(v) = connections {
+                        cfg.default_connections = v;
                     }
                     handle.set_config(cfg);
                 }
@@ -718,24 +754,31 @@ fn call_impl(
                 }))
             }
             "download.stats" => {
-                let all = handle.list(&[])?;
-                let active = all.iter().filter(|t| t.status.is_active()).count();
-                let queued = all.iter().filter(|t| t.status == TaskStatus::Queued).count();
-                let completed = all.iter().filter(|t| t.status == TaskStatus::Completed).count();
-                let failed = all.iter().filter(|t| t.status == TaskStatus::Failed).count();
+                let counts = store::status_counts(&handle.conn).map_err(ModuleError::internal)?;
+                // `active` only counts tasks actually consuming a concurrency slot
+                // (connecting/downloading); queued tasks are reported separately.
+                let active = counts.connecting + counts.downloading;
                 let cfg = handle.config();
                 to_json(&serde_json::json!({
                     "active": active,
-                    "queued": queued,
-                    "completed": completed,
-                    "failed": failed,
+                    "queued": counts.queued,
+                    "connecting": counts.connecting,
+                    "downloading": counts.downloading,
+                    "paused": counts.paused,
+                    "completed": counts.completed,
+                    "failed": counts.failed,
+                    "cancelled": counts.cancelled,
                     "maxConcurrent": cfg.max_concurrent,
                     "speedLimitBps": cfg.speed_limit_bps,
                     "maxRetries": cfg.max_retries,
                     "multiSegmentEnabled": cfg.multi_segment_enabled,
                     "defaultConnections": cfg.default_connections,
                     "effectiveConnections": cfg.effective_connections(),
+                    // Kept for wire compatibility: observes whether network.proxy_url
+                    // is set. The download engine does not apply it today, so
+                    // `proxyApplied` is explicit and always false.
                     "proxyConfigured": proxy_configured(),
+                    "proxyApplied": false,
                 }))
             }
             _ => Err(ModuleError::method_not_found(&method)),
@@ -777,7 +820,11 @@ fn write_error_out(
 }
 
 fn destroy_impl(instance_id: u64) -> Result<(), c_int> {
-    if let Some(inst) = instances().lock().unwrap().remove(&instance_id) {
+    if let Some(inst) = instances()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&instance_id)
+    {
         inst.scheduler.shutdown();
     }
     log_message(1, &format!("download: instance {instance_id} destroyed"));
@@ -787,7 +834,9 @@ fn destroy_impl(instance_id: u64) -> Result<(), c_int> {
 /// 取消：`request_id` 为任务 id 的十进制字符串；空 → 取消全部在跑任务。
 fn cancel_impl(instance_id: u64, request_id: *const c_char) -> Result<(), c_int> {
     let inst = {
-        let guard = instances().lock().unwrap();
+        let guard = instances()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.get(&instance_id).cloned().ok_or(ABI_ERR_NO_INSTANCE)?
     };
     if request_id.is_null() {
@@ -954,10 +1003,17 @@ pub extern "C" fn cancel_export(instance: u64, request_id: *const c_char) -> c_i
 
 #[no_mangle]
 pub extern "C" fn shutdown_export() -> c_int {
-    for (_, inst) in instances().lock().unwrap().iter() {
+    let drained: Vec<Arc<DownloadInstance>> = {
+        let mut guard = instances()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let drained = guard.values().cloned().collect();
+        guard.clear();
+        drained
+    };
+    for inst in drained {
         inst.scheduler.shutdown();
     }
-    instances().lock().unwrap().clear();
     ABI_OK
 }
 
@@ -1012,6 +1068,35 @@ mod null_tolerance_tests {
         assert!(req.headers.is_empty(), "null headers 应退化为空表");
         assert!(req.connections.is_none());
         assert!(req.dedup_key.is_none());
+    }
+}
+
+#[cfg(test)]
+mod config_argument_tests {
+    use super::*;
+    use gstore_contract::error::ERR_INVALID_ARGUMENT;
+
+    #[test]
+    fn download_config_values_are_hard_clamped() {
+        assert_eq!(clamp_connections(0), 1);
+        assert_eq!(clamp_connections(8), 8);
+        assert_eq!(clamp_connections(16), 16);
+        assert_eq!(clamp_connections(99), 16);
+        assert_eq!(clamp_max_concurrent(0), 1);
+        assert_eq!(clamp_max_concurrent(10), 10);
+        assert_eq!(clamp_max_concurrent(99), 10);
+    }
+
+    #[test]
+    fn invalid_json_arguments_are_rejected_with_invalid_argument() {
+        let list_err = parse_json::<ListReq>(b"{not-json")
+            .err()
+            .expect("malformed list payload must fail");
+        assert_eq!(list_err.code, ERR_INVALID_ARGUMENT);
+        let config_err = parse_json::<ConfigReq>(b"")
+            .err()
+            .expect("empty config payload must fail");
+        assert_eq!(config_err.code, ERR_INVALID_ARGUMENT);
     }
 }
 

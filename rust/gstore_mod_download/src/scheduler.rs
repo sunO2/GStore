@@ -7,17 +7,125 @@
 //! 并发额度的真源是 DB（`status IN (connecting, downloading)` 计数），
 //! 不用内存计数器——避免崩溃恢复/异常路径导致计数漂移。
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use gstore_contract::error::ModuleError;
 use tokio::sync::Notify;
 
 use crate::dedup::{self, ConflictPolicy};
 use crate::engine::{self, DownloadParams, Outcome, ProgressSink};
-use crate::model::{now_ms, FailKind, ProgressEvent, Segment, Task, TaskStatus};
+use crate::model::{now_ms, FailKind, ProgressEvent, Segment, ServerMeta, Task, TaskStatus};
 use crate::store::{self, SharedConn};
+
+/// 单任务连接数硬上限（与配置 schema / lib.rs 的 clamp 保持一致）。
+pub const MAX_CONNECTIONS: u32 = 16;
+/// 单任务连接数下限。
+pub const MIN_CONNECTIONS: u32 = 1;
+/// 进度写库/事件的最小间隔。
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(500);
+/// 活动任务被 restart/retry/remove/replace 取代时等待旧 run 退出的上限。
+const RUN_CANCEL_WAIT: Duration = Duration::from_secs(5);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn clamp_connections(c: u32) -> u32 {
+    c.clamp(MIN_CONNECTIONS, MAX_CONNECTIONS)
+}
+
+/// 在同步回调或 FFI 线程里将阻塞型 DB/文件操作移出 Tokio multi-thread worker，
+/// 避免 SQLite 锁等待/磁盘 I/O 卡住网络与定时器任务。若当前不在 Tokio 运行时
+/// （例如单元测试直接调用），退化为同步执行。
+fn run_blocking<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
+async fn get_task_blocking(conn: SharedConn, id: u64) -> Result<Option<Task>, String> {
+    tokio::task::spawn_blocking(move || store::get_task(&conn, id))
+        .await
+        .map_err(|e| format!("get_task blocking task failed: {e}"))?
+}
+
+/// 解析单任务实际使用的连接数：多段关闭时恒为 1；否则应用 per-task 覆盖并夹到硬上限。
+fn resolve_task_connections(cfg: &SchedulerConfig, per_task: Option<u32>) -> u32 {
+    if !cfg.multi_segment_enabled {
+        return 1;
+    }
+    clamp_connections(per_task.unwrap_or(cfg.default_connections))
+}
+
+/// 一次 run 的控制句柄。
+///
+/// generation 用于防止旧 run 在新一轮操作（restart/replace/retry/remove）之后
+/// 回写 DB/发终态事件；cancel token 与 pause/cancel 意图绑定到该次 run 本身，
+/// 不复用共享 map，避免上一轮意图污染新一轮。
+struct RunHandle {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+    pause_requested: AtomicBool,
+    cancel_requested: AtomicBool,
+    superseded: AtomicBool,
+    /// 引擎已返回、进入终态落库阶段：阻止仍在收尾的 ticker 回调回写进度。
+    finished: AtomicBool,
+}
+
+impl RunHandle {
+    fn new(generation: u64) -> Self {
+        Self {
+            generation,
+            cancel: Arc::new(AtomicBool::new(false)),
+            pause_requested: AtomicBool::new(false),
+            cancel_requested: AtomicBool::new(false),
+            superseded: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
+        }
+    }
+
+    fn is_superseded(&self) -> bool {
+        self.superseded.load(Ordering::SeqCst)
+    }
+
+    fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::SeqCst)
+    }
+}
+
+/// 清理某次 run 留下的注册表项，并唤醒等待旧 run 退出的同步操作。
+struct RunCleanupGuard {
+    inner: Arc<Inner>,
+    id: u64,
+    generation: u64,
+}
+
+impl Drop for RunCleanupGuard {
+    fn drop(&mut self) {
+        {
+            let mut runs = lock(&self.inner.runs);
+            if runs
+                .get(&self.id)
+                .map_or(false, |h| h.generation == self.generation)
+            {
+                runs.remove(&self.id);
+            }
+            self.inner.run_exit.notify_all();
+        }
+        #[cfg(test)]
+        {
+            self.inner.running_now.fetch_sub(1, Ordering::SeqCst);
+        }
+        self.inner.notify.notify_one();
+    }
+}
 
 /// 调度配置（面板可通过 `set_config` 调整并发/限速）。
 ///
@@ -49,10 +157,10 @@ impl Default for SchedulerConfig {
 }
 
 impl SchedulerConfig {
-    /// 实际下发给引擎的连接数：多段关闭时强制单连接。
+    /// 实际下发给引擎的连接数：多段关闭时强制单连接，并夹到硬上限。
     pub fn effective_connections(&self) -> u32 {
         if self.multi_segment_enabled {
-            self.default_connections.max(1)
+            clamp_connections(self.default_connections)
         } else {
             1
         }
@@ -111,12 +219,20 @@ struct Inner {
     rt: tokio::runtime::Handle,
     cfg: Mutex<SchedulerConfig>,
     emitter: Mutex<Option<Arc<dyn TaskEmitter>>>,
-    cancels: Mutex<HashMap<u64, Arc<AtomicBool>>>,
-    /// 暂停意图：取消时据此区分"暂停"与"取消"（暂停要保留分段以便续传）
-    pause_intent: Mutex<std::collections::HashSet<u64>>,
-    /// 单任务运行期偏好：连接数与自定义请求头（不入库，进程内有效）
+    /// 串行化调度/状态迁移与 run 注册；持锁时间仅限短暂 DB/内存操作，绝不跨 await。
+    state_lock: Arc<Mutex<()>>,
+    /// 当前活动 run（每任务至多一个有效 run；旧 run 被取代后由 superseded 失效）。
+    runs: Mutex<HashMap<u64, Arc<RunHandle>>>,
+    /// 与 `runs` 配对的退出通知：同步重启/删除等操作等待旧 run 真正退出。
+    run_exit: Condvar,
+    next_generation: AtomicU64,
+    /// 单任务运行期偏好：连接数与自定义请求头（DB headers 为空时的兜底）
     task_connections: Mutex<HashMap<u64, u32>>,
     task_headers: Mutex<HashMap<u64, Vec<(String, String)>>>,
+    /// 实例级共享 HTTP 客户端（连接池复用）。
+    client: reqwest::Client,
+    /// 实例级共享限速器（SchedulerConfig 更新时同步 set_limit）。
+    rate_limiter: Arc<engine::SharedRateLimiter>,
     notify: Notify,
     shutdown: AtomicBool,
     /// 测试用：记录同时在跑的峰值
@@ -137,16 +253,26 @@ impl Scheduler {
         cfg: SchedulerConfig,
         emitter: Arc<dyn TaskEmitter>,
     ) -> Arc<Self> {
+        let rate_limiter = Arc::new(engine::SharedRateLimiter::new(cfg.speed_limit_bps));
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .user_agent(DEFAULT_USER_AGENT)
+            .build()
+            .unwrap_or_default();
         Arc::new(Self {
             inner: Arc::new(Inner {
                 conn,
                 rt,
                 cfg: Mutex::new(cfg),
                 emitter: Mutex::new(Some(emitter)),
-                cancels: Mutex::new(HashMap::new()),
-                pause_intent: Mutex::new(std::collections::HashSet::new()),
+                state_lock: Arc::new(Mutex::new(())),
+                runs: Mutex::new(HashMap::new()),
+                run_exit: Condvar::new(),
+                next_generation: AtomicU64::new(1),
                 task_connections: Mutex::new(HashMap::new()),
                 task_headers: Mutex::new(HashMap::new()),
+                client,
+                rate_limiter,
                 notify: Notify::new(),
                 shutdown: AtomicBool::new(false),
                 #[cfg(test)]
@@ -158,16 +284,22 @@ impl Scheduler {
     }
 
     /// 启动调度循环（实例创建时调用一次）。
+    ///
+    /// **启动后立即执行一轮调度**：崩溃恢复后保留为 `Queued` 的任务不等 notify
+    /// 就能被拾起；之后每轮被唤醒继续调度。
     pub fn start(self: &Arc<Self>) {
         let inner = self.inner.clone();
         let rt = inner.rt.clone();
         rt.spawn(async move {
             loop {
-                inner.notify.notified().await;
                 if inner.shutdown.load(Ordering::SeqCst) {
                     break;
                 }
                 Self::dispatch_once(&inner).await;
+                if inner.shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                inner.notify.notified().await;
             }
         });
     }
@@ -175,19 +307,23 @@ impl Scheduler {
     pub fn shutdown(&self) {
         self.inner.shutdown.store(true, Ordering::SeqCst);
         // 唤醒并让所有在跑任务尽快收敛
-        for (_, c) in self.inner.cancels.lock().unwrap().iter() {
-            c.store(true, Ordering::SeqCst);
+        let handles: Vec<Arc<RunHandle>> = lock(&self.inner.runs).values().cloned().collect();
+        for h in handles {
+            h.cancel.store(true, Ordering::SeqCst);
         }
         self.inner.notify.notify_waiters();
     }
 
     pub fn set_config(&self, cfg: SchedulerConfig) {
-        *self.inner.cfg.lock().unwrap() = cfg;
+        let limit = cfg.speed_limit_bps;
+        *lock(&self.inner.cfg) = cfg;
+        // 同步更新实例级共享限速器：正在跑的任务也立即按新上限生效。
+        self.inner.rate_limiter.set_limit(limit);
         self.inner.notify.notify_one();
     }
 
     pub fn config(&self) -> SchedulerConfig {
-        self.inner.cfg.lock().unwrap().clone()
+        lock(&self.inner.cfg).clone()
     }
 
     /// 新增下载。
@@ -215,299 +351,517 @@ impl Scheduler {
             dest_path: spec.file_path.clone(),
         });
 
-        // 先把"可能要复用的那条"找出来，再做落盘路径检查 ——
-        // 顺序反了会把"自己"算成冲突（同一个任务当然占着自己的目标路径）。
-        let mut key = base_key.clone();
-        let mut existing = store::find_by_dedup_key(&self.inner.conn, &key)
-            .map_err(ModuleError::internal)?;
-        let mut reset_progress = false;
+        let now = now_ms();
 
-        match spec.conflict {
-            ConflictPolicy::Keep => {
-                if let Some(prev) = existing.as_ref() {
-                    if prev.status.is_active() {
-                        // ★ 防重复任务：直接复用，不新建 run
-                        self.log(&format!(
-                            "download: 任务已存在（id={} status={:?} key={}），复用而不重复创建",
-                            prev.id, prev.status, prev.dedup_key
-                        ));
-                        return Ok(prev.clone());
-                    }
-                    if prev.status == TaskStatus::Completed
-                        && std::path::Path::new(&prev.file_path).exists()
-                    {
-                        // 严格判重：同名同版本但来源不同 → 可疑碰撞（如两个同名构建）。
-                        // 报出来让调用方决定，不静默覆盖。
-                        if spec.strict_dedup && !prev.url.is_empty() && prev.url != spec.url {
-                            return Err(ModuleError::invalid_arg(&format!(
-                                "已存在同名任务但来源不同（id={}）：已有 {} ，本次 {} 。\
-                                 如确认是两个不同的下载，请显式指定 dedupKey，或用 conflict=append 另存一份",
-                                prev.id, prev.url, spec.url
-                            )));
+        loop {
+            let state = lock(&self.inner.state_lock);
+
+            // 先把"可能要复用的那条"找出来，再做落盘路径检查 ——
+            // 顺序反了会把"自己"算成冲突（同一个任务当然占着自己的目标路径）。
+            let mut key = base_key.clone();
+            let mut existing = store::find_by_dedup_key(&self.inner.conn, &key)
+                .map_err(ModuleError::internal)?;
+            let mut reset_progress = false;
+
+            match spec.conflict {
+                ConflictPolicy::Keep => {
+                    if let Some(prev) = existing.as_ref() {
+                        if prev.status.is_active() {
+                            // ★ 防重复任务：直接复用，不新建 run
+                            self.log(&format!(
+                                "download: 任务已存在（id={} status={:?} key={}），复用而不重复创建",
+                                prev.id, prev.status, prev.dedup_key
+                            ));
+                            return Ok(prev.clone());
                         }
-                        self.log(&format!("download: 任务已完成且文件有效（id={}），跳过", prev.id));
-                        return Ok(prev.clone());
+                        if prev.status == TaskStatus::Completed
+                            && std::path::Path::new(&prev.file_path).exists()
+                        {
+                            // 严格判重：同名同版本但来源不同 → 可疑碰撞（如两个同名构建）。
+                            // 报出来让调用方决定，不静默覆盖。
+                            if spec.strict_dedup && !prev.url.is_empty() && prev.url != spec.url {
+                                return Err(ModuleError::invalid_arg(&format!(
+                                    "已存在同名任务但来源不同（id={}）：已有 {} ，本次 {} 。\
+                                     如确认是两个不同的下载，请显式指定 dedupKey，或用 conflict=append 另存一份",
+                                    prev.id, prev.url, spec.url
+                                )));
+                            }
+                            self.log(&format!(
+                                "download: 任务已完成且文件有效（id={}），跳过",
+                                prev.id
+                            ));
+                            return Ok(prev.clone());
+                        }
+                    }
+                }
+                ConflictPolicy::Replace => {
+                    if let Some(prev) = existing.as_ref() {
+                        // 沿用同一行、同一 id（外部持有的 id 与取消 token 都不作废），只清进度
+                        reset_progress = true;
+                        self.log(&format!(
+                            "download: 按 replace 策略重下（id={}）",
+                            prev.id
+                        ));
+                    }
+                }
+                ConflictPolicy::Append => {
+                    if existing.is_some() {
+                        let mut n = 2u32;
+                        loop {
+                            let cand = dedup::with_suffix(&base_key, n);
+                            let taken = store::find_by_dedup_key(&self.inner.conn, &cand)
+                                .map_err(ModuleError::internal)?
+                                .is_some();
+                            if !taken {
+                                key = cand;
+                                existing = None;
+                                break;
+                            }
+                            n += 1;
+                            if n > 999 {
+                                return Err(ModuleError::internal("append 唯一后缀已达上限"));
+                            }
+                        }
+                        self.log(&format!(
+                            "download: 按 append 策略另建任务（key={}）",
+                            key
+                        ));
                     }
                 }
             }
-            ConflictPolicy::Replace => {
+
+            // 正确性兜底：同一落盘路径不允许两个**活动**任务（两个 writer 必然互相破坏）。
+            // schema 层有 `ux_download_task_active_dest` 兜底，这里是为了给出可读错误。
+            // 注意排除"将要复用的自身"。
+            if let Some(other) = store::find_active_by_dest(
+                &self.inner.conn,
+                &spec.file_path,
+                existing.as_ref().map(|t| t.id),
+            )
+            .map_err(ModuleError::internal)?
+            {
+                return Err(ModuleError::invalid_arg(&format!(
+                    "目标路径已被活动任务占用（id={}，key={}）：{}",
+                    other.id, other.dedup_key, spec.file_path
+                )));
+            }
+
+            // 若将复用/替换的行仍有活动 run（例如 replace 命中正在下载的任务），
+            // 先使其失效并等旧 run 退出，避免两个 writer 同时动同一文件/DB。
+            let prev_id = existing.as_ref().map(|t| t.id);
+            if let Some(prev) = existing.as_ref() {
+                if let Some(gen) = Self::mark_superseded_locked(&self.inner, prev.id) {
+                    drop(state);
+                    self.wait_for_run_generation(prev.id, gen, RUN_CANCEL_WAIT);
+                    continue;
+                }
+            }
+
+            let keep = existing.as_ref();
+
+            // 把「最终生效的 UA」并入任务 headers 再落库。
+            //
+            // 默认 UA 是 client 级设置（reqwest 自动附加），原本不进任务记录，
+            // 于是面板看不到"这次到底发了什么 UA"——而它恰恰常是关键
+            // （ModelScope 那类 CDN 有 UA ACL，空 UA 直接 403）。
+            // 调用方自带 UA（如 Vivo）时**保留其值**，不覆盖。
+            let mut headers = spec.headers.clone();
+            if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("user-agent")) {
+                headers.push(("User-Agent".to_string(), DEFAULT_USER_AGENT.to_string()));
+            }
+
+            if reset_progress {
                 if let Some(prev) = existing.as_ref() {
-                    // 沿用同一行、同一 id（外部持有的 id 与取消 token 都不作废），只清进度
+                    remove_disk_artifacts(&prev.file_path, &prev.segments);
                     store::clear_segments(&self.inner.conn, prev.id)
                         .map_err(ModuleError::internal)?;
-                    reset_progress = true;
-                    self.log(&format!("download: 按 replace 策略重下（id={}）", prev.id));
                 }
             }
-            ConflictPolicy::Append => {
-                if existing.is_some() {
-                    let mut n = 2u32;
-                    loop {
-                        let cand = dedup::with_suffix(&base_key, n);
-                        let taken = store::find_by_dedup_key(&self.inner.conn, &cand)
-                            .map_err(ModuleError::internal)?
-                            .is_some();
-                        if !taken {
-                            key = cand;
-                            existing = None;
-                            break;
-                        }
-                        n += 1;
-                        if n > 999 {
-                            return Err(ModuleError::internal("append 唯一后缀已达上限"));
-                        }
+
+            let task = Task {
+                id: 0,
+                dedup_key: key.clone(),
+                headers,
+                install_after_download: spec.install_after_download,
+                last_started_at: now,
+                kind: spec.kind.clone(),
+                resource_id: spec.resource_id.clone(),
+                resource_version: spec.resource_version.clone(),
+                app_id: spec.app_id.clone(),
+                app_name: spec.app_name.clone(),
+                version: spec.version.clone(),
+                file_name: spec.file_name.clone(),
+                url: spec.url.clone(),
+                file_path: spec.file_path.clone(),
+                total: if reset_progress { 0 } else { keep.map(|t| t.total).unwrap_or(0) },
+                received: if reset_progress { 0 } else { keep.map(|t| t.received).unwrap_or(0) },
+                status: TaskStatus::Queued,
+                speed_bps: 0,
+                eta_sec: None,
+                error: None,
+                fail_kind: None,
+                retries: 0,
+                segments: if reset_progress {
+                    Vec::new()
+                } else {
+                    keep.map(|t| t.segments.clone()).unwrap_or_default()
+                },
+                server_meta: if reset_progress {
+                    Default::default()
+                } else {
+                    keep.map(|t| t.server_meta.clone()).unwrap_or_default()
+                },
+                expected_sha256: spec.expected_sha256.clone(),
+                actual_sha256: None,
+                priority: spec.priority,
+                queue_reason: None,
+                created_at: keep.map(|t| t.created_at).unwrap_or(now),
+                updated_at: now,
+            };
+
+            let id =
+                store::upsert_task(&self.inner.conn, &task).map_err(ModuleError::internal)?;
+            // 单任务连接数等 per-task 配置随 extras 传给运行时（存 DB 无意义，属运行时偏好）
+            if let Some(c) = spec.connections {
+                lock(&self.inner.task_connections).insert(id, clamp_connections(c));
+            } else {
+                lock(&self.inner.task_connections).remove(&id);
+            }
+            if !spec.headers.is_empty() {
+                lock(&self.inner.task_headers).insert(id, spec.headers.clone());
+            } else {
+                lock(&self.inner.task_headers).remove(&id);
+            }
+            if reset_progress {
+                // 替换后旧的 per-task 覆盖已失效（上面已按新 spec 重设）
+                if let Some(pid) = prev_id {
+                    if pid != id {
+                        lock(&self.inner.task_connections).remove(&pid);
+                        lock(&self.inner.task_headers).remove(&pid);
                     }
-                    self.log(&format!("download: 按 append 策略另建任务（key={}）", key));
                 }
             }
+
+            let saved = store::get_task(&self.inner.conn, id)
+                .map_err(ModuleError::internal)?
+                .ok_or_else(|| ModuleError::internal("任务写入后读取失败"))?;
+            drop(state);
+            self.inner.notify.notify_one();
+            return Ok(saved);
         }
-
-        // 正确性兜底：同一落盘路径不允许两个**活动**任务（两个 writer 必然互相破坏）。
-        // schema 层有 `ux_download_task_active_dest` 兜底，这里是为了给出可读错误。
-        // 注意排除"将要复用的自身"。
-        if let Some(other) = store::find_active_by_dest(
-            &self.inner.conn,
-            &spec.file_path,
-            existing.as_ref().map(|t| t.id),
-        )
-        .map_err(ModuleError::internal)?
-        {
-            return Err(ModuleError::invalid_arg(&format!(
-                "目标路径已被活动任务占用（id={}，key={}）：{}",
-                other.id, other.dedup_key, spec.file_path
-            )));
-        }
-
-        let now = now_ms();
-        let keep = existing.as_ref();
-
-        // 把「最终生效的 UA」并入任务 headers 再落库。
-        //
-        // 默认 UA 是 client 级设置（reqwest 自动附加），原本不进任务记录，
-        // 于是面板看不到"这次到底发了什么 UA"——而它恰恰常是关键
-        // （ModelScope 那类 CDN 有 UA ACL，空 UA 直接 403）。
-        // 调用方自带 UA（如 Vivo）时**保留其值**，不覆盖。
-        let mut headers = spec.headers.clone();
-        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("user-agent")) {
-            headers.push(("User-Agent".to_string(), DEFAULT_USER_AGENT.to_string()));
-        }
-
-        let task = Task {
-            id: 0,
-            dedup_key: key.clone(),
-            headers,
-            install_after_download: spec.install_after_download,
-            last_started_at: now,
-            kind: spec.kind.clone(),
-            resource_id: spec.resource_id.clone(),
-            resource_version: spec.resource_version.clone(),
-            app_id: spec.app_id.clone(),
-            app_name: spec.app_name.clone(),
-            version: spec.version.clone(),
-            file_name: spec.file_name.clone(),
-            url: spec.url.clone(),
-            file_path: spec.file_path.clone(),
-            total: if reset_progress { 0 } else { keep.map(|t| t.total).unwrap_or(0) },
-            received: if reset_progress { 0 } else { keep.map(|t| t.received).unwrap_or(0) },
-            status: TaskStatus::Queued,
-            speed_bps: 0,
-            eta_sec: None,
-            error: None,
-            fail_kind: None,
-            retries: 0,
-            segments: if reset_progress {
-                Vec::new()
-            } else {
-                keep.map(|t| t.segments.clone()).unwrap_or_default()
-            },
-            server_meta: if reset_progress {
-                Default::default()
-            } else {
-                keep.map(|t| t.server_meta.clone()).unwrap_or_default()
-            },
-            expected_sha256: spec.expected_sha256.clone(),
-            actual_sha256: None,
-            priority: spec.priority,
-            queue_reason: None,
-            created_at: keep.map(|t| t.created_at).unwrap_or(now),
-            updated_at: now,
-        };
-
-        let id = store::upsert_task(&self.inner.conn, &task).map_err(ModuleError::internal)?;
-        // 单任务连接数等 per-task 配置随 extras 传给运行时（存 DB 无意义，属运行时偏好）
-        if let Some(c) = spec.connections {
-            self.inner
-                .task_connections
-                .lock()
-                .unwrap()
-                .insert(id, c);
-        }
-        if !spec.headers.is_empty() {
-            self.inner
-                .task_headers
-                .lock()
-                .unwrap()
-                .insert(id, spec.headers.clone());
-        }
-
-        let saved = store::get_task(&self.inner.conn, id)
-            .map_err(ModuleError::internal)?
-            .ok_or_else(|| ModuleError::internal("任务写入后读取失败"))?;
-        self.inner.notify.notify_one();
-        Ok(saved)
     }
 
     pub fn pause(&self, id: u64) -> Result<(), ModuleError> {
+        let state = lock(&self.inner.state_lock);
         let t = self.require(id)?;
-        if t.status.is_terminal() {
-            return Ok(()); // 终态无需暂停
+        if t.status.is_terminal() || t.status == TaskStatus::Paused {
+            return Ok(()); // 终态/已暂停无需处理
         }
-        self.inner.pause_intent.lock().unwrap().insert(id);
-        if let Some(c) = self.inner.cancels.lock().unwrap().get(&id) {
-            c.store(true, Ordering::SeqCst);
+
+        if let Some(h) = lock(&self.inner.runs).get(&id).cloned() {
+            // 活动 run：只发暂停意图 + 取消引擎，不提前改 DB 状态
+            //（提前改 Paused 会让 active_count 掉下来，并发额度被提前释放）。
+            if !h.cancel_requested.load(Ordering::SeqCst)
+                && !h.superseded.load(Ordering::SeqCst)
+            {
+                h.pause_requested.store(true, Ordering::SeqCst);
+                h.cancel.store(true, Ordering::SeqCst);
+            }
+            if t.status.is_active() {
+                return Ok(());
+            }
         }
-        // 还在排队没开跑 → 直接落暂停态（否则调度器会把它捞起来）
-        if t.status == TaskStatus::Queued {
-            self.set_status(id, TaskStatus::Paused, Some("已暂停"))?;
-            self.inner.pause_intent.lock().unwrap().remove(&id);
+
+        // 还在排队没开跑 → 原子落暂停态（否则调度器会把它捞起来）
+        let ok = match t.status {
+            TaskStatus::Queued => transition_status(
+                &self.inner.conn,
+                id,
+                &[TaskStatus::Queued],
+                TaskStatus::Paused,
+                Some("已暂停"),
+                false,
+                true,
+            )
+            .map_err(ModuleError::internal)?,
+            TaskStatus::Connecting | TaskStatus::Downloading => transition_status(
+                &self.inner.conn,
+                id,
+                &[TaskStatus::Connecting, TaskStatus::Downloading],
+                TaskStatus::Paused,
+                Some("已暂停"),
+                false,
+                true,
+            )
+            .map_err(ModuleError::internal)?,
+            _ => false,
+        };
+        drop(state);
+        if ok {
+            self.inner.notify.notify_one();
         }
         Ok(())
     }
 
     pub fn resume(self: &Arc<Self>, id: u64) -> Result<(), ModuleError> {
-        let t = self.require(id)?;
-        if !matches!(t.status, TaskStatus::Paused | TaskStatus::Failed | TaskStatus::Cancelled) {
+        loop {
+            let state = lock(&self.inner.state_lock);
+            let t = self.require(id)?;
+            if !matches!(
+                t.status,
+                TaskStatus::Paused | TaskStatus::Failed | TaskStatus::Cancelled
+            ) {
+                return Ok(());
+            }
+            // 若该行还有旧 run 在退出途中，先失效并等它结束，避免与新 run 重叠。
+            if let Some(gen) = Self::mark_superseded_locked(&self.inner, id) {
+                drop(state);
+                self.wait_for_run_generation(id, gen, RUN_CANCEL_WAIT);
+                continue;
+            }
+            let bad_segments = t.status == TaskStatus::Failed
+                && matches!(
+                    t.fail_kind,
+                    Some(FailKind::ServerChanged | FailKind::Checksum)
+                );
+            if bad_segments {
+                // ServerChanged/Checksum 失败后的旧分段不可复用：resume 与 retry 同样
+                // 清理落盘临时文件、DB 分段与 server_meta，按全新下载重新开始。
+                remove_disk_artifacts(&t.file_path, &t.segments);
+                store::clear_segments(&self.inner.conn, id).map_err(ModuleError::internal)?;
+                let now = now_ms();
+                let mut updated = t;
+                updated.segments = Vec::new();
+                updated.received = 0;
+                updated.total = 0;
+                updated.speed_bps = 0;
+                updated.eta_sec = None;
+                updated.error = None;
+                updated.fail_kind = None;
+                updated.server_meta = ServerMeta::default();
+                updated.actual_sha256 = None;
+                updated.status = TaskStatus::Queued;
+                updated.queue_reason = None;
+                updated.last_started_at = now;
+                updated.updated_at = now;
+                let ok = reset_requeued_row(&self.inner.conn, &updated)
+                    .map_err(ModuleError::internal)?;
+                drop(state);
+                if !ok {
+                    return Err(ModuleError::instance_not_found(id));
+                }
+                self.inner.notify.notify_one();
+                return Ok(());
+            }
+            let ok = transition_status(
+                &self.inner.conn,
+                id,
+                &[TaskStatus::Paused, TaskStatus::Failed, TaskStatus::Cancelled],
+                TaskStatus::Queued,
+                None,
+                true,
+                true,
+            )
+            .map_err(ModuleError::internal)?;
+            drop(state);
+            if ok {
+                self.inner.notify.notify_one();
+            }
             return Ok(());
         }
-        self.set_status(id, TaskStatus::Queued, None)?;
-        self.inner.notify.notify_one();
-        Ok(())
     }
 
     /// 取消：不保留"可续传"语义（用户明确不要了），但**不删已下载数据**，
     /// 由 UI 决定是否同时清理文件（`remove` 才删）。
+    ///
+    /// 注意：对**活动任务**只设置取消 token，不直接写终态——必须等 run 真正退出后
+    /// 才由 run_task 落 Cancelled，否则并发额度会被提前释放导致超并发。
+    /// 终态（Completed/Failed/Cancelled）不可被 cancel 覆盖。
     pub fn cancel(&self, id: u64) -> Result<(), ModuleError> {
-        let _ = self.require(id)?;
-        self.inner.pause_intent.lock().unwrap().remove(&id);
-        if let Some(c) = self.inner.cancels.lock().unwrap().get(&id) {
-            c.store(true, Ordering::SeqCst);
+        let state = lock(&self.inner.state_lock);
+        let t = self.require(id)?;
+        if t.status.is_terminal() {
+            return Ok(());
         }
-        self.set_status(id, TaskStatus::Cancelled, Some("已取消"))?;
-        self.inner.notify.notify_one();
-        Ok(())
-    }
 
-    /// 刷新「最后开始时间」：重试/继续/重新下载都算"重新开始"，列表据此置顶。
-    fn touch_started_at(&self, id: u64) {
-        let conn = self.inner.conn.clone();
-        let _ = store::touch_last_started_at(&conn, id, now_ms());
+        if let Some(h) = lock(&self.inner.runs).get(&id).cloned() {
+            h.pause_requested.store(false, Ordering::SeqCst);
+            h.cancel_requested.store(true, Ordering::SeqCst);
+            h.cancel.store(true, Ordering::SeqCst);
+        }
+
+        let ok = match t.status {
+            TaskStatus::Queued => transition_status(
+                &self.inner.conn,
+                id,
+                &[TaskStatus::Queued],
+                TaskStatus::Cancelled,
+                Some("已取消"),
+                false,
+                true,
+            )
+            .map_err(ModuleError::internal)?,
+            TaskStatus::Paused => transition_status(
+                &self.inner.conn,
+                id,
+                &[TaskStatus::Paused],
+                TaskStatus::Cancelled,
+                Some("已取消"),
+                false,
+                true,
+            )
+            .map_err(ModuleError::internal)?,
+            TaskStatus::Connecting | TaskStatus::Downloading => {
+                // 正常路径：活动 run 持有 token，等它退出后落 Cancelled。
+                // 只有进程内根本没有该 run（例如异常残留行）才直接收尾释放额度。
+                if lock(&self.inner.runs).contains_key(&id) {
+                    false
+                } else {
+                    transition_status(
+                        &self.inner.conn,
+                        id,
+                        &[TaskStatus::Connecting, TaskStatus::Downloading],
+                        TaskStatus::Cancelled,
+                        Some("已取消"),
+                        false,
+                        true,
+                    )
+                    .map_err(ModuleError::internal)?
+                }
+            }
+            _ => false,
+        };
+        drop(state);
+        if ok {
+            self.inner.notify.notify_one();
+        }
+        Ok(())
     }
 
     /// 「重新下载」：清掉落盘分段与进度，**从 0 开始**。
     ///
-    /// 与 [Self::resume] / [Self::retry] 的区别：那两者保留已下分段（续传）；
-    /// 这里删除 `.part*`、重置进度与服务端元数据，用于文件损坏、源变更等需要真正重来的场景。
+    /// Replace/Retry/Restart 统一清理 `.part*`/`.merge`/DB 分段/`server_meta`。
     pub fn restart(self: &Arc<Self>, id: u64) -> Result<(), ModuleError> {
-        self.touch_started_at(id);
-        let mut t = store::get_task(&self.inner.conn, id)
-            .map_err(ModuleError::internal)?
-            .ok_or_else(|| ModuleError::invalid_arg("任务不存在"))?;
-
-        if t.status.is_active() {
-            let _ = self.cancel(id);
-        }
-        // 删除落盘分段（扫一遍编号，避免残留脏数据被续传捡起）
-        for i in 0..128u32 {
-            let _ = std::fs::remove_file(format!("{}.part{}", t.file_path, i));
-        }
-        store::clear_segments(&self.inner.conn, id).map_err(ModuleError::internal)?;
-
-        t.segments = Vec::new();
-        t.received = 0;
-        t.total = 0;
-        t.speed_bps = 0;
-        t.eta_sec = None;
-        t.error = None;
-        t.fail_kind = None;
-        t.server_meta = Default::default();
-        t.status = TaskStatus::Queued;
-        t.queue_reason = None;
-        t.updated_at = now_ms();
-
-        store::upsert_task(&self.inner.conn, &t).map_err(ModuleError::internal)?;
-        self.log(&format!("download: 重新下载（已清分段与进度）id={id}"));
-        self.inner.notify.notify_one();
-        Ok(())
+        self.requeue_after_cleanup(id, "重新下载")
     }
 
-    /// 重试：保留分段（等价于续传），清掉失败信息重新排队。
+    /// 重试：同样统一清理落盘分段与 `server_meta`，避免复用坏分段（例如
+    /// ServerChanged / Checksum 失败后）导致死循环或拼接损坏。
     pub fn retry(self: &Arc<Self>, id: u64) -> Result<(), ModuleError> {
-        self.touch_started_at(id);
-        let _ = self.require(id)?;
-        let mut t = store::get_task(&self.inner.conn, id)
-            .map_err(ModuleError::internal)?
-            .ok_or_else(|| ModuleError::instance_not_found(id))?;
-        t.error = None;
-        t.fail_kind = None;
-        t.status = TaskStatus::Queued;
-        t.queue_reason = None;
-        // 关键：必须清掉上一轮的进度。
-        // 否则面板会沿用旧的 received(== total) 先显示 100%，等首个进度事件到了再回落
-        // —— 就是"重新下载从 100 开始然后才显示真正进度"的现象。
-        // 分段/总长由引擎重新探测后上报，这里一律清零。
-        t.received = 0;
-        t.total = 0;
-        t.speed_bps = 0;
-        t.eta_sec = None;
-        t.segments = Vec::new();
-        t.updated_at = now_ms();
-        store::upsert_task(&self.inner.conn, &t).map_err(ModuleError::internal)?;
-        self.inner.notify.notify_one();
-        Ok(())
+        self.requeue_after_cleanup(id, "重试")
+    }
+
+    fn requeue_after_cleanup(&self, id: u64, label: &str) -> Result<(), ModuleError> {
+        loop {
+            let state = lock(&self.inner.state_lock);
+            let t = store::get_task(&self.inner.conn, id)
+                .map_err(ModuleError::internal)?
+                .ok_or_else(|| ModuleError::instance_not_found(id))?;
+            // 活动任务先失效并等待旧 run 退出，否则旧 run 可能继续写 part 文件。
+            if let Some(gen) = Self::mark_superseded_locked(&self.inner, id) {
+                drop(state);
+                self.wait_for_run_generation(id, gen, RUN_CANCEL_WAIT);
+                continue;
+            }
+            remove_disk_artifacts(&t.file_path, &t.segments);
+            store::clear_segments(&self.inner.conn, id).map_err(ModuleError::internal)?;
+
+            let now = now_ms();
+            let mut updated = t;
+            updated.segments = Vec::new();
+            updated.received = 0;
+            updated.total = 0;
+            updated.speed_bps = 0;
+            updated.eta_sec = None;
+            updated.error = None;
+            updated.fail_kind = None;
+            updated.server_meta = ServerMeta::default();
+            updated.actual_sha256 = None;
+            updated.status = TaskStatus::Queued;
+            updated.queue_reason = None;
+            updated.last_started_at = now;
+            updated.updated_at = now;
+
+            let ok = reset_requeued_row(&self.inner.conn, &updated)
+                .map_err(ModuleError::internal)?;
+            drop(state);
+            if !ok {
+                return Err(ModuleError::instance_not_found(id));
+            }
+            self.log(&format!(
+                "download: {label}（已清分段/落盘临时文件/server_meta）id={id}"
+            ));
+            self.inner.notify.notify_one();
+            return Ok(());
+        }
     }
 
     /// 删除任务（含分段与已下载的临时文件）。
     pub fn remove(&self, id: u64) -> Result<(), ModuleError> {
-        if let Some(c) = self.inner.cancels.lock().unwrap().get(&id) {
-            c.store(true, Ordering::SeqCst);
-        }
-        if let Some(t) = store::get_task(&self.inner.conn, id).map_err(ModuleError::internal)? {
-            let segs = if t.segments.is_empty() {
-                vec![Segment { index: 0, start_byte: 0, end_byte: 0, received: 0, done: false }]
-            } else {
-                t.segments.clone()
-            };
-            // 同步清理：删除是用户显式动作，允许阻塞
-            let _ = std::fs::remove_file(format!("{}.merge", t.file_path));
-            for s in segs {
-                let _ = std::fs::remove_file(format!("{}.part{}", t.file_path, s.index));
+        loop {
+            let state = lock(&self.inner.state_lock);
+            if let Some(gen) = Self::mark_superseded_locked(&self.inner, id) {
+                drop(state);
+                self.wait_for_run_generation(id, gen, RUN_CANCEL_WAIT);
+                continue;
             }
-            if let Some(p) = self.inner.task_headers.lock().unwrap().remove(&id) {
-                drop(p);
+            if let Some(t) = store::get_task(&self.inner.conn, id).map_err(ModuleError::internal)? {
+                // 同步清理：删除是用户显式动作，允许阻塞
+                remove_disk_artifacts(&t.file_path, &t.segments);
+                let _ = store::clear_segments(&self.inner.conn, id);
             }
-            self.inner.task_connections.lock().unwrap().remove(&id);
+            lock(&self.inner.task_headers).remove(&id);
+            lock(&self.inner.task_connections).remove(&id);
+            let res = store::delete_task(&self.inner.conn, id).map_err(ModuleError::internal);
+            drop(state);
+            self.inner.notify.notify_one();
+            return res;
         }
-        store::delete_task(&self.inner.conn, id).map_err(ModuleError::internal)
+    }
+
+    /// 标记某任务当前 run 为 superseded 并返回其 generation（调用方需已持 state_lock）。
+    ///
+    /// 已经 superseded 的 run 返回 `None`：调用方等待过一次超时后可以继续清理/迁移，
+    /// 由 superseded 标志保证旧 run 不再回写 DB/事件，同时避免无限等待循环。
+    fn mark_superseded_locked(inner: &Arc<Inner>, id: u64) -> Option<u64> {
+        let runs = lock(&inner.runs);
+        let h = runs.get(&id)?;
+        if h.superseded.load(Ordering::SeqCst) {
+            return None;
+        }
+        h.superseded.store(true, Ordering::SeqCst);
+        h.cancel.store(true, Ordering::SeqCst);
+        Some(h.generation)
+    }
+
+    /// 等待指定 generation 的 run 退出（最多 `timeout`，超时后 generation 仍已失效，
+    /// 旧 run 的 DB/事件回写会被忽略）。
+    fn wait_for_run_generation(&self, id: u64, generation: u64, timeout: Duration) -> bool {
+        let mut runs = lock(&self.inner.runs);
+        let deadline = Instant::now() + timeout;
+        loop {
+            match runs.get(&id) {
+                Some(h) if h.generation == generation => {}
+                _ => return true,
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (guard, wait_res) = self
+                .inner
+                .run_exit
+                .wait_timeout(runs, deadline - now)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            runs = guard;
+            if wait_res.timed_out() {
+                // 再检查一次条件，避免刚超时但恰好退出。
+                if !matches!(runs.get(&id), Some(h) if h.generation == generation) {
+                    return true;
+                }
+                return false;
+            }
+        }
     }
 
     pub fn get(&self, id: u64) -> Result<Option<Task>, ModuleError> {
@@ -520,29 +874,76 @@ impl Scheduler {
 
     /// 调度一轮：按优先级取排队任务，直到并发额度用满。
     async fn dispatch_once(inner: &Arc<Inner>) {
-        let max = inner.cfg.lock().unwrap().max_concurrent.max(1);
         loop {
+            // 持有 state_lock 完成"检查额度 → 取任务 → 注册 run → 原子迁移 Connecting"，
+            // 与 cancel/pause/resume/restart/replace 串行，避免状态检查与迁移之间的 ABA。
+            let state = lock(&inner.state_lock);
+            let max = lock(&inner.cfg).max_concurrent.max(1);
             let active = Self::active_count(&inner.conn);
             if active >= max {
                 // 排队中的任务标注"为什么还没开始"，面板可直接展示
                 let _ = Self::mark_waiting(&inner.conn, active, max);
+                drop(state);
                 return;
             }
             let next = match Self::pick_next(&inner.conn) {
                 Ok(Some(t)) => t,
-                Ok(None) => return,
+                Ok(None) => {
+                    drop(state);
+                    return;
+                }
                 Err(e) => {
+                    drop(state);
                     Self::log_inner(inner, &format!("dispatch 查询失败: {e}"));
                     return;
                 }
             };
             let id = next.id;
-            if Self::set_status_inner(&inner.conn, id, TaskStatus::Connecting, None).is_err() {
+
+            // 先注册 run 控制句柄（含 generation/cancel token），再迁移 DB 状态；
+            // 这样一旦状态变为 Connecting，cancel/pause 一定能找到 token。
+            let handle = {
+                let mut runs = lock(&inner.runs);
+                if let Some(existing) = runs.get(&id) {
+                    if !existing.is_superseded() {
+                        // 异常残留的活动 run：本轮不重复拉起，等它退出后再调度。
+                        drop(runs);
+                        drop(state);
+                        return;
+                    }
+                }
+                let generation = inner.next_generation.fetch_add(1, Ordering::SeqCst);
+                let h = Arc::new(RunHandle::new(generation));
+                runs.insert(id, h.clone());
+                h
+            };
+
+            let claimed = transition_status(
+                &inner.conn,
+                id,
+                &[TaskStatus::Queued],
+                TaskStatus::Connecting,
+                None,
+                false,
+                true,
+            )
+            .unwrap_or(false);
+            if !claimed {
+                let mut runs = lock(&inner.runs);
+                if runs
+                    .get(&id)
+                    .map_or(false, |h| h.generation == handle.generation)
+                {
+                    runs.remove(&id);
+                }
+                drop(runs);
+                drop(state);
                 continue;
             }
+            drop(state);
             let inner2 = inner.clone();
             inner.rt.spawn(async move {
-                Self::run_task(inner2, id).await;
+                Self::run_task(inner2, id, handle).await;
             });
         }
     }
@@ -591,30 +992,6 @@ impl Scheduler {
         Ok(())
     }
 
-    fn set_status(
-        &self,
-        id: u64,
-        status: TaskStatus,
-        reason: Option<&str>,
-    ) -> Result<(), ModuleError> {
-        Self::set_status_inner(&self.inner.conn, id, status, reason).map_err(ModuleError::internal)
-    }
-
-    fn set_status_inner(
-        conn: &SharedConn,
-        id: u64,
-        status: TaskStatus,
-        reason: Option<&str>,
-    ) -> Result<(), String> {
-        let c = conn.lock().map_err(|_| "db lock poisoned".to_string())?;
-        c.execute(
-            "UPDATE download_task SET status=?2, queue_reason=?3, updated_at=?4 WHERE id=?1",
-            rusqlite::params![id as i64, status.as_i32(), reason, now_ms()],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
     fn require(&self, id: u64) -> Result<Task, ModuleError> {
         store::get_task(&self.inner.conn, id)
             .map_err(ModuleError::internal)?
@@ -626,176 +1003,393 @@ impl Scheduler {
     }
 
     fn log_inner(inner: &Arc<Inner>, msg: &str) {
-        if let Some(e) = inner.emitter.lock().unwrap().as_ref() {
+        if let Some(e) = lock(&inner.emitter).as_ref() {
             e.log(msg);
         }
     }
 
     /// 真正执行一个任务：建参数 → 跑引擎 → 落终态 → 释放额度。
-    async fn run_task(inner: Arc<Inner>, id: u64) {
-        let cancel = Arc::new(AtomicBool::new(false));
-        inner.cancels.lock().unwrap().insert(id, cancel.clone());
+    async fn run_task(inner: Arc<Inner>, id: u64, handle: Arc<RunHandle>) {
         #[cfg(test)]
         {
             let n = inner.running_now.fetch_add(1, Ordering::SeqCst) + 1;
             inner.peak_concurrent.fetch_max(n, Ordering::SeqCst);
         }
+        // 无论从哪条路径返回：移除本 generation 的注册表项、唤醒等待者、
+        // 递减测试计数并通知调度器继续。
+        let _guard = RunCleanupGuard {
+            inner: inner.clone(),
+            id,
+            generation: handle.generation,
+        };
 
-        let task = match store::get_task(&inner.conn, id) {
+        let task = match get_task_blocking(inner.conn.clone(), id).await {
             Ok(Some(t)) => t,
-            _ => {
-                inner.cancels.lock().unwrap().remove(&id);
-                return;
-            }
+            _ => return,
         };
+        if handle.is_superseded() {
+            return;
+        }
 
-        let cfg = inner.cfg.lock().unwrap().clone();
-        let headers = inner
-            .task_headers
-            .lock()
-            .unwrap()
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
-        let connections = if cfg.multi_segment_enabled {
-            inner
-                .task_connections
-                .lock()
-                .unwrap()
+        let cfg = lock(&inner.cfg).clone();
+        // 优先使用 DB 中持久化的 task.headers（修复进程重启后内存 task_headers 丢失）；
+        // 仅对历史空 headers 行回退到内存兜底。
+        let mut headers = task.headers.clone();
+        if headers.is_empty() {
+            headers = lock(&inner.task_headers)
                 .get(&id)
-                .copied()
-                .unwrap_or(cfg.default_connections)
-                .max(1)
-        } else {
-            1
-        };
+                .cloned()
+                .unwrap_or_default();
+        }
+        let per_task_connections = lock(&inner.task_connections).get(&id).copied();
+        let connections = resolve_task_connections(&cfg, per_task_connections);
 
-        // 分段容器交给引擎复用；run 结束后由这里落库，
-        // 这样面板重新进入页面查询时仍能看到分段明细
+        // 分段容器交给引擎复用；run 结束后据此按“变化才落库”做最终 flush。
         let shared_segments: Arc<tokio::sync::Mutex<Vec<Segment>>> =
             Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let last_saved_segments: Arc<Mutex<Vec<Segment>>> =
+            Arc::new(Mutex::new(task.segments.clone()));
 
-        let params = DownloadParams {
-            url: task.url.clone(),
-            dest: task.file_path.clone(),
-            headers,
-            connections,
-            expected_sha256: task.expected_sha256.clone(),
-            max_retries: cfg.max_retries,
-            speed_limit_bps: cfg.speed_limit_bps,
-            segments: task.segments.clone(),
-            prev_meta: task.server_meta.clone(),
-            // 有历史分段才需要一致性校验（全新下载无需比对）
-            verify_server_consistency: !task.segments.is_empty(),
-            segments_out: Some(shared_segments.clone()),
+        let outcome = if handle.cancel.load(Ordering::SeqCst) {
+            // Connecting 阶段就被取消/暂停，或实例 shutdown：不进入引擎。
+            Outcome::Cancelled
+        } else {
+            let params = DownloadParams {
+                url: task.url.clone(),
+                dest: task.file_path.clone(),
+                headers,
+                connections,
+                expected_sha256: task.expected_sha256.clone(),
+                max_retries: cfg.max_retries,
+                // 保留任务级字段兼容；真正限速由实例级共享限速器统一生效。
+                speed_limit_bps: cfg.speed_limit_bps,
+                shared_limiter: Some(inner.rate_limiter.clone()),
+                segments: task.segments.clone(),
+                prev_meta: task.server_meta.clone(),
+                // 有历史分段才需要一致性校验（全新下载无需比对）
+                verify_server_consistency: !task.segments.is_empty(),
+                segments_out: Some(shared_segments.clone()),
+            };
+
+            let sink: Arc<dyn ProgressSink> = Arc::new(SchedulerSink {
+                conn: inner.conn.clone(),
+                emitter: lock(&inner.emitter).clone(),
+                task_id: id,
+                last_segments: last_saved_segments.clone(),
+                run: Some(handle.clone()),
+                state_lock: Some(inner.state_lock.clone()),
+                progress: Mutex::new(ProgressState::default()),
+                min_interval: PROGRESS_THROTTLE,
+            });
+
+            engine::run(&inner.client, &params, sink, handle.cancel.clone()).await
         };
 
-        let sink: Arc<dyn ProgressSink> = Arc::new(SchedulerSink {
-            conn: inner.conn.clone(),
-            emitter: inner.emitter.lock().unwrap().clone(),
-            task_id: id,
-            last_segments: Mutex::new(Vec::new()),
-        });
+        let final_snapshot = shared_segments.lock().await.clone();
+        let cleanup_bad_segments = matches!(
+            &outcome,
+            Outcome::Failed { kind, .. }
+                if matches!(kind, FailKind::ServerChanged | FailKind::Checksum)
+        );
 
-        // 默认 User-Agent：部分 CDN 有 UA ACL，**空 UA 直接 403**
-        //（实测 ModelScope/Tengine：`denied by UA ACL = blacklist`）。
-        // 注意这里是**客户端默认值**：任务自带的 `User-Agent` 会在请求层覆盖它，
-        // 所以不会影响需要特定 UA 的源（如 Vivo）。其余任务头照常追加。
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(20))
-            .user_agent(DEFAULT_USER_AGENT)
-            .build()
-            .unwrap_or_default();
+        let finalized_task: Option<Task> = {
+            let finalize_inner = inner.clone();
+            let finalize_handle = handle.clone();
+            let finalize_last_segments = last_saved_segments.clone();
+            let final_snapshot_for_db = final_snapshot.clone();
+            match tokio::task::spawn_blocking(move || {
+                let _state = lock(&finalize_inner.state_lock);
+                finalize_handle.finished.store(true, Ordering::SeqCst);
+                if finalize_handle.is_superseded() {
+                    None
+                } else {
+                    // 正常场景：最终分段快照只在变化时落库（幂等最终 flush）。
+                    if !cleanup_bad_segments && !final_snapshot_for_db.is_empty() {
+                        let mut last = lock(&finalize_last_segments);
+                        if *last != final_snapshot_for_db {
+                            let _ = store::save_segments(
+                                &finalize_inner.conn,
+                                id,
+                                &final_snapshot_for_db,
+                            );
+                            *last = final_snapshot_for_db.clone();
+                        }
+                    }
+                    match store::get_task(&finalize_inner.conn, id) {
+                        Ok(Some(mut t)) => {
+                            let paused = finalize_handle.pause_requested.load(Ordering::SeqCst)
+                                && !finalize_handle.cancel_requested.load(Ordering::SeqCst);
+                            match outcome {
+                                Outcome::Completed { total, sha256 } => {
+                                    t.status = TaskStatus::Completed;
+                                    t.total = total.max(t.total);
+                                    t.received = t.total;
+                                    t.speed_bps = 0;
+                                    t.eta_sec = None;
+                                    t.error = None;
+                                    t.fail_kind = None;
+                                    t.actual_sha256 = sha256;
+                                    t.queue_reason = None;
+                                }
+                                Outcome::Cancelled => {
+                                    if paused {
+                                        t.status = TaskStatus::Paused;
+                                        t.queue_reason =
+                                            Some("已暂停（分段已保留，可继续）".into());
+                                    } else {
+                                        t.status = TaskStatus::Cancelled;
+                                        t.queue_reason = Some("已取消".into());
+                                    }
+                                    t.speed_bps = 0;
+                                    t.eta_sec = None;
+                                }
+                                Outcome::Failed { kind, message } => {
+                                    if paused {
+                                        // 暂停过程中恰好失败，按暂停处理更贴近用户预期
+                                        t.status = TaskStatus::Paused;
+                                        t.queue_reason =
+                                            Some("已暂停（分段已保留，可继续）".into());
+                                    } else {
+                                        t.status = TaskStatus::Failed;
+                                        t.error = Some(message);
+                                        t.fail_kind = Some(kind);
+                                    }
+                                    t.speed_bps = 0;
+                                    t.eta_sec = None;
+                                }
+                            }
 
-        let outcome = engine::run(&client, &params, sink, cancel.clone()).await;
+                            if cleanup_bad_segments {
+                                // ServerChanged / Checksum 失败后旧分段/元数据已不可信：
+                                // 统一清磁盘临时文件、DB 分段与 server_meta，避免重试复用坏分段。
+                                let mut all_segs = t.segments.clone();
+                                all_segs.extend(final_snapshot_for_db.iter().cloned());
+                                remove_disk_artifacts(&t.file_path, &all_segs);
+                                let _ = store::clear_segments(&finalize_inner.conn, id);
+                                t.segments.clear();
+                                t.server_meta = ServerMeta::default();
+                                t.actual_sha256 = None;
+                                lock(&finalize_last_segments).clear();
+                            } else if paused {
+                                // 暂停保留分段：按磁盘实际长度校正已下进度
+                                let adjusted = adjust_segments_from_disk(&t);
+                                if adjusted != t.segments {
+                                    let _ = store::save_segments(
+                                        &finalize_inner.conn,
+                                        id,
+                                        &adjusted,
+                                    );
+                                    *lock(&finalize_last_segments) = adjusted.clone();
+                                    t.segments = adjusted;
+                                }
+                            }
 
-        // 分段明细落库（无论成败）：分段之前只活在内存里，导致面板重新进入页面
-        // 查询时看不到任何分段记录。
-        {
-            let snap = shared_segments.lock().await.clone();
-            if !snap.is_empty() {
-                let _ = store::save_segments(&inner.conn, id, &snap);
-            }
-        }
-
-        // 落终态
-        let mut t = match store::get_task(&inner.conn, id) {
-            Ok(Some(t)) => t,
-            _ => {
-                inner.cancels.lock().unwrap().remove(&id);
-                return;
+                            t.updated_at = now_ms();
+                            let ok = finalize_task_row(
+                                &finalize_inner.conn,
+                                &t,
+                                &[TaskStatus::Connecting, TaskStatus::Downloading],
+                            )
+                            .unwrap_or(false);
+                            if ok {
+                                Some(t)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+            })
+            .await
+            {
+                Ok(task) => task,
+                Err(error) => {
+                    Scheduler::log_inner(
+                        &inner,
+                        &format!("download: finalize blocking task failed: {error}"),
+                    );
+                    None
+                }
             }
         };
-        let paused_intent = inner.pause_intent.lock().unwrap().remove(&id);
 
-        match outcome {
-            Outcome::Completed { total, sha256 } => {
-                t.status = TaskStatus::Completed;
-                t.total = total.max(t.total);
-                t.received = t.total;
-                t.speed_bps = 0;
-                t.eta_sec = None;
-                t.error = None;
-                t.fail_kind = None;
-                t.actual_sha256 = sha256;
-                t.queue_reason = None;
-                t.segments.clear();
-            }
-            Outcome::Cancelled => {
-                if paused_intent {
-                    t.status = TaskStatus::Paused;
-                    t.queue_reason = Some("已暂停（分段已保留，可继续）".into());
-                    // 暂停要保留分段，续传才有意义
-                    t.segments = load_segments_after_cancel(&inner.conn, id).await;
-                } else {
-                    t.status = TaskStatus::Cancelled;
-                    t.queue_reason = Some("已取消".into());
-                }
-                t.speed_bps = 0;
-                t.eta_sec = None;
-            }
-            Outcome::Failed { kind, message } => {
-                if paused_intent {
-                    // 暂停过程中恰好失败，按暂停处理更贴近用户预期
-                    t.status = TaskStatus::Paused;
-                    t.queue_reason = Some("已暂停（分段已保留，可继续）".into());
-                } else {
-                    t.status = TaskStatus::Failed;
-                    t.error = Some(message);
-                    t.fail_kind = Some(kind);
-                }
-                t.speed_bps = 0;
-                t.eta_sec = None;
+        if let Some(t) = finalized_task {
+            if let Some(e) = lock(&inner.emitter).as_ref() {
+                e.terminal(&t);
             }
         }
-        t.updated_at = now_ms();
-        let _ = store::upsert_task(&inner.conn, &t);
-        if let Some(e) = inner.emitter.lock().unwrap().as_ref() {
-            e.terminal(&t);
-        }
-
-        inner.cancels.lock().unwrap().remove(&id);
-        #[cfg(test)]
-        {
-            inner.running_now.fetch_sub(1, Ordering::SeqCst);
-        }
-        // 让出额度后立刻尝试调度下一个
-        inner.notify.notify_one();
     }
 }
 
-/// 取消后把"已落盘多少"尽量补回 DB，供续传使用。
-async fn load_segments_after_cancel(conn: &SharedConn, id: u64) -> Vec<Segment> {
-    let Ok(Some(t)) = store::get_task(conn, id) else {
-        return Vec::new();
-    };
-    if t.segments.is_empty() {
-        return Vec::new();
+/// 条件状态迁移（`WHERE status IN (...)` + `rows_affected` 校验）。
+///
+/// 返回 Ok(true) 表示恰好一行被迁移；Ok(false) 表示源状态不匹配（被并发操作抢先）。
+fn transition_status(
+    conn: &SharedConn,
+    id: u64,
+    from: &[TaskStatus],
+    to: TaskStatus,
+    reason: Option<&str>,
+    clear_error: bool,
+    reset_speed: bool,
+) -> Result<bool, String> {
+    if from.is_empty() {
+        return Ok(false);
     }
-    let mut out = t.segments.clone();
+    let from_sql = from
+        .iter()
+        .map(|s| s.as_i32().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut sets = vec![
+        "status=?2".to_string(),
+        "queue_reason=?3".to_string(),
+        "updated_at=?4".to_string(),
+    ];
+    if clear_error {
+        sets.push("error=NULL".to_string());
+        sets.push("fail_kind=NULL".to_string());
+    }
+    if reset_speed {
+        sets.push("speed_bps=0".to_string());
+        sets.push("eta_sec=NULL".to_string());
+    }
+    let sql = format!(
+        "UPDATE download_task SET {} WHERE id=?1 AND status IN ({from_sql})",
+        sets.join(", ")
+    );
+    let c = conn.lock().map_err(|_| "db lock poisoned".to_string())?;
+    let n = c
+        .execute(
+            &sql,
+            rusqlite::params![id as i64, to.as_i32(), reason, now_ms()],
+        )
+        .map_err(|e| e.to_string())?;
+    check_rows_affected(n)
+}
+
+fn check_rows_affected(n: usize) -> Result<bool, String> {
+    match n {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => Err(format!("unexpected rows_affected={other}")),
+    }
+}
+
+fn fail_kind_json(kind: &Option<FailKind>) -> Option<String> {
+    kind.as_ref().map(|k| serde_json::to_string(k).unwrap_or_default())
+}
+
+/// 终态/状态落库：整行关键字段条件更新，仅允许从活动状态迁移，
+/// 防止旧 run 覆盖已经进入终态/新状态的任务。
+fn finalize_task_row(
+    conn: &SharedConn,
+    t: &Task,
+    allowed_from: &[TaskStatus],
+) -> Result<bool, String> {
+    if allowed_from.is_empty() {
+        return Ok(false);
+    }
+    let allowed_sql = allowed_from
+        .iter()
+        .map(|s| s.as_i32().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let fail_kind = fail_kind_json(&t.fail_kind);
+    let server_meta = serde_json::to_string(&t.server_meta).unwrap_or_default();
+    let sql = format!(
+        "UPDATE download_task SET
+            total=?2, received=?3, status=?4, speed_bps=?5, eta_sec=?6,
+            error=?7, fail_kind=?8, retries=?9, server_meta=?10,
+            actual_sha256=?11, queue_reason=?12, updated_at=?13
+         WHERE id=?1 AND status IN ({allowed_sql})"
+    );
+    let c = conn.lock().map_err(|_| "db lock poisoned".to_string())?;
+    let n = c
+        .execute(
+            &sql,
+            rusqlite::params![
+                t.id as i64,
+                t.total as i64,
+                t.received as i64,
+                t.status.as_i32(),
+                t.speed_bps as i64,
+                t.eta_sec.map(|v| v as i64),
+                t.error,
+                fail_kind,
+                t.retries as i64,
+                server_meta,
+                t.actual_sha256,
+                t.queue_reason,
+                t.updated_at,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    check_rows_affected(n)
+}
+
+/// retry/restart 的整行重置：回 Queued、清进度/错误/server_meta/actual hash，
+/// 并用 `rows_affected` 校验行仍存在。
+fn reset_requeued_row(conn: &SharedConn, t: &Task) -> Result<bool, String> {
+    let server_meta = serde_json::to_string(&ServerMeta::default()).unwrap_or_default();
+    let c = conn.lock().map_err(|_| "db lock poisoned".to_string())?;
+    let n = c
+        .execute(
+            "UPDATE download_task SET
+                total=0, received=0, status=?2, speed_bps=0, eta_sec=NULL,
+                error=NULL, fail_kind=NULL, server_meta=?3, actual_sha256=NULL,
+                queue_reason=NULL, last_started_at=?4, updated_at=?4
+             WHERE id=?1",
+            rusqlite::params![
+                t.id as i64,
+                TaskStatus::Queued.as_i32(),
+                server_meta,
+                t.updated_at,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    check_rows_affected(n)
+}
+
+/// 清理任务对应的落盘临时文件：`.merge`、所有实际分段索引的 `.part{i}`，
+/// 以及同目录下 `<dest>.part<digits>` 形式的孤儿分段文件。
+fn remove_disk_artifacts(file_path: &str, segments: &[Segment]) {
+    let _ = std::fs::remove_file(format!("{file_path}.merge"));
+    let mut seen = HashSet::new();
+    for s in segments {
+        if seen.insert(s.index) {
+            let _ = std::fs::remove_file(format!("{file_path}.part{}", s.index));
+        }
+    }
+    let path = Path::new(file_path);
+    let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let prefix = format!("{file_name}.part");
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Ok(entries) = std::fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if let Some(suffix) = name.strip_prefix(&prefix) {
+                if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
+/// 暂停后按磁盘 `.part{i}` 实际长度校正分段进度。
+fn adjust_segments_from_disk(task: &Task) -> Vec<Segment> {
+    let mut out = task.segments.clone();
     for s in out.iter_mut() {
-        let p = format!("{}.part{}", t.file_path, s.index);
-        if let Ok(m) = tokio::fs::metadata(&p).await {
+        let p = format!("{}.part{}", task.file_path, s.index);
+        if let Ok(m) = std::fs::metadata(&p) {
             s.received = m.len().min(s.len());
             s.done = s.received == s.len();
         }
@@ -803,12 +1397,27 @@ async fn load_segments_after_cancel(conn: &SharedConn, id: u64) -> Vec<Segment> 
     out
 }
 
-/// 进度出口：窄更新 DB + 节流上报事件。
+/// 进度出口节流状态（DB 写入与事件各自按变化 + 500ms 间隔节流）。
+#[derive(Default)]
+struct ProgressState {
+    last_db: Option<(u64, u64, u64, Option<u64>)>,
+    last_event: Option<(u64, u64, u64, Option<u64>)>,
+    last_db_at: Option<Instant>,
+    last_event_at: Option<Instant>,
+    /// 节流窗口内发生变化的段快照：留到下一次事件一起下发。
+    pending_segments: Option<Vec<Segment>>,
+}
+
+/// 进度出口：窄更新 DB（节流）+ 分段变化即增量落库 + 节流上报事件。
 struct SchedulerSink {
     conn: SharedConn,
     emitter: Option<Arc<dyn TaskEmitter>>,
     task_id: u64,
-    last_segments: Mutex<Vec<Segment>>,
+    last_segments: Arc<Mutex<Vec<Segment>>>,
+    run: Option<Arc<RunHandle>>,
+    state_lock: Option<Arc<Mutex<()>>>,
+    progress: Mutex<ProgressState>,
+    min_interval: Duration,
 }
 
 impl ProgressSink for SchedulerSink {
@@ -824,67 +1433,115 @@ impl ProgressSink for SchedulerSink {
         speed_bps: u64,
         eta_sec: Option<u64>,
     ) {
-        let _ = store::update_progress(
-            &self.conn,
-            self.task_id,
-            received,
-            total,
-            speed_bps,
-            eta_sec,
-            TaskStatus::Downloading,
-            now_ms(),
-        );
-        // 分段快照只在变化时下发（压体积）
-        let segs_dto = if let Some(segs) = segments {
-            let changed = {
-                let mut last = self.last_segments.lock().unwrap();
-                let changed = *last != segs;
-                if changed {
-                    *last = segs.clone();
-                }
-                changed
-            };
-            if changed {
-                // ★ 运行期即落库：快照一变就把分段明细写进 `download_segment`，
-                // 宿主 reconcile 才能在下载**进行中**把它折进核心行的 `segments_json`。
-                // 修复前这里只下发事件、不落库，分段整段运行都只活在内存里，
-                // 于是详情弹层要等引擎返回后的那次补写才看得到块。
-                // 复用既有 helper（DELETE+INSERT 全量替换），不复制 SQL；
-                // 收尾那次补写（run_task）保留，现在是幂等的最终 flush。
-                let _ = store::save_segments(&self.conn, self.task_id, &segs);
-                Some(
-                    segs.iter()
-                        .map(|s| crate::model::SegmentDto {
-                            index: s.index as i32,
-                            start_byte: s.start_byte as i64,
-                            end_byte: s.end_byte as i64,
-                            received: s.received as i64,
-                        })
-                        .collect(),
-                )
-            } else {
-                None
+        let _state_guard = self.state_lock.as_ref().map(|m| lock(m));
+        if let Some(run) = &self.run {
+            if run.is_superseded() || run.is_finished() {
+                return;
             }
-        } else {
-            None
-        };
-        if let Some(e) = self.emitter.as_ref() {
-            e.progress(ProgressEvent {
-                task_id: self.task_id as i64,
-                status: TaskStatus::Downloading.as_i32(),
-                total: total as i64,
-                received: received as i64,
-                speed_bps: speed_bps as i64,
-                eta_sec: eta_sec.map(|v| v as i64),
-                segments: segs_dto,
-                error: None,
-                fail_kind: None,
+        }
+        let now = Instant::now();
+        let values = (received, total, speed_bps, eta_sec);
+
+        // 分段快照只在变化时立即落库（store::save_segments 内部做增量 diff）。
+        let mut changed_segments: Option<Vec<Segment>> = None;
+        if let Some(segs) = segments {
+            let mut last = lock(&self.last_segments);
+            if *last != segs {
+                *last = segs.clone();
+                let conn = self.conn.clone();
+                let task_id = self.task_id;
+                let snapshot = segs.clone();
+                run_blocking(move || {
+                    let _ = store::save_segments(&conn, task_id, &snapshot);
+                });
+                changed_segments = Some(segs);
+            }
+        }
+
+        let mut state = lock(&self.progress);
+        let due_db = state
+            .last_db_at
+            .map_or(true, |t| now.duration_since(t) >= self.min_interval);
+        if state.last_db != Some(values) && due_db {
+            let conn = self.conn.clone();
+            let task_id = self.task_id;
+            let updated_at = now_ms();
+            run_blocking(move || {
+                let _ = store::update_progress(
+                    &conn,
+                    task_id,
+                    received,
+                    total,
+                    speed_bps,
+                    eta_sec,
+                    TaskStatus::Downloading,
+                    updated_at,
+                );
             });
+            state.last_db = Some(values);
+            state.last_db_at = Some(now);
+        }
+        if let Some(segs) = changed_segments {
+            state.pending_segments = Some(segs);
+        }
+
+        let due_event = state
+            .last_event_at
+            .map_or(true, |t| now.duration_since(t) >= self.min_interval);
+        let event_changed = state.last_event != Some(values) || state.pending_segments.is_some();
+        if due_event && event_changed {
+            state.last_event = Some(values);
+            state.last_event_at = Some(now);
+            let segs_dto = state.pending_segments.take().map(|segs| {
+                segs.iter()
+                    .map(|s| crate::model::SegmentDto {
+                        index: s.index as i32,
+                        start_byte: s.start_byte as i64,
+                        end_byte: s.end_byte as i64,
+                        received: s.received as i64,
+                    })
+                    .collect()
+            });
+            drop(state);
+            if let Some(e) = self.emitter.as_ref() {
+                e.progress(ProgressEvent {
+                    task_id: self.task_id as i64,
+                    status: TaskStatus::Downloading.as_i32(),
+                    total: total as i64,
+                    received: received as i64,
+                    speed_bps: speed_bps as i64,
+                    eta_sec: eta_sec.map(|v| v as i64),
+                    segments: segs_dto,
+                    error: None,
+                    fail_kind: None,
+                });
+            }
         }
     }
 
     fn on_status(&self, status: TaskStatus) {
-        let _ = Scheduler::set_status_inner(&self.conn, self.task_id, status, None);
+        let _state_guard = self.state_lock.as_ref().map(|m| lock(m));
+        if let Some(run) = &self.run {
+            if run.is_superseded() || run.is_finished() {
+                return;
+            }
+        }
+        if !matches!(status, TaskStatus::Connecting | TaskStatus::Downloading) {
+            return;
+        }
+        let conn = self.conn.clone();
+        let task_id = self.task_id;
+        run_blocking(move || {
+            let _ = transition_status(
+                &conn,
+                task_id,
+                &[TaskStatus::Connecting, TaskStatus::Downloading],
+                status,
+                None,
+                false,
+                false,
+            );
+        });
     }
 }
 
@@ -1227,7 +1884,11 @@ mod tests {
             conn: conn.clone(),
             emitter: None,
             task_id: id,
-            last_segments: Mutex::new(Vec::new()),
+            last_segments: Arc::new(Mutex::new(Vec::new())),
+            run: None,
+            state_lock: None,
+            progress: Mutex::new(ProgressState::default()),
+            min_interval: PROGRESS_THROTTLE,
         }
     }
 
@@ -1320,6 +1981,959 @@ mod tests {
             "落库的必须是最新的（最终）快照"
         );
         assert!(got.segments.iter().all(|s| s.received == s.len()));
+    }
+
+    /// 轮询等待任务进入活动态（connecting/downloading）。
+    async fn wait_active(conn: &SharedConn, id: u64, ms: u64) -> Task {
+        let deadline = std::time::Instant::now() + Duration::from_millis(ms);
+        loop {
+            let t = store::get_task(conn, id).unwrap().unwrap();
+            if t.status.is_active() && t.status != TaskStatus::Queued {
+                return t;
+            }
+            if std::time::Instant::now() > deadline {
+                return t;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// 不启动调度循环的 harness：用于确定性地检查 add/retry/restart/remove 的清理语义。
+    fn harness_idle(cfg: SchedulerConfig) -> Harness {
+        let conn = store::open(":memory:").unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let rec = Arc::new(Recorder {
+            progress: AtomicUsize::new(0),
+            done: AtomicUsize::new(0),
+        });
+        let sched = Scheduler::new(conn.clone(), rt.handle().clone(), cfg, rec.clone());
+        Harness { sched, conn, rec, rt }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn seed_task_with(
+        conn: &SharedConn,
+        key: &str,
+        url: &str,
+        dest: &str,
+        status: TaskStatus,
+        segments: Vec<Segment>,
+        meta: ServerMeta,
+        expected_sha256: Option<String>,
+        headers: Vec<(String, String)>,
+    ) -> u64 {
+        let now = now_ms();
+        let t = Task {
+            id: 0,
+            dedup_key: key.into(),
+            kind: "file".into(),
+            resource_id: String::new(),
+            resource_version: String::new(),
+            app_id: format!("app.{key}"),
+            app_name: key.into(),
+            version: "1.0".into(),
+            file_name: format!("{key}.bin"),
+            url: url.into(),
+            file_path: dest.into(),
+            total: 0,
+            received: 0,
+            status,
+            speed_bps: 0,
+            eta_sec: None,
+            error: None,
+            fail_kind: None,
+            retries: 0,
+            segments: segments.clone(),
+            server_meta: meta,
+            expected_sha256,
+            actual_sha256: None,
+            priority: 0,
+            queue_reason: None,
+            created_at: now,
+            updated_at: now,
+            headers,
+            install_after_download: false,
+            last_started_at: now,
+        };
+        let id = store::upsert_task(conn, &t).unwrap();
+        if !segments.is_empty() {
+            store::save_segments(conn, id, &segments).unwrap();
+        }
+        id
+    }
+
+    fn segment_count(conn: &SharedConn, id: u64) -> i64 {
+        let c = conn.lock().unwrap();
+        c.query_row(
+            "SELECT COUNT(*) FROM download_segment WHERE task_id=?1",
+            rusqlite::params![id as i64],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn assert_no_part_files(dest: &str) {
+        let path = Path::new(dest);
+        let file_name = path.file_name().unwrap().to_str().unwrap().to_string();
+        let prefix = format!("{file_name}.part");
+        let parent = path.parent().unwrap();
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for e in entries.flatten() {
+                let name = e.file_name();
+                let name = name.to_str().unwrap_or("");
+                assert!(
+                    !name.starts_with(&prefix),
+                    "不应残留分段临时文件: {name}"
+                );
+            }
+        }
+        assert!(
+            !Path::new(&format!("{dest}.merge")).exists(),
+            "不应残留 .merge 临时文件"
+        );
+    }
+
+    /// 要求请求携带指定 Header（否则 403）的 Range 测试服务器。
+    fn spawn_header_required_server(required_substring: &'static str, body: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut sock) = stream else { continue };
+                let body = body.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let n = sock.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    if !req.to_ascii_lowercase().contains(required_substring) {
+                        let _ = sock.write_all(
+                            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        return;
+                    }
+                    let range = req.lines().find_map(|l| {
+                        let l = l.to_ascii_lowercase();
+                        l.strip_prefix("range: bytes=").map(|v| v.trim().to_string())
+                    });
+                    match range {
+                        Some(r) => {
+                            let (a, b) = r.split_once('-').unwrap_or(("0", ""));
+                            let start: usize = a.parse().unwrap_or(0);
+                            let end: usize = if b.is_empty() {
+                                body.len().saturating_sub(1)
+                            } else {
+                                b.parse().unwrap_or(body.len().saturating_sub(1))
+                            };
+                            let end = end.min(body.len().saturating_sub(1));
+                            if start > end || start >= body.len() {
+                                let _ = sock.write_all(
+                                    b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                );
+                                return;
+                            }
+                            let slice = &body[start..=end];
+                            let head = format!(
+                                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nETag: \"hdr\"\r\nConnection: close\r\n\r\n",
+                                slice.len(), start, end, body.len()
+                            );
+                            let _ = sock.write_all(head.as_bytes());
+                            let _ = sock.write_all(slice);
+                        }
+                        None => {
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nETag: \"hdr\"\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            let _ = sock.write_all(head.as_bytes());
+                            let _ = sock.write_all(&body);
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://{addr}/file.bin")
+    }
+
+    /// 启动恢复：DB 中已存在的 Queued 任务不等任何 notify，start() 后立即被调度。
+    #[test]
+    fn start_immediately_dispatches_recovered_queued_task() {
+        let conn = store::open(":memory:").unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let rec = Arc::new(Recorder {
+            progress: AtomicUsize::new(0),
+            done: AtomicUsize::new(0),
+        });
+        let body = make_body(256 * 1024);
+        let expected = body.clone();
+        let url = spawn_range_server(body, "\"v1\"");
+        let dest = tmp("recovered");
+        let id = seed_task_with(
+            &conn,
+            "recovered",
+            &url,
+            &dest,
+            TaskStatus::Queued,
+            vec![],
+            ServerMeta::default(),
+            None,
+            vec![],
+        );
+        let sched = Scheduler::new(
+            conn.clone(),
+            rt.handle().clone(),
+            SchedulerConfig::default(),
+            rec.clone(),
+        );
+        sched.start();
+        let done = rt.block_on(wait_status(&conn, id, TaskStatus::Completed, 5000));
+        assert_eq!(done.status, TaskStatus::Completed, "err={:?}", done.error);
+        assert_eq!(std::fs::read(&dest).unwrap(), expected);
+        sched.shutdown();
+    }
+
+    /// 重启后 Header 丢失修复：run_task 必须优先使用 DB 中持久化的 task.headers。
+    #[test]
+    fn run_task_uses_persisted_db_headers_after_restart() {
+        let conn = store::open(":memory:").unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let rec = Arc::new(Recorder {
+            progress: AtomicUsize::new(0),
+            done: AtomicUsize::new(0),
+        });
+        let body = make_body(128 * 1024);
+        let expected = body.clone();
+        let url = spawn_header_required_server("x-api-token: secret", body);
+        let dest = tmp("hdr");
+        let id = seed_task_with(
+            &conn,
+            "hdr",
+            &url,
+            &dest,
+            TaskStatus::Queued,
+            vec![],
+            ServerMeta::default(),
+            None,
+            vec![("X-Api-Token".into(), "secret".into())],
+        );
+        let sched = Scheduler::new(
+            conn.clone(),
+            rt.handle().clone(),
+            SchedulerConfig::default(),
+            rec.clone(),
+        );
+        // 模拟重启：内存 task_headers 为空，只有 DB 行里有 Header。
+        sched.start();
+        let done = rt.block_on(wait_status(&conn, id, TaskStatus::Completed, 5000));
+        assert_eq!(done.status, TaskStatus::Completed, "err={:?}", done.error);
+        assert_eq!(std::fs::read(&dest).unwrap(), expected);
+        sched.shutdown();
+    }
+
+    /// 取消活动任务不能提前释放并发额度：DB 仍保持活动态，终态由 run_task 落库。
+    #[test]
+    fn cancel_active_keeps_slot_and_terminal_status_not_overwritten() {
+        let h = harness_idle(SchedulerConfig {
+            max_concurrent: 1,
+            ..Default::default()
+        });
+        let dest = tmp("fake_active");
+        let id = seed_task_with(
+            &h.conn,
+            "fake_active",
+            "http://127.0.0.1:1/file.bin",
+            &dest,
+            TaskStatus::Queued,
+            vec![],
+            ServerMeta::default(),
+            None,
+            vec![],
+        );
+        {
+            let c = h.conn.lock().unwrap();
+            c.execute(
+                "UPDATE download_task SET status=?2 WHERE id=?1",
+                rusqlite::params![id as i64, TaskStatus::Downloading.as_i32()],
+            )
+            .unwrap();
+        }
+        let handle = Arc::new(RunHandle::new(1));
+        h.sched
+            .inner
+            .runs
+            .lock()
+            .unwrap()
+            .insert(id, handle.clone());
+
+        h.sched.cancel(id).unwrap();
+        assert!(handle.cancel.load(Ordering::SeqCst));
+        assert!(handle.cancel_requested.load(Ordering::SeqCst));
+        let still_active = store::get_task(&h.conn, id).unwrap().unwrap();
+        assert_eq!(
+            still_active.status,
+            TaskStatus::Downloading,
+            "活动任务取消后必须等 run 退出才落 Cancelled，不能提前释放额度"
+        );
+        assert_eq!(Scheduler::active_count(&h.conn), 1);
+
+        // 另一个排队任务因额度未释放不得被调度
+        let bdest = tmp("fake_wait");
+        let bid = seed_task_with(
+            &h.conn,
+            "fake_wait",
+            "http://127.0.0.1:1/b.bin",
+            &bdest,
+            TaskStatus::Queued,
+            vec![],
+            ServerMeta::default(),
+            None,
+            vec![],
+        );
+        h.rt.block_on(Scheduler::dispatch_once(&h.sched.inner));
+        let b = store::get_task(&h.conn, bid).unwrap().unwrap();
+        assert_eq!(b.status, TaskStatus::Queued, "取消未收尾前不得超并发启动新任务");
+        assert!(b.queue_reason.unwrap_or_default().contains("并发额度"));
+
+        // 清理测试用假 run
+        h.sched.inner.runs.lock().unwrap().remove(&id);
+
+        // 终态不可被 cancel 覆盖
+        let done_dest = tmp("done_cancel");
+        let done_id = seed_task_with(
+            &h.conn,
+            "done_cancel",
+            "http://127.0.0.1:1/d.bin",
+            &done_dest,
+            TaskStatus::Completed,
+            vec![],
+            ServerMeta::default(),
+            None,
+            vec![],
+        );
+        h.sched.cancel(done_id).unwrap();
+        assert_eq!(
+            store::get_task(&h.conn, done_id).unwrap().unwrap().status,
+            TaskStatus::Completed,
+            "Completed 终态不得被 cancel 覆盖"
+        );
+        let fail_dest = tmp("fail_cancel");
+        let fail_id = seed_task_with(
+            &h.conn,
+            "fail_cancel",
+            "http://127.0.0.1:1/f.bin",
+            &fail_dest,
+            TaskStatus::Failed,
+            vec![],
+            ServerMeta::default(),
+            None,
+            vec![],
+        );
+        h.sched.cancel(fail_id).unwrap();
+        assert_eq!(
+            store::get_task(&h.conn, fail_id).unwrap().unwrap().status,
+            TaskStatus::Failed,
+            "Failed 终态不得被 cancel 覆盖"
+        );
+    }
+
+    #[test]
+    fn pause_active_then_resume_completes() {
+        let h = harness(SchedulerConfig {
+            max_concurrent: 1,
+            ..Default::default()
+        });
+        let body = make_body(512 * 1024);
+        let expected = body.clone();
+        let url = spawn_range_server_delayed(body, "\"v1\"", 100);
+        let dest = tmp("pause_active");
+        h.rt.block_on(async {
+            let t = h.sched.add(spec(&url, &dest, "pause_active", 0)).unwrap();
+            let active = wait_active(&h.conn, t.id, 2000).await;
+            assert!(active.status.is_active(), "应进入活动态: {:?}", active.status);
+            h.sched.pause(t.id).unwrap();
+            let paused = wait_status(&h.conn, t.id, TaskStatus::Paused, 5000).await;
+            assert_eq!(paused.status, TaskStatus::Paused, "err={:?}", paused.error);
+            h.sched.resume(t.id).unwrap();
+            let done = wait_status(&h.conn, t.id, TaskStatus::Completed, 8000).await;
+            assert_eq!(done.status, TaskStatus::Completed, "err={:?}", done.error);
+            assert_eq!(std::fs::read(&dest).unwrap(), expected);
+        });
+    }
+
+    #[test]
+    fn restart_active_supersedes_old_run_and_completes() {
+        let h = harness(SchedulerConfig {
+            max_concurrent: 1,
+            ..Default::default()
+        });
+        let body = make_body(256 * 1024);
+        let expected = body.clone();
+        let url = spawn_range_server_delayed(body, "\"v1\"", 120);
+        let dest = tmp("restart_active");
+        h.rt.block_on(async {
+            let t = h.sched.add(spec(&url, &dest, "restart_active", 0)).unwrap();
+            let _ = wait_active(&h.conn, t.id, 2000).await;
+            h.sched.restart(t.id).unwrap();
+            let done = wait_status(&h.conn, t.id, TaskStatus::Completed, 8000).await;
+            assert_eq!(done.status, TaskStatus::Completed, "err={:?}", done.error);
+            assert_eq!(std::fs::read(&dest).unwrap(), expected);
+        });
+    }
+
+    #[test]
+    fn remove_active_supersedes_old_run_and_deletes_row() {
+        let h = harness(SchedulerConfig {
+            max_concurrent: 1,
+            ..Default::default()
+        });
+        let body = make_body(256 * 1024);
+        let url = spawn_range_server_delayed(body, "\"v1\"", 120);
+        let dest = tmp("remove_active");
+        h.rt.block_on(async {
+            let t = h.sched.add(spec(&url, &dest, "remove_active", 0)).unwrap();
+            let _ = wait_active(&h.conn, t.id, 2000).await;
+            h.sched.remove(t.id).unwrap();
+            assert!(store::get_task(&h.conn, t.id).unwrap().is_none());
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(
+                store::get_task(&h.conn, t.id).unwrap().is_none(),
+                "被取代的旧 run 不得回写已删除任务"
+            );
+        });
+    }
+
+    /// Replace 统一清理 `.part*`（含超过 128 的索引）/`.merge`/DB 分段/server_meta。
+    #[test]
+    fn replace_cleans_all_artifacts_segments_and_server_meta() {
+        let h = harness_idle(SchedulerConfig::default());
+        let dir = tmpdir("replace_clean");
+        let dest = dir.join("r.bin").to_string_lossy().to_string();
+        let segs = vec![Segment {
+            index: 200,
+            start_byte: 0,
+            end_byte: 999,
+            received: 500,
+            done: false,
+        }];
+        let meta = ServerMeta {
+            etag: Some("\"old\"".into()),
+            last_modified: Some("Mon".into()),
+            total: Some(1000),
+            supports_range: true,
+        };
+        let id = seed_task_with(
+            &h.conn,
+            "replace-key",
+            "https://example.com/r.bin",
+            &dest,
+            TaskStatus::Failed,
+            segs,
+            meta,
+            Some("old-sha".into()),
+            vec![],
+        );
+        {
+            let c = h.conn.lock().unwrap();
+            c.execute(
+                "UPDATE download_task SET total=1000, received=500, error='boom' WHERE id=?1",
+                rusqlite::params![id as i64],
+            )
+            .unwrap();
+        }
+        std::fs::write(format!("{dest}.part200"), b"old").unwrap();
+        std::fs::write(format!("{dest}.part0"), b"orphan").unwrap();
+        std::fs::write(format!("{dest}.merge"), b"merge").unwrap();
+
+        let mut s = spec("https://example.com/r.bin", &dest, "replace", 0);
+        s.dedup_key = Some("replace-key".into());
+        s.conflict = ConflictPolicy::Replace;
+        s.connections = Some(999);
+        s.headers = vec![("X-New".into(), "1".into())];
+        let out = h.sched.add(s).unwrap();
+        assert_eq!(out.id, id, "Replace 应复用同一行");
+        assert_eq!(out.status, TaskStatus::Queued);
+        assert_eq!(out.total, 0);
+        assert_eq!(out.received, 0);
+        assert!(out.segments.is_empty());
+        assert_eq!(out.server_meta, ServerMeta::default());
+        assert_no_part_files(&dest);
+        assert_eq!(segment_count(&h.conn, id), 0);
+        let got = store::get_task(&h.conn, id).unwrap().unwrap();
+        assert_eq!(got.server_meta, ServerMeta::default());
+        assert!(got.segments.is_empty());
+        assert!(got
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("x-new") && v == "1"));
+        assert_eq!(
+            h.sched
+                .inner
+                .task_connections
+                .lock()
+                .unwrap()
+                .get(&id)
+                .copied(),
+            Some(16),
+            "connections 应 clamp 到硬上限"
+        );
+    }
+
+    #[test]
+    fn retry_cleans_parts_segments_and_server_meta() {
+        let h = harness_idle(SchedulerConfig::default());
+        let dir = tmpdir("retry_clean");
+        let dest = dir.join("retry.bin").to_string_lossy().to_string();
+        let segs = vec![Segment {
+            index: 200,
+            start_byte: 0,
+            end_byte: 999,
+            received: 800,
+            done: false,
+        }];
+        let meta = ServerMeta {
+            etag: Some("\"old\"".into()),
+            last_modified: None,
+            total: Some(1000),
+            supports_range: true,
+        };
+        let id = seed_task_with(
+            &h.conn,
+            "retry-clean",
+            "https://example.com/retry.bin",
+            &dest,
+            TaskStatus::Failed,
+            segs,
+            meta,
+            None,
+            vec![],
+        );
+        {
+            let c = h.conn.lock().unwrap();
+            c.execute(
+                "UPDATE download_task SET total=1000, received=800, fail_kind='\"checksum\"', error='bad' WHERE id=?1",
+                rusqlite::params![id as i64],
+            )
+            .unwrap();
+        }
+        std::fs::write(format!("{dest}.part200"), b"old").unwrap();
+        std::fs::write(format!("{dest}.part0"), b"orphan").unwrap();
+        std::fs::write(format!("{dest}.merge"), b"merge").unwrap();
+
+        h.sched.retry(id).unwrap();
+        let got = store::get_task(&h.conn, id).unwrap().unwrap();
+        assert_eq!(got.status, TaskStatus::Queued);
+        assert_eq!(got.total, 0);
+        assert_eq!(got.received, 0);
+        assert!(got.segments.is_empty());
+        assert_eq!(got.server_meta, ServerMeta::default());
+        assert!(got.error.is_none());
+        assert!(got.fail_kind.is_none());
+        assert_no_part_files(&dest);
+        assert_eq!(segment_count(&h.conn, id), 0);
+    }
+
+    #[test]
+    fn restart_cleans_parts_segments_and_server_meta() {
+        let h = harness_idle(SchedulerConfig::default());
+        let dir = tmpdir("restart_clean");
+        let dest = dir.join("restart.bin").to_string_lossy().to_string();
+        let segs = vec![Segment {
+            index: 300,
+            start_byte: 0,
+            end_byte: 999,
+            received: 100,
+            done: false,
+        }];
+        let meta = ServerMeta {
+            etag: Some("\"old\"".into()),
+            last_modified: None,
+            total: Some(1000),
+            supports_range: true,
+        };
+        let id = seed_task_with(
+            &h.conn,
+            "restart-clean",
+            "https://example.com/restart.bin",
+            &dest,
+            TaskStatus::Downloading,
+            segs,
+            meta,
+            None,
+            vec![],
+        );
+        std::fs::write(format!("{dest}.part300"), b"old").unwrap();
+        std::fs::write(format!("{dest}.merge"), b"merge").unwrap();
+
+        h.sched.restart(id).unwrap();
+        let got = store::get_task(&h.conn, id).unwrap().unwrap();
+        assert_eq!(got.status, TaskStatus::Queued);
+        assert_eq!(got.total, 0);
+        assert_eq!(got.received, 0);
+        assert!(got.segments.is_empty());
+        assert_eq!(got.server_meta, ServerMeta::default());
+        assert_no_part_files(&dest);
+        assert_eq!(segment_count(&h.conn, id), 0);
+    }
+
+    #[test]
+    fn remove_cleans_parts_and_segments() {
+        let h = harness_idle(SchedulerConfig::default());
+        let dir = tmpdir("remove_clean");
+        let dest = dir.join("remove.bin").to_string_lossy().to_string();
+        let segs = vec![
+            Segment {
+                index: 7,
+                start_byte: 0,
+                end_byte: 99,
+                received: 50,
+                done: false,
+            },
+            Segment {
+                index: 200,
+                start_byte: 100,
+                end_byte: 199,
+                received: 0,
+                done: false,
+            },
+        ];
+        let id = seed_task_with(
+            &h.conn,
+            "remove-clean",
+            "https://example.com/remove.bin",
+            &dest,
+            TaskStatus::Paused,
+            segs,
+            ServerMeta::default(),
+            None,
+            vec![],
+        );
+        std::fs::write(format!("{dest}.part7"), b"x").unwrap();
+        std::fs::write(format!("{dest}.part200"), b"y").unwrap();
+        std::fs::write(format!("{dest}.merge"), b"m").unwrap();
+
+        h.sched.remove(id).unwrap();
+        assert!(store::get_task(&h.conn, id).unwrap().is_none());
+        assert_no_part_files(&dest);
+        assert_eq!(segment_count(&h.conn, id), 0);
+    }
+
+    /// ServerChanged 失败后：清理旧分段/server_meta/落盘 part，retry 能重新完整下载。
+    #[test]
+    fn server_changed_failure_cleans_bad_segments_then_retry_succeeds() {
+        let h = harness(SchedulerConfig {
+            max_concurrent: 1,
+            ..Default::default()
+        });
+        let body = make_body(256 * 1024);
+        let expected = body.clone();
+        let len = body.len() as u64;
+        let url = spawn_range_server(body, "\"v2\"");
+        let dir = tmpdir("server_changed");
+        let dest = dir.join("sc.bin").to_string_lossy().to_string();
+        let segs = vec![Segment {
+            index: 0,
+            start_byte: 0,
+            end_byte: len - 1,
+            received: 1024,
+            done: false,
+        }];
+        let meta = ServerMeta {
+            etag: Some("\"v1\"".into()),
+            last_modified: None,
+            total: Some(len),
+            supports_range: true,
+        };
+        std::fs::write(format!("{dest}.part0"), vec![0u8; 1024]).unwrap();
+        std::fs::write(format!("{dest}.merge"), b"junk").unwrap();
+        let id = seed_task_with(
+            &h.conn,
+            "server_changed",
+            &url,
+            &dest,
+            TaskStatus::Queued,
+            segs,
+            meta,
+            None,
+            vec![],
+        );
+        h.sched.start();
+        h.rt.block_on(async {
+            let failed = wait_status(&h.conn, id, TaskStatus::Failed, 5000).await;
+            assert_eq!(failed.status, TaskStatus::Failed, "err={:?}", failed.error);
+            assert_eq!(failed.fail_kind, Some(FailKind::ServerChanged));
+            assert!(failed.segments.is_empty(), "坏分段必须从 DB 清掉");
+            assert_eq!(failed.server_meta, ServerMeta::default());
+            assert_no_part_files(&dest);
+            assert_eq!(segment_count(&h.conn, id), 0);
+
+            h.sched.retry(id).unwrap();
+            let done = wait_status(&h.conn, id, TaskStatus::Completed, 8000).await;
+            assert_eq!(done.status, TaskStatus::Completed, "err={:?}", done.error);
+            assert_eq!(std::fs::read(&dest).unwrap(), expected);
+        });
+    }
+
+    /// Checksum 失败后：清理分段与 `.part*`/`.merge`，修正期望后 retry 不复用坏分段。
+    #[test]
+    fn checksum_failure_cleans_bad_segments_and_retry_redownloads() {
+        let h = harness(SchedulerConfig {
+            max_concurrent: 1,
+            ..Default::default()
+        });
+        let body = make_body(128 * 1024);
+        let expected = body.clone();
+        let good_sha = sha256_of(&expected);
+        let url = spawn_range_server(body, "\"v1\"");
+        let dir = tmpdir("checksum_clean");
+        let dest = dir.join("cs.bin").to_string_lossy().to_string();
+        let id = seed_task_with(
+            &h.conn,
+            "checksum_clean",
+            &url,
+            &dest,
+            TaskStatus::Queued,
+            vec![],
+            ServerMeta::default(),
+            Some("deadbeef".into()),
+            vec![],
+        );
+        h.sched.start();
+        h.rt.block_on(async {
+            let failed = wait_status(&h.conn, id, TaskStatus::Failed, 8000).await;
+            assert_eq!(failed.status, TaskStatus::Failed, "err={:?}", failed.error);
+            assert_eq!(failed.fail_kind, Some(FailKind::Checksum));
+            assert!(failed.segments.is_empty(), "校验失败后分段必须清掉");
+            assert_eq!(failed.server_meta, ServerMeta::default());
+            assert_no_part_files(&dest);
+            assert_eq!(segment_count(&h.conn, id), 0);
+            assert!(!Path::new(&dest).exists(), "校验失败不得落最终文件");
+
+            {
+                let c = h.conn.lock().unwrap();
+                c.execute(
+                    "UPDATE download_task SET expected_sha256=?2 WHERE id=?1",
+                    rusqlite::params![id as i64, good_sha],
+                )
+                .unwrap();
+            }
+            h.sched.retry(id).unwrap();
+            let done = wait_status(&h.conn, id, TaskStatus::Completed, 8000).await;
+            assert_eq!(done.status, TaskStatus::Completed, "err={:?}", done.error);
+            assert_eq!(done.actual_sha256.as_deref(), Some(good_sha.as_str()));
+            assert_eq!(std::fs::read(&dest).unwrap(), expected);
+        });
+    }
+
+    #[test]
+    fn connections_are_clamped_to_hard_limit() {
+        let cfg = SchedulerConfig {
+            multi_segment_enabled: true,
+            default_connections: 999,
+            ..Default::default()
+        };
+        assert_eq!(cfg.effective_connections(), MAX_CONNECTIONS);
+        assert_eq!(resolve_task_connections(&cfg, None), MAX_CONNECTIONS);
+        assert_eq!(resolve_task_connections(&cfg, Some(0)), MIN_CONNECTIONS);
+        assert_eq!(resolve_task_connections(&cfg, Some(5)), 5);
+        assert_eq!(resolve_task_connections(&cfg, Some(100)), MAX_CONNECTIONS);
+
+        let single = SchedulerConfig {
+            multi_segment_enabled: false,
+            default_connections: 8,
+            ..Default::default()
+        };
+        assert_eq!(single.effective_connections(), 1);
+        assert_eq!(resolve_task_connections(&single, Some(8)), 1);
+    }
+
+    #[test]
+    fn set_config_updates_shared_rate_limiter_limit() {
+        let h = harness_idle(SchedulerConfig::default());
+        let before = format!("{:?}", h.sched.inner.rate_limiter);
+        assert!(before.contains("None"), "默认不限速：{before}");
+        h.sched.set_config(SchedulerConfig {
+            speed_limit_bps: Some(2048),
+            ..Default::default()
+        });
+        assert_eq!(h.sched.config().speed_limit_bps, Some(2048));
+        let after = format!("{:?}", h.sched.inner.rate_limiter);
+        assert!(
+            after.contains("2048"),
+            "SchedulerConfig 更新必须同步更新共享限速器上限：{after}"
+        );
+        h.sched.set_config(SchedulerConfig {
+            speed_limit_bps: None,
+            ..Default::default()
+        });
+        let cleared = format!("{:?}", h.sched.inner.rate_limiter);
+        assert!(cleared.contains("None"), "清除限速应同步生效：{cleared}");
+    }
+
+    #[test]
+    fn progress_writes_and_events_are_change_driven_and_throttled() {
+        let conn = store::open(":memory:").unwrap();
+        let id = seed_task(&conn, "throttle");
+        let rec = Arc::new(Recorder {
+            progress: AtomicUsize::new(0),
+            done: AtomicUsize::new(0),
+        });
+        let sink = SchedulerSink {
+            conn: conn.clone(),
+            emitter: Some(rec.clone()),
+            task_id: id,
+            last_segments: Arc::new(Mutex::new(Vec::new())),
+            run: None,
+            state_lock: None,
+            progress: Mutex::new(ProgressState::default()),
+            min_interval: PROGRESS_THROTTLE,
+        };
+
+        let segs1 = vec![Segment {
+            index: 0,
+            start_byte: 0,
+            end_byte: 999,
+            received: 100,
+            done: false,
+        }];
+        sink.on_progress_ex(100, 1000, Some(segs1), 10, None);
+        assert_eq!(rec.progress.load(Ordering::Relaxed), 1);
+        assert_eq!(store::get_task(&conn, id).unwrap().unwrap().received, 100);
+
+        // 无变化：不得重写 DB，也不得再发事件
+        {
+            let c = conn.lock().unwrap();
+            c.execute(
+                "UPDATE download_task SET received=777 WHERE id=?1",
+                rusqlite::params![id as i64],
+            )
+            .unwrap();
+        }
+        sink.on_progress_ex(100, 1000, None, 10, None);
+        assert_eq!(rec.progress.load(Ordering::Relaxed), 1, "无变化不得发事件");
+        assert_eq!(
+            store::get_task(&conn, id).unwrap().unwrap().received,
+            777,
+            "无变化不得写库"
+        );
+
+        // 500ms 窗口内：分段变化仍立即落库；进度 DB/事件被节流
+        let segs2 = vec![Segment {
+            index: 0,
+            start_byte: 0,
+            end_byte: 999,
+            received: 300,
+            done: false,
+        }];
+        sink.on_progress_ex(300, 1000, Some(segs2), 30, None);
+        assert_eq!(rec.progress.load(Ordering::Relaxed), 1, "节流窗口内不重复发事件");
+        let mid = store::get_task(&conn, id).unwrap().unwrap();
+        assert_eq!(mid.received, 777, "节流窗口内进度写库应被合并");
+        assert_eq!(mid.segments[0].received, 300, "分段变化必须立即落库");
+
+        std::thread::sleep(Duration::from_millis(520));
+        sink.on_progress_ex(400, 1000, None, 40, None);
+        assert_eq!(rec.progress.load(Ordering::Relaxed), 2);
+        assert_eq!(store::get_task(&conn, id).unwrap().unwrap().received, 400);
+    }
+
+    /// Replace 命中活动任务：必须先失效并等待旧 run 退出，再清理重下，不能双 writer。
+    #[test]
+    fn replace_active_supersedes_old_run_and_completes() {
+        let h = harness(SchedulerConfig {
+            max_concurrent: 1,
+            ..Default::default()
+        });
+        let body = make_body(256 * 1024);
+        let expected = body.clone();
+        let url = spawn_range_server_delayed(body, "\"v1\"", 120);
+        let dest = tmp("replace_active");
+        h.rt.block_on(async {
+            let first = h
+                .sched
+                .add(spec(&url, &dest, "replace_active", 0))
+                .unwrap();
+            let _ = wait_active(&h.conn, first.id, 2000).await;
+            let mut s = spec(&url, &dest, "replace_active", 0);
+            s.conflict = ConflictPolicy::Replace;
+            let replaced = h.sched.add(s).unwrap();
+            assert_eq!(replaced.id, first.id);
+            let done = wait_status(&h.conn, first.id, TaskStatus::Completed, 8000).await;
+            assert_eq!(done.status, TaskStatus::Completed, "err={:?}", done.error);
+            assert_eq!(std::fs::read(&dest).unwrap(), expected);
+        });
+    }
+
+    /// 直接 resume 一个历史上 Failed(ServerChanged) 且带旧分段的行也不能复用坏分段。
+    #[test]
+    fn resume_after_server_changed_failure_cleans_bad_segments() {
+        let h = harness_idle(SchedulerConfig::default());
+        let dir = tmpdir("resume_bad");
+        let dest = dir.join("rb.bin").to_string_lossy().to_string();
+        let segs = vec![Segment {
+            index: 200,
+            start_byte: 0,
+            end_byte: 999,
+            received: 100,
+            done: false,
+        }];
+        let meta = ServerMeta {
+            etag: Some("\"old\"".into()),
+            last_modified: None,
+            total: Some(1000),
+            supports_range: true,
+        };
+        let id = seed_task_with(
+            &h.conn,
+            "resume_bad",
+            "https://example.com/rb.bin",
+            &dest,
+            TaskStatus::Failed,
+            segs,
+            meta,
+            None,
+            vec![],
+        );
+        {
+            let c = h.conn.lock().unwrap();
+            c.execute(
+                "UPDATE download_task SET fail_kind=?2, error='changed' WHERE id=?1",
+                rusqlite::params![
+                    id as i64,
+                    serde_json::to_string(&FailKind::ServerChanged).unwrap()
+                ],
+            )
+            .unwrap();
+        }
+        std::fs::write(format!("{dest}.part200"), b"old").unwrap();
+        std::fs::write(format!("{dest}.merge"), b"merge").unwrap();
+
+        h.sched.resume(id).unwrap();
+        let got = store::get_task(&h.conn, id).unwrap().unwrap();
+        assert_eq!(got.status, TaskStatus::Queued);
+        assert!(got.segments.is_empty());
+        assert_eq!(got.server_meta, ServerMeta::default());
+        assert!(got.error.is_none());
+        assert!(got.fail_kind.is_none());
+        assert_eq!(got.total, 0);
+        assert_eq!(got.received, 0);
+        assert_no_part_files(&dest);
+        assert_eq!(segment_count(&h.conn, id), 0);
     }
 
     /// 测试用目标路径

@@ -64,10 +64,10 @@ pub fn parse_max_concurrent(value: &Value) -> Option<usize> {
     (1..=10).contains(&n).then_some(n)
 }
 
-/// `download.default_connections` — schema minimum is 1.
+/// `download.default_connections` — hard range is 1..=16 (schema minimum is 1).
 pub fn parse_default_connections(value: &Value) -> Option<u32> {
     let n = u32::try_from(value.as_u64()?).ok()?;
-    (n >= 1).then_some(n)
+    (1..=16).contains(&n).then_some(n)
 }
 
 /// `download.max_retries` — schema range is 0..=5.
@@ -165,7 +165,11 @@ mod parser_tests {
         assert_eq!(parse_max_concurrent(&json!(2.5)), None);
 
         assert_eq!(parse_default_connections(&json!(1)), Some(1));
+        assert_eq!(parse_default_connections(&json!(16)), Some(16));
         assert_eq!(parse_default_connections(&json!(0)), None);
+        assert_eq!(parse_default_connections(&json!(17)), None);
+        assert_eq!(parse_default_connections(&json!(-1)), None);
+        assert_eq!(parse_default_connections(&json!("4")), None);
 
         assert_eq!(parse_max_retries(&json!(5)), Some(5));
         assert_eq!(parse_max_retries(&json!(6)), None);
@@ -239,5 +243,29 @@ mod parser_tests {
         assert!(apply_key(&mut cfg, KEY_MAX_CONCURRENT, Some(&json!(2))));
         assert_eq!(cfg.max_concurrent, 2);
         assert!(!apply_key(&mut cfg, "unrelated", Some(&json!(1))));
+    }
+
+    #[test]
+    fn apply_key_bounds_default_connections_matches_config_clamp() {
+        let mut cfg = SchedulerConfig::default();
+        assert!(apply_key(
+            &mut cfg,
+            KEY_DEFAULT_CONNECTIONS,
+            Some(&json!(16))
+        ));
+        assert_eq!(cfg.default_connections, 16);
+        assert!(!apply_key(
+            &mut cfg,
+            KEY_DEFAULT_CONNECTIONS,
+            Some(&json!(17))
+        ));
+        assert_eq!(
+            cfg.default_connections, 16,
+            "out-of-range value must keep the previous setting"
+        );
+        assert!(
+            (1..=16).contains(&REGISTRY_DEFAULT_CONNECTIONS),
+            "registry default must stay inside the parser range"
+        );
     }
 }

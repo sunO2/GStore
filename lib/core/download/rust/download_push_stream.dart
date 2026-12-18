@@ -158,6 +158,12 @@ class DownloadPushStream {
       error: decoded['error'] as String?,
       hasSegments: decoded.containsKey('segments'),
       segments: _parseSegments(decoded['segments']),
+      hasActualSha256: decoded.containsKey('actualSha256'),
+      actualSha256: _asString(decoded['actualSha256']),
+      hasFailKind: decoded.containsKey('failKind'),
+      failKind: _asString(decoded['failKind']),
+      hasQueueReason: decoded.containsKey('queueReason'),
+      queueReason: _asString(decoded['queueReason']),
     );
   }
 
@@ -182,6 +188,16 @@ class DownloadPushStream {
         lastStartedAt: base.lastStartedAt,
         createdAt: base.createdAt,
         updatedAt: DateTime.now(),
+        retries: base.retries,
+        kind: base.kind,
+        resourceId: base.resourceId,
+        resourceVersion: base.resourceVersion,
+        expectedSha256: base.expectedSha256,
+        actualSha256:
+            event.hasActualSha256 ? event.actualSha256 : base.actualSha256,
+        failKind: event.hasFailKind ? event.failKind : base.failKind,
+        queueReason:
+            event.hasQueueReason ? event.queueReason : base.queueReason,
       );
 }
 
@@ -198,6 +214,12 @@ class _DownloadEvent {
     required this.error,
     required this.hasSegments,
     required this.segments,
+    required this.hasActualSha256,
+    required this.actualSha256,
+    required this.hasFailKind,
+    required this.failKind,
+    required this.hasQueueReason,
+    required this.queueReason,
   });
 
   final int id;
@@ -210,6 +232,18 @@ class _DownloadEvent {
   final String? error;
   final bool hasSegments;
   final List<SegmentInfo>? segments;
+  final bool hasActualSha256;
+  final String? actualSha256;
+  final bool hasFailKind;
+  final String? failKind;
+  final bool hasQueueReason;
+  final String? queueReason;
+}
+
+String? _asString(Object? value) {
+  if (value == null) return null;
+  if (value is String) return value;
+  return '$value';
 }
 
 int? _asInt(Object? value) {
@@ -245,6 +279,9 @@ bool _sameVisible(DownloadTask a, DownloadTask b) =>
     a.speedBps == b.speedBps &&
     a.etaSec == b.etaSec &&
     a.error == b.error &&
+    a.actualSha256 == b.actualSha256 &&
+    a.failKind == b.failKind &&
+    a.queueReason == b.queueReason &&
     _sameSegments(a.segments, b.segments);
 
 bool _sameSegments(List<SegmentInfo>? a, List<SegmentInfo>? b) {

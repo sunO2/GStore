@@ -1,5 +1,6 @@
 //! Download port: reconciles core `download_task` rows against the download module.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -141,6 +142,49 @@ impl<B: ModuleBridge> ModuleDownloadPort<B> {
         Ok((!value.is_null()).then_some(value))
     }
 
+    /// Best-effort batch fetch through `download.list`.
+    ///
+    /// Returns `Ok(Some(map))` when the bridge supports the batch method and
+    /// produced a task array; `Ok(None)` means "unsupported/unrecognized", so
+    /// the caller falls back to per-row `download.get` for older test doubles
+    /// and bridges.
+    fn module_list(&self) -> Result<Option<HashMap<String, Value>>, PortError> {
+        let payload = serde_json::to_vec(&json!({ "statuses": [] }))
+            .map_err(|e| PortError::Module(format!("serialize download.list: {e}")))?;
+        let output = match self.bridge.call("download.list", &payload) {
+            Ok(output) => output,
+            Err(_) => return Ok(None),
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&output) else {
+            return Ok(None);
+        };
+        let Some(items) = value.as_array() else {
+            return Ok(None);
+        };
+        let mut by_id = HashMap::with_capacity(items.len());
+        for item in items {
+            if let Some(id) = field_i64(item, &["id"]) {
+                by_id.insert(id.to_string(), item.clone());
+            }
+        }
+        Ok(Some(by_id))
+    }
+
+    fn fetch_module_value(
+        &self,
+        id: &str,
+        batch: Option<&HashMap<String, Value>>,
+    ) -> Result<Option<Value>, PortError> {
+        if let Some(batch) = batch {
+            return Ok(batch.get(id).cloned());
+        }
+        match self.module_get(id) {
+            Ok(value) => Ok(value),
+            Err(PortError::NeedsRestart(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn module_mutate(&self, method: &str, id: &str, status: &str) -> Result<(), PortError> {
         let numeric = Self::module_id(id)?;
         self.module_call(method, json!({ "id": numeric }))?;
@@ -193,37 +237,72 @@ impl<B: ModuleBridge> ModuleDownloadPort<B> {
         )
     }
 
-    fn mark_needs_restart(&self, id: &str) -> Result<(), PortError> {
-        let conn = self.lock()?;
-        conn.execute(
-            "UPDATE download_task SET status = ?1, updated_at = ?2 WHERE module_task_id = ?3",
-            rusqlite::params![NEEDS_RESTART, now_secs(), id],
-        )
-        .map_err(|e| PortError::Db(format!("mark task {id} needs_restart: {e}")))?;
-        Ok(())
-    }
-
     fn reconcile_without_module_db(&self) -> Result<ReconcileReport, PortError> {
         let rows = self.list()?;
         let mut report = ReconcileReport {
             checked: rows.len(),
             needs_restart: Vec::new(),
         };
-        let conn = self.lock()?;
+        let mut to_mark = Vec::new();
         for row in rows {
-            if matches!(row.status.as_str(), "completed" | "cancelled" | "removed") {
+            if is_terminal_status(&row.status) {
                 continue;
             }
-            conn.execute(
-                "UPDATE download_task SET status = ?1, updated_at = ?2 WHERE id = ?3",
-                rusqlite::params![NEEDS_RESTART, now_secs(), row.id],
-            )
-            .map_err(|e| PortError::Db(format!("mark row {} needs_restart: {e}", row.id)))?;
             report
                 .needs_restart
                 .push(row.module_task_id.unwrap_or_else(|| row.id.to_string()));
+            to_mark.push(row.id);
         }
+        if to_mark.is_empty() {
+            return Ok(report);
+        }
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| PortError::Db(format!("begin needs_restart transaction: {e}")))?;
+        let now = now_secs();
+        for id in to_mark {
+            tx.execute(
+                "UPDATE download_task SET status = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![NEEDS_RESTART, now, id],
+            )
+            .map_err(|e| PortError::Db(format!("mark row {id} needs_restart: {e}")))?;
+        }
+        tx.commit()
+            .map_err(|e| PortError::Db(format!("commit needs_restart transaction: {e}")))?;
         Ok(report)
+    }
+
+    fn apply_reconcile_changes(
+        &self,
+        updates: &[TaskRecord],
+        restart_ids: &[String],
+        now: i64,
+    ) -> Result<(), PortError> {
+        if updates.is_empty() && restart_ids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| PortError::Db(format!("begin download reconcile: {e}")))?;
+        for record in updates {
+            upsert_record(&tx, record, now)?;
+        }
+        if !updates.is_empty() {
+            crate::migration::mark_core_write_if_flipped(&tx, "download", None)
+                .map_err(|e| PortError::Db(e.0))?;
+        }
+        for id in restart_ids {
+            tx.execute(
+                "UPDATE download_task SET status = ?1, updated_at = ?2 \
+                 WHERE module_task_id = ?3 AND status != ?1",
+                rusqlite::params![NEEDS_RESTART, now, id],
+            )
+            .map_err(|e| PortError::Db(format!("mark task {id} needs_restart: {e}")))?;
+        }
+        tx.commit()
+            .map_err(|e| PortError::Db(format!("commit download reconcile: {e}")))
     }
 }
 
@@ -324,29 +403,45 @@ impl<B: ModuleBridge> DownloadPort for ModuleDownloadPort<B> {
                 return self.reconcile_without_module_db();
             }
         }
+        let rows = self.list()?;
         let mut report = ReconcileReport::default();
-        for row in self.list()? {
-            let Some(id) = row.module_task_id else {
-                continue;
-            };
-            report.checked += 1;
-            match self.module_get(&id) {
-                Ok(Some(value)) => {
+        // `checked` keeps its historical meaning: every core row that carries a
+        // module id. Terminal rows are counted but never rewritten or queried.
+        let active: Vec<&DownloadTaskRow> = rows
+            .iter()
+            .filter(|row| row.module_task_id.is_some())
+            .inspect(|_| report.checked += 1)
+            .filter(|row| !is_terminal_status(&row.status))
+            .collect();
+        if active.is_empty() {
+            return Ok(report);
+        }
+
+        // Prefer one batch call; fall back to per-row gets for bridge doubles
+        // that do not implement `download.list`.
+        let batch = self.module_list()?;
+        let mut updates = Vec::new();
+        let mut restart_ids = Vec::new();
+        for row in active {
+            let id = row
+                .module_task_id
+                .as_deref()
+                .expect("filtered to rows with module ids");
+            match self.fetch_module_value(id, batch.as_ref())? {
+                Some(value) => {
                     if let Some(record) = TaskRecord::from_module_value(&value) {
-                        self.upsert(&record)?;
+                        if record_differs(row, &record) {
+                            updates.push(record);
+                        }
                     }
                 }
-                Ok(None) => {
-                    self.mark_needs_restart(&id)?;
-                    report.needs_restart.push(id);
+                None => {
+                    restart_ids.push(id.to_string());
                 }
-                Err(PortError::NeedsRestart(_)) => {
-                    self.mark_needs_restart(&id)?;
-                    report.needs_restart.push(id);
-                }
-                Err(err) => return Err(err),
             }
         }
+        self.apply_reconcile_changes(&updates, &restart_ids, now_secs())?;
+        report.needs_restart.extend(restart_ids);
         Ok(report)
     }
 }
@@ -393,6 +488,43 @@ pub fn status_label(code: i64) -> &'static str {
     }
 }
 
+/// Terminal core statuses that never need a live projection refresh.
+///
+/// `needs_restart` is itself a terminal marker derived from module-DB loss, so
+/// reconciling it again would only resurrect stale bookkeeping.
+fn is_terminal_status(status: &str) -> bool {
+    matches!(
+        status,
+        "completed" | "failed" | "cancelled" | "removed" | NEEDS_RESTART
+    )
+}
+
+fn json_present_text(value: &Value, names: &[&str]) -> Option<Option<String>> {
+    let raw = names.iter().find_map(|name| value.get(*name))?;
+    if raw.is_null() {
+        return Some(None);
+    }
+    match raw {
+        Value::String(text) => Some(empty_to_none(text)),
+        other => Some(serde_json::to_string(other).ok().and_then(|s| empty_to_none(&s))),
+    }
+}
+
+fn module_headers_json(value: &Value) -> Option<Option<String>> {
+    if value.get("headers_json").is_some() || value.get("headersJson").is_some() {
+        return json_present_text(value, &["headers_json", "headersJson"]);
+    }
+    let raw = value.get("headers")?;
+    if raw.is_null() {
+        return Some(None);
+    }
+    let items = raw.as_array()?;
+    if items.is_empty() {
+        return Some(None);
+    }
+    Some(serde_json::to_string(items).ok().and_then(|s| empty_to_none(&s)))
+}
+
 #[derive(Debug)]
 pub(crate) struct TaskRecord {
     pub(crate) module_task_id: String,
@@ -412,9 +544,20 @@ pub(crate) struct TaskRecord {
     pub(crate) speed_bps: i64,
     pub(crate) eta_sec: Option<i64>,
     pub(crate) last_started_at: Option<i64>,
+    pub(crate) last_started_at_provided: bool,
     pub(crate) expected_sha256: Option<String>,
+    pub(crate) expected_sha256_provided: bool,
     pub(crate) install_after_download: bool,
     pub(crate) segments_json: Option<String>,
+    /// The module explicitly reported "no segments" (e.g. `[]`), so the core
+    /// column must be cleared on update rather than preserved via COALESCE.
+    pub(crate) segments_explicit_empty: bool,
+    /// Outer `None` = field absent ("do not touch"); `Some(None)` = clear.
+    pub(crate) error: Option<Option<String>>,
+    pub(crate) retries: Option<i64>,
+    pub(crate) priority: Option<i64>,
+    pub(crate) server_meta: Option<Option<String>>,
+    pub(crate) headers_json: Option<Option<String>>,
 }
 
 impl TaskRecord {
@@ -443,13 +586,30 @@ impl TaskRecord {
             speed_bps: task.speed_bps,
             eta_sec: task.eta_sec,
             last_started_at: task.last_started_at,
+            last_started_at_provided: true,
             expected_sha256: task.expected_sha256.clone(),
+            expected_sha256_provided: true,
             install_after_download: task.install_after_download,
             segments_json: task.segments_json.clone(),
+            // A mapped module DB row with no segment rows means "explicitly no
+            // segments": a later upsert should clear stale core segments.
+            segments_explicit_empty: task.segments_json.is_none(),
+            error: Some(task.error.clone()),
+            retries: Some(task.retries),
+            priority: Some(task.priority),
+            server_meta: Some(task.server_meta.clone()),
+            headers_json: Some(task.headers_json.clone()),
         })
     }
 
     fn from_request(req: &DownloadRequest, module_task_id: String, status: &str) -> Self {
+        let headers_json = if req.headers.is_empty() {
+            None
+        } else {
+            let mut pairs: Vec<(&String, &String)> = req.headers.iter().collect();
+            pairs.sort_by(|a, b| a.0.cmp(b.0));
+            serde_json::to_string(&pairs).ok()
+        };
         Self {
             module_task_id,
             dedup_key: empty_to_none(&req.dedup_key),
@@ -468,9 +628,17 @@ impl TaskRecord {
             speed_bps: 0,
             eta_sec: None,
             last_started_at: None,
+            last_started_at_provided: false,
             expected_sha256: req.expected_sha256.clone(),
+            expected_sha256_provided: true,
             install_after_download: req.install_after_download,
             segments_json: None,
+            segments_explicit_empty: false,
+            error: Some(None),
+            retries: Some(0),
+            priority: Some(0),
+            server_meta: Some(None),
+            headers_json: Some(headers_json),
         }
     }
 
@@ -480,12 +648,19 @@ impl TaskRecord {
         let total = field_i64(value, &["total"]).unwrap_or(0);
         // The module's `download.get` DTO already carries `segments` in the
         // camelCase shape the Dart consumer parses, so the live reconcile can
-        // reuse it verbatim. An empty array is not a block list: it must stay
-        // `None` rather than be written as a spurious `[]`.
-        let segments_json = field(value, &["segments"])
-            .and_then(Value::as_array)
-            .filter(|segments| !segments.is_empty())
-            .and_then(|segments| serde_json::to_string(segments).ok());
+        // reuse it verbatim. Distinguish:
+        // - key absent/null: field not provided -> preserve existing column;
+        // - `[]`: explicit empty list -> clear old `segments_json` (write NULL);
+        // - non-empty array: replace the snapshot.
+        let (segments_json, segments_explicit_empty) = match value.get("segments") {
+            Some(Value::Array(items)) if items.is_empty() => (None, true),
+            Some(Value::Array(items)) => (serde_json::to_string(items).ok(), false),
+            _ => (None, false),
+        };
+        let expected_sha256_provided = value.get("expected_sha256").is_some()
+            || value.get("expectedSha256").is_some();
+        let last_started_at_provided = value.get("last_started_at").is_some()
+            || value.get("lastStartedAt").is_some();
         Some(Self {
             module_task_id,
             dedup_key: field_str(value, &["dedup_key", "dedupKey"]).and_then(|s| empty_to_none(&s)),
@@ -506,13 +681,79 @@ impl TaskRecord {
             speed_bps: field_i64(value, &["speed_bps", "speedBps"]).unwrap_or(0),
             eta_sec: field_i64(value, &["eta_sec", "etaSec"]),
             last_started_at: field_i64(value, &["last_started_at", "lastStartedAt"]),
+            last_started_at_provided,
             expected_sha256: field_str(value, &["expected_sha256", "expectedSha256"]),
+            expected_sha256_provided,
             install_after_download: field(value, &["install_after_download", "installAfterDownload"])
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             segments_json,
+            segments_explicit_empty,
+            error: value
+                .get("error")
+                .map(|_| field_str(value, &["error"]).and_then(|s| empty_to_none(&s))),
+            retries: value
+                .get("retries")
+                .map(|_| field_i64(value, &["retries"]).unwrap_or(0)),
+            priority: value
+                .get("priority")
+                .map(|_| field_i64(value, &["priority"]).unwrap_or(0)),
+            server_meta: json_present_text(value, &["server_meta", "serverMeta"]),
+            headers_json: module_headers_json(value),
         })
     }
+}
+
+/// Compares a module projection against the existing core row so an unchanged
+/// row never opens a transaction or bumps `updated_at`.
+fn record_differs(core: &DownloadTaskRow, record: &TaskRecord) -> bool {
+    let text = |current: Option<&str>, next: &str| current.unwrap_or("") != next;
+    text(core.module_task_id.as_deref(), &record.module_task_id)
+        || core.dedup_key != record.dedup_key
+        || text(core.app_id.as_deref(), &record.app_id)
+        || text(core.app_name.as_deref(), &record.app_name)
+        || text(core.version.as_deref(), &record.version)
+        || text(core.file_name.as_deref(), &record.file_name)
+        || text(core.kind.as_deref(), &record.kind)
+        || text(core.resource_id.as_deref(), &record.resource_id)
+        || text(core.resource_version.as_deref(), &record.resource_version)
+        || text(core.url.as_deref(), &record.url)
+        || text(core.dest_path.as_deref(), &record.dest_path)
+        || core.status != record.status
+        || core.bytes_done != record.bytes_done
+        || core.total != record.total
+        || core.speed_bps != record.speed_bps
+        || core.eta_sec != record.eta_sec
+        || (record.last_started_at_provided && core.last_started_at != record.last_started_at)
+        || (record.expected_sha256_provided
+            && core.expected_sha256 != record.expected_sha256)
+        || core.install_after_download != record.install_after_download
+        || if record.segments_explicit_empty {
+            core.segments_json.is_some()
+        } else {
+            record
+                .segments_json
+                .as_ref()
+                .is_some_and(|next| core.segments_json.as_deref() != Some(next.as_str()))
+        }
+        || record
+            .error
+            .as_ref()
+            .is_some_and(|next| &core.error != next)
+        || record
+            .retries
+            .is_some_and(|next| core.retries != next)
+        || record
+            .priority
+            .is_some_and(|next| core.priority != next)
+        || record
+            .server_meta
+            .as_ref()
+            .is_some_and(|next| &core.server_meta != next)
+        || record
+            .headers_json
+            .as_ref()
+            .is_some_and(|next| &core.headers_json != next)
 }
 
 fn start_payload(req: &DownloadRequest) -> Value {
@@ -570,39 +811,71 @@ pub(crate) fn upsert_record_targeting(
             None => None,
         },
     };
-    let params = rusqlite::params![
-        record.module_task_id,
-        record.dedup_key,
-        record.app_id,
-        record.app_name,
-        record.version,
-        record.file_name,
-        record.kind,
-        record.resource_id,
-        record.resource_version,
-        record.url,
-        record.dest_path,
-        record.status,
-        record.bytes_done,
-        record.total,
-        record.speed_bps,
-        record.eta_sec,
-        record.last_started_at,
-        record.expected_sha256,
-        i64::from(record.install_after_download),
-        record.segments_json,
-        now,
-    ];
     match existing {
         Some(row_id) => conn.execute(
             "UPDATE download_task SET
                 module_task_id = ?1, dedup_key = ?2, app_id = ?3, app_name = ?4, version = ?5,
                 file_name = ?6, kind = ?7, resource_id = ?8, resource_version = ?9, url = ?10,
                 dest_path = ?11, status = ?12, bytes_done = ?13, total = ?14, speed_bps = ?15,
-                eta_sec = ?16, last_started_at = ?17, expected_sha256 = ?18,
-                install_after_download = ?19,
-                segments_json = COALESCE(?20, segments_json), updated_at = ?21
-             WHERE id = ?22",
+                eta_sec = ?16,
+                last_started_at = CASE WHEN ?17 != 0 THEN ?18 ELSE last_started_at END,
+                expected_sha256 = CASE WHEN ?19 != 0 THEN ?20 ELSE expected_sha256 END,
+                install_after_download = ?21,
+                segments_json = CASE WHEN ?22 != 0 THEN NULL ELSE COALESCE(?23, segments_json) END,
+                error = CASE WHEN ?24 != 0 THEN ?25 ELSE error END,
+                retries = CASE WHEN ?26 != 0 THEN ?27 ELSE retries END,
+                priority = CASE WHEN ?28 != 0 THEN ?29 ELSE priority END,
+                server_meta = CASE WHEN ?30 != 0 THEN ?31 ELSE server_meta END,
+                headers_json = CASE WHEN ?32 != 0 THEN ?33 ELSE headers_json END,
+                updated_at = ?34
+             WHERE id = ?35",
+            rusqlite::params![
+                record.module_task_id,
+                record.dedup_key,
+                record.app_id,
+                record.app_name,
+                record.version,
+                record.file_name,
+                record.kind,
+                record.resource_id,
+                record.resource_version,
+                record.url,
+                record.dest_path,
+                record.status,
+                record.bytes_done,
+                record.total,
+                record.speed_bps,
+                record.eta_sec,
+                i64::from(record.last_started_at_provided),
+                record.last_started_at,
+                i64::from(record.expected_sha256_provided),
+                record.expected_sha256,
+                i64::from(record.install_after_download),
+                i64::from(record.segments_explicit_empty),
+                record.segments_json,
+                i64::from(record.error.is_some()),
+                record.error.clone().unwrap_or(None),
+                i64::from(record.retries.is_some()),
+                record.retries.unwrap_or(0),
+                i64::from(record.priority.is_some()),
+                record.priority.unwrap_or(0),
+                i64::from(record.server_meta.is_some()),
+                record.server_meta.clone().unwrap_or(None),
+                i64::from(record.headers_json.is_some()),
+                record.headers_json.clone().unwrap_or(None),
+                now,
+                row_id,
+            ],
+        ),
+        None => conn.execute(
+            "INSERT INTO download_task (
+                module_task_id, dedup_key, app_id, app_name, version, file_name, kind,
+                resource_id, resource_version, url, dest_path, status, bytes_done, total,
+                speed_bps, eta_sec, last_started_at, expected_sha256, install_after_download,
+                segments_json, error, retries, priority, server_meta, headers_json,
+                created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?26)",
             rusqlite::params![
                 record.module_task_id,
                 record.dedup_key,
@@ -624,19 +897,13 @@ pub(crate) fn upsert_record_targeting(
                 record.expected_sha256,
                 i64::from(record.install_after_download),
                 record.segments_json,
+                record.error.clone().unwrap_or(None),
+                record.retries.unwrap_or(0),
+                record.priority.unwrap_or(0),
+                record.server_meta.clone().unwrap_or(None),
+                record.headers_json.clone().unwrap_or(None),
                 now,
-                row_id,
             ],
-        ),
-        None => conn.execute(
-            "INSERT INTO download_task (
-                module_task_id, dedup_key, app_id, app_name, version, file_name, kind,
-                resource_id, resource_version, url, dest_path, status, bytes_done, total,
-                speed_bps, eta_sec, last_started_at, expected_sha256, install_after_download,
-                segments_json, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, ?18, ?19, ?20, ?21, ?21)",
-            params,
         ),
     }
     .map(|_| ())
@@ -801,6 +1068,13 @@ mod tests {
             assert_eq!(row.status, "cancelled");
         }
 
+        // Terminal rows are counted as checked but never rewritten by a live
+        // reconcile (even when the module still reports older state).
+        let terminal_report = port.reconcile().unwrap();
+        assert_eq!(terminal_report.checked, 1);
+        assert!(terminal_report.needs_restart.is_empty());
+        assert_eq!(port.get("42").unwrap().status, "cancelled");
+
         let unknown = port.get("999").unwrap_err();
         println!("unknown module task id 999 -> {unknown:?}");
         assert_eq!(unknown, PortError::NeedsRestart("999".to_string()));
@@ -811,6 +1085,16 @@ mod tests {
             "unexpected error: {bad_id:?}"
         );
 
+        // Simulate an active task whose module row disappeared.
+        {
+            let guard = conn.lock().unwrap();
+            guard
+                .execute(
+                    "UPDATE download_task SET status = 'running' WHERE module_task_id = '42'",
+                    [],
+                )
+                .unwrap();
+        }
         bridge.drop_task(42);
         let report = port.reconcile().unwrap();
         println!("reconcile after module task loss -> {report:?}");
@@ -1289,5 +1573,241 @@ mod tests {
         assert_eq!(rows[0].status, "completed");
         assert_eq!(rows[0].dest_path.as_deref(), Some(request.dest_path.as_str()));
         assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+    }
+
+    #[derive(Clone)]
+    struct ListBridge {
+        tasks: Arc<Mutex<HashMap<u64, Value>>>,
+        list_calls: Arc<AtomicUsize>,
+        get_calls: Arc<AtomicUsize>,
+        list_enabled: bool,
+    }
+
+    impl ListBridge {
+        fn new(list_enabled: bool) -> Self {
+            Self {
+                tasks: Arc::new(Mutex::new(HashMap::new())),
+                list_calls: Arc::new(AtomicUsize::new(0)),
+                get_calls: Arc::new(AtomicUsize::new(0)),
+                list_enabled,
+            }
+        }
+
+        fn put(&self, value: Value) {
+            let id = value["id"].as_u64().expect("task id");
+            self.tasks.lock().unwrap().insert(id, value);
+        }
+    }
+
+    impl ModuleBridge for ListBridge {
+        fn call(&self, method: &str, payload: &[u8]) -> Result<Vec<u8>, String> {
+            let body: Value =
+                serde_json::from_slice(payload).map_err(|e| format!("bad payload: {e}"))?;
+            match method {
+                "download.list" => {
+                    self.list_calls.fetch_add(1, Ordering::SeqCst);
+                    if !self.list_enabled {
+                        return Err("unexpected method download.list".to_string());
+                    }
+                    let items: Vec<Value> =
+                        self.tasks.lock().unwrap().values().cloned().collect();
+                    serde_json::to_vec(&items).map_err(|e| e.to_string())
+                }
+                "download.get" => {
+                    self.get_calls.fetch_add(1, Ordering::SeqCst);
+                    let id = body["id"].as_u64().ok_or("missing id")?;
+                    match self.tasks.lock().unwrap().get(&id).cloned() {
+                        Some(value) => serde_json::to_vec(&value).map_err(|e| e.to_string()),
+                        None => Ok(b"null".to_vec()),
+                    }
+                }
+                other => Err(format!("unexpected method {other}")),
+            }
+        }
+    }
+
+    #[test]
+    fn reconcile_batches_with_download_list_and_skips_unchanged_rows() {
+        let bridge = ListBridge::new(true);
+        let value = task_value(10, 2, 10, "dedup:list");
+        bridge.put(value.clone());
+        let (port, conn) = port_with(bridge.clone());
+        {
+            let guard = conn.lock().unwrap();
+            let record = TaskRecord::from_module_value(&value).unwrap();
+            upsert_record(&guard, &record, 1).unwrap();
+            // Terminal core row omitted from the module must be left alone.
+            guard
+                .execute(
+                    "INSERT INTO download_task
+                     (module_task_id, dedup_key, status, created_at, updated_at)
+                     VALUES ('11', 'dedup:terminal', 'completed', 1, 1)",
+                    [],
+                )
+                .unwrap();
+        }
+
+        let first = port.reconcile().unwrap();
+        assert_eq!(first.checked, 2);
+        assert!(first.needs_restart.is_empty());
+        assert_eq!(bridge.list_calls.load(Ordering::SeqCst), 1, "one batch list call");
+        assert_eq!(
+            bridge.get_calls.load(Ordering::SeqCst),
+            0,
+            "a bridge supporting download.list must not use per-row get"
+        );
+        {
+            let guard = conn.lock().unwrap();
+            let row = crate::download::load_task(&guard, "10").unwrap().unwrap();
+            assert_eq!(row.updated_at, 1, "unchanged row must not be rewritten");
+            let terminal = crate::download::load_task(&guard, "11").unwrap().unwrap();
+            assert_eq!(terminal.status, "completed");
+            assert_eq!(terminal.updated_at, 1, "terminal row must stay untouched");
+        }
+
+        let mut changed = value;
+        changed["received"] = json!(25);
+        bridge.put(changed);
+        let second = port.reconcile().unwrap();
+        assert_eq!(second.checked, 2);
+        assert_eq!(bridge.list_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(bridge.get_calls.load(Ordering::SeqCst), 0);
+        let guard = conn.lock().unwrap();
+        let row = crate::download::load_task(&guard, "10").unwrap().unwrap();
+        assert_eq!(row.bytes_done, 25);
+        assert!(row.updated_at > 1, "changed row is persisted");
+    }
+
+    #[test]
+    fn reconcile_falls_back_to_get_for_bridges_without_list() {
+        let bridge = ListBridge::new(false);
+        let value = task_value(10, 2, 10, "dedup:fallback");
+        bridge.put(value.clone());
+        let (port, conn) = port_with(bridge.clone());
+        {
+            let guard = conn.lock().unwrap();
+            let record = TaskRecord::from_module_value(&value).unwrap();
+            upsert_record(&guard, &record, 1).unwrap();
+            guard
+                .execute(
+                    "INSERT INTO download_task
+                     (module_task_id, dedup_key, status, created_at, updated_at)
+                     VALUES ('11', 'dedup:terminal', 'completed', 1, 1)",
+                    [],
+                )
+                .unwrap();
+        }
+        let report = port.reconcile().unwrap();
+        assert_eq!(report.checked, 2);
+        assert!(report.needs_restart.is_empty());
+        assert_eq!(bridge.list_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            bridge.get_calls.load(Ordering::SeqCst),
+            1,
+            "fallback only queries the active row"
+        );
+    }
+
+    #[test]
+    fn reconcile_projects_error_retries_and_clears_empty_segments() {
+        let bridge = ListBridge::new(true);
+        let mut initial = task_value(20, 5, 100, "dedup:segments");
+        initial["segments"] = json!([
+            {"index": 0, "startByte": 0, "endByte": 99, "received": 100}
+        ]);
+        initial["error"] = json!("boom");
+        initial["retries"] = json!(2);
+        initial["priority"] = json!(7);
+        initial["serverMeta"] = json!("{\"etag\":\"v1\"}");
+        initial["headers"] = json!([["X-Test", "1"]]);
+        bridge.put(initial.clone());
+        let (port, conn) = port_with(bridge.clone());
+        {
+            let guard = conn.lock().unwrap();
+            let record = TaskRecord::from_module_value(&initial).unwrap();
+            upsert_record(&guard, &record, 1).unwrap();
+        }
+        {
+            let guard = conn.lock().unwrap();
+            let row = crate::download::load_task(&guard, "20").unwrap().unwrap();
+            assert_eq!(row.error.as_deref(), Some("boom"));
+            assert_eq!(row.retries, 2);
+            assert_eq!(row.priority, 7);
+            assert_eq!(row.server_meta.as_deref(), Some("{\"etag\":\"v1\"}"));
+            assert_eq!(row.headers_json.as_deref(), Some("[[\"X-Test\",\"1\"]]"));
+            assert!(row.segments_json.is_some());
+        }
+
+        // Reopen the task as active; module reports an explicit empty segment
+        // list and clears the error, while omitting optional metadata columns.
+        let mut cleared = initial.clone();
+        cleared["status"] = json!(2);
+        cleared["segments"] = json!([]);
+        cleared["error"] = Value::Null;
+        cleared["retries"] = json!(3);
+        {
+            let map = cleared.as_object_mut().unwrap();
+            map.remove("priority");
+            map.remove("serverMeta");
+            map.remove("headers");
+        }
+        let cleared_record = TaskRecord::from_module_value(&cleared).unwrap();
+        bridge.put(cleared.clone());
+        {
+            let guard = conn.lock().unwrap();
+            upsert_record(&guard, &cleared_record, now_secs()).unwrap();
+        }
+        let report = port.reconcile().unwrap();
+        assert!(report.needs_restart.is_empty());
+        {
+            let guard = conn.lock().unwrap();
+            let row = crate::download::load_task(&guard, "20").unwrap().unwrap();
+            assert_eq!(
+                row.segments_json, None,
+                "empty segment list must clear stale segments_json"
+            );
+            assert_eq!(row.error, None);
+            assert_eq!(row.retries, 3);
+            assert_eq!(row.priority, 7, "absent priority preserves the core value");
+            assert_eq!(
+                row.server_meta.as_deref(),
+                Some("{\"etag\":\"v1\"}"),
+                "absent serverMeta must not erase the core metadata"
+            );
+            assert_eq!(
+                row.headers_json.as_deref(),
+                Some("[[\"X-Test\",\"1\"]]")
+            );
+        }
+
+        // Non-empty snapshot repopulates; an absent segments key preserves it
+        // even when another field changes enough to trigger an update.
+        let mut with_segments = cleared.clone();
+        with_segments["segments"] = json!([
+            {"index": 0, "startByte": 0, "endByte": 49, "received": 10}
+        ]);
+        bridge.tasks.lock().unwrap().insert(
+            20,
+            serde_json::from_value(with_segments.clone()).unwrap(),
+        );
+        // drive through reconcile with module value; then task becomes terminal
+        // to keep reconcile from rewriting again, then re-open for a progress update.
+        port.reconcile().unwrap();
+        let mut absent = cleared.clone();
+        absent.as_object_mut().unwrap().remove("segments");
+        absent["received"] = json!(42);
+        bridge.tasks.lock().unwrap().insert(
+            20,
+            serde_json::from_value(absent).unwrap(),
+        );
+        // core still active so this triggers an update because received changed
+        port.reconcile().unwrap();
+        let guard = conn.lock().unwrap();
+        let row = crate::download::load_task(&guard, "20").unwrap().unwrap();
+        assert_eq!(row.bytes_done, 42);
+        let segments = row
+            .segments_json
+            .expect("absent segments key must preserve the previous snapshot");
+        assert!(segments.contains("startByte"));
     }
 }

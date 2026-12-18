@@ -4,17 +4,13 @@ import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/page/download/widgets/download_hero_card.dart';
 
 /// 用真实主题 + 可选 disableAnimations 包裹英雄卡（限定宽度模拟手机版心）。
-Widget _wrap(
-  Widget child, {
-  bool disableAnimations = false,
-}) {
+Widget _wrap(Widget child, {bool disableAnimations = false}) {
   return MaterialApp(
     home: Builder(
       builder: (context) {
         return MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            disableAnimations: disableAnimations,
-          ),
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: disableAnimations),
           child: Scaffold(
             body: Center(
               child: Padding(
@@ -78,7 +74,7 @@ void main() {
     expect(find.text('12.4'), findsOneWidget);
     expect(find.text('MB/s'), findsOneWidget);
     // 统计行使用「活跃」而非「下载中」，且不出现「安装 / 已删除」
-    expect(find.text('活跃 2 · 排队 1 · 完成 3 · 失败 0'), findsOneWidget);
+    expect(find.text('活跃 2 · 排队 1 · 完成 3 · 失败 0 · 等待 1'), findsOneWidget);
     expect(find.text('下载中'), findsNothing);
     expect(find.text('安装'), findsNothing);
     expect(find.text('已删除'), findsNothing);
@@ -90,9 +86,7 @@ void main() {
   });
 
   testWidgets('空闲时速度显示 0 B/s', (tester) async {
-    await tester.pumpWidget(
-      _wrap(_hero(completed: 2, failed: 1)),
-    );
+    await tester.pumpWidget(_wrap(_hero(completed: 2, failed: 1)));
     await tester.pump();
 
     expect(find.text('0'), findsOneWidget);
@@ -122,6 +116,10 @@ void main() {
     await tester.pump();
     expect(paused, 1);
     expect(resumed, 0);
+    // 仅可暂停时保持单按钮
+    expect(find.byTooltip('恢复全部'), findsNothing);
+    expect(find.byKey(const Key('download_hero_toggle')), findsOneWidget);
+    expect(find.byKey(const Key('download_hero_resume')), findsNothing);
 
     // 无下载中任务、仅有等待任务 → 按钮切换为「恢复全部」
     await tester.pumpWidget(
@@ -136,6 +134,49 @@ void main() {
       ),
     );
     await tester.pump();
+
+    await tester.tap(find.byTooltip('恢复全部'));
+    await tester.pump();
+    expect(paused, 1);
+    expect(resumed, 1);
+    expect(find.byTooltip('暂停全部'), findsNothing);
+    expect(find.byKey(const Key('download_hero_toggle')), findsOneWidget);
+    expect(find.byKey(const Key('download_hero_resume')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('同时存在下载中与等待任务时渲染暂停/恢复双按钮', (tester) async {
+    var paused = 0;
+    var resumed = 0;
+
+    await tester.pumpWidget(
+      _wrap(
+        _hero(
+          speedBps: 2 * 1024 * 1024,
+          active: 1,
+          waiting: 2,
+          canPause: true,
+          canResume: true,
+          onPauseAll: () => paused++,
+          onResumeAll: () => resumed++,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('download_hero')), findsOneWidget);
+    expect(find.byTooltip('暂停全部'), findsOneWidget);
+    expect(find.byTooltip('恢复全部'), findsOneWidget);
+    expect(find.byKey(const Key('download_hero_pause')), findsOneWidget);
+    expect(find.byKey(const Key('download_hero_resume')), findsOneWidget);
+    // 旧 key 在双按钮模式仍保留（指向主操作暂停）
+    expect(find.byKey(const Key('download_hero_toggle')), findsOneWidget);
+    expect(find.text('活跃 1 · 排队 0 · 完成 0 · 失败 0 · 等待 2'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('暂停全部'));
+    await tester.pump();
+    expect(paused, 1);
+    expect(resumed, 0);
 
     await tester.tap(find.byTooltip('恢复全部'));
     await tester.pump();
@@ -173,6 +214,93 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('320dp 窄屏 + 大字体 + 双按钮不裁剪溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2.2)),
+              child: Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: _hero(
+                    speedBps: 1000 * 1024 * 1024,
+                    active: 99,
+                    queued: 99,
+                    completed: 999,
+                    failed: 99,
+                    waiting: 99,
+                    canPause: true,
+                    canResume: true,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('实时吞吐'), findsOneWidget);
+    expect(find.byTooltip('暂停全部'), findsOneWidget);
+    expect(find.byTooltip('恢复全部'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 收起态同屏存在速度读数 + 双按钮，仍需不溢出
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2.2)),
+              child: Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: _hero(
+                    speedBps: 1000 * 1024 * 1024,
+                    active: 99,
+                    queued: 99,
+                    completed: 999,
+                    failed: 99,
+                    waiting: 99,
+                    canPause: true,
+                    canResume: true,
+                    collapse: 1,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('波形 CustomPaint 包裹 RepaintBoundary', (tester) async {
+    await tester.pumpWidget(
+      _wrap(_hero(speedBps: 2 * 1024 * 1024, active: 1, canPause: true)),
+    );
+    await tester.pump();
+
+    final repaint = find.byKey(const Key('download_hero_sparkline'));
+    expect(repaint, findsOneWidget);
+    expect(
+      find.descendant(of: repaint, matching: find.byType(CustomPaint)),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('collapse=1 简化模式：单行速度+开关，隐藏波形与统计行', (tester) async {
     await tester.pumpWidget(
       _wrap(
@@ -199,11 +327,7 @@ void main() {
   testWidgets('disableAnimations 下不启动定时器/呼吸动画且不抛异常', (tester) async {
     await tester.pumpWidget(
       _wrap(
-        _hero(
-          speedBps: 3 * 1024 * 1024,
-          active: 1,
-          canPause: true,
-        ),
+        _hero(speedBps: 3 * 1024 * 1024, active: 1, canPause: true),
         disableAnimations: true,
       ),
     );

@@ -70,6 +70,30 @@ class DownloadTask {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// 失败重试次数（来自核心 DTO）
+  final int retries;
+
+  /// 资源类型（如 `app`；来自核心 DTO）
+  final String kind;
+
+  /// 资源标识（如包名；来自核心 DTO）
+  final String resourceId;
+
+  /// 资源版本（来自核心 DTO）
+  final String resourceVersion;
+
+  /// 期望的 SHA-256（发起下载时可带）
+  final String? expectedSha256;
+
+  /// 实际完成的 SHA-256（由核心推送/查询补充）
+  final String? actualSha256;
+
+  /// 失败分类（由核心推送/查询补充）
+  final String? failKind;
+
+  /// 排队原因（由核心推送/查询补充）
+  final String? queueReason;
+
   const DownloadTask({
     required this.id,
     this.moduleTaskId,
@@ -91,6 +115,14 @@ class DownloadTask {
     this.lastStartedAt = 0,
     required this.createdAt,
     required this.updatedAt,
+    this.retries = 0,
+    this.kind = '',
+    this.resourceId = '',
+    this.resourceVersion = '',
+    this.expectedSha256,
+    this.actualSha256,
+    this.failKind,
+    this.queueReason,
   });
 
   bool get isCompleted => status == DownloadStatusEnum.completed;
@@ -99,6 +131,9 @@ class DownloadTask {
       status == DownloadStatusEnum.downloading ||
       status == DownloadStatusEnum.queued ||
       status == DownloadStatusEnum.connecting;
+
+  /// 文件名是否以 `.apk` 结尾（大小写无关）
+  bool get isApk => fileName.toLowerCase().endsWith('.apk');
 
   DownloadTask copyWith({
     int? id,
@@ -121,6 +156,14 @@ class DownloadTask {
     int? lastStartedAt,
     DateTime? createdAt,
     DateTime? updatedAt,
+    int? retries,
+    String? kind,
+    String? resourceId,
+    String? resourceVersion,
+    String? expectedSha256,
+    String? actualSha256,
+    String? failKind,
+    String? queueReason,
   }) {
     return DownloadTask(
       id: id ?? this.id,
@@ -143,6 +186,14 @@ class DownloadTask {
       lastStartedAt: lastStartedAt ?? this.lastStartedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      retries: retries ?? this.retries,
+      kind: kind ?? this.kind,
+      resourceId: resourceId ?? this.resourceId,
+      resourceVersion: resourceVersion ?? this.resourceVersion,
+      expectedSha256: expectedSha256 ?? this.expectedSha256,
+      actualSha256: actualSha256 ?? this.actualSha256,
+      failKind: failKind ?? this.failKind,
+      queueReason: queueReason ?? this.queueReason,
     );
   }
 }

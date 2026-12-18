@@ -11,15 +11,24 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
 
-use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED, RANGE};
+use reqwest::header::{
+    ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED, RANGE,
+};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::task::JoinSet;
 
 use crate::model::{FailKind, Segment, ServerMeta};
+
+/// 取消检测的轮询间隔：所有 sleep/等待都用它切片，保证取消耗时远小于网络超时。
+const CANCEL_POLL: Duration = Duration::from_millis(20);
+/// 磁盘峰值预留余量（元数据/对齐/合并期临时占用）
+const DISK_MARGIN: u64 = 16 << 20;
+/// 合理最大文件长度保护（1 PiB，超过视为异常响应/参数）
+const MAX_TOTAL_BYTES: u64 = 1 << 50;
 
 /// 单段最小长度：太小会让连接开销吃掉收益（工业下载器通用做法）
 const MIN_SEGMENT_SIZE: u64 = 1 << 20; // 1 MiB
@@ -119,6 +128,153 @@ impl SpeedSampler {
     }
 }
 
+/// 实例级共享令牌桶限速器（跨任务、跨连接共享同一额度）。
+///
+/// 采用虚拟时间（leaky-bucket）预约：每次 `wait(bytes)` 预约 `bytes / limit`
+/// 的传输时间并等待到该预约完成，因此：
+/// - 首次请求也不会获得"免费突发"，测试与线上行为都稳定；
+/// - 并发连接按预约顺序串行化，总吞吐不会超过实例上限；
+/// - `set_limit` 会重置虚拟时间并提升 generation，使后续等待按新上限重新预约；
+/// - 等待以 25ms 切片并在 `cancel` 置位时尽快返回 `false`。
+pub struct SharedRateLimiter {
+    state: StdMutex<LimiterState>,
+}
+
+#[derive(Debug)]
+struct LimiterState {
+    limit: Option<u64>,
+    next_free: Instant,
+    generation: u64,
+}
+
+impl std::fmt::Debug for SharedRateLimiter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let limit = self
+            .state
+            .lock()
+            .map(|s| s.limit)
+            .unwrap_or_else(|poisoned| poisoned.into_inner().limit);
+        f.debug_struct("SharedRateLimiter")
+            .field("limit_bps", &limit)
+            .finish()
+    }
+}
+
+fn normalize_limit(limit_bps: Option<u64>) -> Option<u64> {
+    match limit_bps {
+        Some(0) => None,
+        other => other,
+    }
+}
+
+impl SharedRateLimiter {
+    pub fn new(limit_bps: Option<u64>) -> Self {
+        Self {
+            state: StdMutex::new(LimiterState {
+                limit: normalize_limit(limit_bps),
+                next_free: Instant::now(),
+                generation: 0,
+            }),
+        }
+    }
+
+    /// 更新实例级上限（`None` 或 `Some(0)` = 不限速）。立即对后续 `wait` 生效。
+    pub fn set_limit(&self, limit_bps: Option<u64>) {
+        let mut st = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        st.limit = normalize_limit(limit_bps);
+        st.next_free = Instant::now();
+        st.generation = st.generation.wrapping_add(1);
+    }
+
+    /// 等待 `bytes` 字节的传输额度。返回 `false` 表示等待期间被取消。
+    pub async fn wait(&self, bytes: u64, cancel: &AtomicBool) -> bool {
+        if bytes == 0 {
+            return !cancel.load(Ordering::SeqCst);
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return false;
+        }
+        loop {
+            let (delay, generation) = {
+                let mut st = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let limit = match st.limit {
+                    Some(l) if l > 0 => l,
+                    _ => return !cancel.load(Ordering::SeqCst),
+                };
+                let now = Instant::now();
+                if st.next_free < now {
+                    st.next_free = now;
+                }
+                let start = st.next_free;
+                // 限制单次预约时长，避免异常大 bytes 造成 Instant 溢出；
+                // 正常网络 chunk 远小于该值。
+                let secs = (bytes as f64 / limit as f64).min(365.0 * 24.0 * 3600.0);
+                let dur = Duration::from_secs_f64(secs);
+                let end = start
+                    .checked_add(dur)
+                    .unwrap_or_else(|| start + Duration::from_secs(365 * 24 * 3600));
+                st.next_free = end;
+                (end.saturating_duration_since(now), st.generation)
+            };
+            if delay.is_zero() {
+                return !cancel.load(Ordering::SeqCst);
+            }
+            let mut remaining = delay;
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    return false;
+                }
+                let generation_changed = {
+                    let st = self
+                        .state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    st.generation != generation
+                };
+                if generation_changed {
+                    // 限速上限被修改：重新按新上限预约（set_limit 已重置虚拟时间）。
+                    break;
+                }
+                if remaining.is_zero() {
+                    return !cancel.load(Ordering::SeqCst);
+                }
+                let step = remaining.min(CANCEL_POLL);
+                if !cancellable_sleep(step, cancel).await {
+                    return false;
+                }
+                remaining = remaining.saturating_sub(step);
+            }
+        }
+    }
+}
+
+/// 轮询取消标志的可等待 future（供 `select!` 与共享限速等待使用）。
+async fn wait_for_cancel(cancel: &AtomicBool) {
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+/// 可取消 sleep：返回 `false` 表示被取消。
+async fn cancellable_sleep(duration: Duration, cancel: &AtomicBool) -> bool {
+    if cancel.load(Ordering::SeqCst) {
+        return false;
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(duration) => !cancel.load(Ordering::SeqCst),
+        _ = wait_for_cancel(cancel) => false,
+    }
+}
+
 /// 一次下载需要的全部输入。
 #[derive(Debug, Clone)]
 pub struct DownloadParams {
@@ -129,8 +285,11 @@ pub struct DownloadParams {
     pub connections: u32,
     pub expected_sha256: Option<String>,
     pub max_retries: u32,
-    /// 每秒字节上限（None = 不限速）
+    /// 每秒字节上限（None = 不限速）。作为任务内限速器时生效；
+    /// 若调用方提供了 `shared_limiter`，则以其为准（实例级全局限速）。
     pub speed_limit_bps: Option<u64>,
+    /// 实例级共享令牌桶（None = 按 `speed_limit_bps` 建任务内限速器）
+    pub shared_limiter: Option<Arc<SharedRateLimiter>>,
     /// 已有分段（续传用；空 = 全新）
     pub segments: Vec<Segment>,
     /// 上次记录的服务端指纹（用于一致性校验）
@@ -155,11 +314,13 @@ impl Default for DownloadParams {
             expected_sha256: None,
             max_retries: DEFAULT_MAX_RETRIES,
             speed_limit_bps: None,
+            shared_limiter: None,
             segments: Vec::new(),
             prev_meta: ServerMeta::default(),
             verify_server_consistency: false,
 
-            segments_out: None,        }
+            segments_out: None,
+        }
     }
 }
 
@@ -178,19 +339,24 @@ pub async fn run(
     sink: Arc<dyn ProgressSink>,
     cancel: Arc<AtomicBool>,
 ) -> Outcome {
+    if cancel.load(Ordering::SeqCst) {
+        return Outcome::Cancelled;
+    }
+
     // 1) 探测
     sink.on_status(crate::model::TaskStatus::Connecting);
     let probe = match probe(client, &params.url, &params.headers).await {
         Ok(p) => p,
         Err((k, m)) => return Outcome::Failed { kind: k, message: m },
     };
-
-    let total = probe.total.unwrap_or(0);
+    if cancel.load(Ordering::SeqCst) {
+        return Outcome::Cancelled;
+    }
 
     // 2) 服务器一致性：指纹变了就不能续传（否则拼接出损坏文件）
     if params.verify_server_consistency && !params.segments.is_empty() {
         if server_changed(&params.prev_meta, &probe) {
-            // 注意必须 await：漏掉 await 会让清理变成空操作，残留旧段会拼接出脏文件
+            // 注意必须 await：漏掉清理会残留旧段拼接出脏文件
             let _ = cleanup_parts(&params.dest, &params.segments).await;
             return Outcome::Failed {
                 kind: FailKind::ServerChanged,
@@ -199,24 +365,40 @@ pub async fn run(
         }
     }
 
-    // 3) 磁盘空间预检
-    if total > 0 {
-        if let Some(free) = available_bytes(parent_dir(&params.dest)) {
-            // 预留 16 MiB 余量（元数据/对齐/合并期临时占用）
-            if free < total + (16 << 20) {
-                return Outcome::Failed {
-                    kind: FailKind::Disk,
-                    message: format!(
-                        "磁盘空间不足：需要约 {}，可用 {}",
-                        human(total + (16 << 20)),
-                        human(free)
-                    ),
-                };
-            }
+    // 限速器：有实例级共享限速器时优先使用，否则按任务内 speed_limit_bps 构建。
+    let limiter: Arc<SharedRateLimiter> = match &params.shared_limiter {
+        Some(shared) => shared.clone(),
+        None => Arc::new(SharedRateLimiter::new(params.speed_limit_bps)),
+    };
+
+    // 3) 磁盘空间预检（峰值按 2x total + 余量；父目录不存在时向上找存在祖先）
+    if let Some(total) = probe.total {
+        if let Err((kind, message)) = check_disk_space(&params.dest, total) {
+            return Outcome::Failed { kind, message };
         }
     }
 
-    // 4) 切段（不支持 Range / 长度未知 → 单连接）
+    let Some(total) = probe.total else {
+        // 未知总长：单连接按实际写入字节数收尾
+        return run_unknown_total(client, params, sink, cancel, limiter).await;
+    };
+
+    if total == 0 {
+        // 零字节文件：不伪造 1 字节分段，直接落空文件并计算 sha256
+        sink.on_progress_ex(0, 0, Some(Vec::new()), 0, None);
+        sink.on_status(crate::model::TaskStatus::Downloading);
+        let _ = cleanup_parts(&params.dest, &params.segments).await;
+        let _ = tokio::fs::remove_file(part_path(&params.dest, 0)).await;
+        if let Some(shared) = params.segments_out.clone() {
+            *shared.lock().await = Vec::new();
+        }
+        return match finalize(&params.dest, &[], params.expected_sha256.as_deref(), 0).await {
+            Ok(sha) => Outcome::Completed { total: 0, sha256: sha },
+            Err((k, m)) => Outcome::Failed { kind: k, message: m },
+        };
+    }
+
+    // 4) 切段（不支持 Range → 单连接整文件）
     let can_segment = probe.supports_range && total > 0;
     let mut segments = if can_segment {
         if params.segments.is_empty() {
@@ -235,17 +417,10 @@ pub async fn run(
     };
 
     // 分段计划上报一次：面板要展示"分了多少段"以及每段区间。
-    // Dart 侧合并进度时，segments 为空会保留该计划，所以只需报这一次。
     sink.on_progress_ex(0, total, Some(segments.clone()), 0, None);
-
     sink.on_status(crate::model::TaskStatus::Downloading);
 
     // 5) 分段并发下载
-    // 续传时先按**落盘实际字节**校正每段进度，再据此初始化总进度。
-    //
-    // 旧实现是 `filter(|s| s.done).map(|s| s.len()).sum()` —— 只累加**整段下完**的段，
-    // 于是「下到一半」的段其已有字节被整段漏算；resume 后总进度从这些小值重新开始，
-    // 表现就是暂停/继续几轮后**进度倒退**。
     let seeded = seed_progress(&mut segments, &params.dest);
     let done_bytes: Arc<AtomicU64> = Arc::new(AtomicU64::new(seeded));
     let segments = match params.segments_out.clone() {
@@ -256,44 +431,12 @@ pub async fn run(
         None => Arc::new(tokio::sync::Mutex::new(segments)),
     };
 
-    // 进度 ticker（独立任务，节流上报）
-    let ticker_stop = Arc::new(AtomicBool::new(false));
-    let ticker = {
-        let sink = sink.clone();
-        let done_bytes = done_bytes.clone();
-        let stop = ticker_stop.clone();
-        let segs = segments.clone();
-        tokio::spawn(async move {
-            let mut sampler = SpeedSampler::new(SPEED_WINDOW);
-            let mut last_snapshot: Option<Vec<Segment>> = None;
-            loop {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                tokio::time::sleep(PROGRESS_INTERVAL).await;
-                let r = done_bytes.load(Ordering::Relaxed);
-                let (speed, eta) = sampler.sample(r, total);
-                // 分段快照仅在变化时下发，避免每 tick 都传整段列表
-                let snap = {
-                    let g = segs.lock().await;
-                    g.clone()
-                };
-                let changed = last_snapshot.as_ref().map_or(true, |prev| {
-                    prev.len() != snap.len()
-                        || prev
-                            .iter()
-                            .zip(snap.iter())
-                            .any(|(a, b)| a.received != b.received || a.done != b.done)
-                });
-                let payload = if changed {
-                    last_snapshot = Some(snap.clone());
-                    Some(snap)
-                } else {
-                    None
-                };
-                sink.on_progress_ex(r, total, payload, speed, eta);
-            }
-        })
+    let (ticker_stop, ticker) =
+        spawn_ticker(sink.clone(), done_bytes.clone(), total, segments.clone());
+
+    let is_segmented = {
+        let g = segments.lock().await;
+        g.len() > 1 || g.iter().any(|s| s.start_byte != 0 || s.len() != total)
     };
 
     let mut set: JoinSet<Result<(u32, u64), (FailKind, String)>> = JoinSet::new();
@@ -318,11 +461,21 @@ pub async fn run(
         let segs = segments.clone();
         let sink2 = sink.clone();
         let max_retries = params.max_retries;
-        let limit = params.speed_limit_bps;
+        let limiter = limiter.clone();
         set.spawn(async move {
             let r = download_segment_with_retry(
-                &client, &url, &headers, &dest, &seg, cancel.clone(), max_retries, limit,
-                done_bytes.clone(), &segs,
+                &client,
+                &url,
+                &headers,
+                &dest,
+                &seg,
+                cancel,
+                max_retries,
+                &limiter,
+                done_bytes.clone(),
+                &segs,
+                Some(total),
+                is_segmented,
             )
             .await;
             match r {
@@ -351,7 +504,7 @@ pub async fn run(
                 if first_err.is_none() {
                     first_err = Some(e);
                 }
-                cancel.store(true, Ordering::SeqCst); // 一段放弃 → 整体收敛，避免半成品
+                // 一段放弃 → 整体收敛，避免半成品（只 abort 内部任务，不污染调用方取消 token）
                 set.abort_all();
                 break;
             }
@@ -362,12 +515,10 @@ pub async fn run(
     ticker_stop.store(true, Ordering::SeqCst);
     ticker.abort();
 
-    if cancel.load(Ordering::SeqCst) && first_err.is_none() {
+    if cancel.load(Ordering::SeqCst) {
         return Outcome::Cancelled;
     }
     if let Some((kind, message)) = first_err {
-        // 段任务在检查点发现取消标志 → 这里必须归到 Cancelled，
-        // 否则用户点"暂停/取消"会被显示成"失败"，且调度器不会走暂停分支
         if kind == FailKind::Cancelled {
             return Outcome::Cancelled;
         }
@@ -382,104 +533,358 @@ pub async fn run(
     }
 }
 
-/// 探测：`Range: bytes=0-0` 能拿到 206 才认为服务端支持分段。
+/// 启动独立进度 ticker（节流上报 + 分段快照仅在变化时下发）。
+fn spawn_ticker(
+    sink: Arc<dyn ProgressSink>,
+    done_bytes: Arc<AtomicU64>,
+    total: u64,
+    segs: Arc<tokio::sync::Mutex<Vec<Segment>>>,
+) -> (Arc<AtomicBool>, tokio::task::JoinHandle<()>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let handle = tokio::spawn(async move {
+        let mut sampler = SpeedSampler::new(SPEED_WINDOW);
+        let mut last_snapshot: Option<Vec<Segment>> = None;
+        loop {
+            if stop2.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(PROGRESS_INTERVAL).await;
+            let r = done_bytes.load(Ordering::Relaxed);
+            let (speed, eta) = sampler.sample(r, total);
+            let snap = {
+                let g = segs.lock().await;
+                g.clone()
+            };
+            let changed = last_snapshot.as_ref().map_or(true, |prev| {
+                prev.len() != snap.len()
+                    || prev
+                        .iter()
+                        .zip(snap.iter())
+                        .any(|(a, b)| a.received != b.received || a.done != b.done)
+            });
+            let payload = if changed {
+                last_snapshot = Some(snap.clone());
+                Some(snap)
+            } else {
+                None
+            };
+            sink.on_progress_ex(r, total, payload, speed, eta);
+        }
+    });
+    (stop, handle)
+}
+
+/// 未知总长路径：单连接流式下载到 `.part0`，以实际写入字节数作为最终 total。
+async fn run_unknown_total(
+    client: &reqwest::Client,
+    params: &DownloadParams,
+    sink: Arc<dyn ProgressSink>,
+    cancel: Arc<AtomicBool>,
+    limiter: Arc<SharedRateLimiter>,
+) -> Outcome {
+    sink.on_progress_ex(0, 0, Some(Vec::new()), 0, None);
+    sink.on_status(crate::model::TaskStatus::Downloading);
+
+    let _ = cleanup_parts(&params.dest, &params.segments).await;
+    let done_bytes = Arc::new(AtomicU64::new(0));
+    let segments = match params.segments_out.clone() {
+        Some(shared) => {
+            *shared.lock().await = Vec::new();
+            shared
+        }
+        None => Arc::new(tokio::sync::Mutex::new(Vec::new())),
+    };
+    let (ticker_stop, ticker) =
+        spawn_ticker(sink.clone(), done_bytes.clone(), 0, segments.clone());
+
+    let res = download_unknown_with_retry(
+        client,
+        &params.url,
+        &params.headers,
+        &params.dest,
+        cancel.clone(),
+        params.max_retries,
+        &limiter,
+        done_bytes.clone(),
+        &segments,
+    )
+    .await;
+
+    ticker_stop.store(true, Ordering::SeqCst);
+    ticker.abort();
+
+    match res {
+        Ok(written) => {
+            let final_seg = if written == 0 {
+                let _ = tokio::fs::remove_file(part_path(&params.dest, 0)).await;
+                Vec::new()
+            } else {
+                vec![Segment {
+                    index: 0,
+                    start_byte: 0,
+                    end_byte: written - 1,
+                    received: written,
+                    done: true,
+                }]
+            };
+            if !final_seg.is_empty() {
+                *segments.lock().await = final_seg.clone();
+            }
+            let snapshot = { segments.lock().await.clone() };
+            sink.on_progress_ex(written, written, Some(snapshot), 0, None);
+            match finalize(&params.dest, &final_seg, params.expected_sha256.as_deref(), written)
+                .await
+            {
+                Ok(sha) => Outcome::Completed {
+                    total: written,
+                    sha256: sha,
+                },
+                Err((k, m)) => Outcome::Failed { kind: k, message: m },
+            }
+        }
+        Err((kind, message)) => {
+            if kind == FailKind::Cancelled || cancel.load(Ordering::SeqCst) {
+                Outcome::Cancelled
+            } else {
+                Outcome::Failed { kind, message }
+            }
+        }
+    }
+}
+
+/// 探测：优先一次 `Range: bytes=0-0` 拿到 206 的 total/ETag/Last-Modified；
+/// 仅在该响应不足以判定（非 206、缺 total）时回退 HEAD / 普通 GET，以减少 RTT。
+///
+/// 保留对非标准 CDN 的兼容：某些 CDN 对 `Range: bytes=0-0` 回 200 且
+/// `Content-Length: 1`（仅本次响应长度）。此时按实际收到的 body 字节数判是否尊重
+/// Range，完整总长必须另取 HEAD/普通 GET 的 Content-Length。
 pub async fn probe(
     client: &reqwest::Client,
     url: &str,
     headers: &[(String, String)],
 ) -> Result<Probe, (FailKind, String)> {
-    // ---- 1) HEAD（不带 Range）拿**权威**总长 ----
-    //
-    // 为什么不能直接用后面 200 响应的 Content-Length：那只是"本次响应"的长度。
-    // 实测某些 CDN（TencentEdgeOne）对 `Range: bytes=0-0` 回 **200** 且
-    // `content-length: 1`，把它当文件大小会算出 1 字节 —— 整包只下 1 字节。
-    let head = {
-        let mut req = client.head(url);
-        for (k, v) in headers {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        match req.send().await {
-            Ok(r) if r.status().is_success() => Some(r),
-            _ => None,
-        }
-    };
-    let hv = |name: reqwest::header::HeaderName| -> Option<String> {
-        head.as_ref()
-            .and_then(|r| r.headers().get(name))
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-    };
-    let head_total = hv(CONTENT_LENGTH).and_then(|s| s.trim().parse::<u64>().ok());
-    let head_etag = hv(ETAG);
-    let head_last_modified = hv(LAST_MODIFIED);
-
-    // ---- 2) Range: bytes=0-0 探测是否**真的**按偏移返回 ----
-    let mut req = client.get(url).header(RANGE, "bytes=0-0");
-    for (k, v) in headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
+    let req = apply_headers(client.get(url).header(RANGE, "bytes=0-0"), headers);
     let resp = req.send().await.map_err(classify_reqwest)?;
     let status = resp.status();
 
     if status.as_u16() == 206 {
         let h = resp.headers();
-        // 标准 206：Content-Range 里的总长最权威，优先于 HEAD
-        let total = h
-            .get(CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.rsplit('/').next())
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .or(head_total);
-        let accept_ranges = h
-            .get(ACCEPT_RANGES)
-            .and_then(|v| v.to_str().ok())
+        let accept_ranges = header_string(h, ACCEPT_RANGES)
             .map(|s| s.to_ascii_lowercase().contains("bytes"))
             .unwrap_or(true);
+        let etag = header_string(h, ETAG);
+        let last_modified = header_string(h, LAST_MODIFIED);
+        let total = header_string(h, CONTENT_RANGE)
+            .and_then(|s| parse_content_range(&s))
+            .and_then(|cr| cr.total);
+        if let Some(total) = total {
+            return Ok(Probe {
+                supports_range: accept_ranges,
+                total: Some(total),
+                meta: ServerMeta {
+                    etag,
+                    last_modified,
+                    total: Some(total),
+                    supports_range: accept_ranges,
+                },
+            });
+        }
+        // 206 但未带可解析的 total：再回退 HEAD / 普通 GET
+        let (head_total, head_etag, head_lm) = head_metadata(client, url, headers).await;
+        let total = match head_total {
+            Some(t) => Some(t),
+            None => plain_content_length(client, url, headers).await,
+        };
         return Ok(Probe {
             supports_range: accept_ranges,
             total,
             meta: ServerMeta {
-                etag: h
-                    .get(ETAG)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_string)
-                    .or(head_etag),
-                last_modified: h
-                    .get(LAST_MODIFIED)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_string)
-                    .or(head_last_modified),
+                etag: etag.or(head_etag),
+                last_modified: last_modified.or(head_lm),
                 total,
                 supports_range: accept_ranges,
             },
         });
     }
 
-    if !status.is_success() {
-        return Err(classify_status(status.as_u16()));
+    if status.is_success() {
+        // 200：可能"忽略了 Range"，也可能"按偏移正确返回了但用错了状态码"。
+        // 判据只能是**实际收到的字节数**：请求 1 字节就只收到 1 字节 → 偏移被尊重。
+        let resp_etag = header_string(resp.headers(), ETAG);
+        let resp_lm = header_string(resp.headers(), LAST_MODIFIED);
+        let got = count_body_prefix(resp, PROBE_BODY_CAP).await;
+        let supports_range = got == 1;
+
+        // 总长一律取 HEAD；HEAD 不可用时再打一次不带 Range 的 GET 读 Content-Length
+        let (head_total, head_etag, head_lm) = head_metadata(client, url, headers).await;
+        let total = match head_total {
+            Some(t) => Some(t),
+            None => plain_content_length(client, url, headers).await,
+        };
+        return Ok(Probe {
+            supports_range,
+            total,
+            meta: ServerMeta {
+                etag: head_etag.or(resp_etag),
+                last_modified: head_lm.or(resp_lm),
+                total,
+                supports_range,
+            },
+        });
     }
 
-    // 200：可能"忽略了 Range"，也可能"按偏移正确返回了但用错了状态码"。
-    // 判据只能是**实际收到的字节数**：请求 1 字节就只收到 1 字节 → 偏移被尊重。
-    let got = count_body_prefix(resp, PROBE_BODY_CAP).await;
-    let supports_range = got == 1;
+    // 零字节文件：部分服务端对 `bytes=0-0` 回 416 + `Content-Range: bytes */0`
+    if status.as_u16() == 416 {
+        let cr_zero = header_string(resp.headers(), CONTENT_RANGE)
+            .map(|s| s.trim().eq_ignore_ascii_case("bytes */0"))
+            .unwrap_or(false);
+        let (head_total, head_etag, head_lm) = head_metadata(client, url, headers).await;
+        let total = match head_total {
+            Some(t) => Some(t),
+            None if cr_zero => Some(0),
+            None => plain_content_length(client, url, headers).await,
+        };
+        if total == Some(0) {
+            return Ok(Probe {
+                supports_range: false,
+                total: Some(0),
+                meta: ServerMeta {
+                    etag: head_etag,
+                    last_modified: head_lm,
+                    total: Some(0),
+                    supports_range: false,
+                },
+            });
+        }
+        return Err(classify_status(416));
+    }
 
-    // 总长一律取 HEAD；HEAD 不可用时再打一次不带 Range 的 GET 读 Content-Length
-    let total = match head_total {
-        Some(t) => Some(t),
-        None => plain_content_length(client, url, headers).await,
+    Err(classify_status(status.as_u16()))
+}
+
+fn has_header(headers: &[(String, String)], name: &str) -> bool {
+    headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+}
+
+/// 统一附加请求头；未显式指定时强制 `Accept-Encoding: identity`，
+/// 避免 Range 偏移对应到压缩后的字节流。
+fn apply_headers(
+    mut req: reqwest::RequestBuilder,
+    headers: &[(String, String)],
+) -> reqwest::RequestBuilder {
+    if !has_header(headers, "accept-encoding") {
+        req = req.header(ACCEPT_ENCODING, "identity");
+    }
+    for (k, v) in headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    req
+}
+
+fn header_string(
+    h: &reqwest::header::HeaderMap,
+    name: reqwest::header::HeaderName,
+) -> Option<String> {
+    h.get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// HEAD 获取权威 Content-Length 与一致性指纹（成功才返回 Some）。
+async fn head_metadata(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+) -> (Option<u64>, Option<String>, Option<String>) {
+    let req = apply_headers(client.head(url), headers);
+    match req.send().await {
+        Ok(r) if r.status().is_success() => {
+            let h = r.headers();
+            (
+                header_string(h, CONTENT_LENGTH).and_then(|s| s.trim().parse::<u64>().ok()),
+                header_string(h, ETAG),
+                header_string(h, LAST_MODIFIED),
+            )
+        }
+        _ => (None, None, None),
+    }
+}
+
+/// `Content-Range` 解析结果（`total = None` 表示 `*`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ContentRange {
+    start: u64,
+    end: u64,
+    total: Option<u64>,
+}
+
+fn parse_content_range(value: &str) -> Option<ContentRange> {
+    let value = value.trim();
+    let (unit, rest) = value.split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (range, total_part) = rest.trim().split_once('/')?;
+    let (start_s, end_s) = range.trim().split_once('-')?;
+    let start = start_s.trim().parse::<u64>().ok()?;
+    let end = end_s.trim().parse::<u64>().ok()?;
+    if start > end {
+        return None;
+    }
+    let total = match total_part.trim() {
+        "*" => None,
+        s => Some(s.parse::<u64>().ok()?),
     };
+    if let Some(t) = total {
+        if end >= t {
+            return None;
+        }
+    }
+    Some(ContentRange { start, end, total })
+}
 
-    Ok(Probe {
-        supports_range,
-        total,
-        meta: ServerMeta {
-            etag: head_etag,
-            last_modified: head_last_modified,
-            total,
-            supports_range,
-        },
-    })
+/// 严格校验 206 的 `Content-Range` start/end/total，不匹配视为协议错误。
+fn validate_segment_content_range(
+    header: Option<&str>,
+    expected_start: u64,
+    expected_end: u64,
+    expected_total: Option<u64>,
+) -> Result<(), (FailKind, String)> {
+    let raw = header.ok_or_else(|| {
+        (
+            FailKind::Protocol,
+            "206 响应缺少 Content-Range".to_string(),
+        )
+    })?;
+    let cr = parse_content_range(raw)
+        .ok_or_else(|| (FailKind::Protocol, format!("Content-Range 非法：{raw}")))?;
+    if cr.start != expected_start || cr.end != expected_end {
+        return Err((
+            FailKind::Protocol,
+            format!(
+                "Content-Range 区间不符：期望 {expected_start}-{expected_end}，实际 {}-{}",
+                cr.start, cr.end
+            ),
+        ));
+    }
+    if let Some(total) = expected_total {
+        match cr.total {
+            Some(actual) if actual == total => {}
+            other => {
+                return Err((
+                    FailKind::Protocol,
+                    format!(
+                        "Content-Range 总长不符：期望 {total}，实际 {}",
+                        other
+                            .map(|v| v.to_string())
+                            .unwrap_or_else(|| "*".to_string())
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 探测阶段最多读的响应体字节数。
@@ -505,17 +910,12 @@ async fn plain_content_length(
     url: &str,
     headers: &[(String, String)],
 ) -> Option<u64> {
-    let mut req = client.get(url);
-    for (k, v) in headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
+    let req = apply_headers(client.get(url), headers);
     let resp = req.send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    resp.headers()
-        .get(CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
+    header_string(resp.headers(), CONTENT_LENGTH)
         .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
@@ -586,11 +986,72 @@ fn temp_path(dest: &str) -> PathBuf {
     PathBuf::from(format!("{dest}.merge"))
 }
 
-fn parent_dir(dest: &str) -> &str {
-    Path::new(dest).parent().and_then(|p| p.to_str()).unwrap_or("/")
+/// 磁盘峰值预留：2x total（分段 + 合并临时文件）再加固定余量；溢出或超上限返回 None。
+fn required_disk_bytes(total: u64) -> Option<u64> {
+    if total > MAX_TOTAL_BYTES {
+        return None;
+    }
+    total.checked_mul(2)?.checked_add(DISK_MARGIN)
+}
+
+/// 从目标路径的父目录开始向上找第一个已存在的祖先目录（父目录可能尚未创建）。
+fn nearest_existing_dir(dest: &str) -> Option<PathBuf> {
+    let parent = Path::new(dest).parent();
+    let mut cur = match parent {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    loop {
+        if cur.exists() {
+            return Some(cur);
+        }
+        match cur.parent() {
+            Some(p) if p != cur.as_path() => {
+                if p.as_os_str().is_empty() {
+                    return if Path::new(".").exists() {
+                        Some(PathBuf::from("."))
+                    } else {
+                        None
+                    };
+                }
+                cur = p.to_path_buf();
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn check_disk_space(dest: &str, total: u64) -> Result<(), (FailKind, String)> {
+    if total == 0 {
+        return Ok(());
+    }
+    let Some(required) = required_disk_bytes(total) else {
+        return Err((
+            FailKind::Disk,
+            format!("文件长度异常或超出安全上限：{total}"),
+        ));
+    };
+    if let Some(dir) = nearest_existing_dir(dest) {
+        let dir_s = dir.to_string_lossy().to_string();
+        if let Some(free) = available_bytes(&dir_s) {
+            if free < required {
+                return Err((
+                    FailKind::Disk,
+                    format!(
+                        "磁盘空间不足：需要约 {}（峰值预留 2x + {}），可用 {}",
+                        human(required),
+                        human(DISK_MARGIN),
+                        human(free)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 单段下载（含续传），失败按退避策略重试。
+#[allow(clippy::too_many_arguments)]
 async fn download_segment_with_retry(
     client: &reqwest::Client,
     url: &str,
@@ -599,16 +1060,32 @@ async fn download_segment_with_retry(
     seg: &Segment,
     cancel: Arc<AtomicBool>,
     max_retries: u32,
-    limit: Option<u64>,
+    limiter: &Arc<SharedRateLimiter>,
     done_bytes: Arc<AtomicU64>,
     segs: &Arc<tokio::sync::Mutex<Vec<Segment>>>,
+    expected_total: Option<u64>,
+    is_segmented: bool,
 ) -> Result<(), (FailKind, String)> {
     let mut attempt = 0u32;
     loop {
         if cancel.load(Ordering::SeqCst) {
             return Err((FailKind::Cancelled, "已取消".into()));
         }
-        match download_segment_once(client, url, headers, dest, seg, cancel.clone(), limit, done_bytes.clone(), segs).await {
+        match download_segment_once(
+            client,
+            url,
+            headers,
+            dest,
+            seg,
+            cancel.clone(),
+            limiter,
+            done_bytes.clone(),
+            segs,
+            expected_total,
+            is_segmented,
+        )
+        .await
+        {
             Ok(()) => return Ok(()),
             Err((kind, msg)) => {
                 if kind == FailKind::Cancelled {
@@ -618,7 +1095,9 @@ async fn download_segment_with_retry(
                     return Err((kind, msg));
                 }
                 attempt += 1;
-                tokio::time::sleep(backoff_delay(attempt, seg.index)).await;
+                if !cancellable_sleep(backoff_delay(attempt, seg.index), cancel.as_ref()).await {
+                    return Err((FailKind::Cancelled, "已取消".into()));
+                }
             }
         }
     }
@@ -632,6 +1111,7 @@ pub fn backoff_delay(attempt: u32, salt: u32) -> Duration {
 }
 
 /// 单次分段传输。续传时从 `start + 已落盘` 继续，而不是整段重下。
+#[allow(clippy::too_many_arguments)]
 async fn download_segment_once(
     client: &reqwest::Client,
     url: &str,
@@ -639,9 +1119,11 @@ async fn download_segment_once(
     dest: &str,
     seg: &Segment,
     cancel: Arc<AtomicBool>,
-    limit: Option<u64>,
+    limiter: &Arc<SharedRateLimiter>,
     done_bytes: Arc<AtomicU64>,
     segs: &Arc<tokio::sync::Mutex<Vec<Segment>>>,
+    expected_total: Option<u64>,
+    is_segmented: bool,
 ) -> Result<(), (FailKind, String)> {
     let path = part_path(dest, seg.index);
     if let Some(dir) = path.parent() {
@@ -661,13 +1143,30 @@ async fn download_segment_once(
     let start = seg.start_byte + have;
     let range = format!("bytes={start}-{}", seg.end_byte);
 
-    let mut req = client.get(url).header(RANGE, range);
-    for (k, v) in headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
+    let req = apply_headers(client.get(url).header(RANGE, range), headers);
     let resp = req.send().await.map_err(classify_reqwest)?;
     let status = resp.status().as_u16();
-    if !(status == 206 || status == 200) {
+
+    if status == 206 {
+        // 严格校验 Content-Range 的 start/end/total，防止错位/旧版本内容被写入
+        let cr_header = header_string(resp.headers(), CONTENT_RANGE);
+        validate_segment_content_range(cr_header.as_deref(), start, seg.end_byte, expected_total)?;
+    } else if status == 200 {
+        // 只有"单段覆盖整文件、从 0 开始"才允许 200；start > 0 或多段场景一律拒绝。
+        let whole_file_single = !is_segmented
+            && seg.start_byte == 0
+            && have == 0
+            && expected_total == Some(seg.len());
+        if !whole_file_single {
+            return Err((
+                FailKind::Protocol,
+                format!(
+                    "分段 {} 请求 bytes={start}-{} 却收到 200（不支持 Range 或服务端变更）",
+                    seg.index, seg.end_byte
+                ),
+            ));
+        }
+    } else {
         return Err(classify_status(status));
     }
 
@@ -678,29 +1177,55 @@ async fn download_segment_once(
         .open(&path)
         .await
         .map_err(io_err)?;
-    file.seek(std::io::SeekFrom::Start(have)).await.map_err(io_err)?;
+    file.seek(std::io::SeekFrom::Start(have))
+        .await
+        .map_err(io_err)?;
 
+    let remaining = seg.len().saturating_sub(have);
     let mut written_in_call = 0u64;
     let mut last_reported = 0u64;
-    let mut throttle = RateLimiter::new(limit);
     loop {
         if cancel.load(Ordering::SeqCst) {
             let _ = file.flush().await;
             return Err((FailKind::Cancelled, "已取消".into()));
         }
-        let chunk = match tokio::time::timeout(READ_TIMEOUT, resp.chunk()).await {
-            Err(_) => return Err((FailKind::Timeout, "读取超时".into())),
-            Ok(Err(e)) => return Err(classify_reqwest(e)),
+        let chunk_res = tokio::select! {
+            _ = wait_for_cancel(&cancel) => {
+                let _ = file.flush().await;
+                return Err((FailKind::Cancelled, "已取消".into()));
+            }
+            r = tokio::time::timeout(READ_TIMEOUT, resp.chunk()) => r,
+        };
+        let chunk = match chunk_res {
+            Err(_) => {
+                let _ = file.flush().await;
+                return Err((FailKind::Timeout, "读取超时".into()));
+            }
+            Ok(Err(e)) => {
+                let _ = file.flush().await;
+                return Err(classify_reqwest(e));
+            }
             Ok(Ok(None)) => break,
             Ok(Ok(Some(c))) => c,
         };
         if chunk.is_empty() {
             continue;
         }
+        let clen = chunk.len() as u64;
+        if written_in_call > remaining || clen > remaining - written_in_call {
+            let _ = file.flush().await;
+            return Err((
+                FailKind::Protocol,
+                format!(
+                    "分段 {} 响应体超过段长：已写 {} + {clen} > {remaining}",
+                    seg.index, written_in_call
+                ),
+            ));
+        }
         file.write_all(&chunk).await.map_err(io_err)?;
-        written_in_call += chunk.len() as u64;
+        written_in_call += clen;
         // 总进度按**字节**累加（原先只在整段完成时加，导致进度条按段跳）
-        done_bytes.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        done_bytes.fetch_add(clen, Ordering::Relaxed);
         // 本段已下多少：每 SEG_REPORT_STEP 更新一次共享快照（每 chunk 加锁会拖慢下载）
         if written_in_call - last_reported >= SEG_REPORT_STEP {
             last_reported = written_in_call;
@@ -709,8 +1234,9 @@ async fn download_segment_once(
                 s.received = have + written_in_call;
             }
         }
-        if let Some(d) = throttle.consume(chunk.len() as u64) {
-            tokio::time::sleep(d).await;
+        if !limiter.wait(clen, cancel.as_ref()).await {
+            let _ = file.flush().await;
+            return Err((FailKind::Cancelled, "已取消".into()));
         }
     }
     file.flush().await.map_err(io_err)?;
@@ -724,8 +1250,155 @@ async fn download_segment_once(
             format!("分段 {} 传输不完整：{got}/{}", seg.index, seg.len()),
         ));
     }
-    let _ = written_in_call;
     Ok(())
+}
+
+/// 未知总长下载（含重试）：每次尝试截断重写 `.part0`，返回实际写入字节数。
+#[allow(clippy::too_many_arguments)]
+async fn download_unknown_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+    dest: &str,
+    cancel: Arc<AtomicBool>,
+    max_retries: u32,
+    limiter: &Arc<SharedRateLimiter>,
+    done_bytes: Arc<AtomicU64>,
+    _segs: &Arc<tokio::sync::Mutex<Vec<Segment>>>,
+) -> Result<u64, (FailKind, String)> {
+    let mut attempt = 0u32;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err((FailKind::Cancelled, "已取消".into()));
+        }
+        match download_unknown_once(
+            client,
+            url,
+            headers,
+            dest,
+            cancel.clone(),
+            limiter,
+            done_bytes.clone(),
+        )
+        .await
+        {
+            Ok(written) => return Ok(written),
+            Err((kind, msg)) => {
+                if kind == FailKind::Cancelled {
+                    return Err((kind, msg));
+                }
+                if attempt >= max_retries || !kind.is_retryable() {
+                    return Err((kind, msg));
+                }
+                attempt += 1;
+                if !cancellable_sleep(backoff_delay(attempt, 0), cancel.as_ref()).await {
+                    return Err((FailKind::Cancelled, "已取消".into()));
+                }
+            }
+        }
+    }
+}
+
+async fn download_unknown_once(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+    dest: &str,
+    cancel: Arc<AtomicBool>,
+    limiter: &Arc<SharedRateLimiter>,
+    done_bytes: Arc<AtomicU64>,
+) -> Result<u64, (FailKind, String)> {
+    let path = part_path(dest, 0);
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await.map_err(io_err)?;
+    }
+    let req = apply_headers(client.get(url), headers);
+    let resp = req.send().await.map_err(classify_reqwest)?;
+    let status = resp.status().as_u16();
+    if !(status == 200 || status == 206) {
+        return Err(classify_status(status));
+    }
+    if status == 206 {
+        if let Some(raw) = header_string(resp.headers(), CONTENT_RANGE) {
+            let cr = parse_content_range(&raw)
+                .ok_or_else(|| (FailKind::Protocol, format!("Content-Range 非法：{raw}")))?;
+            if cr.start != 0 {
+                return Err((
+                    FailKind::Protocol,
+                    format!("未知总长整文件流应从 0 开始，实际 {}", cr.start),
+                ));
+            }
+        }
+    }
+
+    let mut resp = resp;
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&path)
+        .await
+        .map_err(io_err)?;
+    let mut written = 0u64;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            let _ = file.flush().await;
+            done_bytes.fetch_sub(written, Ordering::Relaxed);
+            return Err((FailKind::Cancelled, "已取消".into()));
+        }
+        let chunk_res = tokio::select! {
+            _ = wait_for_cancel(&cancel) => {
+                let _ = file.flush().await;
+                done_bytes.fetch_sub(written, Ordering::Relaxed);
+                return Err((FailKind::Cancelled, "已取消".into()));
+            }
+            r = tokio::time::timeout(READ_TIMEOUT, resp.chunk()) => r,
+        };
+        let chunk = match chunk_res {
+            Err(_) => {
+                let _ = file.flush().await;
+                done_bytes.fetch_sub(written, Ordering::Relaxed);
+                return Err((FailKind::Timeout, "读取超时".into()));
+            }
+            Ok(Err(e)) => {
+                let _ = file.flush().await;
+                done_bytes.fetch_sub(written, Ordering::Relaxed);
+                return Err(classify_reqwest(e));
+            }
+            Ok(Ok(None)) => break,
+            Ok(Ok(Some(c))) => c,
+        };
+        if chunk.is_empty() {
+            continue;
+        }
+        let clen = chunk.len() as u64;
+        if written
+            .checked_add(clen)
+            .map_or(true, |v| v > MAX_TOTAL_BYTES)
+        {
+            let _ = file.flush().await;
+            done_bytes.fetch_sub(written, Ordering::Relaxed);
+            return Err((FailKind::Disk, "文件长度溢出或超出安全上限".into()));
+        }
+        if let Err(e) = file.write_all(&chunk).await {
+            let _ = file.flush().await;
+            done_bytes.fetch_sub(written, Ordering::Relaxed);
+            return Err(io_err(e));
+        }
+        written += clen;
+        done_bytes.fetch_add(clen, Ordering::Relaxed);
+        if !limiter.wait(clen, cancel.as_ref()).await {
+            let _ = file.flush().await;
+            done_bytes.fetch_sub(written, Ordering::Relaxed);
+            return Err((FailKind::Cancelled, "已取消".into()));
+        }
+    }
+    if let Err(e) = file.flush().await {
+        done_bytes.fetch_sub(written, Ordering::Relaxed);
+        return Err(io_err(e));
+    }
+    drop(file);
+    Ok(written)
 }
 
 /// 合并分段 → 单遍算 sha256 → 原子 rename 到目标路径。
@@ -745,16 +1418,18 @@ async fn finalize(
     let mut out = tokio::fs::File::create(&tmp).await.map_err(io_err)?;
     let mut hasher = Sha256::new();
     let mut written = 0u64;
+    // 复用单块 buffer（避免每个分段重新分配 256KiB）
+    let mut buf = vec![0u8; 256 * 1024];
 
     for s in ordered {
         let p = part_path(dest, s.index);
         let mut f = match tokio::fs::File::open(&p).await {
             Ok(f) => f,
             Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
                 return Err((FailKind::Disk, format!("分段文件缺失 {}: {e}", p.display())));
             }
         };
-        let mut buf = vec![0u8; 256 * 1024];
         loop {
             use tokio::io::AsyncReadExt;
             let n = f.read(&mut buf).await.map_err(io_err)?;
@@ -771,7 +1446,7 @@ async fn finalize(
 
     let actual = hex::encode(hasher.finalize());
 
-    if total > 0 && written != total {
+    if written != total {
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err((
             FailKind::Checksum,
@@ -806,45 +1481,6 @@ pub async fn cleanup_parts(dest: &str, segments: &[Segment]) -> Result<(), Strin
     Ok(())
 }
 
-/// 简单令牌桶限速：返回需要 sleep 的时长（None = 不需要等待）。
-struct RateLimiter {
-    limit: Option<u64>,
-    window_start: std::time::Instant,
-    window_bytes: u64,
-}
-
-impl RateLimiter {
-    fn new(limit: Option<u64>) -> Self {
-        Self {
-            limit,
-            window_start: std::time::Instant::now(),
-            window_bytes: 0,
-        }
-    }
-
-    fn consume(&mut self, bytes: u64) -> Option<Duration> {
-        let limit = self.limit?;
-        if limit == 0 {
-            return None;
-        }
-        self.window_bytes += bytes;
-        let elapsed = self.window_start.elapsed().as_secs_f64();
-        let expected = self.window_bytes as f64 / limit as f64;
-        if expected > elapsed {
-            let d = Duration::from_secs_f64(expected - elapsed);
-            self.window_start = std::time::Instant::now();
-            self.window_bytes = 0;
-            Some(d)
-        } else if elapsed > 1.0 {
-            self.window_start = std::time::Instant::now();
-            self.window_bytes = 0;
-            None
-        } else {
-            None
-        }
-    }
-}
-
 fn io_err(e: std::io::Error) -> (FailKind, String) {
     let kind = match e.kind() {
         std::io::ErrorKind::StorageFull => FailKind::Disk,
@@ -860,11 +1496,14 @@ fn classify_status(status: u16) -> (FailKind, String) {
 /// reqwest 错误 → 失败分类（区分该重试与不该重试）。
 pub fn classify_reqwest(e: reqwest::Error) -> (FailKind, String) {
     let msg = e.to_string();
-    if e.is_timeout() {
+    let lower = msg.to_ascii_lowercase();
+    if e.is_timeout() || lower.contains("timed out") || lower.contains("timeout") {
         return (FailKind::Timeout, msg);
     }
-    let lower = msg.to_ascii_lowercase();
-    if lower.contains("dns") || lower.contains("name or service not known") || lower.contains("failed to lookup") {
+    if lower.contains("dns")
+        || lower.contains("name or service not known")
+        || lower.contains("failed to lookup")
+    {
         return (FailKind::Dns, msg);
     }
     if lower.contains("certificate") || lower.contains("tls") || lower.contains("handshake") {
@@ -873,7 +1512,44 @@ pub fn classify_reqwest(e: reqwest::Error) -> (FailKind, String) {
     if e.is_connect() {
         return (FailKind::Connect, msg);
     }
+    // 响应体读取错误：reqwest 的 is_body / source 链里常是 io::Error（reset/EOF/broken pipe），
+    // 属于可重试的连接/超时错误，不能落入不可重试的 Unknown。
+    if let Some(kind) = source_io_kind(&e) {
+        return match kind {
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+                (FailKind::Timeout, msg)
+            }
+            _ => (FailKind::Connect, msg),
+        };
+    }
+    if e.is_body() {
+        return (FailKind::Connect, msg);
+    }
+    if lower.contains("connection")
+        || lower.contains("reset")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpected eof")
+        || lower.contains("incomplete")
+    {
+        return (FailKind::Connect, msg);
+    }
     (FailKind::Unknown, msg)
+}
+
+/// 遍历 error source 链，提取底层 io 错误类型或超时文案。
+fn source_io_kind(e: &reqwest::Error) -> Option<std::io::ErrorKind> {
+    let mut src: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(e);
+    while let Some(s) = src {
+        if let Some(io) = s.downcast_ref::<std::io::Error>() {
+            return Some(io.kind());
+        }
+        let m = s.to_string().to_ascii_lowercase();
+        if m.contains("timed out") || m.contains("timeout") {
+            return Some(std::io::ErrorKind::TimedOut);
+        }
+        src = s.source();
+    }
+    None
 }
 
 /// 可用磁盘空间（字节）。用 `statvfs`，不引入额外依赖。
@@ -1197,16 +1873,10 @@ mod tests {
     }
 
     #[test]
-    fn drain_status_and_rate_limiter_helpers() {
+    fn drain_status_default_sink_helper() {
         // on_status 默认实现不应阻止 sink 使用
         let s = NoopSink;
         s.on_status(TaskStatus::Connecting);
-        // 无限速时 consume 不返回等待
-        let mut rl = RateLimiter::new(None);
-        assert!(rl.consume(1 << 20).is_none());
-        // 限速时大块数据应算出等待
-        let mut rl = RateLimiter::new(Some(1024));
-        assert!(rl.consume(4096).is_some());
     }
 }
 
@@ -1308,5 +1978,808 @@ mod probe_regression_tests {
             p.supports_range,
             "实测只回了请求的 1 字节 → 偏移被尊重，应判定支持分段"
         );
+    }
+}
+
+#[cfg(test)]
+mod opt_tests {
+    use super::*;
+    use crate::model::FailKind;
+    use std::sync::atomic::AtomicUsize;
+
+    struct OptNoopSink;
+    impl ProgressSink for OptNoopSink {
+        fn on_progress(&self, _r: u64, _t: u64, _s: Option<Vec<Segment>>) {}
+    }
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("dl_opt_{tag}_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&p);
+        p
+    }
+
+    fn request_is_head(req: &str) -> bool {
+        req.starts_with("HEAD ")
+    }
+
+    fn request_range(req: &str) -> Option<(u64, Option<u64>)> {
+        let line = req
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("range:"))?;
+        let (_, val) = line.split_once(':')?;
+        let val = val.trim();
+        let rest = val
+            .strip_prefix("bytes=")
+            .or_else(|| val.strip_prefix("BYTES="))?;
+        let (a, b) = rest.split_once('-')?;
+        let start = a.trim().parse::<u64>().ok()?;
+        let end = if b.trim().is_empty() {
+            None
+        } else {
+            Some(b.trim().parse::<u64>().ok()?)
+        };
+        Some((start, end))
+    }
+
+    fn http_response(status: &str, headers: &[(&str, String)], body: &[u8]) -> Vec<u8> {
+        let mut out = format!("HTTP/1.1 {status}\r\n");
+        for (k, v) in headers {
+            out.push_str(k);
+            out.push_str(": ");
+            out.push_str(v);
+            out.push_str("\r\n");
+        }
+        out.push_str(&format!(
+            "Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        ));
+        let mut out = out.into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    async fn spawn_scripted_server<F>(handler: F) -> String
+    where
+        F: Fn(&str) -> Vec<u8> + Send + Sync + 'static,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handler = Arc::new(handler);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let handler = handler.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = match sock.read(&mut buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let resp = handler(&req);
+                    let _ = sock.write_all(&resp).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        format!("http://{addr}/file.bin")
+    }
+
+    async fn spawn_serving_body(body: Vec<u8>) -> String {
+        let total = body.len() as u64;
+        spawn_scripted_server(move |req| {
+            if request_is_head(req) {
+                return format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                )
+                .into_bytes();
+            }
+            let Some((start, end)) = request_range(req) else {
+                let mut out = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                )
+                .into_bytes();
+                out.extend_from_slice(&body);
+                return out;
+            };
+            let end = end.unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1));
+            if start > end {
+                return b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+            }
+            let slice = &body[start as usize..=end as usize];
+            let mut out = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                slice.len(), start, end, total
+            )
+            .into_bytes();
+            out.extend_from_slice(slice);
+            out
+        })
+        .await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_rate_limiter_serializes_and_updates_limit() {
+        let limiter = SharedRateLimiter::new(Some(10_000));
+        let cancel = AtomicBool::new(false);
+
+        let t0 = Instant::now();
+        let (a, b) = tokio::join!(
+            limiter.wait(1_000, &cancel),
+            limiter.wait(1_000, &cancel)
+        );
+        let elapsed = t0.elapsed();
+        assert!(a && b);
+        assert!(
+            elapsed >= Duration::from_millis(170),
+            "共享令牌桶必须串行化额度：2KB@10KB/s 约 0.2s，实际 {elapsed:?}"
+        );
+        assert!(elapsed < Duration::from_secs(2), "限速不能异常拖慢：{elapsed:?}");
+
+        limiter.set_limit(None);
+        let t1 = Instant::now();
+        assert!(limiter.wait(1_000_000, &cancel).await);
+        assert!(
+            t1.elapsed() < Duration::from_millis(100),
+            "set_limit(None) 后应立即放行"
+        );
+
+        limiter.set_limit(Some(10_000));
+        let t2 = Instant::now();
+        assert!(limiter.wait(1_000, &cancel).await);
+        assert!(
+            t2.elapsed() >= Duration::from_millis(50),
+            "set_limit(Some) 后应重新按新上限等待，实际 {:?}",
+            t2.elapsed()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_rate_limiter_wait_is_cancellable_promptly() {
+        let limiter = Arc::new(SharedRateLimiter::new(Some(1)));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let l2 = limiter.clone();
+        let c2 = cancel.clone();
+        let handle = tokio::spawn(async move { l2.wait(1_000_000, &c2).await });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let t = Instant::now();
+        cancel.store(true, Ordering::SeqCst);
+        let ok = tokio::time::timeout(Duration::from_millis(500), handle)
+            .await
+            .expect("取消必须及时唤醒限速等待")
+            .unwrap();
+        assert!(!ok, "取消的 wait 必须返回 false");
+        assert!(
+            t.elapsed() < Duration::from_millis(300),
+            "取消延迟过大：{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn shared_limiter_takes_precedence_over_per_task_limit() {
+        let body = vec![5u8; 2048];
+        let url = spawn_serving_body(body).await;
+        let dir = tmpdir("shared_override");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let shared = Arc::new(SharedRateLimiter::new(None));
+        let params = DownloadParams {
+            url,
+            dest,
+            connections: 1,
+            speed_limit_bps: Some(1), // 若被误用，2048 字节会耗时 2048s
+            shared_limiter: Some(shared),
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = tokio::time::timeout(
+            Duration::from_secs(3),
+            run(&client, &params, sink, Arc::new(AtomicBool::new(false))),
+        )
+        .await
+        .expect("shared_limiter 必须优先于 speed_limit_bps");
+        assert!(matches!(out, Outcome::Completed { .. }), "实际 {out:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_range_first_single_rtt_and_identity_encoding() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let has_identity = Arc::new(AtomicBool::new(false));
+        let hits2 = hits.clone();
+        let identity2 = has_identity.clone();
+        let url = spawn_scripted_server(move |req| {
+            hits2.fetch_add(1, Ordering::SeqCst);
+            if req.to_ascii_lowercase().contains("accept-encoding: identity") {
+                identity2.store(true, Ordering::SeqCst);
+            }
+            http_response(
+                "206 Partial Content",
+                &[
+                    ("Content-Range", "bytes 0-0/12345".to_string()),
+                    ("Accept-Ranges", "bytes".to_string()),
+                    ("ETag", "\"e1\"".to_string()),
+                    (
+                        "Last-Modified",
+                        "Wed, 21 Oct 2015 07:28:00 GMT".to_string(),
+                    ),
+                ],
+                b"X",
+            )
+        })
+        .await;
+        let client = reqwest::Client::new();
+        let p = probe(&client, &url, &[]).await.expect("探测应成功");
+        assert_eq!(p.total, Some(12345));
+        assert!(p.supports_range);
+        assert_eq!(p.meta.etag.as_deref(), Some("\"e1\""));
+        assert_eq!(
+            p.meta.last_modified.as_deref(),
+            Some("Wed, 21 Oct 2015 07:28:00 GMT")
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "206 已含 total/ETag/Last-Modified，不应再额外 HEAD（减少 RTT）"
+        );
+        assert!(
+            has_identity.load(Ordering::SeqCst),
+            "范围探测必须带 Accept-Encoding: identity"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn zero_byte_file_completes_without_fake_segment() {
+        let url = spawn_scripted_server(|req| {
+            if !request_is_head(req) && request_range(req).is_some() {
+                b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+            } else {
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n".to_vec()
+            }
+        })
+        .await;
+        let dir = tmpdir("zero");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&dest);
+        let segments_out = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 4,
+            segments_out: Some(segments_out.clone()),
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        let empty_sha = {
+            let mut h = Sha256::new();
+            h.update(b"");
+            hex::encode(h.finalize())
+        };
+        match out {
+            Outcome::Completed { total, sha256 } => {
+                assert_eq!(total, 0);
+                assert_eq!(sha256.as_deref(), Some(empty_sha.as_str()));
+            }
+            other => panic!("零字节文件应成功，实际 {other:?}"),
+        }
+        assert_eq!(std::fs::read(&dest).unwrap().len(), 0);
+        assert!(
+            segments_out.lock().await.is_empty(),
+            "零字节文件不得伪造 1 字节分段"
+        );
+        assert!(!Path::new(&format!("{dest}.part0")).exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unknown_total_uses_actual_written_bytes() {
+        let body: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+        let body_for_server = body.clone();
+        let url = spawn_scripted_server(move |req| {
+            if request_is_head(req) {
+                return b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+            }
+            let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+            for chunk in body_for_server.chunks(4096) {
+                out.extend_from_slice(format!("{:X}\r\n", chunk.len()).as_bytes());
+                out.extend_from_slice(chunk);
+                out.extend_from_slice(b"\r\n");
+            }
+            out.extend_from_slice(b"0\r\n\r\n");
+            out
+        })
+        .await;
+        let dir = tmpdir("unknown");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&dest);
+        let segments_out = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 4,
+            segments_out: Some(segments_out.clone()),
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        match out {
+            Outcome::Completed { total, .. } => {
+                assert_eq!(total, body.len() as u64, "未知总长必须按实际写入字节数收尾");
+            }
+            other => panic!("未知总长下载应成功，实际 {other:?}"),
+        }
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+        let segs = segments_out.lock().await.clone();
+        if !segs.is_empty() {
+            assert_eq!(segs.len(), 1);
+            assert_eq!(segs[0].len(), body.len() as u64);
+            assert_eq!(segs[0].end_byte, body.len() as u64 - 1);
+        }
+        assert!(
+            !(segs.len() == 1 && segs[0].len() == 1),
+            "未知总长不得伪造 1 字节分段"
+        );
+    }
+
+    #[test]
+    fn content_range_parser_and_validation_are_strict() {
+        assert_eq!(
+            parse_content_range("bytes 0-0/12345"),
+            Some(ContentRange {
+                start: 0,
+                end: 0,
+                total: Some(12345)
+            })
+        );
+        assert_eq!(
+            parse_content_range("bytes 10-19/*"),
+            Some(ContentRange {
+                start: 10,
+                end: 19,
+                total: None
+            })
+        );
+        assert!(parse_content_range("bytes 10-5/20").is_none());
+        assert!(parse_content_range("items 0-0/1").is_none());
+        assert!(parse_content_range("bytes 0-0/abc").is_none());
+        assert!(parse_content_range("bytes 0-10/10").is_none());
+
+        assert!(validate_segment_content_range(Some("bytes 100-199/1000"), 100, 199, Some(1000)).is_ok());
+        assert_eq!(
+            validate_segment_content_range(None, 0, 0, Some(10)).unwrap_err().0,
+            FailKind::Protocol
+        );
+        assert_eq!(
+            validate_segment_content_range(Some("bytes 1-9/10"), 0, 9, Some(10))
+                .unwrap_err()
+                .0,
+            FailKind::Protocol
+        );
+        assert_eq!(
+            validate_segment_content_range(Some("bytes 0-8/10"), 0, 9, Some(10))
+                .unwrap_err()
+                .0,
+            FailKind::Protocol
+        );
+        assert_eq!(
+            validate_segment_content_range(Some("bytes 0-9/11"), 0, 9, Some(10))
+                .unwrap_err()
+                .0,
+            FailKind::Protocol
+        );
+        assert_eq!(
+            validate_segment_content_range(Some("bytes 0-9/*"), 0, 9, Some(10))
+                .unwrap_err()
+                .0,
+            FailKind::Protocol
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn rejects_mismatched_content_range_without_writing() {
+        const TOTAL: u64 = 2 * 1024 * 1024;
+        let url = spawn_scripted_server(move |req| {
+            let Some((start, end)) = request_range(req) else {
+                return format!("HTTP/1.1 200 OK\r\nContent-Length: {TOTAL}\r\nConnection: close\r\n\r\n").into_bytes();
+            };
+            if start == 0 && end == Some(0) {
+                return http_response(
+                    "206 Partial Content",
+                    &[
+                        ("Content-Range", format!("bytes 0-0/{TOTAL}")),
+                        ("Accept-Ranges", "bytes".to_string()),
+                    ],
+                    b"X",
+                );
+            }
+            let end = end.unwrap_or(TOTAL - 1);
+            format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: 0\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                start + 1,
+                end,
+                TOTAL
+            )
+            .into_bytes()
+        })
+        .await;
+        let dir = tmpdir("bad_cr");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&dest);
+        let _ = std::fs::remove_file(format!("{dest}.part0"));
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 1,
+            max_retries: 0,
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        match out {
+            Outcome::Failed { kind, .. } => assert_eq!(kind, FailKind::Protocol),
+            other => panic!("Content-Range 不符应协议失败，实际 {other:?}"),
+        }
+        assert!(!Path::new(&dest).exists());
+        assert!(!Path::new(&format!("{dest}.part0")).exists(), "校验失败前不得写入");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn rejects_200_in_segmented_download_without_writing() {
+        const TOTAL: u64 = 2 * 1024 * 1024;
+        let url = spawn_scripted_server(move |req| {
+            if let Some((start, end)) = request_range(req) {
+                if start == 0 && end == Some(0) {
+                    return http_response(
+                        "206 Partial Content",
+                        &[
+                            ("Content-Range", format!("bytes 0-0/{TOTAL}")),
+                            ("Accept-Ranges", "bytes".to_string()),
+                        ],
+                        b"X",
+                    );
+                }
+            }
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {TOTAL}\r\nConnection: close\r\n\r\n").into_bytes()
+        })
+        .await;
+        let dir = tmpdir("reject_200_seg");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        for i in 0..2 {
+            let _ = std::fs::remove_file(format!("{dest}.part{i}"));
+        }
+        let _ = std::fs::remove_file(&dest);
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 2,
+            max_retries: 0,
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        match out {
+            Outcome::Failed { kind, .. } => assert_eq!(kind, FailKind::Protocol),
+            other => panic!("分段场景收到 200 必须拒绝，实际 {other:?}"),
+        }
+        assert!(!Path::new(&dest).exists());
+        for i in 0..2 {
+            assert!(
+                !Path::new(&format!("{dest}.part{i}")).exists(),
+                "被拒绝的 200 响应不得写入 part{i}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn rejects_200_on_nonzero_range_start_and_preserves_part() {
+        const TOTAL: u64 = 2 * 1024 * 1024;
+        let url = spawn_scripted_server(move |req| {
+            if let Some((start, end)) = request_range(req) {
+                if start == 0 && end == Some(0) {
+                    return http_response(
+                        "206 Partial Content",
+                        &[
+                            ("Content-Range", format!("bytes 0-0/{TOTAL}")),
+                            ("Accept-Ranges", "bytes".to_string()),
+                        ],
+                        b"X",
+                    );
+                }
+            }
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {TOTAL}\r\nConnection: close\r\n\r\n").into_bytes()
+        })
+        .await;
+        let dir = tmpdir("reject_200_resume");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let part0 = format!("{dest}.part0");
+        std::fs::write(&part0, vec![9u8; 1024]).unwrap();
+        let _ = std::fs::remove_file(&dest);
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 1,
+            max_retries: 0,
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        match out {
+            Outcome::Failed { kind, .. } => assert_eq!(kind, FailKind::Protocol),
+            other => panic!("start>0 收到 200 必须拒绝，实际 {other:?}"),
+        }
+        assert!(!Path::new(&dest).exists());
+        assert_eq!(
+            std::fs::metadata(&part0).unwrap().len(),
+            1024,
+            "被拒绝的 200 不得覆盖已有分段数据"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn response_body_overflowing_segment_is_rejected() {
+        const TOTAL: u64 = 2 * 1024 * 1024;
+        let body: Vec<u8> = vec![6u8; (TOTAL / 2 + 10) as usize];
+        let url = spawn_scripted_server(move |req| {
+            let Some((start, end)) = request_range(req) else {
+                return format!("HTTP/1.1 200 OK\r\nContent-Length: {TOTAL}\r\nConnection: close\r\n\r\n").into_bytes();
+            };
+            if start == 0 && end == Some(0) {
+                return http_response(
+                    "206 Partial Content",
+                    &[
+                        ("Content-Range", format!("bytes 0-0/{TOTAL}")),
+                        ("Accept-Ranges", "bytes".to_string()),
+                    ],
+                    b"X",
+                );
+            }
+            let end = end.unwrap_or(TOTAL - 1);
+            // 声明正确的 Content-Range，但响应体故意比段长多 10 字节
+            let mut out = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{TOTAL}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .into_bytes();
+            out.extend_from_slice(&body);
+            out
+        })
+        .await;
+        let dir = tmpdir("overflow_seg");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        for i in 0..2 {
+            let _ = std::fs::remove_file(format!("{dest}.part{i}"));
+        }
+        let _ = std::fs::remove_file(&dest);
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 2,
+            max_retries: 0,
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        match out {
+            Outcome::Failed { kind, .. } => assert_eq!(kind, FailKind::Protocol),
+            other => panic!("响应体超过段长必须协议失败，实际 {other:?}"),
+        }
+        assert!(!Path::new(&dest).exists());
+        for i in 0..2 {
+            let p = format!("{dest}.part{i}");
+            if let Ok(m) = std::fs::metadata(&p) {
+                assert!(
+                    m.len() <= TOTAL / 2,
+                    "part{i} 写入不得超过段长，实际 {}",
+                    m.len()
+                );
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn truncated_body_error_is_classified_retryable() {
+        const TOTAL: u64 = 2 * 1024 * 1024;
+        let url = spawn_scripted_server(move |req| {
+            let Some((start, end)) = request_range(req) else {
+                return format!("HTTP/1.1 200 OK\r\nContent-Length: {TOTAL}\r\nConnection: close\r\n\r\n").into_bytes();
+            };
+            if start == 0 && end == Some(0) {
+                return http_response(
+                    "206 Partial Content",
+                    &[
+                        ("Content-Range", format!("bytes 0-0/{TOTAL}")),
+                        ("Accept-Ranges", "bytes".to_string()),
+                    ],
+                    b"X",
+                );
+            }
+            // 声明完整长度但与 Content-Range 匹配，只发一小段后断开 → body 读取错误
+            let mut out = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {TOTAL}\r\nContent-Range: bytes 0-{}/{TOTAL}\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                TOTAL - 1
+            )
+            .into_bytes();
+            out.extend_from_slice(&vec![1u8; 1024]);
+            out
+        })
+        .await;
+        let dir = tmpdir("truncated");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&dest);
+        let _ = std::fs::remove_file(format!("{dest}.part0"));
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 1,
+            max_retries: 0,
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        match out {
+            Outcome::Failed { kind, message } => {
+                assert_ne!(kind, FailKind::Unknown, "body 错误不能落入 Unknown：{message}");
+                assert!(
+                    matches!(kind, FailKind::Connect | FailKind::Timeout),
+                    "body 读取错误应归为可重试的 Connect/Timeout，实际 {kind:?}: {message}"
+                );
+                assert!(kind.is_retryable());
+            }
+            other => panic!("截断响应应失败，实际 {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_during_rate_limit_wait_is_prompt() {
+        let body = vec![1u8; 2 * 1024 * 1024];
+        let url = spawn_serving_body(body).await;
+        let dir = tmpdir("cancel_rl");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&dest);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel2 = cancel.clone();
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 1,
+            speed_limit_bps: Some(1024),
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let handle =
+            tokio::spawn(async move { run(&client, &params, sink, cancel2).await });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let t = Instant::now();
+        cancel.store(true, Ordering::SeqCst);
+        let out = tokio::time::timeout(Duration::from_millis(900), handle)
+            .await
+            .expect("限速等待中的取消必须及时")
+            .unwrap();
+        assert!(matches!(out, Outcome::Cancelled), "实际 {out:?}");
+        assert!(
+            t.elapsed() < Duration::from_millis(400),
+            "取消延迟过大：{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_during_retry_backoff_is_prompt() {
+        const TOTAL: u64 = 2 * 1024 * 1024;
+        let segment_hits = Arc::new(AtomicUsize::new(0));
+        let hits2 = segment_hits.clone();
+        let url = spawn_scripted_server(move |req| {
+            let Some((start, end)) = request_range(req) else {
+                return format!("HTTP/1.1 200 OK\r\nContent-Length: {TOTAL}\r\nConnection: close\r\n\r\n").into_bytes();
+            };
+            if start == 0 && end == Some(0) {
+                return http_response(
+                    "206 Partial Content",
+                    &[
+                        ("Content-Range", format!("bytes 0-0/{TOTAL}")),
+                        ("Accept-Ranges", "bytes".to_string()),
+                    ],
+                    b"X",
+                );
+            }
+            hits2.fetch_add(1, Ordering::SeqCst);
+            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        })
+        .await;
+        let dir = tmpdir("cancel_backoff");
+        let dest = dir.join("out.bin").to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&dest);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel2 = cancel.clone();
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 1,
+            max_retries: 4,
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let handle =
+            tokio::spawn(async move { run(&client, &params, sink, cancel2).await });
+        // 等首轮分段请求失败并进入退避
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while segment_hits.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(segment_hits.load(Ordering::SeqCst) > 0, "应已尝试过分段请求");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let t = Instant::now();
+        cancel.store(true, Ordering::SeqCst);
+        let out = tokio::time::timeout(Duration::from_millis(500), handle)
+            .await
+            .expect("退避中的取消必须及时")
+            .unwrap();
+        assert!(matches!(out, Outcome::Cancelled), "实际 {out:?}");
+        assert!(
+            t.elapsed() < Duration::from_millis(300),
+            "退避取消失效：{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn nested_dest_creates_parents_after_ancestor_disk_check() {
+        let body = vec![4u8; 2 * 1024 * 1024];
+        let url = spawn_serving_body(body.clone()).await;
+        let dir = tmpdir("nested");
+        let nested_dir = dir.join("a/b/c");
+        let _ = std::fs::remove_dir_all(&nested_dir);
+        let dest = nested_dir.join("out.bin").to_string_lossy().to_string();
+        let params = DownloadParams {
+            url,
+            dest: dest.clone(),
+            connections: 2,
+            ..Default::default()
+        };
+        let client = reqwest::Client::new();
+        let sink: Arc<dyn ProgressSink> = Arc::new(OptNoopSink);
+        let out = run(&client, &params, sink, Arc::new(AtomicBool::new(false))).await;
+        assert!(matches!(out, Outcome::Completed { .. }), "实际 {out:?}");
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+    }
+
+    #[test]
+    fn disk_requirement_covers_peak_and_rejects_overflow() {
+        assert_eq!(
+            required_disk_bytes(100),
+            Some(100 * 2 + (16 << 20)),
+            "峰值预检应按 2x total + 余量"
+        );
+        assert_eq!(
+            required_disk_bytes(0),
+            Some(16 << 20)
+        );
+        assert!(required_disk_bytes(u64::MAX).is_none());
+        assert!(required_disk_bytes((1u64 << 63) + 1).is_none());
+        assert!(required_disk_bytes(MAX_TOTAL_BYTES + 1).is_none());
+        assert!(required_disk_bytes(MAX_TOTAL_BYTES).is_some());
+
+        let dir = tmpdir("ancestor");
+        let nested = dir.join("missing/one/two/out.bin");
+        let anc = nearest_existing_dir(&nested.to_string_lossy()).unwrap();
+        assert!(anc.exists());
+        assert!(!anc.ends_with("two"));
+        assert!(!anc.ends_with("missing"));
+
+        let err = check_disk_space(&nested.to_string_lossy(), u64::MAX).unwrap_err();
+        assert_eq!(err.0, FailKind::Disk);
     }
 }

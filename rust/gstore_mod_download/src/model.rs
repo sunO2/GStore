@@ -87,16 +87,25 @@ pub enum FailKind {
 }
 
 impl FailKind {
-    /// 是否值得自动重试。
+    /// 是否值得在引擎的单段重试循环里自动重试。
+    ///
+    /// 这里的语义与引擎实际行为对齐：只有瞬时性传输错误会在
+    /// `download_segment_with_retry` 内按退避自动重试。`ServerChanged` 与
+    /// `Checksum` 发生在整任务收尾/一致性检查阶段，调度器不会自动重派任务，
+    /// 必须由用户显式 `retry`/`restart`（且 `ServerChanged` 需要整体重下），
+    /// 因此不能标记为可自动重试。
     pub fn is_retryable(&self) -> bool {
         match self {
             FailKind::Http { status } => {
                 *status == 408 || *status == 425 || *status == 429 || *status >= 500
             }
             FailKind::Connect | FailKind::Dns | FailKind::Tls | FailKind::Timeout => true,
-            FailKind::ServerChanged => true, // 重试会走"整体重下"分支
-            FailKind::Checksum => true,      // 重试会走"重新校验/重下分段"
-            FailKind::Disk | FailKind::Cancelled | FailKind::Protocol | FailKind::Unknown => false,
+            FailKind::ServerChanged
+            | FailKind::Checksum
+            | FailKind::Disk
+            | FailKind::Cancelled
+            | FailKind::Protocol
+            | FailKind::Unknown => false,
         }
     }
 
@@ -384,17 +393,33 @@ mod tests {
 
     #[test]
     fn retryable_classification_is_conservative() {
-        // 可重试
+        // 可重试（段级瞬时错误）
         assert!(FailKind::Http { status: 500 }.is_retryable());
+        assert!(FailKind::Http { status: 503 }.is_retryable());
         assert!(FailKind::Http { status: 429 }.is_retryable());
         assert!(FailKind::Http { status: 408 }.is_retryable());
+        assert!(FailKind::Http { status: 425 }.is_retryable());
         assert!(FailKind::Timeout.is_retryable());
         assert!(FailKind::Connect.is_retryable());
+        assert!(FailKind::Dns.is_retryable());
+        assert!(FailKind::Tls.is_retryable());
         // 不可重试（重试也没用或不该自动做）
+        assert!(!FailKind::Http { status: 400 }.is_retryable());
         assert!(!FailKind::Http { status: 403 }.is_retryable());
         assert!(!FailKind::Http { status: 404 }.is_retryable());
         assert!(!FailKind::Disk.is_retryable());
         assert!(!FailKind::Cancelled.is_retryable());
+        assert!(!FailKind::Protocol.is_retryable());
+        assert!(!FailKind::Unknown.is_retryable());
+        // 这些发生在整任务阶段，调度器不会自动重试，需显式 retry/restart
+        assert!(
+            !FailKind::ServerChanged.is_retryable(),
+            "server change requires an explicit full re-download"
+        );
+        assert!(
+            !FailKind::Checksum.is_retryable(),
+            "checksum failure must not replay the same bad data automatically"
+        );
     }
 
     #[test]

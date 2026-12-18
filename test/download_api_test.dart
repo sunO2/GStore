@@ -8,6 +8,11 @@ rust.DownloadTaskDto _dto({
   int id = 1,
   String status = 'running',
   String? error,
+  int retries = 0,
+  String? kind = 'app',
+  String? resourceId = 'com.example.app',
+  String? resourceVersion = '1.2.3',
+  String? expectedSha256,
 }) =>
     rust.DownloadTaskDto(
       id: id,
@@ -17,9 +22,9 @@ rust.DownloadTaskDto _dto({
       appName: 'Example',
       version: '1.2.3',
       fileName: 'example.apk',
-      kind: 'app',
-      resourceId: 'com.example.app',
-      resourceVersion: '1.2.3',
+      kind: kind,
+      resourceId: resourceId,
+      resourceVersion: resourceVersion,
       url: 'https://example.test/example.apk',
       destPath: '/tmp/example.apk',
       status: status,
@@ -28,11 +33,11 @@ rust.DownloadTaskDto _dto({
       speedBps: 2,
       etaSec: 5,
       segmentsJson: null,
-      retries: 0,
+      retries: retries,
       serverMeta: null,
       priority: 0,
       headersJson: null,
-      expectedSha256: null,
+      expectedSha256: expectedSha256,
       installAfterDownload: true,
       error: error,
       lastStartedAt: 7,
@@ -168,5 +173,40 @@ void main() {
 
     expect(task.status, DownloadStatusEnum.paused);
     expect(task.error, 'mystery');
+  });
+
+  test('download_api toDownloadTask maps DTO metadata fields', () {
+    final task = toDownloadTask(_dto(
+      retries: 3,
+      kind: 'app',
+      resourceId: 'com.example.app',
+      resourceVersion: '9.9.9',
+      expectedSha256: 'deadbeef',
+    ));
+
+    expect(task.retries, 3);
+    expect(task.kind, 'app');
+    expect(task.resourceId, 'com.example.app');
+    expect(task.resourceVersion, '9.9.9');
+    expect(task.expectedSha256, 'deadbeef');
+    // 推送/查询补充的字段在 DTO 映射时保持为空
+    expect(task.actualSha256, isNull);
+    expect(task.failKind, isNull);
+    expect(task.queueReason, isNull);
+  });
+
+  test('download_api toDownloadTask uses empty defaults for nullable metadata',
+      () {
+    final task = toDownloadTask(_dto(
+      kind: null,
+      resourceId: null,
+      resourceVersion: null,
+    ));
+
+    expect(task.retries, 0);
+    expect(task.kind, '');
+    expect(task.resourceId, '');
+    expect(task.resourceVersion, '');
+    expect(task.expectedSha256, isNull);
   });
 }

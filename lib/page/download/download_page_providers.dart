@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show compute, debugPrint, visibleForTesting;
+    show compute, debugPrint, listEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/catalog/catalog_facade.dart';
@@ -21,6 +21,8 @@ final downloadCatalogFacadeProvider = Provider<CatalogFacade>((ref) {
   return CatalogFacade.instance;
 });
 
+const Object _stateUnset = Object();
+
 /// 下载管理页聚合状态（不可变）。
 class DownloadPageState {
   /// 当前筛选类型
@@ -39,12 +41,48 @@ class DownloadPageState {
   /// 应用信息缓存（appId → AppInfo?；避免列表滚动时重复查询数据库）
   final Map<String, AppInfo?> appInfoCache;
 
+  /// 是否正在加载（首次加载骨架/loading 用）
+  final bool isLoading;
+
+  /// 是否至少完成过一次加载（手工构造状态默认 `true`，Provider 初始 `false`）
+  final bool hasLoaded;
+
+  /// 最近一次加载失败的错误信息；成功加载后清空。
+  final String? errorMessage;
+
+  /// 批量操作（暂停全部/重试全部/清理/清空等）是否进行中。
+  final bool batchBusy;
+
+  /// 派生缓存：整页概览（英雄卡消费）。
+  final DownloadOverview? overviewCache;
+
+  /// 派生缓存：筛选计数。
+  final Map<DownloadFilter, int>? filterCountsCache;
+
+  /// 派生缓存：按分组 key 的聚合摘要。
+  final Map<String, DownloadGroupSummary>? groupSummariesCache;
+
+  /// 派生缓存：筛选后分组的 key 顺序。
+  final List<String> orderedGroupKeys;
+
+  /// 派生缓存：筛选后分组 key → 任务列表。
+  final Map<String, List<DownloadTask>> groupsByKey;
+
   const DownloadPageState({
     this.filter = DownloadFilter.all,
     this.groups = const [],
     this.latestGroups = const [],
     this.missingFileIds = const {},
     this.appInfoCache = const {},
+    this.isLoading = false,
+    this.hasLoaded = true,
+    this.errorMessage,
+    this.batchBusy = false,
+    this.overviewCache,
+    this.filterCountsCache,
+    this.groupSummariesCache,
+    this.orderedGroupKeys = const [],
+    this.groupsByKey = const {},
   });
 
   DownloadPageState copyWith({
@@ -53,6 +91,15 @@ class DownloadPageState {
     List<List<DownloadTask>>? latestGroups,
     Set<int>? missingFileIds,
     Map<String, AppInfo?>? appInfoCache,
+    bool? isLoading,
+    bool? hasLoaded,
+    Object? errorMessage = _stateUnset,
+    bool? batchBusy,
+    Object? overviewCache = _stateUnset,
+    Object? filterCountsCache = _stateUnset,
+    Object? groupSummariesCache = _stateUnset,
+    List<String>? orderedGroupKeys,
+    Map<String, List<DownloadTask>>? groupsByKey,
   }) {
     return DownloadPageState(
       filter: filter ?? this.filter,
@@ -60,11 +107,73 @@ class DownloadPageState {
       latestGroups: latestGroups ?? this.latestGroups,
       missingFileIds: missingFileIds ?? this.missingFileIds,
       appInfoCache: appInfoCache ?? this.appInfoCache,
+      isLoading: isLoading ?? this.isLoading,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
+      errorMessage: identical(errorMessage, _stateUnset)
+          ? this.errorMessage
+          : errorMessage as String?,
+      batchBusy: batchBusy ?? this.batchBusy,
+      overviewCache: identical(overviewCache, _stateUnset)
+          ? this.overviewCache
+          : overviewCache as DownloadOverview?,
+      filterCountsCache: identical(filterCountsCache, _stateUnset)
+          ? this.filterCountsCache
+          : filterCountsCache as Map<DownloadFilter, int>?,
+      groupSummariesCache: identical(groupSummariesCache, _stateUnset)
+          ? this.groupSummariesCache
+          : groupSummariesCache as Map<String, DownloadGroupSummary>?,
+      orderedGroupKeys: orderedGroupKeys ?? this.orderedGroupKeys,
+      groupsByKey: groupsByKey ?? this.groupsByKey,
     );
   }
 
   /// 同步读取缓存中的应用信息（缓存未命中返回 null，view 显示默认图标）
   AppInfo? cachedAppInfo(String appId) => appInfoCache[appId];
+
+  /// 分组 key 列表（缓存缺失时从 [groups] 回退计算）。
+  List<String> get effectiveGroupKeys {
+    if (orderedGroupKeys.isNotEmpty) return orderedGroupKeys;
+    final keys = <String>[];
+    for (final group in groups) {
+      if (group.isNotEmpty) keys.add(downloadGroupKey(group.first));
+    }
+    return keys;
+  }
+
+  /// 按分组 key 取筛选后的任务列表（缓存缺失时回退扫描 [groups]）。
+  List<DownloadTask> groupFor(String key) {
+    final cached = groupsByKey[key];
+    if (cached != null) return cached;
+    for (final group in groups) {
+      if (group.isNotEmpty && downloadGroupKey(group.first) == key) {
+        return group;
+      }
+    }
+    return const <DownloadTask>[];
+  }
+
+  /// 整页概览（缓存缺失时从原始分组回退计算）。
+  DownloadOverview get effectiveOverview {
+    final cached = overviewCache;
+    if (cached != null) return cached;
+    final source = latestGroups.isNotEmpty ? latestGroups : groups;
+    return summarizeOverview(source);
+  }
+
+  /// 筛选计数（缓存缺失时从原始分组回退计算）。
+  Map<DownloadFilter, int> get effectiveFilterCounts {
+    final cached = filterCountsCache;
+    if (cached != null) return cached;
+    final source = latestGroups.isNotEmpty ? latestGroups : groups;
+    return computeFilterCounts(source);
+  }
+
+  /// 分组聚合摘要（缓存缺失时从 [groupFor] 回退计算）。
+  DownloadGroupSummary groupSummaryFor(String key) {
+    final cached = groupSummariesCache?[key];
+    if (cached != null) return cached;
+    return summarizeGroup(groupFor(key), missingFileIds);
+  }
 }
 
 /// 下载管理页控制器（Riverpod 版，替代原 GetxController）。
@@ -98,24 +207,44 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
   /// 叠加成重载风暴。
   bool _loadInFlight = false;
   bool _reloadPending = false;
+  bool _reloadPendingForce = false;
 
   /// `_refreshMissingFiles` 上次扫描的「已完成任务签名」；未变化则跳过整轮扫描。
   String? _missingScanKey;
 
-  /// 应用信息并发加载中集合（防同一应用重复查询）
-  final Set<String> _appInfoLoading = {};
+  /// 应用信息并发加载中 Future（同一 appId 并发调用共享同一次查询）。
+  final Map<String, Future<({AppInfo? info, bool cacheable})>> _appInfoLoading =
+      {};
+
+  /// 已销毁标记：异步任务完成后不得再写 state。
+  bool _disposed = false;
+
+  /// 任务 id → (分组下标, 组内下标) 位置索引，供 `_onTaskUpdate` O(1) 定位。
+  Map<int, (int, int)> _taskPositions = {};
+
+  /// appInfoCache 上限（超出时淘汰最早写入项）。
+  static const int _maxAppInfoCache = 200;
+
+  /// 批量动作受控并发度。
+  static const int _batchConcurrency = 4;
+
+  /// 应用信息预取受控并发度。
+  static const int _appInfoConcurrency = 4;
 
   @override
   DownloadPageState build() {
     // 打开下载页也是「该把全局 watcher 拉起来」的触发点：它会经 watchAll()
     // 装配通知与自动安装，而不必在冷启动的模块注册阶段就加载下载内核。
     DownloadTaskWatcher.instance.start(RustDownloadService.instance);
+    _disposed = false;
     ref.onDispose(() {
+      _disposed = true;
       _reloadTimer?.cancel();
+      _reloadTimer = null;
       _watchSub?.cancel();
       _watchSub = null;
     });
-    return const DownloadPageState();
+    return const DownloadPageState(hasLoaded: false);
   }
 
   /// 页面挂载后加载任务（view initState 调用，等价原 onReady）。
@@ -124,23 +253,33 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     // 页面每次挂载都强制重扫「已完成文件是否存在」：缓存管理页等外部删除后
     // 回到本页要能立刻显示「已删除」；其后的调用再按签名跳过重复扫描。
     _missingScanKey = null;
-    await loadTasks();
+    await loadTasks(force: true);
   }
 
-  /// 应用筛选条件到分组列表
+  /// 应用筛选条件到分组列表（未变化时复用原组列表引用）。
   List<List<DownloadTask>> _applyFilter(
     List<List<DownloadTask>> groups,
     DownloadFilter filter,
   ) {
     if (filter == DownloadFilter.all) return groups;
 
-    return groups
-        .map((group) =>
-            group.where((item) => matchesFilter(item, filter)).toList())
-        .where((group) => group.isNotEmpty)
-        .toList();
+    final out = <List<DownloadTask>>[];
+    for (final group in groups) {
+      if (group.isEmpty) continue;
+      var allMatch = true;
+      final filtered = <DownloadTask>[];
+      for (final item in group) {
+        if (matchesFilter(item, filter)) {
+          filtered.add(item);
+        } else {
+          allMatch = false;
+        }
+      }
+      if (filtered.isEmpty) continue;
+      out.add(allMatch ? group : filtered);
+    }
+    return out;
   }
-
 
   /// 任务列表的数据源统一走服务接口。
   ///
@@ -156,42 +295,65 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     return svc.listTasks();
   }
 
-  /// 从新管线仓库加载全部任务并重建分组
-  Future<void> loadTasks() async {
+  String _formatLoadError(Object error) {
+    if (error is DownloadModuleUnavailableException) {
+      return error.userMessage;
+    }
+    return '下载列表加载失败：$error';
+  }
+
+  /// 从新管线仓库加载全部任务并重建分组。
+  ///
+  /// [force] 用于下拉刷新/重试；已加载后普通刷新不会重复进入 loading 状态。
+  Future<void> loadTasks({bool force = false}) async {
+    if (_disposed) return;
     // 合并并发加载：watch 首帧、动作后刷新、debounce 重载可能同时到达；进行中
     // 只记一次待跑，避免叠加成重载风暴。
     if (_loadInFlight) {
       _reloadPending = true;
+      _reloadPendingForce = _reloadPendingForce || force;
       return;
     }
     _loadInFlight = true;
+    final firstLoad = !state.hasLoaded;
+    if (firstLoad && !state.isLoading) {
+      _publish(state.copyWith(isLoading: true, errorMessage: null));
+    }
     try {
       List<DownloadTask> tasks;
       try {
         tasks = await _allTasks();
       } catch (e) {
         debugPrint('下载列表加载失败: $e');
+        if (!_disposed) {
+          _publish(
+            state.copyWith(
+              isLoading: false,
+              errorMessage: _formatLoadError(e),
+            ),
+          );
+        }
         return;
       }
+      if (_disposed) return;
       // 按创建时间倒序（与原 DAO createTime DESC 一致）
-      tasks.sort((a, b) {
-        // 方案 B：按「最后一次开始时间」置顶（重试/重新下载会刷新它，且**跨重启保留**）；
-        // 从未开始过的回落到创建时间
-        // createdAt 是 DateTime，lastStartedAt 是毫秒 → 统一成毫秒再比
-        final ta = a.lastStartedAt > 0
-            ? a.lastStartedAt
-            : a.createdAt.millisecondsSinceEpoch;
-        final tb = b.lastStartedAt > 0
-            ? b.lastStartedAt
-            : b.createdAt.millisecondsSinceEpoch;
-        return tb.compareTo(ta);
-      });
-      // 诊断：打印排序键，用于定位"继续任务被置顶"。
-      // last==created → 继续没有改时间（该任务本来就在最前）；
-      // last> created → 有路径在刷新"最后开始时间"，据此就能定位。
-      debugPrint('下载排序键: ${tasks.take(6).map((t) => '#${t.id} last=${t.lastStartedAt} '
-          'created=${t.createdAt.millisecondsSinceEpoch} ${t.status.name}').join(' | ')}');
-      _buildGroups(tasks);
+      tasks.sort(_compareTasksForDisplay);
+      final grouped = <String, List<DownloadTask>>{};
+      for (final item in tasks) {
+        final key = downloadGroupKey(item);
+        (grouped[key] ??= <DownloadTask>[]).add(item);
+      }
+      final rawLatest = grouped.values.toList(growable: false);
+      final previousLatest = state.latestGroups;
+      final base = state.copyWith(
+        isLoading: false,
+        hasLoaded: true,
+        errorMessage: null,
+      );
+      _publish(_composeDataState(base, latestGroups: rawLatest));
+      if (!identical(previousLatest, state.latestGroups)) {
+        _rebuildTaskPositions(state.latestGroups);
+      }
       _ensureWatchSubscription();
       // 预取应用信息（异步，不阻塞 UI）
       unawaited(_prefetchAppInfos(state.latestGroups));
@@ -199,9 +361,11 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
       unawaited(_refreshMissingFiles(tasks));
     } finally {
       _loadInFlight = false;
-      if (_reloadPending) {
+      if (_reloadPending && !_disposed) {
+        final pendingForce = _reloadPendingForce;
         _reloadPending = false;
-        unawaited(loadTasks());
+        _reloadPendingForce = false;
+        unawaited(loadTasks(force: pendingForce));
       }
     }
   }
@@ -212,6 +376,7 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
   /// 不在 UI isolate 上堆叠回调；且当「已完成任务签名」(id + 路径) 与上次一致
   /// 时整轮跳过，避免每次 loadTasks 都重扫磁盘。
   Future<void> _refreshMissingFiles(List<DownloadTask> tasks) async {
+    if (_disposed) return;
     final completed = <DownloadTask>[];
     for (final t in tasks) {
       if (t.id != null && t.status == DownloadStatusEnum.completed) {
@@ -225,61 +390,209 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     _missingScanKey = key;
 
     if (completed.isEmpty) {
-      if (state.missingFileIds.isNotEmpty) {
-        state = state.copyWith(missingFileIds: const {});
-      }
+      _setMissingFileIds(const <int>{});
       return;
     }
 
-    final entries = completed
-        .map((t) => (t.id!, t.filePath))
-        .toList(growable: false);
+    final entries =
+        completed.map((t) => (t.id!, t.filePath)).toList(growable: false);
     // 磁盘扫描在独立 isolate 批量执行（生产默认），避免 UI isolate 上逐任务
     // File.exists 回调堆叠。测试可注入同步实现，去掉 isolate 调度时序依赖。
     final missing = await DownloadManagerNotifier.scanMissingFiles(entries);
-    final prev = state.missingFileIds;
-    final same = prev.length == missing.length && prev.containsAll(missing);
-    if (!same) {
-      state = state.copyWith(missingFileIds: missing);
-    }
+    if (_disposed) return;
+    _setMissingFileIds(missing);
   }
 
-  /// 核对单个已完成任务的文件存在性，同步 [missingFileIds]。
+  /// 核对单个已完成任务的文件存在性，同步 [missingFileIds]（无变化不发布 state）。
   Future<void> _checkSingleFilePresence(DownloadTask task) async {
+    if (_disposed) return;
     final id = task.id;
     if (id == null) return;
+    bool exists;
     try {
-      final exists = await File(task.filePath).exists();
-      final next = Set<int>.from(state.missingFileIds);
-      if (exists) {
-        next.remove(id);
-      } else {
-        next.add(id);
-      }
-      state = state.copyWith(missingFileIds: next);
+      exists = await File(task.filePath).exists();
     } catch (_) {
-      final next = Set<int>.from(state.missingFileIds)..add(id);
-      state = state.copyWith(missingFileIds: next);
+      exists = false;
+    }
+    if (_disposed) return;
+    final prev = state.missingFileIds;
+    if (exists) {
+      if (!prev.contains(id)) return;
+      final next = Set<int>.from(prev)..remove(id);
+      _setMissingFileIds(next);
+    } else {
+      if (prev.contains(id)) return;
+      final next = Set<int>.from(prev)..add(id);
+      _setMissingFileIds(next);
     }
   }
 
-  /// 由全量任务构建分组并发布。
-  ///
-  /// 数据未变化时**不替换 state**：Riverpod 只在 state 引用变化时通知，整体替换
-  /// 会让列表每 tick 重建一次。这里先比较分组，内容一致直接返回。
-  void _buildGroups(List<DownloadTask> tasks) {
-    var map = <String, List<DownloadTask>>{};
-    for (var item in tasks) {
-      var key = "${item.appId}_${item.version}";
-      var list = map[key] ??= [];
-      list.add(item);
-    }
-    final latest = List<List<DownloadTask>>.from(map.values);
-    if (_sameGroups(latest, state.latestGroups)) return;
-    state = state.copyWith(
-      latestGroups: latest,
-      groups: _applyFilter(latest, state.filter),
+  /// 更新 missingFileIds 并同步重算受影响的 group summaries。
+  void _setMissingFileIds(Set<int> next) {
+    if (_disposed) return;
+    if (_sameIntSet(state.missingFileIds, next)) return;
+    _publish(
+      _composeDataState(state, missingFileIds: Set<int>.unmodifiable(next)),
     );
+  }
+
+  /// 由原始分组重新计算派生缓存并返回新 state（复用未变化引用）。
+  DownloadPageState _composeDataState(
+    DownloadPageState base, {
+    List<List<DownloadTask>>? latestGroups,
+    DownloadFilter? filter,
+    Set<int>? missingFileIds,
+  }) {
+    final nextFilter = filter ?? base.filter;
+    final nextMissing = missingFileIds ?? base.missingFileIds;
+    final rawLatest = latestGroups ?? base.latestGroups;
+
+    // 1. 复用未变化分组的 List 引用。
+    List<List<DownloadTask>> nextLatest;
+    if (identical(rawLatest, base.latestGroups) ||
+        _sameGroups(rawLatest, base.latestGroups)) {
+      nextLatest = base.latestGroups;
+    } else {
+      final oldByKey = <String, List<DownloadTask>>{};
+      for (final group in base.latestGroups) {
+        if (group.isNotEmpty) {
+          oldByKey[downloadGroupKey(group.first)] = group;
+        }
+      }
+      final out = <List<DownloadTask>>[];
+      for (final group in rawLatest) {
+        if (group.isEmpty) continue;
+        final key = downloadGroupKey(group.first);
+        final old = oldByKey[key];
+        if (old != null && _sameTaskList(group, old)) {
+          out.add(old);
+        } else {
+          out.add(List<DownloadTask>.of(group));
+        }
+      }
+      nextLatest = _sameGroups(out, base.latestGroups) ? base.latestGroups : out;
+    }
+
+    // 2. 筛选后分组（复用未变化组引用与未变化外层列表）。
+    final filtered = _applyFilter(nextLatest, nextFilter);
+    final nextGroups =
+        _sameGroupRefs(filtered, base.groups) ? base.groups : filtered;
+
+    // 3. 筛选后 key 顺序 / groupsByKey 复用（供 view 按 key 构建卡片/读取分组）。
+    final nextKeys = <String>[
+      for (final group in nextGroups) downloadGroupKey(group.first),
+    ];
+    final nextOrderedKeys = listEquals(nextKeys, base.orderedGroupKeys)
+        ? base.orderedGroupKeys
+        : List<String>.of(nextKeys, growable: false);
+
+    var nextGroupsByKey = base.groupsByKey;
+    var sameGroupsMap = base.groupsByKey.length == nextKeys.length;
+    if (sameGroupsMap) {
+      for (var i = 0; i < nextKeys.length; i++) {
+        if (!identical(base.groupsByKey[nextKeys[i]], nextGroups[i])) {
+          sameGroupsMap = false;
+          break;
+        }
+      }
+    }
+    if (!sameGroupsMap) {
+      nextGroupsByKey = <String, List<DownloadTask>>{
+        for (var i = 0; i < nextKeys.length; i++) nextKeys[i]: nextGroups[i],
+      };
+    }
+
+    // 4. 概览缓存。
+    final oldOverview = base.overviewCache;
+    final DownloadOverview nextOverview;
+    if (identical(nextLatest, base.latestGroups) && oldOverview != null) {
+      nextOverview = oldOverview;
+    } else {
+      final computed = summarizeOverview(nextLatest);
+      nextOverview = oldOverview != null && _sameOverview(oldOverview, computed)
+          ? oldOverview
+          : computed;
+    }
+
+    // 5. 筛选计数缓存。
+    final oldCounts = base.filterCountsCache;
+    final Map<DownloadFilter, int> nextCounts;
+    if (identical(nextLatest, base.latestGroups) && oldCounts != null) {
+      nextCounts = oldCounts;
+    } else {
+      final computed = computeFilterCounts(nextLatest);
+      nextCounts =
+          oldCounts != null && _sameFilterCounts(oldCounts, computed)
+              ? oldCounts
+              : computed;
+    }
+
+    // 6. 分组摘要缓存（逐组复用对象，整体不变时复用 Map；key 来自未筛选分组）。
+    final latestKeys = <String>[
+      for (final group in nextLatest) downloadGroupKey(group.first),
+    ];
+    final oldSummaries = base.groupSummariesCache;
+    final missingUnchanged = identical(nextMissing, base.missingFileIds) ||
+        _sameIntSet(nextMissing, base.missingFileIds);
+    final Map<String, DownloadGroupSummary> nextSummaries;
+    if (identical(nextLatest, base.latestGroups) &&
+        missingUnchanged &&
+        oldSummaries != null &&
+        oldSummaries.length == latestKeys.length &&
+        latestKeys.every((key) => oldSummaries.containsKey(key))) {
+      nextSummaries = oldSummaries;
+    } else {
+      final out = <String, DownloadGroupSummary>{};
+      for (var i = 0; i < latestKeys.length; i++) {
+        final key = latestKeys[i];
+        final computed = summarizeGroup(nextLatest[i], nextMissing);
+        final prev = oldSummaries?[key];
+        out[key] = prev != null && _sameGroupSummary(prev, computed)
+            ? prev
+            : computed;
+      }
+      var reusable = oldSummaries != null && out.length == oldSummaries.length;
+      if (reusable) {
+        for (final entry in out.entries) {
+          if (!identical(oldSummaries[entry.key], entry.value)) {
+            reusable = false;
+            break;
+          }
+        }
+      }
+      nextSummaries = reusable && oldSummaries != null ? oldSummaries : out;
+    }
+
+    return base.copyWith(
+      filter: nextFilter,
+      latestGroups: nextLatest,
+      groups: nextGroups,
+      missingFileIds: nextMissing,
+      overviewCache: nextOverview,
+      filterCountsCache: nextCounts,
+      groupSummariesCache: nextSummaries,
+      orderedGroupKeys: nextOrderedKeys,
+      groupsByKey: nextGroupsByKey,
+    );
+  }
+
+  /// 仅在销毁前发布，且内容完全一致时跳过（避免无变化重建）。
+  void _publish(DownloadPageState next) {
+    if (_disposed) return;
+    if (_samePageState(state, next)) return;
+    state = next;
+  }
+
+  void _rebuildTaskPositions(List<List<DownloadTask>> groups) {
+    final positions = <int, (int, int)>{};
+    for (var i = 0; i < groups.length; i++) {
+      final group = groups[i];
+      for (var j = 0; j < group.length; j++) {
+        final id = group[j].id;
+        if (id != null) positions[id] = (i, j);
+      }
+    }
+    _taskPositions = positions;
   }
 
   /// 建立**唯一**的列表级 watch 订阅（`service.watchAll()`）。
@@ -288,15 +601,17 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
   /// watch 终态闩锁时，先 [_resetWatchSubscription] 再经 [loadTasks] 重建。
   void _ensureWatchSubscription() {
     if (_watchSub != null) return;
-    final service = _service;
+    final service = _service ??= ModuleManager.instance.get<IDownloadService>();
     if (service == null) return;
     _watchSub = service.watchAll().listen(
           _onTaskUpdate,
           onError: (_) {
+            if (_disposed) return;
             _resetWatchSubscription();
             _scheduleReload();
           },
           onDone: () {
+            if (_disposed) return;
             _resetWatchSubscription();
             _scheduleReload();
           },
@@ -316,114 +631,204 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     if (sub != null) unawaited(sub.cancel());
   }
 
-  /// 单个任务状态更新：替换到分组中并刷新 UI
+  /// 单个任务状态更新：O(1) 定位并只替换该组，保持其他组/缓存引用不变。
   void _onTaskUpdate(DownloadTask task) {
+    if (_disposed) return;
     final id = task.id;
     if (id == null) return;
     final latest = state.latestGroups;
-    for (var i = 0; i < latest.length; i++) {
-      final group = latest[i];
-      for (var j = 0; j < group.length; j++) {
-        if (group[j].id == id) {
-          // 内容未变 → 不替换 state（不触发列表重建）。watch 首帧会重放全部
-          // 变更行，其中多数与本地一致，跳过它们避免整列表重建。
-          if (_sameTask(group[j], task)) return;
-          final newGroup = List.of(group); // 复制内层，避免原地修改
-          newGroup[j] = task;
-          final nextLatest = List.of(latest);
-          nextLatest[i] = newGroup;
-          state = state.copyWith(
-            latestGroups: nextLatest,
-            groups: List.of(_applyFilter(nextLatest, state.filter)),
-          );
-          // 状态回到 completed（如重新下载完成）后重新核对文件存在性，
-          // 清除旧的"已删除"标记
-          if (task.status == DownloadStatusEnum.completed) {
-            unawaited(_checkSingleFilePresence(task));
-          } else if (state.missingFileIds.contains(id)) {
-            // 仅当该任务此前被标记为「文件缺失」时才需要清理；否则不替换
-            // missingFileIds（否则每次进度更新都会多触发一次 state 通知/重建）。
-            final nextMissing = Set<int>.from(state.missingFileIds)..remove(id);
-            state = state.copyWith(missingFileIds: nextMissing);
-          }
-          return;
-        }
+    var pos = _taskPositions[id];
+    if (pos == null && latest.isNotEmpty) {
+      _rebuildTaskPositions(latest);
+      pos = _taskPositions[id];
+    }
+    if (pos != null) {
+      final gi = pos.$1;
+      final ti = pos.$2;
+      if (gi >= latest.length ||
+          ti >= latest[gi].length ||
+          latest[gi][ti].id != id) {
+        _rebuildTaskPositions(latest);
+        pos = _taskPositions[id];
       }
     }
-    // 任务不在现有分组（如新建下载后 watch 先到）：整体重载兜底
-    loadTasks();
+    if (pos == null) {
+      // 任务不在现有分组（如新建下载后 watch 先到）：整体重载兜底
+      unawaited(loadTasks());
+      return;
+    }
+    final gi = pos.$1;
+    final ti = pos.$2;
+    final group = latest[gi];
+    final existing = group[ti];
+    // 内容未变 → 不替换 state（不触发列表重建）。watch 首帧会重放全部
+    // 变更行，其中多数与本地一致，跳过它们避免整列表重建。
+    if (_sameTask(existing, task)) return;
+    final newGroup = List<DownloadTask>.of(group); // 复制内层，避免原地修改
+    newGroup[ti] = task;
+    final nextLatest = List<List<DownloadTask>>.of(latest);
+    nextLatest[gi] = newGroup;
+    final keyChanged = downloadGroupKey(existing) != downloadGroupKey(task);
+    final Set<int>? nextMissing =
+        task.status != DownloadStatusEnum.completed &&
+                state.missingFileIds.contains(id)
+            ? (Set<int>.from(state.missingFileIds)..remove(id))
+            : null;
+    _publish(
+      _composeDataState(
+        state,
+        latestGroups: nextLatest,
+        missingFileIds: nextMissing,
+      ),
+    );
+    if (keyChanged) _rebuildTaskPositions(state.latestGroups);
+    // 状态回到 completed（如重新下载完成）后重新核对文件存在性，
+    // 清除旧的"已删除"标记
+    if (task.status == DownloadStatusEnum.completed) {
+      unawaited(_checkSingleFilePresence(task));
+    }
   }
 
   /// watch 关闭/出错后延迟重载全量任务（防止 onDone 风暴）
   void _scheduleReload() {
+    if (_disposed) return;
     _reloadTimer?.cancel();
     _reloadTimer = Timer(const Duration(milliseconds: 400), () {
+      if (_disposed) return;
       _service = ModuleManager.instance.get<IDownloadService>();
-      loadTasks();
+      unawaited(loadTasks());
     });
   }
 
-  /// 获取应用信息（带缓存）
+  /// 获取应用信息（带缓存与并发去重；查询失败不永久缓存 null）。
   Future<AppInfo?> getAppInfo(String appId) async {
+    final cached = state.appInfoCache;
+    if (cached.containsKey(appId)) {
+      return cached[appId];
+    }
     final CatalogFacade facade =
         catalogFacade ?? ref.read(downloadCatalogFacadeProvider);
-    // 命中缓存
-    if (state.appInfoCache.containsKey(appId)) {
-      return state.appInfoCache[appId];
+    final lookup = await _lookupAppInfo(appId, facade);
+    if (lookup.cacheable && !_disposed) {
+      _setAppInfoCaches(<String, AppInfo?>{appId: lookup.info});
     }
-    // 防止同一应用并发重复查询
-    if (_appInfoLoading.contains(appId)) {
-      return null;
-    }
-    _appInfoLoading.add(appId);
-    try {
-      // 读路径与 core 同源：走 CatalogFacade（flag on 读 Rust core / flag off
-      // 回落旧 backend），不再直读旧 apps.db。
-      final summary = await facade.getApp(appId);
-      final info = summary == null
-          ? null
-          : AppInfo(
-              summary.appId,
-              summary.name,
-              summary.user,
-              summary.repositories,
-              summary.icon,
-              summary.des,
-              summary.category,
-            );
-      _setAppInfoCache(appId, info);
-      return info;
-    } catch (e) {
-      _setAppInfoCache(appId, null);
-      return null;
-    } finally {
-      _appInfoLoading.remove(appId);
-    }
+    return lookup.info;
   }
 
-  void _setAppInfoCache(String appId, AppInfo? info) {
-    state = state.copyWith(
-      appInfoCache: {...state.appInfoCache, appId: info},
-    );
+  Future<({AppInfo? info, bool cacheable})> _lookupAppInfo(
+    String appId,
+    CatalogFacade facade,
+  ) {
+    final inflight = _appInfoLoading[appId];
+    if (inflight != null) return inflight;
+    final completer = Completer<({AppInfo? info, bool cacheable})>();
+    final future = completer.future;
+    _appInfoLoading[appId] = future;
+    () async {
+      ({AppInfo? info, bool cacheable}) result;
+      try {
+        // 读路径与 core 同源：走 CatalogFacade（flag on 读 Rust core / flag off
+        // 回落旧 backend），不再直读旧 apps.db。
+        final summary = await facade.getApp(appId);
+        final info = summary == null
+            ? null
+            : AppInfo(
+                summary.appId,
+                summary.name,
+                summary.user,
+                summary.repositories,
+                summary.icon,
+                summary.des,
+                summary.category,
+              );
+        result = (info: info, cacheable: true);
+      } catch (e) {
+        debugPrint('下载面板: 获取应用信息失败 appId=$appId - $e');
+        // 查询失败不写入缓存，下次可重试。
+        result = (info: null, cacheable: false);
+      }
+      if (identical(_appInfoLoading[appId], future)) {
+        _appInfoLoading.remove(appId);
+      }
+      if (!completer.isCompleted) completer.complete(result);
+    }();
+    return future;
   }
 
-  /// 预取应用信息到缓存
-  Future<void> _prefetchAppInfos(List<List<DownloadTask>> groups) async {
-    for (final group in groups) {
-      if (group.isEmpty) continue;
-      final appId = group[0].appId;
-      if (!state.appInfoCache.containsKey(appId)) {
-        await getAppInfo(appId);
+  /// 批量更新 appInfoCache（一次 state 发布；超出上限淘汰最早项）。
+  void _setAppInfoCaches(Map<String, AppInfo?> updates) {
+    if (_disposed || updates.isEmpty) return;
+    final current = state.appInfoCache;
+    var changed = false;
+    for (final entry in updates.entries) {
+      if (!current.containsKey(entry.key) ||
+          !identical(current[entry.key], entry.value)) {
+        changed = true;
+        break;
       }
     }
+    if (!changed) return;
+    final next = <String, AppInfo?>{};
+    for (final entry in current.entries) {
+      if (!updates.containsKey(entry.key)) next[entry.key] = entry.value;
+    }
+    for (final entry in updates.entries) {
+      next[entry.key] = entry.value;
+    }
+    while (next.length > _maxAppInfoCache) {
+      next.remove(next.keys.first);
+    }
+    _publish(state.copyWith(appInfoCache: next));
+  }
+
+  /// 预取应用信息到缓存（受控并发，仅查询新增 appId，全部完成后一次更新）。
+  Future<void> _prefetchAppInfos(List<List<DownloadTask>> groups) async {
+    if (_disposed) return;
+    final appIds = <String>{};
+    for (final group in groups) {
+      if (group.isEmpty) continue;
+      final appId = group.first.appId;
+      if (appId.isEmpty) continue;
+      if (state.appInfoCache.containsKey(appId)) continue;
+      appIds.add(appId);
+    }
+    if (appIds.isEmpty) return;
+    final CatalogFacade facade =
+        catalogFacade ?? ref.read(downloadCatalogFacadeProvider);
+    final ids = appIds.toList(growable: false);
+    final results = <String, AppInfo?>{};
+    var nextIndex = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (_disposed) return;
+        final index = nextIndex++;
+        if (index >= ids.length) return;
+        final appId = ids[index];
+        if (state.appInfoCache.containsKey(appId)) continue;
+        final lookup = await _lookupAppInfo(appId, facade);
+        if (lookup.cacheable) {
+          results[appId] = lookup.info;
+        }
+      }
+    }
+
+    final workerCount =
+        _appInfoConcurrency < ids.length ? _appInfoConcurrency : ids.length;
+    await Future.wait([
+      for (var i = 0; i < workerCount; i++) worker(),
+    ]);
+    if (_disposed || results.isEmpty) return;
+    _setAppInfoCaches(results);
   }
 
   /// 统一包一层变更类服务调用：类型化内核不可用 → 用户可见提示，
-  /// 其它错误只记日志。返回是否真正执行成功（失败分支不继续刷新/提示成功）。
+  /// 其它错误记录日志并按 [showError] 给出用户可见错误。
+  /// 返回是否真正执行成功（失败分支不继续刷新/提示成功）。
   Future<bool> _runServiceAction(
     String label,
     Future<void> Function(IDownloadService service) action, {
     IDownloadService? service,
+    bool showError = true,
   }) async {
     final target = service ?? ModuleManager.instance.get<IDownloadService>();
     if (target == null) {
@@ -434,13 +839,91 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
       await action(target);
       return true;
     } on DownloadModuleUnavailableException catch (e) {
-      AppDialogs.showError(e.userMessage, title: '下载失败');
+      appLog.error('下载面板: $label 失败 - ${e.userMessage}');
+      if (showError) {
+        AppDialogs.showError(e.userMessage, title: '下载失败');
+      }
       return false;
     } catch (e) {
       appLog.error('下载面板: $label 失败 - $e');
+      if (showError) {
+        AppDialogs.showError('$label失败：$e', title: '下载失败');
+      }
       return false;
     }
   }
+
+  /// 受控并发批量执行任务态服务动作，返回真实成功/失败计数。
+  Future<({int success, int failed})> _runTaskBatch(
+    List<DownloadTask> tasks,
+    Future<bool> Function(DownloadTask task) action,
+  ) async {
+    if (tasks.isEmpty) return (success: 0, failed: 0);
+    var success = 0;
+    var failed = 0;
+    var nextIndex = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (_disposed) return;
+        final index = nextIndex++;
+        if (index >= tasks.length) return;
+        final ok = await action(tasks[index]);
+        if (_disposed) return;
+        if (ok) {
+          success++;
+        } else {
+          failed++;
+        }
+      }
+    }
+
+    final workerCount =
+        _batchConcurrency < tasks.length ? _batchConcurrency : tasks.length;
+    await Future.wait([
+      for (var i = 0; i < workerCount; i++) worker(),
+    ]);
+    return (success: success, failed: failed);
+  }
+
+  Future<List<DownloadTask>?> _fetchTasksForBatch(String label) async {
+    try {
+      return await _allTasks();
+    } on DownloadModuleUnavailableException catch (e) {
+      AppDialogs.showError(e.userMessage, title: '$label失败');
+      return null;
+    } catch (e) {
+      appLog.error('下载面板: $label 读取任务失败 - $e');
+      AppDialogs.showError('$label失败：$e', title: '$label失败');
+      return null;
+    }
+  }
+
+  void _setBatchBusy(bool busy) {
+    if (_disposed) return;
+    if (state.batchBusy == busy) return;
+    _publish(state.copyWith(batchBusy: busy));
+  }
+
+  void _showBatchFailure(String action, int success, int failed) {
+    AppDialogs.showError(
+      '$action完成：成功 $success 个，失败 $failed 个',
+      title: success == 0 ? '$action失败' : '部分失败',
+    );
+  }
+
+  Future<void> _cleanupFiles(List<String> paths) async {
+    final nonEmpty =
+        paths.where((path) => path.isNotEmpty).toList(growable: false);
+    if (nonEmpty.isEmpty) return;
+    try {
+      await deleteFilesBatch(nonEmpty);
+    } catch (e) {
+      debugPrint('下载文件清理失败: $e');
+    }
+  }
+
+  String _taskDisplayName(DownloadTask task) =>
+      task.appName.isNotEmpty ? task.appName : task.fileName;
 
   /// 平台判定接缝：默认读真实平台，测试注入以在非 Android 主机上驱动安装分支。
   ///
@@ -462,6 +945,11 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
       return _scanMissingFiles(entries);
     }
   };
+
+  /// 下载文件批量删除接缝：生产走后台 isolate（[compute]），不可用时同步回退。
+  @visibleForTesting
+  static Future<void> Function(List<String> filePaths) deleteFilesBatch =
+      _deleteDownloadFilesBatch;
 
   /// 安装应用（核心安装域优先，回退系统安装）。
   ///
@@ -491,13 +979,12 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
       return;
     }
     // 非 APK 文件明确提示，绝不静默 no-op（此前该分支直接什么都不做）。
-    if (!downStatus.fileName.endsWith('.apk')) {
+    if (!downStatus.isApk) {
       AppDialogs.showWarning('该文件不是可安装的 APK：${downStatus.fileName}');
       return;
     }
 
-    final name =
-        downStatus.appName.isNotEmpty ? downStatus.appName : downStatus.fileName;
+    final name = _taskDisplayName(downStatus);
     try {
       final (outcome, method) =
           await manager.installApk(downStatus.filePath, force: true);
@@ -533,13 +1020,12 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
 
   /// 恢复下载（断点续传）
   Future<void> resumeDownload(DownloadTask downStatus) async {
-    debugPrint('DownloadPanel.action: 继续 id=${downStatus.id} status=${downStatus.status.name}');
-    final id = downStatus.id;
-    if (id == null) {
-      AppDialogs.showWarning('下载模块未启用');
-      return;
-    }
-    if (!await _runServiceAction('继续', (service) => service.resume(id))) {
+    debugPrint(
+        'DownloadPanel.action: 继续 id=${downStatus.id} status=${downStatus.status.name}');
+    if (!await _runServiceAction(
+      '继续',
+      (service) => service.resumeTask(downStatus),
+    )) {
       return;
     }
     await loadTasks();
@@ -547,13 +1033,12 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
 
   /// 重新下载 / 重试失败任务（交由新 manager 断点续传或强制重下）
   Future<void> retryDownload(DownloadTask downStatus) async {
-    debugPrint('DownloadPanel.action: 重试/重新下载 id=${downStatus.id} status=${downStatus.status.name}');
-    final id = downStatus.id;
-    if (id == null) {
-      AppDialogs.showWarning('下载模块未启用');
-      return;
-    }
-    if (!await _runServiceAction('重试', (service) => service.retry(id))) {
+    debugPrint(
+        'DownloadPanel.action: 重试/重新下载 id=${downStatus.id} status=${downStatus.status.name}');
+    if (!await _runServiceAction(
+      '重试',
+      (service) => service.retryTask(downStatus),
+    )) {
       return;
     }
     // 复活的终态任务必须换新订阅，否则旧订阅的终态闩锁会吞掉后续进度/完成。
@@ -563,13 +1048,12 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
 
   /// 重新下载：清空已下分段，从 0 开始（区别于"继续/重试"的续传）
   Future<void> restartDownload(DownloadTask downStatus) async {
-    debugPrint('DownloadPanel.action: 重新下载 id=${downStatus.id} status=${downStatus.status.name}');
-    final id = downStatus.id;
-    if (id == null) {
-      AppDialogs.showWarning('下载模块未启用');
-      return;
-    }
-    if (!await _runServiceAction('重新下载', (service) => service.restart(id))) {
+    debugPrint(
+        'DownloadPanel.action: 重新下载 id=${downStatus.id} status=${downStatus.status.name}');
+    if (!await _runServiceAction(
+      '重新下载',
+      (service) => service.restartTask(downStatus),
+    )) {
       return;
     }
     _resetWatchSubscription();
@@ -578,233 +1062,273 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
 
   /// 暂停下载
   Future<void> pauseDownload(DownloadTask downStatus) async {
-    debugPrint('DownloadPanel.action: 暂停 id=${downStatus.id} status=${downStatus.status.name}');
-    final id = downStatus.id;
-    if (id == null) {
-      AppDialogs.showWarning('下载模块未启用');
-      return;
-    }
-    if (!await _runServiceAction('暂停', (service) => service.pause(id))) {
+    debugPrint(
+        'DownloadPanel.action: 暂停 id=${downStatus.id} status=${downStatus.status.name}');
+    if (!await _runServiceAction(
+      '暂停',
+      (service) => service.pauseTask(downStatus),
+    )) {
       return;
     }
     await loadTasks();
     AppDialogs.showSuccess(
-      '已暂停 ${downStatus.appName} 的下载',
+      '已暂停 ${_taskDisplayName(downStatus)} 的下载',
       title: '已暂停',
     );
   }
 
   /// 取消下载 / 取消排队
-  void cancelDownload(DownloadTask downStatus) {
-    final id = downStatus.id;
+  Future<void> cancelDownload(DownloadTask downStatus) async {
     final service = ModuleManager.instance.get<IDownloadService>();
-    if (id == null || service == null) {
+    if (service == null) {
       AppDialogs.showWarning('下载模块未启用');
       return;
     }
-    unawaited(_runServiceAction(
+    if (!await _runServiceAction(
       '取消',
-      (target) => target.cancel(id),
+      (target) => target.cancelTask(downStatus),
       service: service,
-    ));
+    )) {
+      return;
+    }
+    await loadTasks();
     AppDialogs.showSuccess(
-      '已取消 ${downStatus.appName} 的下载',
+      '已取消 ${_taskDisplayName(downStatus)} 的下载',
       title: '已取消',
     );
   }
 
   /// 暂停所有下载中任务
-  void pauseAll() async {
-    final tasks = await _allTasks();
-    final downloading = tasks
-        .where((t) =>
-            t.status == DownloadStatusEnum.downloading ||
-            t.status == DownloadStatusEnum.connecting)
-        .toList();
-    final service = ModuleManager.instance.get<IDownloadService>();
-    for (final item in downloading) {
-      final id = item.id;
-      if (id != null && service != null) {
-        unawaited(_runServiceAction(
-          '批量暂停',
-          (target) => target.pause(id),
-          service: service,
-        ));
+  Future<void> pauseAll() async {
+    if (_disposed || state.batchBusy) return;
+    _setBatchBusy(true);
+    try {
+      final tasks = await _fetchTasksForBatch('暂停');
+      if (tasks == null) return;
+      final downloading = tasks
+          .where((t) =>
+              t.status == DownloadStatusEnum.downloading ||
+              t.status == DownloadStatusEnum.connecting)
+          .toList(growable: false);
+      if (downloading.isEmpty) {
+        if (!_disposed) AppDialogs.showInfo('没有可暂停的下载');
+        return;
       }
+      final service = ModuleManager.instance.get<IDownloadService>();
+      if (service == null) {
+        if (!_disposed) AppDialogs.showWarning('下载模块未启用');
+        return;
+      }
+      final result = await _runTaskBatch(
+        downloading,
+        (task) => _runServiceAction(
+          '批量暂停',
+          (target) => target.pauseTask(task),
+          service: service,
+          showError: false,
+        ),
+      );
+      await loadTasks();
+      if (_disposed) return;
+      if (result.failed == 0) {
+        AppDialogs.showSuccess('已暂停 ${result.success} 个下载');
+      } else {
+        _showBatchFailure('暂停', result.success, result.failed);
+      }
+    } finally {
+      _setBatchBusy(false);
     }
-    AppDialogs.showSuccess('已暂停 ${downloading.length} 个下载');
   }
 
   /// 恢复所有已暂停/已取消任务（镜像 [pauseAll]，供下载页英雄卡使用）。
   ///
   /// 只处理 paused / cancelled（可继续的任务），不改动排队与失败任务的既有语义。
   Future<void> resumeAll() async {
-    final tasks = await _allTasks();
-    final resumable = tasks
-        .where((t) =>
-            t.status == DownloadStatusEnum.paused ||
-            t.status == DownloadStatusEnum.cancelled)
-        .toList();
-    final service = ModuleManager.instance.get<IDownloadService>();
-    for (final item in resumable) {
-      final id = item.id;
-      if (id != null && service != null) {
-        unawaited(_runServiceAction(
-          '批量继续',
-          (target) => target.resume(id),
-          service: service,
-        ));
+    if (_disposed || state.batchBusy) return;
+    _setBatchBusy(true);
+    try {
+      final tasks = await _fetchTasksForBatch('恢复');
+      if (tasks == null) return;
+      final resumable = tasks
+          .where((t) =>
+              t.status == DownloadStatusEnum.paused ||
+              t.status == DownloadStatusEnum.cancelled)
+          .toList(growable: false);
+      if (resumable.isEmpty) {
+        if (!_disposed) AppDialogs.showInfo('没有可恢复的下载');
+        return;
       }
-    }
-    if (resumable.isNotEmpty) {
+      final service = ModuleManager.instance.get<IDownloadService>();
+      if (service == null) {
+        if (!_disposed) AppDialogs.showWarning('下载模块未启用');
+        return;
+      }
+      final result = await _runTaskBatch(
+        resumable,
+        (task) => _runServiceAction(
+          '批量继续',
+          (target) => target.resumeTask(task),
+          service: service,
+          showError: false,
+        ),
+      );
       await loadTasks();
-      AppDialogs.showSuccess('已恢复 ${resumable.length} 个下载');
+      if (_disposed) return;
+      if (result.failed == 0) {
+        AppDialogs.showSuccess('已恢复 ${result.success} 个下载');
+      } else {
+        _showBatchFailure('恢复', result.success, result.failed);
+      }
+    } finally {
+      _setBatchBusy(false);
     }
   }
 
   /// 取消所有排队任务
-  void cancelAllQueued() async {
-    final tasks = await _allTasks();
-    final queued =
-        tasks.where((t) => t.status == DownloadStatusEnum.queued).toList();
-    final service = ModuleManager.instance.get<IDownloadService>();
-    for (final item in queued) {
-      final id = item.id;
-      if (id != null && service != null) {
-        unawaited(_runServiceAction(
-          '批量取消',
-          (target) => target.cancel(id),
-          service: service,
-        ));
+  Future<void> cancelAllQueued() async {
+    if (_disposed || state.batchBusy) return;
+    _setBatchBusy(true);
+    try {
+      final tasks = await _fetchTasksForBatch('取消');
+      if (tasks == null) return;
+      final queued =
+          tasks.where((t) => t.status == DownloadStatusEnum.queued).toList(
+                growable: false,
+              );
+      if (queued.isEmpty) {
+        if (!_disposed) AppDialogs.showInfo('没有可取消的排队任务');
+        return;
       }
-    }
-    if (queued.isNotEmpty) {
-      AppDialogs.showSuccess('已取消 ${queued.length} 个排队任务');
+      final service = ModuleManager.instance.get<IDownloadService>();
+      if (service == null) {
+        if (!_disposed) AppDialogs.showWarning('下载模块未启用');
+        return;
+      }
+      final result = await _runTaskBatch(
+        queued,
+        (task) => _runServiceAction(
+          '批量取消',
+          (target) => target.cancelTask(task),
+          service: service,
+          showError: false,
+        ),
+      );
+      await loadTasks();
+      if (_disposed) return;
+      if (result.failed == 0) {
+        AppDialogs.showSuccess('已取消 ${result.success} 个排队任务');
+      } else {
+        _showBatchFailure('取消', result.success, result.failed);
+      }
+    } finally {
+      _setBatchBusy(false);
     }
   }
 
   /// 重试所有失败任务
-  void retryAllFailed() async {
-    final tasks = await _allTasks();
-    final failed =
-        tasks.where((t) => t.status == DownloadStatusEnum.failed).toList();
-    final service = ModuleManager.instance.get<IDownloadService>();
-    var retried = false;
-    for (final item in failed) {
-      final id = item.id;
-      if (id != null && service != null) {
-        if (!await _runServiceAction(
-          '批量重试',
-          (target) => target.retry(id),
-          service: service,
-        )) {
-          continue;
-        }
-        // 失败任务属于终态：批量重试后统一换新订阅（见下方 _resetWatchSubscription），
-        // 避免旧订阅的终态闩锁吞掉新进度。
-        retried = true;
+  Future<void> retryAllFailed() async {
+    if (_disposed || state.batchBusy) return;
+    _setBatchBusy(true);
+    try {
+      final tasks = await _fetchTasksForBatch('重试');
+      if (tasks == null) return;
+      final failed =
+          tasks.where((t) => t.status == DownloadStatusEnum.failed).toList(
+                growable: false,
+              );
+      if (failed.isEmpty) {
+        if (!_disposed) AppDialogs.showInfo('没有可重试的失败任务');
+        return;
       }
-    }
-    // 批量重试后必须重载：失败任务在列表里是终态，watch 不会主动刷新它们。
-    if (retried) {
-      _resetWatchSubscription();
+      final service = ModuleManager.instance.get<IDownloadService>();
+      if (service == null) {
+        if (!_disposed) AppDialogs.showWarning('下载模块未启用');
+        return;
+      }
+      final result = await _runTaskBatch(
+        failed,
+        (task) => _runServiceAction(
+          '批量重试',
+          (target) => target.retryTask(task),
+          service: service,
+          showError: false,
+        ),
+      );
+      // 失败任务属于终态：批量重试成功后统一换新订阅（见 _resetWatchSubscription），
+      // 避免旧订阅的终态闩锁吞掉新进度。
+      if (result.success > 0) {
+        _resetWatchSubscription();
+      }
+      // 批量重试后必须重载：失败任务在列表里是终态，watch 不会主动刷新它们。
       await loadTasks();
+      if (_disposed) return;
+      if (result.failed == 0) {
+        AppDialogs.showSuccess('已重试 ${result.success} 个失败任务');
+      } else {
+        _showBatchFailure('重试', result.success, result.failed);
+      }
+    } finally {
+      _setBatchBusy(false);
     }
   }
 
-  /// 删除单个下载记录
-  Future<void> deleteDownload(DownloadTask downStatus) async {
+  /// 删除单个下载记录。
+  ///
+  /// 顺序：取消活动任务 → removeTask 成功 → 删除文件（仅 [deleteFile] 为 true）
+  /// → 刷新列表。若 remove 失败不会提前删除文件；[deleteFile] 为 false 时绝不触碰磁盘。
+  Future<void> deleteDownload(
+    DownloadTask downStatus, {
+    bool deleteFile = true,
+  }) async {
     try {
-      final id = downStatus.id;
+      final service = ModuleManager.instance.get<IDownloadService>();
+      if (service == null) {
+        AppDialogs.showWarning('下载模块未启用');
+        return;
+      }
 
       // 1. 取消正在下载的任务
-      final service = ModuleManager.instance.get<IDownloadService>();
-      if (downStatus.isActive && id != null && service != null) {
+      if (downStatus.isActive) {
         if (!await _runServiceAction(
           '删除前取消',
-          (target) => target.cancel(id),
+          (target) => target.cancelTask(downStatus),
           service: service,
         )) {
           return;
         }
       }
 
-      // 2. 删除已下载的文件
-      final file = File(downStatus.filePath);
-      final tempFile = File("${downStatus.filePath}.temp");
-
-      if (await file.exists()) {
-        await file.delete();
-      }
-      if (await tempFile.exists()) {
-        await tempFile.delete();
-      }
-
-      // 删除 .part 分段文件
-      int partIndex = 0;
-      while (true) {
-        final partFile = File('${downStatus.filePath}.part$partIndex');
-        if (!await partFile.exists()) break;
-        await partFile.delete();
-        partIndex++;
-      }
-
-      // 3. 删除任务记录：**必须走服务接口**
+      // 2. 删除任务记录：**必须走服务接口**
       //    Rust 内核的任务存在模块自己的库里，只删 Floor 是删不掉的（列表会"复活"）。
       //    服务缺失时 _runServiceAction 给出类型化提示，绝不回落 Dart Floor。
-      if (id != null) {
-        if (!await _runServiceAction(
-          '删除记录',
-          (target) => target.remove(id),
-          service: service,
-        )) {
-          return;
-        }
+      if (!await _runServiceAction(
+        '删除记录',
+        (target) => target.removeTask(downStatus),
+        service: service,
+      )) {
+        return;
+      }
+
+      // 3. remove 成功后才删除已下载文件（后台批量 helper）
+      if (deleteFile) {
+        await _cleanupFiles(<String>[downStatus.filePath]);
       }
 
       // 4. 刷新列表
       await loadTasks();
 
-      AppDialogs.showSuccess(
-        '已删除 ${downStatus.appName} 的下载记录',
-        title: '已删除',
-      );
-    } on DownloadModuleUnavailableException catch (e) {
-      AppDialogs.showError(e.userMessage, title: '删除失败');
-    } catch (e) {
-      AppDialogs.showError(
-        '删除下载记录失败: $e',
-        title: '删除失败',
-      );
-    }
-  }
-
-  /// 删除指定应用的所有下载记录
-  Future<void> deleteDownloadsByAppId(String appId) async {
-    try {
-      final service = ModuleManager.instance.get<IDownloadService>();
-      final tasks = await _allTasks();
-      final ids = tasks
-          .where((t) => t.appId == appId)
-          .map((t) => t.id)
-          .whereType<int>()
-          .toList();
-      for (final id in ids) {
-        if (!await _runServiceAction(
-          '删除记录',
-          (target) => target.remove(id),
-          service: service,
-        )) {
-          return;
-        }
+      final name = _taskDisplayName(downStatus);
+      if (deleteFile) {
+        AppDialogs.showSuccess(
+          '已删除 $name 的下载记录',
+          title: '已删除',
+        );
+      } else {
+        AppDialogs.showSuccess(
+          '已删除 $name 的下载记录，已保留下载文件',
+          title: '已删除记录',
+        );
       }
-
-      await loadTasks();
-
-      AppDialogs.showSuccess(
-        '已删除该应用的所有下载记录',
-        title: '已删除',
-      );
     } on DownloadModuleUnavailableException catch (e) {
       AppDialogs.showError(e.userMessage, title: '删除失败');
     } catch (e) {
@@ -815,55 +1339,127 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     }
   }
 
-  /// 清理已完成的下载记录
-  Future<void> clearCompleted() async {
+  /// 删除指定应用的所有下载记录（取消活动任务、remove 记录、可选删文件）。
+  Future<void> deleteDownloadsByAppId(
+    String appId, {
+    bool deleteFile = true,
+  }) async {
+    if (_disposed || state.batchBusy) return;
+    _setBatchBusy(true);
     try {
-      final tasks = await _allTasks();
+      final tasks = await _fetchTasksForBatch('删除');
+      if (tasks == null) return;
+      final targets = tasks
+          .where((t) => t.appId == appId)
+          .toList(growable: false);
+      final service = ModuleManager.instance.get<IDownloadService>();
+      if (service == null) {
+        if (!_disposed) AppDialogs.showWarning('下载模块未启用');
+        return;
+      }
+      if (targets.isEmpty) {
+        if (!_disposed) {
+          AppDialogs.showSuccess('已删除该应用的所有下载记录', title: '已删除');
+        }
+        return;
+      }
+      final removed = <DownloadTask>[];
+      final result = await _runTaskBatch(targets, (task) async {
+        if (task.isActive) {
+          final cancelled = await _runServiceAction(
+            '删除前取消',
+            (target) => target.cancelTask(task),
+            service: service,
+            showError: false,
+          );
+          if (!cancelled) return false;
+        }
+        final ok = await _runServiceAction(
+          '删除记录',
+          (target) => target.removeTask(task),
+          service: service,
+          showError: false,
+        );
+        if (ok) removed.add(task);
+        return ok;
+      });
+      if (deleteFile) {
+        await _cleanupFiles(<String>[
+          for (final task in removed) task.filePath,
+        ]);
+      }
+      await loadTasks();
+      if (_disposed) return;
+      if (result.failed == 0) {
+        AppDialogs.showSuccess('已删除该应用的所有下载记录', title: '已删除');
+      } else {
+        _showBatchFailure('删除', result.success, result.failed);
+      }
+    } on DownloadModuleUnavailableException catch (e) {
+      AppDialogs.showError(e.userMessage, title: '删除失败');
+    } catch (e) {
+      AppDialogs.showError(
+        '删除下载记录失败: $e',
+        title: '删除失败',
+      );
+    } finally {
+      _setBatchBusy(false);
+    }
+  }
+
+  /// 清理已完成的下载记录。
+  ///
+  /// 批量 remove 并统计真实成功/失败；remove 成功后再按 [deleteFile] 后台批量删文件。
+  Future<void> clearCompleted({bool deleteFile = true}) async {
+    if (_disposed || state.batchBusy) return;
+    _setBatchBusy(true);
+    try {
+      final tasks = await _fetchTasksForBatch('清理');
+      if (tasks == null) return;
       final completed = tasks
           .where((t) =>
               t.status == DownloadStatusEnum.completed ||
               t.status == DownloadStatusEnum.failed)
-          .toList();
-
-      // 删除文件
-      for (var item in completed) {
-        try {
-          final file = File(item.filePath);
-          final tempFile = File("${item.filePath}.temp");
-
-          if (await file.exists()) {
-            await file.delete();
-          }
-          if (await tempFile.exists()) {
-            await tempFile.delete();
-          }
-        } catch (e) {
-          // 忽略单个文件删除失败
-        }
-      }
-
-      // 删除记录：内核任务在模块自己的库里，只删 Floor 删不掉（列表会"复活"）。
-      // 逐条走服务接口；服务缺失时给出类型化提示，绝不回落 Dart Floor。
+          .toList(growable: false);
       final service = ModuleManager.instance.get<IDownloadService>();
-      final ids = completed.map((t) => t.id).whereType<int>().toList();
-      for (final id in ids) {
-        if (!await _runServiceAction(
-          '清理记录',
-          (target) => target.remove(id),
-          service: service,
-        )) {
-          return;
-        }
+      if (service == null) {
+        if (!_disposed) AppDialogs.showWarning('下载模块未启用');
+        return;
       }
-
-      // 刷新列表
+      if (completed.isEmpty) {
+        if (!_disposed) {
+          AppDialogs.showSuccess('没有需要清理的记录', title: '清理完成');
+        }
+        return;
+      }
+      final removed = <DownloadTask>[];
+      final result = await _runTaskBatch(completed, (task) async {
+        final ok = await _runServiceAction(
+          '清理记录',
+          (target) => target.removeTask(task),
+          service: service,
+          showError: false,
+        );
+        if (ok) removed.add(task);
+        return ok;
+      });
+      if (deleteFile) {
+        await _cleanupFiles(<String>[
+          for (final task in removed) task.filePath,
+        ]);
+      }
       await loadTasks();
-
-      final count = completed.length;
-      AppDialogs.showSuccess(
-        count > 0 ? '已清理 $count 条已完成记录' : '没有需要清理的记录',
-        title: '清理完成',
-      );
+      if (_disposed) return;
+      if (result.failed == 0) {
+        AppDialogs.showSuccess(
+          result.success > 0
+              ? '已清理 ${result.success} 条已完成记录'
+              : '没有需要清理的记录',
+          title: '清理完成',
+        );
+      } else {
+        _showBatchFailure('清理', result.success, result.failed);
+      }
     } on DownloadModuleUnavailableException catch (e) {
       AppDialogs.showError(e.userMessage, title: '清理失败');
     } catch (e) {
@@ -871,79 +1467,73 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
         '清理下载记录失败: $e',
         title: '清理失败',
       );
+    } finally {
+      _setBatchBusy(false);
     }
   }
 
-  /// 清空所有下载记录
+  /// 清空所有下载记录（确认后取消活动任务、删除文件与记录，并统计真实结果）。
   Future<void> clearAll() async {
-    // 显示确认对话框
-    final confirmed = await AppDialogs.showDialog(
+    if (_disposed || state.batchBusy) return;
+    // 显示确认弹层（统一底部弹层，文案明确会取消活动任务并删除文件与记录）
+    final confirmed = await AppDialogs.showConfirmSheet(
       title: '确认清空',
-      content: '确定要清空所有下载记录吗？此操作不可恢复。',
+      message: '确定要清空所有下载记录吗？此操作将取消所有活动下载任务，并删除已下载的文件与记录，不可恢复。',
       confirmText: '确认清空',
       cancelText: '取消',
       isDangerous: true,
     );
 
     if (confirmed != true) return;
-
+    if (_disposed || state.batchBusy) return;
+    _setBatchBusy(true);
     try {
-      final tasks = await _allTasks();
-
-      // 取消所有正在下载的任务
+      final tasks = await _fetchTasksForBatch('清空');
+      if (tasks == null) return;
       final service = ModuleManager.instance.get<IDownloadService>();
-      for (var item in tasks) {
-        if (item.isActive) {
-          final id = item.id;
-          if (id != null && service != null) {
-            if (!await _runServiceAction(
-              '清空前取消',
-              (target) => target.cancel(id),
-              service: service,
-            )) {
-              return;
-            }
-          }
-        }
+      if (service == null) {
+        if (!_disposed) AppDialogs.showWarning('下载模块未启用');
+        return;
       }
-
-      // 删除所有文件
-      for (var item in tasks) {
-        try {
-          final file = File(item.filePath);
-          final tempFile = File("${item.filePath}.temp");
-
-          if (await file.exists()) {
-            await file.delete();
-          }
-          if (await tempFile.exists()) {
-            await tempFile.delete();
-          }
-        } catch (e) {
-          // 忽略单个文件删除失败
+      if (tasks.isEmpty) {
+        if (!_disposed) {
+          AppDialogs.showSuccess('已清空所有下载记录', title: '清空完成');
         }
+        return;
       }
-
-      // 清空记录：内核任务在模块自己的库里，只清 Floor 清不掉（列表会"复活"）。
-      // 逐条走服务接口；服务缺失时给出类型化提示，绝不回落 Dart Floor。
-      final ids = tasks.map((t) => t.id).whereType<int>().toList();
-      for (final id in ids) {
-        if (!await _runServiceAction(
+      final removed = <DownloadTask>[];
+      final result = await _runTaskBatch(tasks, (task) async {
+        if (task.isActive) {
+          final cancelled = await _runServiceAction(
+            '清空前取消',
+            (target) => target.cancelTask(task),
+            service: service,
+            showError: false,
+          );
+          if (!cancelled) return false;
+        }
+        final ok = await _runServiceAction(
           '清空记录',
-          (target) => target.remove(id),
+          (target) => target.removeTask(task),
           service: service,
-        )) {
-          return;
-        }
-      }
-
-      // 刷新列表
+          showError: false,
+        );
+        if (ok) removed.add(task);
+        return ok;
+      });
+      await _cleanupFiles(<String>[
+        for (final task in removed) task.filePath,
+      ]);
       await loadTasks();
-
-      AppDialogs.showSuccess(
-        '已清空所有下载记录',
-        title: '清空完成',
-      );
+      if (_disposed) return;
+      if (result.failed == 0) {
+        AppDialogs.showSuccess(
+          '已清空所有下载记录',
+          title: '清空完成',
+        );
+      } else {
+        _showBatchFailure('清空', result.success, result.failed);
+      }
     } on DownloadModuleUnavailableException catch (e) {
       AppDialogs.showError(e.userMessage, title: '清空失败');
     } catch (e) {
@@ -951,17 +1541,29 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
         '清空下载记录失败: $e',
         title: '清空失败',
       );
+    } finally {
+      _setBatchBusy(false);
     }
   }
 
-  /// 切换筛选类型
+  /// 切换筛选类型（当前筛选相同直接 no-op）
   void setFilter(DownloadFilter filter) {
-    state = state.copyWith(
-      filter: filter,
-      // 基于最新数据重新应用筛选
-      groups: List.of(_applyFilter(state.latestGroups, filter)),
-    );
+    if (_disposed || filter == state.filter) return;
+    _publish(_composeDataState(state, filter: filter));
   }
+}
+
+/// 按「最后一次开始时间」倒序；从未开始过回落到创建时间。
+///
+/// 方案 B：重试/重新下载会刷新 lastStartedAt 并跨重启保留。
+int _compareTasksForDisplay(DownloadTask a, DownloadTask b) {
+  final ta = a.lastStartedAt > 0
+      ? a.lastStartedAt
+      : a.createdAt.millisecondsSinceEpoch;
+  final tb = b.lastStartedAt > 0
+      ? b.lastStartedAt
+      : b.createdAt.millisecondsSinceEpoch;
+  return tb.compareTo(ta);
 }
 
 /// 批量扫描已完成任务的主文件是否存在，返回缺失文件的 id 集合。
@@ -980,6 +1582,169 @@ Future<Set<int>> _scanMissingFiles(List<(int, String)> entries) async {
   return missing;
 }
 
+/// 批量删除下载文件：生产在独立 isolate 执行，不可用时同步回退。
+Future<void> _deleteDownloadFilesBatch(List<String> filePaths) async {
+  if (filePaths.isEmpty) return;
+  try {
+    await compute(_deleteDownloadFiles, filePaths);
+  } catch (_) {
+    // 受限环境 isolate 不可用 → 回落到当前 isolate 单批删除。
+    await _deleteDownloadFiles(filePaths);
+  }
+}
+
+String _baseNameOfPath(String path) {
+  final normalized = path.replaceAll('\\', '/');
+  final index = normalized.lastIndexOf('/');
+  return index >= 0 ? normalized.substring(index + 1) : normalized;
+}
+
+/// 删除单个任务的主文件、`.temp`、连续 `.part{i}`，并扫描同目录清理不连续的分段文件。
+///
+/// 顶层函数，供 [compute] 在独立 isolate 执行；单文件失败只记录日志不影响其它任务。
+Future<void> _deleteDownloadFiles(List<String> filePaths) async {
+  if (filePaths.isEmpty) return;
+  final dirBaseNames = <String, Set<String>>{};
+  final dirsToScan = <String>{};
+  for (final rawPath in filePaths) {
+    if (rawPath.isEmpty) continue;
+    try {
+      final file = File(rawPath);
+      if (await file.exists()) {
+        await file.delete();
+      }
+      final temp = File('$rawPath.temp');
+      if (await temp.exists()) {
+        await temp.delete();
+      }
+      // 连续分段索引（.part0, .part1, ...）
+      var partIndex = 0;
+      while (true) {
+        final part = File('$rawPath.part$partIndex');
+        if (!await part.exists()) break;
+        await part.delete();
+        partIndex++;
+      }
+      final parent = file.parent.path;
+      dirBaseNames.putIfAbsent(parent, () => <String>{}).add(
+            _baseNameOfPath(rawPath),
+          );
+      // 即使主文件已不存在也扫描目录：清理不连续/孤立的分段文件。
+      dirsToScan.add(parent);
+    } catch (e) {
+      debugPrint('删除下载文件失败 $rawPath: $e');
+    }
+  }
+
+  // 同目录扫描兜底：清理不连续/间隔的分段 part 文件（每目录只列一次）。
+  for (final dirPath in dirsToScan) {
+    try {
+      final dir = Directory(dirPath);
+      if (!await dir.exists()) continue;
+      final baseNames = dirBaseNames[dirPath];
+      if (baseNames == null || baseNames.isEmpty) continue;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = _baseNameOfPath(entity.path);
+        var matched = false;
+        for (final base in baseNames) {
+          final prefix = '$base.part';
+          if (name.startsWith(prefix)) {
+            final suffix = name.substring(prefix.length);
+            if (suffix.isNotEmpty && int.tryParse(suffix) != null) {
+              matched = true;
+            }
+          }
+          if (matched) break;
+        }
+        if (!matched) continue;
+        try {
+          await entity.delete();
+        } catch (e) {
+          debugPrint('删除分段文件失败 ${entity.path}: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('扫描分段文件目录失败 $dirPath: $e');
+    }
+  }
+}
+
+bool _sameIntSet(Set<int> a, Set<int> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  return a.containsAll(b);
+}
+
+bool _sameGroupRefs(List<List<DownloadTask>> a, List<List<DownloadTask>> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!identical(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+bool _sameOverview(DownloadOverview a, DownloadOverview b) {
+  return a.totalSpeedBps == b.totalSpeedBps &&
+      a.active == b.active &&
+      a.queued == b.queued &&
+      a.completed == b.completed &&
+      a.failed == b.failed &&
+      a.waiting == b.waiting;
+}
+
+bool _sameFilterCounts(Map<DownloadFilter, int> a, Map<DownloadFilter, int> b) {
+  for (final filter in DownloadFilter.values) {
+    if (a[filter] != b[filter]) return false;
+  }
+  return true;
+}
+
+bool _sameGroupSummary(
+  DownloadGroupSummary a,
+  DownloadGroupSummary b,
+) {
+  return a.total == b.total &&
+      a.completed == b.completed &&
+      a.failed == b.failed &&
+      a.deleted == b.deleted &&
+      a.active == b.active &&
+      a.queued == b.queued &&
+      a.waiting == b.waiting &&
+      a.receivedBytes == b.receivedBytes &&
+      a.totalBytes == b.totalBytes &&
+      a.speedBps == b.speedBps &&
+      a.etaSec == b.etaSec &&
+      a.kind == b.kind;
+}
+
+bool _samePageState(DownloadPageState a, DownloadPageState b) {
+  return a.filter == b.filter &&
+      identical(a.groups, b.groups) &&
+      identical(a.latestGroups, b.latestGroups) &&
+      _sameIntSet(a.missingFileIds, b.missingFileIds) &&
+      identical(a.appInfoCache, b.appInfoCache) &&
+      a.isLoading == b.isLoading &&
+      a.hasLoaded == b.hasLoaded &&
+      a.errorMessage == b.errorMessage &&
+      a.batchBusy == b.batchBusy &&
+      identical(a.overviewCache, b.overviewCache) &&
+      identical(a.filterCountsCache, b.filterCountsCache) &&
+      identical(a.groupSummariesCache, b.groupSummariesCache) &&
+      identical(a.orderedGroupKeys, b.orderedGroupKeys) &&
+      identical(a.groupsByKey, b.groupsByKey);
+}
+
+bool _sameHeaders(Map<String, String> a, Map<String, String> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) return false;
+  }
+  return true;
+}
+
 /// 两个任务在「列表可见字段」上是否等价（用于避免无变化时重建列表）。
 ///
 /// 刻意忽略 createdAt / updatedAt：它们变化不改变列表外观，若纳入比较会让
@@ -987,6 +1752,7 @@ Future<Set<int>> _scanMissingFiles(List<(int, String)> entries) async {
 bool _sameTask(DownloadTask a, DownloadTask b) {
   if (identical(a, b)) return true;
   if (a.id != b.id ||
+      a.moduleTaskId != b.moduleTaskId ||
       a.appId != b.appId ||
       a.appName != b.appName ||
       a.version != b.version ||
@@ -1000,7 +1766,16 @@ bool _sameTask(DownloadTask a, DownloadTask b) {
       a.etaSec != b.etaSec ||
       a.error != b.error ||
       a.installAfterDownload != b.installAfterDownload ||
-      a.lastStartedAt != b.lastStartedAt) {
+      a.lastStartedAt != b.lastStartedAt ||
+      a.retries != b.retries ||
+      a.kind != b.kind ||
+      a.resourceId != b.resourceId ||
+      a.resourceVersion != b.resourceVersion ||
+      a.expectedSha256 != b.expectedSha256 ||
+      a.actualSha256 != b.actualSha256 ||
+      a.failKind != b.failKind ||
+      a.queueReason != b.queueReason ||
+      !_sameHeaders(a.headers, b.headers)) {
     return false;
   }
   final sa = a.segments;
@@ -1020,8 +1795,18 @@ bool _sameTask(DownloadTask a, DownloadTask b) {
   return true;
 }
 
+bool _sameTaskList(List<DownloadTask> a, List<DownloadTask> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!_sameTask(a[i], b[i])) return false;
+  }
+  return true;
+}
+
 /// 两组分组在「列表可见字段」上是否等价。
 bool _sameGroups(List<List<DownloadTask>> a, List<List<DownloadTask>> b) {
+  if (identical(a, b)) return true;
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
     final ga = a[i];

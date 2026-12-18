@@ -313,6 +313,10 @@ impl HostDownloadPort {
     }
 
     /// Runs one reconciliation sweep and records its outcome.
+    ///
+    /// Reconciliation itself is diff-based in [`ModuleDownloadPort`]: unchanged
+    /// rows and terminal rows do not open transactions, and the bridge is
+    /// queried via one batch call when available.
     pub fn reconcile(&self) -> Result<ReconcileReport, PortError> {
         let result = self.reconcile_inner();
         let outcome = match &result {
@@ -322,7 +326,7 @@ impl HostDownloadPort {
         let mut last = self
             .last_reconcile
             .lock()
-            .map_err(|_| PortError::Module("download reconcile state lock poisoned".to_string()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *last = Some(outcome);
         result
     }
@@ -331,8 +335,8 @@ impl HostDownloadPort {
     pub fn last_reconcile(&self) -> Option<ReconcileOutcome> {
         self.last_reconcile
             .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or(None)
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// Imports the legacy Floor (`download_task.db`) and download-module
@@ -419,7 +423,9 @@ impl HostDownloadPort {
     /// Live module progress is only reflected in `download_task` after a
     /// reconcile sweep, so every list/watch tick must refresh first. A module
     /// failure (not mounted, transient bridge error, missing module DB) is
-    /// logged and never hides the authoritative core rows.
+    /// logged and never hides the authoritative core rows. A sweep over
+    /// unchanged/terminal rows is a no-op in the port (no transactions), so
+    /// repeated list/watch ticks do not amplify writes.
     pub fn refresh_and_list(&self) -> Result<Vec<DownloadTaskRow>, PortError> {
         if let Err(error) = self.reconcile() {
             crate::log_bridge::push_host_log(

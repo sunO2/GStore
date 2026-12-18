@@ -30,6 +30,43 @@ bool matchesFilter(DownloadTask item, DownloadFilter filter) {
   }
 }
 
+/// 分组键：避免空 appId 任务被错误合并，也用单元分隔符避免 `_` 拼接碰撞。
+///
+/// - appId 非空：`app:<appId>\u001F<version>`
+/// - 否则 resourceId 非空：`res:<resourceId>\u001F<resourceVersion>\u001F<fileName>`
+/// - 否则：`file:<filePath>\u001F<fileName>`
+String downloadGroupKey(DownloadTask item) {
+  if (item.appId.isNotEmpty) {
+    return 'app:${item.appId}\u001F${item.version}';
+  }
+  if (item.resourceId.isNotEmpty) {
+    return 'res:${item.resourceId}\u001F${item.resourceVersion}\u001F${item.fileName}';
+  }
+  return 'file:${item.filePath}\u001F${item.fileName}';
+}
+
+/// 统计各筛选条件下的任务条数（基于未筛选的原始分组）。
+Map<DownloadFilter, int> computeFilterCounts(List<List<DownloadTask>> groups) {
+  var all = 0;
+  var downloading = 0;
+  var completed = 0;
+  var failed = 0;
+  for (final group in groups) {
+    for (final item in group) {
+      all++;
+      if (matchesFilter(item, DownloadFilter.downloading)) downloading++;
+      if (matchesFilter(item, DownloadFilter.completed)) completed++;
+      if (matchesFilter(item, DownloadFilter.failed)) failed++;
+    }
+  }
+  return <DownloadFilter, int>{
+    DownloadFilter.all: all,
+    DownloadFilter.downloading: downloading,
+    DownloadFilter.completed: completed,
+    DownloadFilter.failed: failed,
+  };
+}
+
 /// 将底层 status 归类为 DownloadStatusKind
 DownloadStatusKind statusKindOf(DownloadTask item) {
   switch (item.status) {
@@ -72,7 +109,28 @@ DownloadAction? primaryActionFor(DownloadTask item) {
     case DownloadStatusEnum.failed:
       return DownloadAction.retry;
     case DownloadStatusEnum.completed:
-      return item.fileName.endsWith('.apk') ? DownloadAction.install : null;
+      return item.isApk ? DownloadAction.install : null;
+  }
+}
+
+/// 原始状态文案标签（与列表/详情共用）。
+String downloadStatusLabel(DownloadTask item, {bool missing = false}) {
+  if (missing) return '已删除';
+  switch (item.status) {
+    case DownloadStatusEnum.queued:
+      return '排队中';
+    case DownloadStatusEnum.connecting:
+      return '连接中';
+    case DownloadStatusEnum.downloading:
+      return '下载中';
+    case DownloadStatusEnum.paused:
+      return '已暂停';
+    case DownloadStatusEnum.cancelled:
+      return '已取消';
+    case DownloadStatusEnum.completed:
+      return '已完成';
+    case DownloadStatusEnum.failed:
+      return '失败';
   }
 }
 
@@ -384,12 +442,46 @@ String formatDuration(int seconds) {
   return m > 0 ? '剩余 ${h}h ${m}m' : '剩余 ${h}h';
 }
 
+/// 格式化字节数（与详情页一致）：`0 B`；B 原样；KB/MB 1 位小数；GB 2 位小数。
+String formatBytes(int bytes) {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+/// 格式化时间：`yyyy-MM-dd HH:mm`。
+String formatDateTime(DateTime dt) {
+  String pad(int n) => n.toString().padLeft(2, '0');
+  return '${dt.year}-${pad(dt.month)}-${pad(dt.day)} '
+      '${pad(dt.hour)}:${pad(dt.minute)}';
+}
+
+/// 格式化 ETA（复用 [formatDuration] 但去掉「剩余 」前缀）。
+String formatEta(int seconds) {
+  final duration = formatDuration(seconds);
+  if (duration.isEmpty) return '';
+  return duration.startsWith('剩余 ')
+      ? duration.substring(3)
+      : duration;
+}
+
 /// 从下载链接推断来源渠道（展示用）
 ///
 /// DownloadTask 无渠道字段，依据 URL 域名推断：
 /// - 含 api.github.com / github.com / raw.githubusercontent.com → GitHub
 ///   （含代理前缀 URL，如 ghfast.top/https://github.com/...，仍能命中）
 /// - 含 vivo 应用市场域名 → vivo 应用市场
+/// - 含 f-droid.org → F-Droid
+/// - 含 oppo.com / heytapmobi.com / oppomobile.com → OPPO
+/// - 含 modelscope.cn → ModelScope
+/// - 含 huggingface.co → Hugging Face
+/// - 含 gitee.com → Gitee
 /// - 其余无法识别 → null（展示时省略渠道行）
 String? inferChannelLabel(String downloadUrl) {
   final url = downloadUrl.toLowerCase();
@@ -401,6 +493,23 @@ String? inferChannelLabel(String downloadUrl) {
   }
   if (url.contains('vivo') || url.contains('app.vss')) {
     return 'vivo 应用市场';
+  }
+  if (url.contains('f-droid.org')) {
+    return 'F-Droid';
+  }
+  if (url.contains('oppo.com') ||
+      url.contains('heytapmobi.com') ||
+      url.contains('oppomobile.com')) {
+    return 'OPPO';
+  }
+  if (url.contains('modelscope.cn')) {
+    return 'ModelScope';
+  }
+  if (url.contains('huggingface.co')) {
+    return 'Hugging Face';
+  }
+  if (url.contains('gitee.com')) {
+    return 'Gitee';
   }
   return null;
 }

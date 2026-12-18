@@ -90,6 +90,97 @@ abstract class IDownloadService {
   Stream<DownloadTask> watchAll();
 }
 
+/// [IDownloadService] 的任务态操作默认实现（优先按 [DownloadTask.moduleTaskId] 寻址）。
+///
+/// 说明：Dart 的 `implements` 不会继承抽象类中的具体方法，若直接在
+/// [IDownloadService] 内新增具体方法会让仓库里大量仅实现旧 `int id` 接口的
+/// fake 无法编译。因此这里用扩展提供默认实现：
+/// - 若具体服务声明了同名实例方法（如 `RustDownloadService` 的
+///   `pauseTask` 等，优先使用 `moduleTaskId`），动态分派会调用该实现；
+/// - 否则回退调用旧的 `int id` 方法，任务 id 为空时抛出明确的 [StateError]。
+extension IDownloadServiceTaskOperations on IDownloadService {
+  /// 暂停任务（任务态寻址）。
+  Future<void> pauseTask(DownloadTask task) => _invokeTaskOperation(
+        task,
+        'pauseTask',
+        () => (this as dynamic).pauseTask(task),
+        (id) => pause(id),
+      );
+
+  /// 恢复任务（任务态寻址）。
+  Future<void> resumeTask(DownloadTask task) => _invokeTaskOperation(
+        task,
+        'resumeTask',
+        () => (this as dynamic).resumeTask(task),
+        (id) => resume(id),
+      );
+
+  /// 取消任务（任务态寻址）。
+  Future<void> cancelTask(DownloadTask task) => _invokeTaskOperation(
+        task,
+        'cancelTask',
+        () => (this as dynamic).cancelTask(task),
+        (id) => cancel(id),
+      );
+
+  /// 重试任务（任务态寻址）。
+  Future<void> retryTask(DownloadTask task) => _invokeTaskOperation(
+        task,
+        'retryTask',
+        () => (this as dynamic).retryTask(task),
+        (id) => retry(id),
+      );
+
+  /// 重新下载任务（清空分段，任务态寻址）。
+  Future<void> restartTask(DownloadTask task) => _invokeTaskOperation(
+        task,
+        'restartTask',
+        () => (this as dynamic).restartTask(task),
+        (id) => restart(id),
+      );
+
+  /// 删除任务记录（任务态寻址）。
+  Future<void> removeTask(DownloadTask task) => _invokeTaskOperation(
+        task,
+        'removeTask',
+        () => (this as dynamic).removeTask(task),
+        (id) => remove(id),
+      );
+}
+
+/// 调用具体实现类上的任务态方法；缺失时回退旧 `int id` 方法。
+Future<void> _invokeTaskOperation(
+  DownloadTask task,
+  String methodName,
+  dynamic Function() callTaskMethod,
+  Future<void> Function(int id) fallback,
+) async {
+  Future<void>? pending;
+  try {
+    final dynamic result = callTaskMethod();
+    if (result is Future<void>) {
+      pending = result;
+    } else if (result is Future) {
+      pending = result.then<void>((_) {});
+    } else if (result != null) {
+      // 某些 mock/动态代理可能返回同步值；视为已完成。
+      return;
+    }
+  } on NoSuchMethodError {
+    // 实现类未声明任务态方法：回退旧接口。
+    pending = null;
+  }
+  if (pending != null) {
+    await pending;
+    return;
+  }
+  final id = task.id;
+  if (id == null) {
+    throw StateError('下载任务缺少 id，无法执行 $methodName');
+  }
+  await fallback(id);
+}
+
 /// 备份服务接口
 abstract class IBackupService {
   /// 导出备份数据

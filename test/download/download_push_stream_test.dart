@@ -24,10 +24,11 @@ ModuleEvent _evt(String type, Map<String, dynamic> payload) => ModuleEvent(
     );
 
 ModuleEvent _progress(int id, int received,
-        {int total = 1000,
-        int speedBps = 2048,
-        int? etaSec = 5,
-        List<Map<String, dynamic>>? segments}) =>
+    {int total = 1000,
+    int speedBps = 2048,
+    int? etaSec = 5,
+    List<Map<String, dynamic>>? segments,
+    Map<String, dynamic> extra = const <String, dynamic>{}}) =>
     _evt('download.progress', {
       'taskId': id,
       'status': 2,
@@ -36,6 +37,7 @@ ModuleEvent _progress(int id, int received,
       'speedBps': speedBps,
       'etaSec': etaSec,
       if (segments != null) 'segments': segments,
+      ...extra,
     });
 
 ModuleEvent _done(int id, int status) => _evt('download.done', {
@@ -54,6 +56,14 @@ DownloadTask _task(
   int received = 0,
   int total = 1000,
   DownloadStatusEnum status = DownloadStatusEnum.downloading,
+  int retries = 0,
+  String kind = '',
+  String resourceId = '',
+  String resourceVersion = '',
+  String? expectedSha256,
+  String? actualSha256,
+  String? failKind,
+  String? queueReason,
 }) =>
     DownloadTask(
       id: id,
@@ -72,6 +82,14 @@ DownloadTask _task(
       segments: null,
       createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
       updatedAt: DateTime.fromMillisecondsSinceEpoch(1000),
+      retries: retries,
+      kind: kind,
+      resourceId: resourceId,
+      resourceVersion: resourceVersion,
+      expectedSha256: expectedSha256,
+      actualSha256: actualSha256,
+      failKind: failKind,
+      queueReason: queueReason,
     );
 
 void main() {
@@ -207,6 +225,105 @@ void main() {
       // Safety-net reconcile returning the same state must not re-emit either.
       await Future<void>.delayed(const Duration(milliseconds: 90));
       expect(got.length, afterSeed);
+      await sub.cancel();
+    });
+
+    test('optional fields from an event are merged and preserved',
+        () async {
+      final lane = StreamController<ModuleEvent>.broadcast();
+      addTearDown(lane.close);
+      final got = <DownloadTask>[];
+      final sub = DownloadPushStream(
+        lane: lane.stream,
+        loadAll: () async => <DownloadTask>[
+          _task(
+            1,
+            received: 100,
+            retries: 2,
+            kind: 'app',
+            resourceId: 'com.example.app',
+            resourceVersion: '1.0.0',
+            expectedSha256: 'expected-hash',
+            actualSha256: 'partial-hash',
+            failKind: 'NETWORK',
+            queueReason: 'waiting-network',
+          ),
+        ],
+        fetchOne: (id) async => _task(1),
+        safetyInterval: const Duration(hours: 1),
+      ).tasks().listen(got.add);
+      await pumpEventQueue();
+      expect(got, hasLength(1));
+
+      // Event supplies all three optional fields → they override the base.
+      lane.add(_progress(1, 200, extra: {
+        'actualSha256': 'final-hash',
+        'failKind': 'CHECKSUM',
+        'queueReason': 'paused-by-user',
+      }));
+      await pumpEventQueue();
+      expect(got, hasLength(2));
+      expect(got.last.actualSha256, 'final-hash');
+      expect(got.last.failKind, 'CHECKSUM');
+      expect(got.last.queueReason, 'paused-by-user');
+      // Base metadata must survive the merge.
+      expect(got.last.retries, 2);
+      expect(got.last.kind, 'app');
+      expect(got.last.resourceId, 'com.example.app');
+      expect(got.last.resourceVersion, '1.0.0');
+      expect(got.last.expectedSha256, 'expected-hash');
+
+      // Event omits optional fields → base values are preserved (not nulled).
+      lane.add(_progress(1, 300));
+      await pumpEventQueue();
+      expect(got, hasLength(3));
+      expect(got.last.actualSha256, 'final-hash');
+      expect(got.last.failKind, 'CHECKSUM');
+      expect(got.last.queueReason, 'paused-by-user');
+      expect(got.last.expectedSha256, 'expected-hash');
+
+      // Explicit null in the event overrides when the key is present.
+      lane.add(_progress(1, 400, extra: {
+        'actualSha256': null,
+        'failKind': null,
+        'queueReason': null,
+      }));
+      await pumpEventQueue();
+      expect(got, hasLength(4));
+      expect(got.last.actualSha256, isNull);
+      expect(got.last.failKind, isNull);
+      expect(got.last.queueReason, isNull);
+
+      await sub.cancel();
+    });
+
+    test('a change to optional fields alone still emits an update', () async {
+      final lane = StreamController<ModuleEvent>.broadcast();
+      addTearDown(lane.close);
+      final got = <DownloadTask>[];
+      final sub = DownloadPushStream(
+        lane: lane.stream,
+        loadAll: () async => <DownloadTask>[_task(1, received: 250)],
+        fetchOne: (id) async => _task(1),
+        safetyInterval: const Duration(hours: 1),
+      ).tasks().listen(got.add);
+      await pumpEventQueue();
+      final afterSeed = got.length;
+
+      lane.add(_progress(1, 250, speedBps: 0, etaSec: null, extra: {
+        'queueReason': 'waiting-network',
+      }));
+      await pumpEventQueue();
+      expect(got.length, afterSeed + 1);
+      expect(got.last.queueReason, 'waiting-network');
+
+      // Repeating the same values must be deduped.
+      lane.add(_progress(1, 250, speedBps: 0, etaSec: null, extra: {
+        'queueReason': 'waiting-network',
+      }));
+      await pumpEventQueue();
+      expect(got.length, afterSeed + 1);
+
       await sub.cancel();
     });
   });

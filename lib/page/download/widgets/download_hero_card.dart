@@ -114,10 +114,7 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
     if (oldWidget.window != widget.window) {
       _samples = [
         ..._samples.skip(math.max(0, _samples.length - widget.window)),
-        ...List<double>.filled(
-          math.max(0, widget.window - _samples.length),
-          0,
-        ),
+        ...List<double>.filled(math.max(0, widget.window - _samples.length), 0),
       ];
     }
     final bool wasLive = oldWidget.active > 0 && oldWidget.speedBps > 0;
@@ -190,8 +187,8 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
-              height: AppSpacing.massive,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: AppSpacing.massive),
               child: Row(
                 children: [
                   _LiveDot(
@@ -200,47 +197,62 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                     color: _live ? scheme.primary : scheme.outline,
                   ),
                   const SizedBox(width: AppSpacing.sm),
-                  Text(
-                    '实时吞吐',
-                    style: text.labelMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontWeight: AppTypography.weightMedium,
-                      letterSpacing: AppTypography.spacingWider,
+                  Flexible(
+                    flex: 2,
+                    child: Text(
+                      '实时吞吐',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: AppTypography.weightMedium,
+                        letterSpacing: AppTypography.spacingWider,
+                      ),
                     ),
                   ),
                   const Spacer(),
                   // 收起态速度（展开态由下方大号数字承担，避免重复）。
                   if (compactOpacity > 0)
-                    Opacity(
-                      opacity: compactOpacity,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            reading.value,
-                            maxLines: 1,
-                            style: text.titleLarge?.copyWith(
-                              height: AppTypography.heightTight,
-                              color: scheme.onSurface,
-                              fontWeight: AppTypography.weightBold,
-                            ),
+                    Flexible(
+                      flex: 2,
+                      child: Opacity(
+                        opacity: compactOpacity,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                reading.value,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: text.titleLarge?.copyWith(
+                                  height: AppTypography.heightTight,
+                                  color: scheme.onSurface,
+                                  fontWeight: AppTypography.weightBold,
+                                ),
+                              ),
+                              const SizedBox(width: AppSpacing.xs),
+                              Text(
+                                reading.unit,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: text.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  fontWeight: AppTypography.weightMedium,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Text(
-                            reading.unit,
-                            maxLines: 1,
-                            style: text.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                              fontWeight: AppTypography.weightMedium,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   const SizedBox(width: AppSpacing.sm),
-                  _buildToggleButton(scheme),
+                  _buildActions(scheme),
                 ],
               ),
             ),
@@ -275,13 +287,17 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                               ),
                             ),
                             const SizedBox(width: AppSpacing.sm),
-                            Text(
-                              reading.unit,
-                              maxLines: 1,
-                              style: text.titleMedium?.copyWith(
-                                fontSize: AppTypography.sizeXL,
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: AppTypography.weightMedium,
+                            Flexible(
+                              child: Text(
+                                reading.unit,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.titleMedium?.copyWith(
+                                  fontSize: AppTypography.sizeXL,
+                                  color: scheme.onSurfaceVariant,
+                                  fontWeight: AppTypography.weightMedium,
+                                ),
                               ),
                             ),
                           ],
@@ -289,15 +305,21 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                         const SizedBox(height: AppSpacing.sm),
                         SizedBox(
                           height: AppSpacing.huge + AppSpacing.md,
-                          child: CustomPaint(
-                            painter: _SparklinePainter(
-                              samples: _samples,
-                              lineColor: scheme.primary,
-                              fillColor: scheme.primary.withValues(alpha: 0.16),
-                              baselineColor:
-                                  scheme.outlineVariant.withValues(alpha: 0.5),
+                          child: RepaintBoundary(
+                            key: const Key('download_hero_sparkline'),
+                            child: CustomPaint(
+                              painter: _SparklinePainter(
+                                samples: _samples,
+                                lineColor: scheme.primary,
+                                fillColor: scheme.primary.withValues(
+                                  alpha: 0.16,
+                                ),
+                                baselineColor: scheme.outlineVariant.withValues(
+                                  alpha: 0.5,
+                                ),
+                              ),
+                              child: const SizedBox.expand(),
                             ),
-                            child: const SizedBox.expand(),
                           ),
                         ),
                         const SizedBox(height: AppSpacing.sm),
@@ -332,24 +354,71 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
     );
   }
 
+  /// 操作按钮组：下载中与等待中同时存在时并排展示「暂停全部 / 恢复全部」，
+  /// 仅有一类可操作时保持单按钮。
+  Widget _buildActions(ColorScheme scheme) {
+    if (widget.canPause && widget.canResume) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 兼容旧 key：双按钮模式下旧 `download_hero_toggle` 指向主操作（暂停）。
+          KeyedSubtree(
+            key: const Key('download_hero_toggle'),
+            child: _buildActionButton(
+              key: const Key('download_hero_pause'),
+              label: '暂停全部',
+              icon: TablerIcons.player_pause,
+              enabled: true,
+              onTap: widget.onPauseAll,
+              scheme: scheme,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          _buildActionButton(
+            key: const Key('download_hero_resume'),
+            label: '恢复全部',
+            icon: TablerIcons.player_play,
+            enabled: true,
+            onTap: widget.onResumeAll,
+            scheme: scheme,
+          ),
+        ],
+      );
+    }
 
-  Widget _buildToggleButton(ColorScheme scheme) {
     final enabled = widget.canPause || widget.canResume;
     final label = widget.canPause ? '暂停全部' : '恢复全部';
-    final icon =
-        widget.canPause ? TablerIcons.player_pause : TablerIcons.player_play;
+    final icon = widget.canPause
+        ? TablerIcons.player_pause
+        : TablerIcons.player_play;
 
+    return _buildActionButton(
+      key: const Key('download_hero_toggle'),
+      label: label,
+      icon: icon,
+      enabled: enabled,
+      onTap: widget.canPause ? widget.onPauseAll : widget.onResumeAll,
+      scheme: scheme,
+    );
+  }
+
+  Widget _buildActionButton({
+    Key? key,
+    required String label,
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+    required ColorScheme scheme,
+  }) {
     return Tooltip(
       message: label,
       child: Material(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.85),
         shape: const CircleBorder(),
         child: InkWell(
-          key: const Key('download_hero_toggle'),
+          key: key,
           customBorder: const CircleBorder(),
-          onTap: !enabled
-              ? null
-              : (widget.canPause ? widget.onPauseAll : widget.onResumeAll),
+          onTap: enabled ? onTap : null,
           child: SizedBox(
             width: AppSpacing.massive,
             height: AppSpacing.massive,
@@ -369,10 +438,10 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
   /// 统计行：`活跃 n · 排队 n · 完成 n · 失败 n`（数字加重，分隔点用 outline）。
   Widget _buildStats(TextTheme text, ColorScheme scheme) {
     TextStyle? numberStyle() => text.bodySmall?.copyWith(
-          color: scheme.onSurface,
-          fontWeight: AppTypography.weightSemiBold,
-          letterSpacing: AppTypography.spacingNormal,
-        );
+      color: scheme.onSurface,
+      fontWeight: AppTypography.weightSemiBold,
+      letterSpacing: AppTypography.spacingNormal,
+    );
     final base = text.bodySmall?.copyWith(
       color: scheme.onSurfaceVariant,
       letterSpacing: AppTypography.spacingNormal,
@@ -391,6 +460,10 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
           TextSpan(text: '${widget.completed}', style: numberStyle()),
           const TextSpan(text: '$separator失败 '),
           TextSpan(text: '${widget.failed}', style: numberStyle()),
+          if (widget.waiting > 0) ...[
+            const TextSpan(text: '$separator等待 '),
+            TextSpan(text: '${widget.waiting}', style: numberStyle()),
+          ],
         ],
       ),
       maxLines: 1,
@@ -459,8 +532,9 @@ class _LiveDotState extends State<_LiveDot>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
-        final pulse =
-            widget.live && widget.animationsEnabled ? _controller.value : 1.0;
+        final pulse = widget.live && widget.animationsEnabled
+            ? _controller.value
+            : 1.0;
         final alpha = widget.live ? 0.55 + 0.45 * pulse : 1.0;
         return Container(
           width: AppSpacing.sm,

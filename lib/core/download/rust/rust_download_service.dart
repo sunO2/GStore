@@ -340,6 +340,58 @@ class RustDownloadService implements IDownloadService {
     await DownloadFacade.instance.restart(id.toString());
   }
 
+  /// 任务态寻址键：优先使用核心 `moduleTaskId`，缺失才回退 `id` 字符串。
+  ///
+  /// 核心调用不能用退化后的行 id 取代 `moduleTaskId`，否则非数字/冲突 id
+  /// 会寻址到错误的行。
+  String _coreTaskKey(DownloadTask task, String action) {
+    final moduleTaskId = task.moduleTaskId;
+    if (moduleTaskId != null && moduleTaskId.isNotEmpty) {
+      return moduleTaskId;
+    }
+    final id = task.id;
+    if (id == null) {
+      throw StateError('RustDownloadService: 任务缺少 moduleTaskId 与 id，无法$action');
+    }
+    return id.toString();
+  }
+
+  /// 暂停任务（优先按 `moduleTaskId` 寻址核心）。
+  Future<void> pauseTask(DownloadTask task) async {
+    await _ensureCoreReady();
+    await DownloadFacade.instance.pause(_coreTaskKey(task, '暂停'));
+  }
+
+  /// 恢复任务（优先按 `moduleTaskId` 寻址核心）。
+  Future<void> resumeTask(DownloadTask task) async {
+    await _ensureCoreReady();
+    await DownloadFacade.instance.resume(_coreTaskKey(task, '恢复'));
+  }
+
+  /// 取消任务（优先按 `moduleTaskId` 寻址核心）。
+  Future<void> cancelTask(DownloadTask task) async {
+    await _ensureCoreReady();
+    await DownloadFacade.instance.cancel(_coreTaskKey(task, '取消'));
+  }
+
+  /// 重试任务（优先按 `moduleTaskId` 寻址核心）。
+  Future<void> retryTask(DownloadTask task) async {
+    await _ensureCoreReady();
+    await DownloadFacade.instance.retry(_coreTaskKey(task, '重试'));
+  }
+
+  /// 重新下载任务（优先按 `moduleTaskId` 寻址核心，清空分段从 0 开始）。
+  Future<void> restartTask(DownloadTask task) async {
+    await _ensureCoreReady();
+    await DownloadFacade.instance.restart(_coreTaskKey(task, '重新下载'));
+  }
+
+  /// 删除任务记录（优先按 `moduleTaskId` 寻址核心）。
+  Future<void> removeTask(DownloadTask task) async {
+    await _ensureCoreReady();
+    await DownloadFacade.instance.remove(_coreTaskKey(task, '删除'));
+  }
+
   /// 删除任务（含落盘文件）。
   @override
   Future<void> remove(int id) async {

@@ -359,6 +359,11 @@ DownloadTask toDownloadTask(rust.DownloadTaskDto dto) {
         DateTime.fromMillisecondsSinceEpoch(_epochMs(dto.createdAt.toInt())),
     updatedAt:
         DateTime.fromMillisecondsSinceEpoch(_epochMs(dto.updatedAt.toInt())),
+    retries: dto.retries.toInt(),
+    kind: dto.kind ?? '',
+    resourceId: dto.resourceId ?? '',
+    resourceVersion: dto.resourceVersion ?? '',
+    expectedSha256: dto.expectedSha256,
   );
 }
 
