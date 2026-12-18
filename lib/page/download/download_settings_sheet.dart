@@ -170,7 +170,8 @@ class _GitHubProxySectionState extends State<_GitHubProxySection> {
   /// 归一化（trim；非空补尾部 '/'；空串 = 禁用）并立即持久化。
   Future<void> _applyProxy() async {
     final value = _normalizeProxy(_controller.text);
-    await updateProxy(value.isEmpty ? null : value);
+    // 空串表示「显式禁用代理」；不能用 null（null 会清除配置并回退默认代理）。
+    await updateProxy(value);
     if (!mounted) return;
     _appliedProxy = value;
     if (_controller.text != value) {

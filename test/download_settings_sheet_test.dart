@@ -121,4 +121,20 @@ void main() {
 
     expect(getProxy(), 'https://example.com/');
   });
+
+  testWidgets('清空代理并应用后真正禁用 GitHub 代理', (tester) async {
+    await pumpSheet(tester);
+
+    await tester.enterText(find.byType(TextField).first, '');
+    await tester.pumpAndSettle();
+
+    final applyButton = find.text('应用代理');
+    await tester.ensureVisible(applyButton);
+    await tester.tap(applyButton);
+    await tester.pumpAndSettle();
+
+    expect(getProxy(), '');
+    final snapshot = await ConfigService.instance.snapshot(ConfigKeys.proxyUrl);
+    expect(snapshot?.value, '');
+  });
 }

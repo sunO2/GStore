@@ -45,7 +45,10 @@ void main() {
       expect(isGithubUrl('https://raw.githubusercontent.com/a/b/main/x'), true);
       expect(isGithubUrl('https://api.github.com/repos/a/b'), true);
       expect(isGithubUrl('https://objects.githubusercontent.com/x'), true);
-      expect(isGithubUrl('https://user-images.githubusercontent.com/x.png'), true);
+      expect(
+        isGithubUrl('https://user-images.githubusercontent.com/x.png'),
+        true,
+      );
       expect(isGithubUrl('https://avatars.githubusercontent.com/u/1'), true);
       expect(isGithubUrl('https://camo.githubusercontent.com/x'), true);
     });
@@ -60,12 +63,18 @@ void main() {
 
   group('applyProxyIfNeeded', () {
     test('未配置代理时原样返回', () {
-      expect(applyProxyIfNeeded('https://github.com/a/b', ''), 'https://github.com/a/b');
+      expect(
+        applyProxyIfNeeded('https://github.com/a/b', ''),
+        'https://github.com/a/b',
+      );
     });
 
     test('非 GitHub URL 不套代理', () {
       expect(
-        applyProxyIfNeeded('https://example.com/x', 'https://proxy.example.com/'),
+        applyProxyIfNeeded(
+          'https://example.com/x',
+          'https://proxy.example.com/',
+        ),
         'https://example.com/x',
       );
     });
@@ -97,6 +106,16 @@ void main() {
           'https://gh-proxy.example.com/',
         ),
         'https://gh-proxy.example.com/https://raw.githubusercontent.com/a/b/main/x.apk',
+      );
+    });
+
+    test('代理缺少尾部斜杠时自动补齐，避免拼出非法主机', () {
+      expect(
+        applyProxyIfNeeded(
+          'https://github.com/a/b/releases/download/v1/app.db',
+          'https://gh-proxy.example.com',
+        ),
+        'https://gh-proxy.example.com/https://github.com/a/b/releases/download/v1/app.db',
       );
     });
   });

@@ -13,8 +13,7 @@ const int GB = MB * 1024;
 Future<int> directorySize(Directory dir) async {
   if (!await dir.exists()) return 0;
   var total = 0;
-  await for (final entity
-      in dir.list(recursive: true, followLinks: false)) {
+  await for (final entity in dir.list(recursive: true, followLinks: false)) {
     if (entity is File) {
       try {
         total += await entity.length();
@@ -77,13 +76,23 @@ bool isGithubUrl(String url) {
       url.startsWith('https://camo.githubusercontent.com/');
 }
 
-/// 应用代理前缀（GitHub 相关域名且配置了代理时）
+/// 应用代理前缀（GitHub 相关域名且配置了代理时），代理值会 trim 并补齐尾部 `/`。
 /// 返回处理后的 URL
 String applyProxyIfNeeded(String url, String proxy) {
-  if (proxy.isEmpty) return url;
-  if (!isGithubUrl(url)) return url;
-  if (url.startsWith(proxy)) return url; // 已带代理
-  return '$proxy$url';
+  final trimmed = proxy.trim();
+  if (trimmed.isEmpty) {
+    return url;
+  }
+  if (!isGithubUrl(url)) {
+    return url;
+  }
+  // 归一化尾部 `/`：用户可能保存了 `https://gh-proxy.org`（无斜杠），
+  // 直接拼接会得到 `https://gh-proxy.orghttps://github.com/...` 这类非法主机。
+  final normalized = trimmed.endsWith('/') ? trimmed : '$trimmed/';
+  if (url.startsWith(normalized) || url.startsWith(trimmed)) {
+    return url; // 已带代理
+  }
+  return '$normalized$url';
 }
 
 /// 将 Markdown 与 HTML 中的相对路径图片替换为完整 raw URL（GitHub 仓库资源）
@@ -135,27 +144,36 @@ String resolveReadmeImageUrls(String readme, String rawBaseUrl) {
 /// - <img> 不在剥离名单（理论上已全转换；若残留保持原样不剥）
 String convertHtmlImgsToMarkdown(String html) {
   // 1. <a> 包裹 img → markdown 链接图片
-  final aImgPattern =
-      RegExp(r'<a\b[^>]*>\s*(<img\b[^>]*>)\s*</a>', caseSensitive: false);
+  final aImgPattern = RegExp(
+    r'<a\b[^>]*>\s*(<img\b[^>]*>)\s*</a>',
+    caseSensitive: false,
+  );
   html = html.replaceAllMapped(aImgPattern, (m) {
     final full = m.group(0)!;
     final aTag = full.substring(0, full.indexOf('>') + 1);
     final href = _extractImgAttrs(aTag)['href'] ?? '';
     final imgTag = m.group(1)!;
     final imgMd = _imgTagToMarkdown(imgTag);
-    if (href.isEmpty || imgMd == imgTag) return imgTag; // 无 href/src → a 由步骤 3 剥离
+    if (href.isEmpty || imgMd == imgTag) {
+      return imgTag; // 无 href/src → a 由步骤 3 剥离
+    }
     return '[$imgMd]($href)';
   });
 
   // 2. 单独 img
   final imgPattern = RegExp(r'<img\b[^>]*>', caseSensitive: false);
-  html =
-      html.replaceAllMapped(imgPattern, (m) => _imgTagToMarkdown(m.group(0)!));
+  html = html.replaceAllMapped(
+    imgPattern,
+    (m) => _imgTagToMarkdown(m.group(0)!),
+  );
 
   // 3. <summary> 作为加粗标题保留（<details> 折叠结构在 markdown 里无法还原）
   html = html.replaceAllMapped(
-    RegExp(r'<summary[^>]*>(.*?)</summary>',
-        caseSensitive: false, dotAll: true),
+    RegExp(
+      r'<summary[^>]*>(.*?)</summary>',
+      caseSensitive: false,
+      dotAll: true,
+    ),
     (m) => '\n**${m.group(1)!.trim()}**\n',
   );
   // <kbd>Ctrl</kbd> → `Ctrl`
@@ -168,8 +186,9 @@ String convertHtmlImgsToMarkdown(String html) {
   final brPattern = RegExp(r'<br\s*/?>', caseSensitive: false);
   html = html.replaceAll(brPattern, '\n');
   final orphanPattern = RegExp(
-      r'</?(?:a|div|span|center|p|h[1-6]|strong|em|b|i|u|font|table|thead|tbody|tr|td|th|ul|ol|li|details|summary|picture|source)(?:\s[^>]*)?/?>',
-      caseSensitive: false);
+    r'</?(?:a|div|span|center|p|h[1-6]|strong|em|b|i|u|font|table|thead|tbody|tr|td|th|ul|ol|li|details|summary|picture|source)(?:\s[^>]*)?/?>',
+    caseSensitive: false,
+  );
   html = html.replaceAll(orphanPattern, '');
 
   // 5. 解码常见 HTML 实体（README 里 &nbsp; / &amp; 很常见）
@@ -190,8 +209,8 @@ String _imgTagToMarkdown(String tag) {
   final attrs = _extractImgAttrs(tag);
   var src = attrs['src'] ?? '';
   // 懒加载图片：src 可能是 1x1 占位 gif，真实地址在 data-src / srcset
-  final placeholder = src.isEmpty ||
-      (src.startsWith('data:image/gif') && src.length < 200);
+  final placeholder =
+      src.isEmpty || (src.startsWith('data:image/gif') && src.length < 200);
   if (placeholder) {
     final dataSrc = attrs['data-src']?.trim() ?? '';
     if (dataSrc.isNotEmpty) {
@@ -238,31 +257,27 @@ String _decodeHtmlEntities(String text) {
     RegExp(r'&([a-zA-Z]+);'),
     (m) => named[m.group(1)!.toLowerCase()] ?? m.group(0)!,
   );
-  out = out.replaceAllMapped(
-    RegExp(r'&#(\d+);'),
-    (m) {
-      final code = int.tryParse(m.group(1)!);
-      return (code != null && code > 0 && code <= 0x10FFFF)
-          ? String.fromCharCode(code)
-          : m.group(0)!;
-    },
-  );
-  out = out.replaceAllMapped(
-    RegExp(r'&#x([0-9a-fA-F]+);'),
-    (m) {
-      final code = int.tryParse(m.group(1)!, radix: 16);
-      return (code != null && code > 0 && code <= 0x10FFFF)
-          ? String.fromCharCode(code)
-          : m.group(0)!;
-    },
-  );
+  out = out.replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
+    final code = int.tryParse(m.group(1)!);
+    return (code != null && code > 0 && code <= 0x10FFFF)
+        ? String.fromCharCode(code)
+        : m.group(0)!;
+  });
+  out = out.replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) {
+    final code = int.tryParse(m.group(1)!, radix: 16);
+    return (code != null && code > 0 && code <= 0x10FFFF)
+        ? String.fromCharCode(code)
+        : m.group(0)!;
+  });
   return out;
 }
 
 /// 剥离 width/height 的 px 后缀，仅纯数字（可带 px）时返回数字串，否则返回 null
 /// "200" / "200px" → "200"；"50%" / "200.5" → null
 String? _stripImgSize(String raw) {
-  final m = RegExp(r'^([0-9]+)(?:px)?$', caseSensitive: false)
-      .firstMatch(raw.trim());
+  final m = RegExp(
+    r'^([0-9]+)(?:px)?$',
+    caseSensitive: false,
+  ).firstMatch(raw.trim());
   return m?.group(1);
 }

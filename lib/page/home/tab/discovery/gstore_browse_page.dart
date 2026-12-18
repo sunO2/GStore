@@ -5,6 +5,7 @@ import 'package:gstore/core/aggregate/added_apps_facade.dart';
 import 'package:gstore/core/catalog/catalog_facade.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/model/AppDetailRequest.dart';
+import 'package:gstore/core/rust/generated/bridge.dart' as rust;
 
 import 'logic.dart';
 import 'gstore_catalog_update.dart';
@@ -116,16 +117,32 @@ class _GStoreBrowsePageState extends State<GStoreBrowsePage> {
   /// `repoDownload` 校验失败会抛错，因此不会物化。
   Future<void> _checkUpdate() async {
     if (_updating) return;
-    final url = await CatalogUrlSetting.resolveDownloadUrl();
+    final urls = await CatalogUrlSetting.resolveDownloadCandidates();
     if (!mounted) return;
-    if (url == null || url.isEmpty) {
+    if (urls.isEmpty) {
       AppDialogs.showError('检查更新失败：无法解析目录地址');
       return;
     }
 
     setState(() => _updating = true);
     try {
-      final download = await CatalogFacade.instance.repoDownload(url: url);
+      rust.CatalogRepoDownload? download;
+      Object? lastError;
+      for (final url in urls) {
+        try {
+          download = await CatalogFacade.instance.repoDownload(url: url);
+          break;
+        } catch (e) {
+          lastError = e;
+          appLog.warning(
+            'GStore: 目录下载失败，尝试备用地址',
+            data: {'url': url, 'error': '$e'},
+          );
+        }
+      }
+      if (download == null) {
+        throw lastError ?? StateError('目录下载失败');
+      }
       await CatalogFacade.instance.repoMaterialize();
       BadgeService.instance.clearBadge(BadgeKey.dbUpdate);
       if (!mounted) return;
@@ -134,9 +151,7 @@ class _GStoreBrowsePageState extends State<GStoreBrowsePage> {
       await _load(reset: true);
       if (!mounted) return;
       final version = download.version ?? _version;
-      AppDialogs.showSuccess(
-        version == null ? '目录已更新' : '目录已更新到 $version',
-      );
+      AppDialogs.showSuccess(version == null ? '目录已更新' : '目录已更新到 $version');
     } catch (e) {
       if (mounted) AppDialogs.showError('检查更新失败：$e');
     } finally {
@@ -329,15 +344,19 @@ class _GStoreBrowsePageState extends State<GStoreBrowsePage> {
     if (_busyIds.contains(app.appId)) return;
     setState(() => _busyIds.add(app.appId));
     try {
-      final result = await ChannelManager.instance
-          .addAppByCode(GStoreBrowsePage.channelCode, app);
+      final result = await ChannelManager.instance.addAppByCode(
+        GStoreBrowsePage.channelCode,
+        app,
+      );
       if (!mounted) return;
       if (!result.success) {
         AppDialogs.showError('加入 GStore 失败：${result.error ?? '未知错误'}');
         return;
       }
-      await AddedAppsFacade.instance
-          .addMembership(GStoreBrowsePage.channelCode, app.appId);
+      await AddedAppsFacade.instance.addMembership(
+        GStoreBrowsePage.channelCode,
+        app.appId,
+      );
       await AddedAppsFacade.instance.notifyAppsChanged();
       if (!mounted) return;
       _addedSeq++;
@@ -347,7 +366,10 @@ class _GStoreBrowsePageState extends State<GStoreBrowsePage> {
       if (discovery != null) {
         unawaited(
           discovery.showTagPickerForApp(
-              context, GStoreBrowsePage.channelCode, app),
+            context,
+            GStoreBrowsePage.channelCode,
+            app,
+          ),
         );
       }
     } catch (e) {
@@ -364,7 +386,8 @@ class _GStoreBrowsePageState extends State<GStoreBrowsePage> {
     _confirmingIds.add(app.appId);
     final bool confirmed;
     try {
-      confirmed = await AppDialogs.showConfirmSheet(
+      confirmed =
+          await AppDialogs.showConfirmSheet(
             title: '移出 GStore',
             message: '将「${app.name}」从首页移出？',
             confirmText: '移出',
@@ -377,10 +400,14 @@ class _GStoreBrowsePageState extends State<GStoreBrowsePage> {
     if (!confirmed || !mounted || _busyIds.contains(app.appId)) return;
     setState(() => _busyIds.add(app.appId));
     try {
-      await ChannelManager.instance
-          .removeAppByCode(GStoreBrowsePage.channelCode, app.appId);
-      await AddedAppsFacade.instance
-          .remove(GStoreBrowsePage.channelCode, app.appId);
+      await ChannelManager.instance.removeAppByCode(
+        GStoreBrowsePage.channelCode,
+        app.appId,
+      );
+      await AddedAppsFacade.instance.remove(
+        GStoreBrowsePage.channelCode,
+        app.appId,
+      );
       await AddedAppsFacade.instance.notifyAppsChanged();
       if (!mounted) return;
       _addedSeq++;
