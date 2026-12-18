@@ -7,11 +7,7 @@ class HorizontalAppRow extends StatelessWidget {
   final List<AggregatedAppInfo> apps;
   final ValueChanged<AggregatedAppInfo> onTap;
 
-  const HorizontalAppRow({
-    super.key,
-    required this.apps,
-    required this.onTap,
-  });
+  const HorizontalAppRow({super.key, required this.apps, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -21,6 +17,9 @@ class HorizontalAppRow extends StatelessWidget {
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        addAutomaticKeepAlives: false,
+        addRepaintBoundaries: true,
+        addSemanticIndexes: true,
         itemCount: apps.length,
         itemBuilder: (context, index) {
           final app = apps[index];
@@ -83,18 +82,16 @@ class _HorizontalAppCard extends StatelessWidget {
               app.appInfo.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontWeight: AppTypography.weightSemiBold,
-                  ),
+              style: Theme.of(context).textTheme.labelLarge
+                  ?.copyWith(fontWeight: AppTypography.weightSemiBold),
             ),
             const SizedBox(height: 2),
             Text(
               app.appInfo.des,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -132,10 +129,8 @@ class _ChannelBadge extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: AppColors.white,
-              fontSize: 10,
-            ),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: AppColors.white, fontSize: 10),
       ),
     );
   }

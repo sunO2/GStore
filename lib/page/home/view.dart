@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gstore/page/home/tab/mine/view.dart';
 import 'package:gstore/page/home/tab/applist/view.dart';
@@ -6,6 +7,7 @@ import 'package:gstore/page/agent/view.dart';
 import 'package:gstore/page/home/tab/discovery/view.dart';
 
 import 'logic.dart';
+
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 
@@ -16,9 +18,9 @@ import 'package:gstore/core/core.dart';
 /// - 常态（均为空）：当前页 opacity 1，其余 0。
 ///
 /// 性能：透明度只依赖 [fadeAnimation]/[fadeIndices]，用 [AnimatedBuilder]
-/// 把重建范围限制在 `Opacity` 这一层；页面 child 是 const，动画期间不会重建。
-/// 此前 `_onFadeTick` 每帧 setState 会重建整棵 HomePage（NavigationBar、
-/// PageView、4 个 destination 及其 AnimatedSwitcher/AnimatedScale）。
+/// 把重建范围限制在淡入淡出这一层；页面 child 是 const，动画期间不会重建。
+/// 常态（opacity 0/1）走 [_TabOpacity] 的直绘快路径，不创建 OpacityLayer /
+/// 离屏合成层；仅切换动画期间（0 < opacity < 1）才 pushOpacity。
 class _TabFadeThrough extends StatelessWidget {
   const _TabFadeThrough({
     required this.index,
@@ -69,8 +71,73 @@ class _TabFadeThrough extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([fadeAnimation, fadeIndices]),
       child: child,
-      builder: (context, child) => Opacity(opacity: _opacity(), child: child),
+      builder: (context, child) =>
+          _TabOpacity(opacity: _opacity(), child: child!),
     );
+  }
+}
+
+/// 轻量透明度包装：0/1 时直绘/跳过，不创建 [OpacityLayer]；
+/// 仅在 0 < opacity < 1 的切 tab 过渡期间使用合成透明度。
+///
+/// 与 [Opacity] 不同，它始终保留 child 的元素/State（不会因透明度归零而
+/// 卸载页面导致滚动位置/状态丢失），只是常态下不再产生每帧合成层。
+class _TabOpacity extends SingleChildRenderObjectWidget {
+  const _TabOpacity({required this.opacity, required super.child});
+
+  final double opacity;
+
+  @override
+  _RenderTabOpacity createRenderObject(BuildContext context) =>
+      _RenderTabOpacity(opacity);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderTabOpacity renderObject,
+  ) {
+    renderObject.opacity = opacity;
+  }
+}
+
+class _RenderTabOpacity extends RenderProxyBox {
+  _RenderTabOpacity(this._opacity);
+
+  double _opacity;
+
+  bool get _partialOpacity => _opacity > 0.0 && _opacity < 1.0;
+
+  set opacity(double value) {
+    final next = value.clamp(0.0, 1.0).toDouble();
+    if (next == _opacity) return;
+    final wasPartial = _partialOpacity;
+    _opacity = next;
+    if (wasPartial != _partialOpacity) {
+      markNeedsCompositingBitsUpdate();
+      markNeedsSemanticsUpdate();
+    }
+    markNeedsPaint();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => child != null && _partialOpacity;
+
+  @override
+  bool get isRepaintBoundary => child != null && _partialOpacity;
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (child != null && _opacity > 0.0) visitor(child!);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null || _opacity <= 0.0) return;
+    if (_opacity >= 1.0) {
+      context.paintChild(child!, offset);
+      return;
+    }
+    context.pushOpacity(offset, (_opacity * 255).round(), super.paint);
   }
 }
 
@@ -84,8 +151,10 @@ class HomePage extends ConsumerStatefulWidget {
 class _HomePageState extends ConsumerState<HomePage>
     with SingleTickerProviderStateMixin {
   /// 交叉淡入淡出驱动：0→0.5 源页淡出（中点瞬移切换），0.5→1 目标页淡入
-  late final AnimationController _fadeController =
-      AnimationController(vsync: this, duration: AppAnimation.medium);
+  late final AnimationController _fadeController = AnimationController(
+    vsync: this,
+    duration: AppAnimation.medium,
+  );
 
   /// 两段式交叉淡入的源页/目标页；均为 null 表示无切换动画。
   ///
@@ -95,12 +164,15 @@ class _HomePageState extends ConsumerState<HomePage>
   int? _toIndex;
 
   /// 驱动 [_TabFadeThrough] 的源/目标索引（变更频率低，不是每帧）。
-  final ValueNotifier<({int? from, int? to})> _fadeIndices =
-      ValueNotifier((from: null, to: null));
+  final ValueNotifier<({int? from, int? to})> _fadeIndices = ValueNotifier((
+    from: null,
+    to: null,
+  ));
 
   /// agent_tools 模块是否在线（随模块上下线实时更新，控制 AI 助手入口显隐）
-  bool _agentModuleEnabled =
-      ModuleManager.instance.isModuleEnabled('agent_tools');
+  bool _agentModuleEnabled = ModuleManager.instance.isModuleEnabled(
+    'agent_tools',
+  );
 
   /// agent_tools 模块上下线事件订阅（dispose 取消，防泄漏）
   StreamSubscription<ModuleEvent>? _agentSub;
@@ -117,8 +189,9 @@ class _HomePageState extends ConsumerState<HomePage>
     _agentSub = ModuleManager.instance.watchModule('agent_tools').listen((_) {
       if (!mounted) return;
       setState(() {
-        _agentModuleEnabled =
-            ModuleManager.instance.isModuleEnabled('agent_tools');
+        _agentModuleEnabled = ModuleManager.instance.isModuleEnabled(
+          'agent_tools',
+        );
       });
       // 运行中下线且当前在 AI tab → 跳回来源 tab，防用户困在无入口页面
       final notifier = ref.read(homeProvider.notifier);
@@ -304,8 +377,9 @@ class _HomePageState extends ConsumerState<HomePage>
                             },
                             destinations: [
                               NavigationDestination(
-                                // 选中项图标微放大（AnimatedScale 包在 AnimatedSwitcher 外，
-                                // 两动画独立叠加：切换淡入淡出 + 缩放）
+                                // 选中项图标微放大（只保留 Transform 缩放；
+                                // 不再用 AnimatedSwitcher：其 FadeTransition 常驻
+                                // OpacityLayer，4 个 tab 会在滑动时每帧多 4 个合成层）
                                 icon: SizedBox(
                                   width: 32,
                                   height: 24,
@@ -314,17 +388,13 @@ class _HomePageState extends ConsumerState<HomePage>
                                       scale: (index == 0) ? 1.15 : 1.0,
                                       duration: AppAnimation.fast,
                                       curve: AppAnimation.curve,
-                                      child: AnimatedSwitcher(
-                                        duration: AppAnimations.normal,
-                                        // 选中态用 home_2：TablerIcons.home_filled 的码位 U+FE2B 落在
-                                        // U+FE20–FE2F（Combining Diacritical Marks for Symbols），会被文字排版
-                                        // 当作组合符号，导致图标渲染在选中胶囊的左边缘。home_2 在私用区，安全。
-                                        child: Icon(
-                                          (index == 0)
-                                              ? TablerIcons.home_2
-                                              : TablerIcons.home,
-                                          key: ValueKey(index == 0 ? 0 : 1),
-                                        ),
+                                      // 选中态用 home_2：TablerIcons.home_filled 的码位 U+FE2B 落在
+                                      // U+FE20–FE2F（Combining Diacritical Marks for Symbols），会被文字排版
+                                      // 当作组合符号，导致图标渲染在选中胶囊的左边缘。home_2 在私用区，安全。
+                                      child: Icon(
+                                        (index == 0)
+                                            ? TablerIcons.home_2
+                                            : TablerIcons.home,
                                       ),
                                     ),
                                   ),
@@ -340,18 +410,11 @@ class _HomePageState extends ConsumerState<HomePage>
                                       scale: (index == 1) ? 1.15 : 1.0,
                                       duration: AppAnimation.fast,
                                       curve: AppAnimation.curve,
-                                      child: AnimatedSwitcher(
-                                        duration: AppAnimations.normal,
-                                        child: (index == 1)
-                                            ? const Icon(
-                                                TablerIcons.compass_filled,
-                                                key: ValueKey(2),
-                                              )
-                                            : const Icon(
-                                                TablerIcons.compass,
-                                                key: ValueKey(3),
-                                              ),
-                                      ),
+                                      child: (index == 1)
+                                          ? const Icon(
+                                              TablerIcons.compass_filled,
+                                            )
+                                          : const Icon(TablerIcons.compass),
                                     ),
                                   ),
                                 ),
@@ -368,19 +431,14 @@ class _HomePageState extends ConsumerState<HomePage>
                                         scale: (index == 2) ? 1.15 : 1.0,
                                         duration: AppAnimation.fast,
                                         curve: AppAnimation.curve,
-                                        child: AnimatedSwitcher(
-                                          duration: AppAnimations.normal,
-                                          child: (index == 2)
-                                              ? const Icon(
-                                                  TablerIcons
-                                                      .message_chatbot_filled,
-                                                  key: ValueKey(6),
-                                                )
-                                              : const Icon(
-                                                  TablerIcons.message_chatbot,
-                                                  key: ValueKey(7),
-                                                ),
-                                        ),
+                                        child: (index == 2)
+                                            ? const Icon(
+                                                TablerIcons
+                                                    .message_chatbot_filled,
+                                              )
+                                            : const Icon(
+                                                TablerIcons.message_chatbot,
+                                              ),
                                       ),
                                     ),
                                   ),
@@ -395,18 +453,9 @@ class _HomePageState extends ConsumerState<HomePage>
                                       scale: (index == 3) ? 1.15 : 1.0,
                                       duration: AppAnimation.fast,
                                       curve: AppAnimation.curve,
-                                      child: AnimatedSwitcher(
-                                        duration: AppAnimations.normal,
-                                        child: (index == 3)
-                                            ? const Icon(
-                                                TablerIcons.user_filled,
-                                                key: ValueKey(4),
-                                              )
-                                            : const Icon(
-                                                TablerIcons.user,
-                                                key: ValueKey(5),
-                                              ),
-                                      ),
+                                      child: (index == 3)
+                                          ? const Icon(TablerIcons.user_filled)
+                                          : const Icon(TablerIcons.user),
                                     ),
                                   ),
                                 ),

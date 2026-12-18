@@ -118,13 +118,9 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
       final bs = BadgeService.instance;
       _badgeSub = bs.badgesStream.listen((_) {
         if (_disposed) return;
-        state = state.copyWith(
-          appUpdateBadge: bs.countOf(BadgeKey.appUpdate),
-        );
+        state = state.copyWith(appUpdateBadge: bs.countOf(BadgeKey.appUpdate));
       });
-      state = state.copyWith(
-        appUpdateBadge: bs.countOf(BadgeKey.appUpdate),
-      );
+      state = state.copyWith(appUpdateBadge: bs.countOf(BadgeKey.appUpdate));
     } catch (_) {
       // BadgeService 未注册：无角标
     }
@@ -146,14 +142,18 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
       return;
     }
     // 监听已添加应用变化
-    _appsSubscription = aggregator.appsChangedStream.listen((_) {
-      appLog.info('ApplistNotifier: ✅ 收到 appsChangedStream 通知，重新加载应用列表');
-      loadAggregatedApps();
-    }, onError: (error) {
-      appLog.error('ApplistNotifier: ⚠️ appsChangedStream 发生错误 - $error');
-    }, onDone: () {
-      appLog.info('ApplistNotifier: ℹ️ appsChangedStream 已关闭');
-    });
+    _appsSubscription = aggregator.appsChangedStream.listen(
+      (_) {
+        appLog.info('ApplistNotifier: ✅ 收到 appsChangedStream 通知，重新加载应用列表');
+        loadAggregatedApps();
+      },
+      onError: (error) {
+        appLog.error('ApplistNotifier: ⚠️ appsChangedStream 发生错误 - $error');
+      },
+      onDone: () {
+        appLog.info('ApplistNotifier: ℹ️ appsChangedStream 已关闭');
+      },
+    );
     appLog.info('ApplistNotifier: 🚀 开始加载应用数据...');
     await loadAggregatedApps();
     if (_disposed) return;
@@ -161,8 +161,7 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
     // 订阅 UpdateManager：可更新状态变化 → 刷新红点/分区/排序
     try {
       _updateSub = UpdateFacade.instance.updateListStream.listen((_) {
-        _syncUpdateStates();
-        _applyFilter();
+        _refreshUpdateStates();
       });
       _syncUpdateStates();
     } catch (_) {
@@ -170,14 +169,33 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
     }
   }
 
-  /// 同步可更新状态到本地（供红点/分区/排序）
-  void _syncUpdateStates() {
+  /// 计算可更新状态映射（供红点/分区/排序）。
+  Map<String, bool> _computeUpdateStates(List<AggregatedAppInfo> apps) {
     final manager = UpdateFacade.instance;
     final states = <String, bool>{};
-    for (final app in state.apps) {
+    for (final app in apps) {
       states[app.appInfo.appId] = manager.cachedHasUpdate(app.appInfo.appId);
     }
-    state = state.copyWith(updateStates: states);
+    return states;
+  }
+
+  /// 同步可更新状态到本地（供红点/分区/排序）
+  void _syncUpdateStates() {
+    state = state.copyWith(updateStates: _computeUpdateStates(state.apps));
+  }
+
+  /// 更新列表变化：一次 state 提交完成 updateStates + filteredApps 更新，
+  /// 避免两次 Riverpod 通知触发两轮列表重建。
+  void _refreshUpdateStates() {
+    final updateStates = _computeUpdateStates(state.apps);
+    final filtered = _filterAndSort(
+      state.apps,
+      keyword: state.searchKeyword,
+      category: state.selectedCategory,
+      mode: state.sortMode,
+      updateStates: updateStates,
+    );
+    state = state.copyWith(updateStates: updateStates, filteredApps: filtered);
   }
 
   /// 可更新应用列表（用于"可更新"分区，数据来自 UpdateManager）
@@ -197,7 +215,8 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
         .where((app) => manager.cachedHasUpdate(app.appInfo.appId))
         .toList();
     result.sort(
-        (a, b) => b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime));
+      (a, b) => b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime),
+    );
     _updatableCache = result;
     _updatableCacheSource = state.apps;
     _updatableCacheStates = state.updateStates;
@@ -250,11 +269,8 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
       // 读路径与写路径同源：走 AddedAppsFacade（flag 在 facade 内部分流，
       // flag on 读 Rust core 投影 / flag off 回落旧 backend），不再直读旧
       // IAggregateService（flag on 时旧库读不到 core 写入的行 → 首页空）。
-      final (apps, total) =
-          await AddedAppsFacade.instance.getAggregatedAppsPage(
-        offset: 0,
-        limit: _pageSize,
-      );
+      final (apps, total) = await AddedAppsFacade.instance
+          .getAggregatedAppsPage(offset: 0, limit: _pageSize);
       if (_disposed) return;
       stopwatch.stop();
       // 首页各渠道的行数分布（冷启动基线用，不做任何额外 RPC）。
@@ -262,17 +278,29 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
       for (final app in apps) {
         channelRows[app.channelCode] = (channelRows[app.channelCode] ?? 0) + 1;
       }
-      appLog.info('ApplistNotifier: ✅ 获取到 ${apps.length} 个聚合应用'
-          '（共 $total, elapsedMs=${stopwatch.elapsedMilliseconds}, '
-          'channels=$channelRows）');
+      appLog.info(
+        'ApplistNotifier: ✅ 获取到 ${apps.length} 个聚合应用'
+        '（共 $total, elapsedMs=${stopwatch.elapsedMilliseconds}, '
+        'channels=$channelRows）',
+      );
 
-      state = state.copyWith(apps: apps, totalCount: total);
       // 分页游标只在成功分支推进：失败刷新不得污染分页。
       _loadedOffset = total >= _pageSize ? _pageSize : total;
       // 重新应用当前筛选（分类/搜索/排序）——不能直接显示全部，
-      // 否则下拉刷新后 filteredApps 变为全部而 selectedCategory 仍选中旧分类（状态/显示不一致）
-      _buildCategories();
-      _applyFilter();
+      // 否则下拉刷新后 filteredApps 变为全部而 selectedCategory 仍选中旧分类（状态/显示不一致）。
+      // 分类与筛选结果一次提交，减少一帧内的重复重建。
+      state = state.copyWith(
+        apps: apps,
+        totalCount: total,
+        categories: _computeCategories(apps),
+        filteredApps: _filterAndSort(
+          apps,
+          keyword: state.searchKeyword,
+          category: state.selectedCategory,
+          mode: state.sortMode,
+          updateStates: state.updateStates,
+        ),
+      );
 
       appLog.info('ApplistNotifier: 已更新 UI，应用数量: ${state.filteredApps.length}');
     } catch (e, stackTrace) {
@@ -291,22 +319,26 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
     appLog.info('ApplistNotifier: ========== 加载聚合应用完成 ==========');
   }
 
+  /// 滚动监听每帧都会询问是否可以加载更多：同步守卫避免反复创建
+  /// `loadMoreApps()` 的已返回 Future 与异步帧。
+  bool get canLoadMore =>
+      !state.isLoading &&
+      !state.isLoadingMore &&
+      !state.isRefreshing &&
+      _loadedOffset < state.totalCount;
+
   /// 滚动到底部时加载更多（追加到 apps，再重新应用筛选）
   Future<void> loadMoreApps() async {
     // 首屏加载、已在上拉加载中、或静默刷新在飞行中 → 跳过（防重入/防覆盖）
     // 静默刷新期间追加分页会被其成功分支的 page 0 整体替换所吞掉，故直接拒绝。
-    if (state.isLoading || state.isLoadingMore || state.isRefreshing) return;
     // 已全部加载 → 跳过
-    if (_loadedOffset >= state.totalCount) return;
+    if (!canLoadMore) return;
 
     state = state.copyWith(isLoadingMore: true);
     try {
       // 与首屏同源：走 facade 分页（flag on 读 core / flag off 回落旧 backend）
-      final (moreApps, total) =
-          await AddedAppsFacade.instance.getAggregatedAppsPage(
-        offset: _loadedOffset,
-        limit: _pageSize,
-      );
+      final (moreApps, total) = await AddedAppsFacade.instance
+          .getAggregatedAppsPage(offset: _loadedOffset, limit: _pageSize);
       if (_disposed) return;
       if (moreApps.isEmpty) {
         // 无更多或 offset 越界：对齐总数，防止反复加载
@@ -318,15 +350,23 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
       _loadedOffset = (_loadedOffset + _pageSize > total)
           ? total
           : _loadedOffset + _pageSize;
+      final nextApps = [...state.apps, ...moreApps];
+      // 新加载应用的可更新状态需要同步（红点/可更新分区）；
+      // 追加、分区、筛选、排序一次提交，避免同帧内多次 state 通知。
+      final updateStates = _computeUpdateStates(nextApps);
       state = state.copyWith(
-        apps: [...state.apps, ...moreApps],
+        apps: nextApps,
         totalCount: total,
+        updateStates: updateStates,
+        categories: _computeCategories(nextApps),
+        filteredApps: _filterAndSort(
+          nextApps,
+          keyword: state.searchKeyword,
+          category: state.selectedCategory,
+          mode: state.sortMode,
+          updateStates: updateStates,
+        ),
       );
-      // 新加载应用的可更新状态需要同步（红点/可更新分区）
-      _syncUpdateStates();
-      // 追加后重新应用筛选（新分类/可更新状态可能随之出现）
-      _buildCategories();
-      _applyFilter();
       appLog.info('ApplistNotifier: 加载更多完成，累计 ${state.apps.length}/$total');
     } catch (e) {
       appLog.error('ApplistNotifier: ❌ 加载更多失败 - $e');
@@ -393,10 +433,10 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
     appRouter.push(AppRoute.search);
   }
 
-  /// 构建分类列表（从应用数据去重提取，含"全部"）
-  void _buildCategories() {
+  /// 分类去重列表（从应用数据提取）。
+  List<String> _computeCategories(List<AggregatedAppInfo> apps) {
     final set = <String>{};
-    for (final app in state.apps) {
+    for (final app in apps) {
       final cats = app.appInfo.category;
       if (cats != null) {
         for (final c in cats) {
@@ -404,7 +444,7 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
         }
       }
     }
-    state = state.copyWith(categories: set.toList()..sort());
+    return set.toList()..sort();
   }
 
   /// 选择分类（空串 = 全部），与搜索组合过滤
@@ -420,17 +460,22 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
   }
 
   /// 应用当前筛选（搜索词 + 分类）与排序
-  void _applyFilter() {
-    final keyword = state.searchKeyword.toLowerCase();
-    final category = state.selectedCategory;
-    final mode = state.sortMode;
-
-    var list = state.apps.where((app) {
+  List<AggregatedAppInfo> _filterAndSort(
+    List<AggregatedAppInfo> apps, {
+    required String keyword,
+    required String category,
+    required AppSortMode mode,
+    required Map<String, bool> updateStates,
+  }) {
+    final lowerKeyword = keyword.toLowerCase();
+    final list = apps.where((app) {
       // 搜索过滤
-      if (keyword.isNotEmpty) {
-        final nameMatch = app.appInfo.name.toLowerCase().contains(keyword);
-        final descMatch = app.appInfo.des.toLowerCase().contains(keyword);
-        final packageMatch = app.appInfo.appId.toLowerCase().contains(keyword);
+      if (lowerKeyword.isNotEmpty) {
+        final nameMatch = app.appInfo.name.toLowerCase().contains(lowerKeyword);
+        final descMatch = app.appInfo.des.toLowerCase().contains(lowerKeyword);
+        final packageMatch = app.appInfo.appId.toLowerCase().contains(
+          lowerKeyword,
+        );
         if (!nameMatch && !descMatch && !packageMatch) return false;
       }
       // 分类过滤
@@ -444,20 +489,36 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
     // 排序
     switch (mode) {
       case AppSortMode.recent:
-        list.sort((a, b) =>
-            b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime));
+        list.sort(
+          (a, b) => b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime),
+        );
       case AppSortMode.name:
-        list.sort((a, b) => a.appInfo.name.toLowerCase().compareTo(
-            b.appInfo.name.toLowerCase()));
+        list.sort(
+          (a, b) => a.appInfo.name.toLowerCase().compareTo(
+            b.appInfo.name.toLowerCase(),
+          ),
+        );
       case AppSortMode.updateFirst:
         list.sort((a, b) {
-          final ua = state.updateStates[a.appInfo.appId] ?? false;
-          final ub = state.updateStates[b.appInfo.appId] ?? false;
+          final ua = updateStates[a.appInfo.appId] ?? false;
+          final ub = updateStates[b.appInfo.appId] ?? false;
           if (ua != ub) return ua ? -1 : 1;
           return b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime);
         });
     }
-    state = state.copyWith(filteredApps: list);
+    return list;
+  }
+
+  void _applyFilter() {
+    state = state.copyWith(
+      filteredApps: _filterAndSort(
+        state.apps,
+        keyword: state.searchKeyword,
+        category: state.selectedCategory,
+        mode: state.sortMode,
+        updateStates: state.updateStates,
+      ),
+    );
   }
 
   /// 最近添加应用（用于"最近添加"分区，前 [count] 个）
@@ -470,9 +531,9 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
         _recentCacheCount == count) {
       return cached;
     }
-    final list = List.of(state.apps)
-      ..sort(
-          (a, b) => b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime));
+    final list = List.of(
+      state.apps,
+    )..sort((a, b) => b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime));
     final result = list.take(count).toList();
     _recentCache = result;
     _recentCacheSource = state.apps;
@@ -510,9 +571,9 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
       await AddedAppsFacade.instance.remove(app.channelCode, app.appInfo.appId);
       // 通知刷新：flag on 刷新 core 投影并 poke 旧广播流（首页经 facade 重载）
       await AddedAppsFacade.instance.notifyAppsChanged();
-      AppDialogs.showSuccess(app.appInfo.name.isNotEmpty
-          ? '已移除：${app.appInfo.name}'
-          : '已移除');
+      AppDialogs.showSuccess(
+        app.appInfo.name.isNotEmpty ? '已移除：${app.appInfo.name}' : '已移除',
+      );
     } catch (e) {
       AppDialogs.showError('操作失败：$e');
     }
@@ -523,5 +584,5 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
 /// 切走不销毁、数据保留）。
 final applistProvider =
     NotifierProvider.autoDispose<ApplistNotifier, ApplistState>(
-  ApplistNotifier.new,
-);
+      ApplistNotifier.new,
+    );

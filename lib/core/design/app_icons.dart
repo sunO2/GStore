@@ -154,13 +154,31 @@ class AppIcon extends StatelessWidget {
     return url!.startsWith('/') || url!.startsWith('file://');
   }
 
+  /// 复用 ImageProvider：列表滚动时每张卡片重建都会调用 build，避免反复
+  /// 创建 File / ResizeImage / CachedNetworkImageProvider 造成垃圾回收尖峰。
+  /// 以 (地址, 解码边长) 为键；有界 256 条，避免长期持有旧图标。
+  static final Map<String, ImageProvider> _providerCache =
+      <String, ImageProvider>{};
+
+  ImageProvider _providerFor({
+    required String key,
+    required ImageProvider Function() create,
+  }) {
+    final cached = _providerCache[key];
+    if (cached != null) return cached;
+    if (_providerCache.length >= 256) {
+      _providerCache.remove(_providerCache.keys.first);
+    }
+    final provider = create();
+    _providerCache[key] = provider;
+    return provider;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
     // 空地址 → 默认图标
     if (url == null || url!.isEmpty) {
-      return _default(scheme);
+      return _default(Theme.of(context).colorScheme);
     }
 
     // 按物理像素解码：图标源图常为 512/1024px，而槽位只有几十 dp。
@@ -175,41 +193,58 @@ class AppIcon extends StatelessWidget {
     // FadeTransition / OpacityLayer（默认图占位还会跑 1s 淡出），快速滑动
     // 一段网格会同时积累几十个合成层和动画，在 120Hz 等高刷设备上挤压帧预算。
     // 这里保留磁盘缓存与按物理像素解码，但图标就绪即显示、不做淡入淡出。
-    final Widget image = _isLocalPath
-        ? Image.file(
-            File(url!.startsWith('file://') ? url!.substring(7) : url!),
+    final Widget image;
+    if (_isLocalPath) {
+      final raw = url!;
+      final path = raw.startsWith('file://') ? raw.substring(7) : raw;
+      final provider = _providerFor(
+        key: 'local:$path:$decodePx',
+        create: () =>
+            ResizeImage.resizeIfNeeded(decodePx, null, FileImage(File(path))),
+      );
+      image = Image(
+        image: provider,
+        width: width,
+        height: height,
+        fit: fit,
+        filterQuality: FilterQuality.low,
+        errorBuilder: (context, _, __) =>
+            _default(Theme.of(context).colorScheme),
+      );
+    } else {
+      final provider = _providerFor(
+        key: 'net:$url:$decodePx',
+        create: () => ResizeImage.resizeIfNeeded(
+          decodePx,
+          decodePx,
+          CachedNetworkImageProvider(
+            url!,
+            maxWidth: decodePx,
+            maxHeight: decodePx,
+          ),
+        ),
+      );
+      image = Image(
+        image: provider,
+        width: width,
+        height: height,
+        fit: fit,
+        filterQuality: FilterQuality.low,
+        // 就绪前显示纯色占位；frame 到达后直接替换，不启动淡入动画。
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) return child;
+          return SizedBox(
             width: width,
             height: height,
-            fit: fit,
-            cacheWidth: decodePx,
-            filterQuality: FilterQuality.low,
-            errorBuilder: (_, __, ___) => _default(scheme),
-          )
-        : Image(
-            image: ResizeImage.resizeIfNeeded(
-              decodePx,
-              decodePx,
-              CachedNetworkImageProvider(
-                url!,
-                maxWidth: decodePx,
-                maxHeight: decodePx,
-              ),
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
             ),
-            width: width,
-            height: height,
-            fit: fit,
-            filterQuality: FilterQuality.low,
-            // 就绪前显示纯色占位；frame 到达后直接替换，不启动淡入动画。
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (wasSynchronouslyLoaded || frame != null) return child;
-              return Container(
-                width: width,
-                height: height,
-                color: scheme.surfaceContainerHighest,
-              );
-            },
-            errorBuilder: (_, __, ___) => _default(scheme),
           );
+        },
+        errorBuilder: (context, _, __) =>
+            _default(Theme.of(context).colorScheme),
+      );
+    }
 
     // 调用方已有父级裁剪（如 AppCardWidget 的圆角 ClipRRect）时会传
     // borderRadius: 0；此时不要再套一层无意义的 ClipRRect。
