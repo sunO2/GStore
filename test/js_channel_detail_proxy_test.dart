@@ -21,4 +21,25 @@ void main() {
 
     expect(proxy.description, '正常描述');
   });
+
+  test('description 等于 packageName 且无有效 des → 返回空串（不回显包名）', () {
+    final proxy = JsChannelDetailProxy({
+      'appId': 'com.pingan.app',
+      'packageName': 'com.pingan.app',
+      'description': 'com.pingan.app',
+    });
+
+    expect(proxy.description, isEmpty);
+  });
+
+  test('description 等于 packageName 且 des 也无效 → 返回空串', () {
+    final proxy = JsChannelDetailProxy({
+      'appId': 'com.pingan.app',
+      'packageName': 'com.pingan.app',
+      'description': 'com.pingan.app',
+      'des': 'com.pingan.app',
+    });
+
+    expect(proxy.description, isEmpty);
+  });
 }

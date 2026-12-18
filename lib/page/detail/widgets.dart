@@ -202,6 +202,83 @@ class _InfoTagChip extends StatelessWidget {
   }
 }
 
+/// 详情页轻量骨架占位条（主题色，无 shimmer 动画，避免列表滚动额外光栅开销）。
+class DetailSkeletonBar extends StatelessWidget {
+  const DetailSkeletonBar({
+    super.key,
+    this.width,
+    this.height = 12,
+    this.radius = AppRadius.sm,
+  });
+
+  final double? width;
+  final double height;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: width ?? double.infinity,
+      height: height,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+      ),
+    );
+  }
+}
+
+/// 应用信息区加载占位：结构/行高与真实 [AppInfoSection] 的折叠态一致
+/// （标题 + 4 行基础信息 + 标签行），数据到达后原地填充，减少区块高度跳动；
+/// 若真实数据缺失某行，区块通过外层 AnimatedSize 平滑收起。
+class AppInfoSectionPlaceholder extends StatelessWidget {
+  const AppInfoSectionPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget row({required double labelWidth, required double valueWidth}) {
+      return Padding(
+        padding: AppSpacing.onlyBottomSM,
+        child: Row(
+          children: [
+            const DetailSkeletonBar(width: 14, height: 14, radius: 7),
+            const SizedBox(width: AppSpacing.sm),
+            DetailSkeletonBar(width: labelWidth, height: 12),
+            const SizedBox(width: AppSpacing.sm),
+            DetailSkeletonBar(width: valueWidth, height: 12),
+          ],
+        ),
+      );
+    }
+
+    return SectionCard(
+      title: '应用信息',
+      icon: TablerIcons.info_circle,
+      children: [
+        row(labelWidth: 36, valueWidth: 132),
+        row(labelWidth: 60, valueWidth: 96),
+        row(labelWidth: 48, valueWidth: 120),
+        row(labelWidth: 36, valueWidth: 72),
+        const Padding(
+          padding: EdgeInsets.only(top: AppSpacing.sm),
+          child: Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            children: [
+              DetailSkeletonBar(width: 64, height: 20, radius: AppRadius.md),
+              DetailSkeletonBar(width: 84, height: 20, radius: AppRadius.md),
+              DetailSkeletonBar(width: 56, height: 20, radius: AppRadius.md),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// 应用信息 Section（可折叠）
 ///
 /// 展示应用基础信息（包名/当前版本/开发者/渠道，字段非空才渲染），
@@ -211,10 +288,45 @@ class _InfoTagChip extends StatelessWidget {
 ///   （优先 info.buildStatTags()，为空 fallback 到 info.statistics?.buildStatTags()）
 /// - 无可展开内容 → 隐藏展开按钮
 /// - 基础行与可展开内容全空 → SizedBox.shrink
+///
+/// 占位填充策略：折叠态限制基础行 4 行、标签 4 个（对应加载占位容量）；
+/// 超出部分统一收进展开区，数据字段缺失时不占位、不渲染空行。
+/// 详情页归一化兜底数据：当详情对象某字段为空时，由 [DetailState] 解析好的
+/// 上一次非空详情值 / 路由请求值补位，避免应用信息区出现空白行。
+class DetailInfoFallback {
+  const DetailInfoFallback({
+    this.packageName,
+    this.version,
+    this.developer,
+    this.channelId,
+    this.projectUrl,
+  });
+
+  final String? packageName;
+  final String? version;
+  final String? developer;
+  final String? channelId;
+  final String? projectUrl;
+}
+
+String? _firstNonEmpty(Iterable<String?> values) {
+  for (final value in values) {
+    if (value != null && value.trim().isNotEmpty) return value;
+  }
+  return null;
+}
+
 class AppInfoSection extends StatefulWidget {
   final IDetailInfo info;
 
-  const AppInfoSection({super.key, required this.info});
+  /// 详情字段缺失时的兜底（来自上一次有效详情或路由 request）。
+  final DetailInfoFallback? fallback;
+
+  const AppInfoSection({
+    super.key,
+    required this.info,
+    this.fallback,
+  });
 
   @override
   State<AppInfoSection> createState() => _AppInfoSectionState();
@@ -223,29 +335,57 @@ class AppInfoSection extends StatefulWidget {
 class _AppInfoSectionState extends State<AppInfoSection> {
   bool _expanded = false;
 
+  /// 与加载占位容量对齐的折叠上限。
+  static const int _maxCollapsedRows = 4;
+  static const int _maxCollapsedChips = 4;
+
   @override
   Widget build(BuildContext context) {
     final info = widget.info;
     final extra = info.extra;
+    final fallback = widget.fallback;
 
-    // labels 仍保持渠道返回顺序；若 labels 缺少基础字段，再用模型/extra 补齐，
-    // 避免“有 labels 就完全丢掉渠道/包名”的信息缺口。
-    final labels = info.labels;
+    // labels 仍保持渠道返回顺序；空 label/value 视为缺失直接过滤，避免空行。
+    // 若 labels 缺少基础字段，再用模型/extra/兜底补齐。
+    final labels = [
+      for (final label in info.labels)
+        if (label.label.trim().isNotEmpty && label.value.trim().isNotEmpty)
+          label,
+    ];
     final hasLabels = labels.isNotEmpty;
     final labelKeys = labels.map((label) => label.key).toSet();
 
-    final version = (info.version?.isNotEmpty == true)
-        ? info.version
-        : extra['version']?.toString();
-    final developer = info.developer ?? extra['developer']?.toString();
-    final projectUrl = info.projectUrl ?? extra['projectUrl']?.toString();
-    final webSite =
-        extra['webSite']?.toString() ?? extra['website']?.toString();
-    final chFromExtra = extra['channelId']?.toString() ?? '';
-    final channelId = info.channelId.isNotEmpty ? info.channelId : chFromExtra;
-    final pkgFromExtra = extra['packageName']?.toString() ?? '';
-    final packageName =
-        info.packageName.isNotEmpty ? info.packageName : pkgFromExtra;
+    final version = _firstNonEmpty([
+      info.version,
+      extra['version']?.toString(),
+      fallback?.version,
+    ]);
+    final developer = _firstNonEmpty([
+      info.developer,
+      extra['developer']?.toString(),
+      fallback?.developer,
+    ]);
+    final projectUrl = _firstNonEmpty([
+      info.projectUrl,
+      extra['projectUrl']?.toString(),
+      fallback?.projectUrl,
+    ]);
+    final webSite = _firstNonEmpty([
+      extra['webSite']?.toString(),
+      extra['website']?.toString(),
+    ]);
+    final channelId = _firstNonEmpty([
+          info.channelId,
+          extra['channelId']?.toString(),
+          fallback?.channelId,
+        ]) ??
+        '';
+    final packageName = _firstNonEmpty([
+          info.packageName,
+          extra['packageName']?.toString(),
+          fallback?.packageName,
+        ]) ??
+        '';
 
     final infoTags = _buildInfoTags(info);
     var statTags = info.buildStatTags();
@@ -256,17 +396,125 @@ class _AppInfoSectionState extends State<AppInfoSection> {
     statTags =
         statTags.where((tag) => tag.tooltip != '下载量').toList(growable: false);
 
-    final hasBasicRows = hasLabels ||
-        packageName.isNotEmpty ||
-        version != null ||
-        developer != null ||
-        channelId.isNotEmpty;
-    final hasTags = infoTags.isNotEmpty || statTags.isNotEmpty;
-    final hasExpandable = projectUrl != null || webSite != null;
+    // 按「基础行 / 标签 chips」分组；缺失字段不生成任何行，避免占位空洞。
+    final basicRows = <Widget>[];
+    if (hasLabels) {
+      for (final label in labels) {
+        if (_isSuppressedDetailLabel(label.key, label.label)) continue;
+        basicRows.add(
+          _InfoRow(
+            icon: _labelIcon(label.icon),
+            label: label.label,
+            value: label.value,
+          ),
+        );
+      }
+    } else {
+      if (packageName.isNotEmpty) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.package,
+            label: '包名',
+            value: packageName,
+          ),
+        );
+      }
+      if (version != null) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.tag,
+            label: '当前版本',
+            value: version,
+          ),
+        );
+      }
+      if (developer != null) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.user,
+            label: '开发者',
+            value: developer,
+          ),
+        );
+      }
+      if (channelId.isNotEmpty) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.building_store,
+            label: '渠道',
+            value: channelId,
+          ),
+        );
+      }
+    }
+    // labels 已存在但缺字段时补齐，不覆盖 labels 的顺序与值。
+    if (hasLabels) {
+      if (!labelKeys.contains('package') && packageName.isNotEmpty) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.package,
+            label: '包名',
+            value: packageName,
+          ),
+        );
+      }
+      if (!labelKeys.contains('version') && version != null) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.tag,
+            label: '当前版本',
+            value: version,
+          ),
+        );
+      }
+      if (!labelKeys.contains('developer') &&
+          developer != null &&
+          developer.isNotEmpty) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.user,
+            label: '开发者',
+            value: developer,
+          ),
+        );
+      }
+      if (!labelKeys.contains('channel') && channelId.isNotEmpty) {
+        basicRows.add(
+          _InfoRow(
+            icon: TablerIcons.building_store,
+            label: '渠道',
+            value: channelId,
+          ),
+        );
+      }
+    }
 
-    if (!hasBasicRows && !hasTags && !hasExpandable) {
+    final chipWidgets = <Widget>[
+      for (final tag in infoTags) _InfoTagChip(tag: tag),
+      for (final tag in statTags) _StatTagChip(tag: tag),
+    ];
+
+    if (basicRows.isEmpty &&
+        chipWidgets.isEmpty &&
+        projectUrl == null &&
+        webSite == null) {
       return const SizedBox.shrink();
     }
+
+    // 折叠态容量对齐加载占位（4 行基础信息 + 4 个标签）；超出部分收进展开区。
+    final visibleRows =
+        basicRows.take(_maxCollapsedRows).toList(growable: false);
+    final hiddenRows =
+        basicRows.skip(_maxCollapsedRows).toList(growable: false);
+    final visibleChips =
+        chipWidgets.take(_maxCollapsedChips).toList(growable: false);
+    final hiddenChips =
+        chipWidgets.skip(_maxCollapsedChips).toList(growable: false);
+    final hasExpandable =
+        projectUrl != null ||
+        webSite != null ||
+        hiddenRows.isNotEmpty ||
+        hiddenChips.isNotEmpty;
 
     final primary = Theme.of(context).colorScheme.primary;
 
@@ -289,94 +537,18 @@ class _AppInfoSectionState extends State<AppInfoSection> {
             )
           : null,
       children: [
-        if (hasLabels) ...[
-          for (final label in labels)
-            if (!_isSuppressedDetailLabel(label.key, label.label))
-              _InfoRow(
-                icon: _labelIcon(label.icon),
-                label: label.label,
-                value: label.value,
-              ),
-        ] else ...[
-          if (packageName.isNotEmpty)
-            _InfoRow(
-              icon: TablerIcons.package,
-              label: '包名',
-              value: packageName,
-            ),
-          if (version != null)
-            _InfoRow(
-              icon: TablerIcons.tag,
-              label: '当前版本',
-              value: version,
-            ),
-          if (developer != null)
-            _InfoRow(
-              icon: TablerIcons.user,
-              label: '开发者',
-              value: developer,
-            ),
-          if (channelId.isNotEmpty)
-            _InfoRow(
-              icon: TablerIcons.building_store,
-              label: '渠道',
-              value: channelId,
-            ),
-        ],
-        // labels 已存在但缺字段时补齐，不覆盖 labels 的顺序与值。
-        if (hasLabels) ...[
-          if (!labelKeys.contains('package') && packageName.isNotEmpty)
-            _InfoRow(
-              icon: TablerIcons.package,
-              label: '包名',
-              value: packageName,
-            ),
-          if (!labelKeys.contains('version') && version != null)
-            _InfoRow(
-              icon: TablerIcons.tag,
-              label: '当前版本',
-              value: version,
-            ),
-          if (!labelKeys.contains('developer') &&
-              developer != null &&
-              developer.isNotEmpty)
-            _InfoRow(
-              icon: TablerIcons.user,
-              label: '开发者',
-              value: developer,
-            ),
-          if (!labelKeys.contains('channel') && channelId.isNotEmpty)
-            _InfoRow(
-              icon: TablerIcons.building_store,
-              label: '渠道',
-              value: channelId,
-            ),
-        ],
-        // 信息标签：额外字段、下载项派生字段、渠道扩展 infoTags。
-        if (infoTags.isNotEmpty)
+        ...visibleRows,
+        // 信息标签 + 统计 chips（折叠态最多展示 4 个，其余收进展开区）。
+        if (visibleChips.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.sm),
             child: Wrap(
               spacing: AppSpacing.sm,
               runSpacing: AppSpacing.xs,
-              children: [
-                for (final tag in infoTags) _InfoTagChip(tag: tag),
-              ],
+              children: visibleChips,
             ),
           ),
-        // 统计 chips 默认可见（不再藏在展开区）。
-        if (statTags.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.sm),
-            child: Wrap(
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final tag in statTags) _StatTagChip(tag: tag),
-              ],
-            ),
-          ),
-        // 展开区只放长文本/链接，避免短标签和无意义折叠。
+        // 展开区：超出占位容量的行/标签 + 项目主页/官网链接。
         AnimatedSize(
           duration: AppAnimation.medium,
           curve: AppAnimation.curve,
@@ -386,6 +558,16 @@ class _AppInfoSectionState extends State<AppInfoSection> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    ...hiddenRows,
+                    if (hiddenChips.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.sm),
+                        child: Wrap(
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.xs,
+                          children: hiddenChips,
+                        ),
+                      ),
                     if (projectUrl != null)
                       _InfoRow(
                         icon: TablerIcons.link,

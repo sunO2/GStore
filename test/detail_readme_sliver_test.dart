@@ -28,6 +28,7 @@ class _FakeReadmeDetail implements IDetailInfo {
   List<AppLabel> get labels => const [];
   List<DetailSection> sectionsValue = const [];
   List<DownloadInfo> downloadsValue = const [];
+  Map<String, dynamic> extraValue = const {};
   String? readmeValue;
   List<ScreenshotInfo>? screenshotsValue;
 
@@ -60,7 +61,7 @@ class _FakeReadmeDetail implements IDetailInfo {
   @override
   List<DetailSection> get sections => sectionsValue;
   @override
-  Map<String, dynamic> get extra => const {};
+  Map<String, dynamic> get extra => extraValue;
   @override
   String? get readme => readmeValue;
   @override
@@ -231,6 +232,7 @@ void main() {
       (tester) async {
     final detail = _FakeReadmeDetail()
       ..sectionsValue = const [DetailSection.developer, DetailSection.readme]
+      ..extraValue = const {'developer': 'owner'}
       ..downloadsValue = [
         DownloadInfo(
           url: 'https://example.com/a.apk',

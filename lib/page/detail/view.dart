@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:gstore/core/model/AppDetailInfo.dart';
 import 'package:gstore/core/model/IDetailInfo.dart';
 import 'package:gstore/core/design/design_tokens.dart';
@@ -38,7 +39,8 @@ class DetailPage extends ConsumerStatefulWidget {
   ConsumerState<DetailPage> createState() => _DetailPageState();
 }
 
-class _DetailPageState extends ConsumerState<DetailPage> {
+class _DetailPageState extends ConsumerState<DetailPage>
+    with SingleTickerProviderStateMixin {
   /// 页面逻辑（每 push 独立实例）。
   ///
   /// 详情页是"每 push 独立状态"语义：Riverpod 下 [detailStateProvider] 为
@@ -47,9 +49,32 @@ class _DetailPageState extends ConsumerState<DetailPage> {
   DetailLogic? _logicCached;
   DetailLogic get logic => _logicCached!;
 
+  /// 所属路由的入场动画（用于把首屏正文渲染放到转场结束后）。
+  Animation<double>? _routeAnimation;
+
+  /// 路由入场动画是否已结束。
+  ///
+  /// 详情数据（尤其本地库/缓存/近瞬时响应）可能在 push 转场还在进行时到达；
+  /// 若此时立刻构建 AppInfoSection / DownloadsSection / README 等高成本子树，
+  /// 会与转场动画抢占同一帧预算，造成进入卡顿。转场未完成时 Header 只渲染
+  /// 路由请求快照，正文用占位骨架，等动画 completed 后再一次性填充真实数据。
+  bool _routeTransitionCompleted = false;
+
+  /// 初始绑定路由时是否存在入场转场（路由页而非无转场的首页）。
+  bool _hadRouteTransition = false;
+
+  /// 详情正文章节的共享入场进度（只播一次；滚动到后续懒挂载区块时不重播）。
+  late final AnimationController _sectionRevealController;
+
+  bool _sectionRevealStarted = false;
+
   @override
   void initState() {
     super.initState();
+    _sectionRevealController = AnimationController(
+      vsync: this,
+      duration: AppAnimation.medium,
+    );
     // 与状态 provider（autoDispose ChangeNotifier 状态）绑定同一实例；
     // 页面自身持有逻辑实例，start 顺延到首帧后（等价原 GetX onReady post-frame）。
     _logicCached = DetailLogic(state: ref.read(detailStateProvider));
@@ -60,7 +85,75 @@ class _DetailPageState extends ConsumerState<DetailPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _bindRouteAnimation(notify: false);
+  }
+
+  /// 绑定当前路由动画，并把「首帧离屏测量」与真实转场区分开。
+  ///
+  /// ModalRoute 首帧为了 Hero 测量会处于 offstage，此时 `route.animation`
+  /// 是代理到 `kAlwaysCompleteAnimation` 的占位值（status=completed），
+  /// 不能据此认为转场已结束；等首帧 post-frame 解除 offstage 后再读真实状态。
+  void _bindRouteAnimation({required bool notify}) {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    final animation = route?.animation;
+    if (!identical(animation, _routeAnimation)) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+      _routeAnimation = animation;
+    }
+    if (route == null || animation == null) {
+      _applyRouteTransitionCompleted(true, notify: notify);
+      return;
+    }
+    if (route.offstage) {
+      _hadRouteTransition = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _bindRouteAnimation(notify: true);
+      });
+      return;
+    }
+    if (animation.status == AnimationStatus.completed) {
+      _applyRouteTransitionCompleted(true, notify: notify);
+      return;
+    }
+    _hadRouteTransition = true;
+    // 转场进行中：只监听状态变化（completed 一次），不逐帧重建页面。
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _routeAnimation = animation;
+    animation.addStatusListener(_onRouteAnimationStatus);
+    _applyRouteTransitionCompleted(false, notify: notify);
+  }
+
+  void _applyRouteTransitionCompleted(bool value, {required bool notify}) {
+    if (_routeTransitionCompleted == value) return;
+    if (notify && mounted) {
+      setState(() => _routeTransitionCompleted = value);
+    } else {
+      _routeTransitionCompleted = value;
+    }
+  }
+
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || _routeTransitionCompleted) {
+      return;
+    }
+    if (!mounted) return;
+    // 首帧 offstage 的占位动画、或 ProxyAnimation 切换父动画时可能误报
+    // completed；只有路由已在台且动画值确实走到终态才算转场真正结束。
+    final route = ModalRoute.of(context);
+    if (route == null || route.offstage) return;
+    if ((_routeAnimation?.value ?? 1.0) < 1.0) return;
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    setState(() => _routeTransitionCompleted = true);
+  }
+
+  @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _sectionRevealController.dispose();
     _logicCached?.shutdown();
     super.dispose();
   }
@@ -100,7 +193,10 @@ class _DetailPageState extends ConsumerState<DetailPage> {
   ) {
     return AppBar(
       title: Builder(builder: (context) {
-        final title = state.displayName;
+        // 转场未完成时只展示路由请求快照，避免数据早到时 AppBar 标题在转场中跳变。
+        final title = _routeTransitionCompleted
+            ? state.displayName
+            : state.requestName;
         if (title.isEmpty) return const SizedBox();
 
         return Text(
@@ -154,14 +250,30 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     DetailLogic logic,
     DetailState state,
   ) {
-    final detail = state.detailInfo;
-    final showSpinner = state.isLoadingDetail &&
+    final rawDetail = state.detailInfo;
+    final resolvedDetail =
+        rawDetail == null ? null : state.resolveDetail(rawDetail);
+    // 路由转场结束前不渲染数据依赖的高成本正文；数据可先在后台就绪。
+    final detail = _routeTransitionCompleted ? resolvedDetail : null;
+    // 首次真正要渲染正文时启动一次章节入场（快数据：转场结束后播放；
+    // 慢数据：数据到达时播放；后续更新不重播）。
+    if (detail != null && !_sectionRevealStarted) {
+      _sectionRevealStarted = true;
+      if (_hadRouteTransition) {
+        _sectionRevealController.forward(from: 0);
+      } else {
+        _sectionRevealController.value = 1;
+      }
+    }
+    final showSpinner = _routeTransitionCompleted &&
+        state.isLoadingDetail &&
         detail == null &&
         !state.downloadsLoading &&
         !state.readmeLoading &&
         !state.statisticsLoading;
 
-    final hasReadme = _hasReadmeSection(state, detail);
+    final hasReadme =
+        _routeTransitionCompleted && _hasReadmeSection(state, resolvedDetail);
 
     // 懒加载（slivers）：详情内容可能长达数屏（10+ 下载项、截图、README）。
     // 旧实现 `SingleChildScrollView + Column` 会把**整棵**子树在每帧全部绘制，
@@ -172,14 +284,38 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     // README 不再作为外层 SliverList 的单个 child：改由独立的块级 sliver
     // （ReadmeSliverSection）在最后渲染，内部按 chunk 懒构建，避免长文整篇构建。
     final children = <Widget>[
-      _buildHeader(context, logic, state),
+      // 转场中 Header 仍按路由请求快照即时渲染基础信息（名称/图标/描述），
+      // 接口详情等转场结束后再原地填充，避免接口数据早到提前改写头部。
+      AnimatedSize(
+        // 固定时长：运行期在 0→fast 间切换会触发 RenderAnimatedSize 在
+        // performLayout 中修改自身的问题；转场期间正文尚未构建，Header 的
+        // 少量尺寸变化本身就很轻。
+        duration: AppAnimation.fast,
+        curve: AppAnimation.curve,
+        alignment: Alignment.topCenter,
+        child: _buildHeader(
+          context,
+          logic,
+          state,
+          useDetailData: _routeTransitionCompleted,
+        ),
+      ),
       const SizedBox(height: AppSpacing.sm),
-      if (showSpinner)
-        const Padding(
-          padding: AppSpacing.allLG,
-          child: Center(child: AppLoading(size: AppLoadingSize.medium)),
-        )
-      else if (detail != null)
+      if (detail == null) ...[
+        // 加载/转场期间直接按折叠态容量显示应用信息占位，数据到达后原地填充；
+        // 真实数据缺字段时由外层 AnimatedSize 平滑收起高度。
+        const AppInfoSectionPlaceholder(),
+        if (showSpinner)
+          const Padding(
+            padding: EdgeInsets.only(
+              top: AppSpacing.sm,
+              bottom: AppSpacing.lg,
+            ),
+            child: Center(
+              child: AppLoading(size: AppLoadingSize.small),
+            ),
+          ),
+      ] else
         ..._buildSections(context, logic, state, detail),
     ];
 
@@ -198,7 +334,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
             delegate: SliverChildListDelegate(children),
           ),
         ),
-        if (hasReadme && detail != null)
+        if (hasReadme && resolvedDetail != null)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.lg,
@@ -207,7 +343,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
               AppSpacing.lg,
             ),
             sliver: ReadmeSliverSection(
-              info: detail,
+              info: resolvedDetail,
               loading: state.readmeLoading,
               onLinkTap: state.readmeLoading
                   ? null
@@ -229,8 +365,20 @@ class _DetailPageState extends ConsumerState<DetailPage> {
   Widget _buildHeader(
     BuildContext context,
     DetailLogic logic,
-    DetailState state,
-  ) {
+    DetailState state, {
+    required bool useDetailData,
+  }) {
+    // 转场未结束时只渲染路由请求快照（基础信息），接口数据到达后也不提前
+    // 改写头部内容；转场结束后再切换到归一化后的真实详情数据。
+    final icon = useDetailData ? state.displayIcon : state.requestIcon;
+    final name = useDetailData ? state.displayName : state.requestName;
+    final description =
+        useDetailData ? state.displayDescription : state.requestDescription;
+    final version = useDetailData ? state.displayVersion : null;
+    final installInfo = useDetailData ? state.installInfo : null;
+    final packageName =
+        useDetailData ? installInfo?.packageName : state.requestPackageName;
+
     return AppCard(
       padding: AppSpacing.allLG,
       backgroundColor: Theme.of(context).colorScheme.primaryContainer,
@@ -241,12 +389,6 @@ class _DetailPageState extends ConsumerState<DetailPage> {
       ),
       borderRadius: AppRadius.allLG,
       child: Builder(builder: (context) {
-        final icon = state.displayIcon;
-        final name = state.displayName;
-        final description = state.displayDescription;
-        final version = state.displayVersion;
-        final detailInfo = state.detailInfo;
-
         return Column(
           children: [
             Row(
@@ -256,7 +398,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
                 _buildHeaderIcon(
                   context,
                   icon,
-                  state.installInfo?.packageName,
+                  packageName,
                 ),
                 const SizedBox(width: AppSpacing.lg),
                 // 名称 + 版本 + 描述
@@ -265,65 +407,27 @@ class _DetailPageState extends ConsumerState<DetailPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        name,
+                        name.isEmpty ? '未知应用' : name,
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       // 仅已安装显示真实版本（当前版本 + 有新版本时右上角 v最新 角标）；未安装不显示版本
-                      if (state.installInfo != null)
+                      if (installInfo != null)
                         Padding(
                           padding: const EdgeInsets.only(top: AppSpacing.xs),
                           child: VersionBadge(
                             latestVersion: version,
-                            installedVersion: state.installInfo?.versionName,
+                            installedVersion: installInfo.versionName,
                           ),
                         ),
-                      if (description.isNotEmpty &&
-                          !isDescriptionDuplicated(
-                              detailInfo, description)) ...[
+                      // Header 描述始终显示（有效描述经状态层回退 request/旧值）。
+                      // 不再用 README 去重隐藏描述：vivo / F-Droid 等渠道的
+                      // readme 与 description 同源（或 README 以描述开头），
+                      // 去重会导致进入后描述直接消失成空白。
+                      if (description.isNotEmpty) ...[
                         const SizedBox(height: AppSpacing.lg),
-                        Html(
+                        _HeaderDescription(
                           data: description,
-                          style: {
-                            'body': Style(
-                              margin: Margins.zero,
-                              padding: HtmlPaddings.zero,
-                              color: Theme.of(context).colorScheme.onSurface,
-                              fontSize: FontSize(AppTypography.sizeMD),
-                              lineHeight: const LineHeight(1.5),
-                            ),
-                            'p': Style(
-                              margin: Margins.zero,
-                              lineHeight: const LineHeight(1.5),
-                            ),
-                            'a': Style(
-                              color: Theme.of(context).colorScheme.primary,
-                              textDecoration: TextDecoration.underline,
-                              fontWeight: AppTypography.weightMedium,
-                            ),
-                            'strong': Style(
-                              fontWeight: AppTypography.weightSemiBold,
-                            ),
-                            'em': Style(
-                              fontStyle: FontStyle.italic,
-                            ),
-                            'code': Style(
-                              backgroundColor: Theme.of(context)
-                                  .colorScheme
-                                  .primaryContainer
-                                  .withAlpha(AppColors.alphaLowest),
-                              color: Theme.of(context).colorScheme.primary,
-                              padding: HtmlPaddings.symmetric(
-                                  horizontal: 4, vertical: 2),
-                              fontFamily: 'monospace',
-                              fontSize: FontSize(AppTypography.sizeSM - 1),
-                            ),
-                          },
-                          shrinkWrap: true,
-                          onLinkTap: (url, _, __) {
-                            if (url != null) {
-                              logic.openBrowser(url);
-                            }
-                          },
+                          onLinkTap: (url) => logic.openBrowser(url),
                         ),
                       ],
                     ],
@@ -331,7 +435,7 @@ class _DetailPageState extends ConsumerState<DetailPage> {
                 ),
               ],
             ),
-            _buildLibraryAction(context, logic, state),
+            if (useDetailData) _buildLibraryAction(context, logic, state),
           ],
         );
       }),
@@ -550,10 +654,38 @@ class _DetailPageState extends ConsumerState<DetailPage> {
     IDetailInfo detail,
   ) {
     final sections = <Widget>[];
+    var revealOrder = 0;
+    Widget reveal(Widget child, {Key? key}) {
+      return _SectionReveal(
+        key: key,
+        animation: _sectionRevealController,
+        order: revealOrder++,
+        child: child,
+      );
+    }
 
     // 应用信息卡（包名/版本/开发者/渠道基础信息与统计展开区）始终显示，
-    // 全空时内部自隐藏——不依赖渠道 statistics 声明（localdb 渠道 apiList 为空时无 statistics section）
-    sections.add(AppInfoSection(info: detail));
+    // 全空时内部自隐藏——不依赖渠道 statistics 声明（localdb 渠道 apiList 为空时无 statistics section）。
+    // 外层 AnimatedSize：占位态 → 真实数据（或缺失字段收起）时平滑过渡高度。
+    sections.add(
+      reveal(
+        AnimatedSize(
+          duration: AppAnimation.fast,
+          curve: AppAnimation.curve,
+          alignment: Alignment.topCenter,
+          child: AppInfoSection(
+            info: detail,
+            fallback: DetailInfoFallback(
+              packageName: state.displayPackageName,
+              version: state.displayVersion,
+              developer: state.displayDeveloper,
+              channelId: state.displayChannelId,
+              projectUrl: state.displayProjectUrl,
+            ),
+          ),
+        ),
+      ),
+    );
 
     // 区块渲染顺序：固定为「基础区块（sections 中非下载/README，按到达顺序）→
     // downloads → readme」——下载永远在 README 前，加载中/加载后位置一致，永不跳动。
@@ -588,9 +720,9 @@ class _DetailPageState extends ConsumerState<DetailPage> {
         case DetailSection.downloads:
           // 加载中 → 骨架占位；完成非空 → 列表；完成空 → 不进入此分支
           sections.add(
-            _FadeSlideIn(
+            reveal(
               key: const ValueKey('detail-downloads-section'),
-              child: state.downloadsLoading
+              state.downloadsLoading
                   ? DownloadsSection(info: detail, loading: true)
                   : DownloadsSection(
                       info: detail,
@@ -609,13 +741,13 @@ class _DetailPageState extends ConsumerState<DetailPage> {
           );
           break;
         case DetailSection.developer:
-          sections.add(DeveloperSection(info: detail));
+          sections.add(reveal(DeveloperSection(info: detail)));
           break;
         case DetailSection.changelog:
-          sections.add(ChangelogSection(info: detail));
+          sections.add(reveal(ChangelogSection(info: detail)));
           break;
         case DetailSection.permissions:
-          sections.add(PermissionsSection(info: detail));
+          sections.add(reveal(PermissionsSection(info: detail)));
           break;
       }
     }
@@ -632,72 +764,168 @@ BorderSide border(BuildContext context) => AppBorders.sideOf(
           .withAlpha(AppColors.alphaMedium),
     );
 
-/// 区块渐进出现：首次挂载时淡入 + 从下方 10% 高度滑入一次
-/// 自持 AnimationController（initState 启动一次 forward），key/位置稳定时
-/// 不重复播放；区块内部 loading→内容切换不触发重放。
-class _FadeSlideIn extends StatefulWidget {
-  final Widget child;
+/// Header 描述：默认最多 3 行，超出后收起并提供「展开/收起」，避免长描述
+/// 在数据填充时把 Header 撑高造成内容跳动；缺失/短描述不显示按钮。
+class _HeaderDescription extends StatefulWidget {
+  const _HeaderDescription({
+    required this.data,
+    required this.onLinkTap,
+  });
 
-  const _FadeSlideIn({super.key, required this.child});
+  final String data;
+  final void Function(String url) onLinkTap;
 
   @override
-  State<_FadeSlideIn> createState() => _FadeSlideInState();
+  State<_HeaderDescription> createState() => _HeaderDescriptionState();
 }
 
-class _FadeSlideInState extends State<_FadeSlideIn>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _animation;
+class _HeaderDescriptionState extends State<_HeaderDescription> {
+  static const int _collapsedLines = 3;
+  bool _expanded = false;
 
-  /// 是否已经决定过入场策略（didChangeDependencies 可能多次调用）。
-  bool _settled = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: AppAnimation.slow,
-    );
-    _animation =
-        CurvedAnimation(parent: _controller, curve: AppAnimation.curve);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_settled) return;
-    _settled = true;
-    // 路由转场（push/pop 的缩放/淡入）进行中时不再叠加区块级淡入：
-    // 两层大范围透明度会叠加 saveLayer 与重复光栅化，实测详情页进入的
-    // 首 150ms 出现 18–25ms 光栅长帧。此时直接展示，转场结束后出现的
-    // 区块仍保留下滑淡入。
-    final routeAnimation = ModalRoute.of(context)?.animation;
-    if (routeAnimation != null &&
-        routeAnimation.status != AnimationStatus.completed) {
-      _controller.value = 1;
-    } else {
-      _controller.forward();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
+  bool _exceedsCollapsedLines(
+    BuildContext context,
+    String plain,
+    TextStyle? style,
+    double maxWidth,
+  ) {
+    final text = plain.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) return false;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      maxLines: _collapsedLines,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: maxWidth);
+    final exceeded = painter.didExceedMaxLines;
+    painter.dispose();
+    return exceeded;
   }
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _animation,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.1),
-          end: Offset.zero,
-        ).animate(_animation),
-        child: widget.child,
-      ),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final plain = html_parser.parseFragment(widget.data).text ?? widget.data;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bodyStyle = theme.textTheme.bodyMedium?.copyWith(
+          fontSize: AppTypography.sizeMD,
+          height: 1.5,
+        );
+        final collapsible = _exceedsCollapsedLines(
+          context,
+          plain,
+          bodyStyle,
+          constraints.maxWidth,
+        );
+        final collapsed = collapsible && !_expanded;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Html(
+              data: widget.data,
+              style: {
+                'body': Style(
+                  margin: Margins.zero,
+                  padding: HtmlPaddings.zero,
+                  color: scheme.onSurface,
+                  fontSize: FontSize(AppTypography.sizeMD),
+                  lineHeight: const LineHeight(1.5),
+                  maxLines: collapsed ? _collapsedLines : null,
+                  textOverflow:
+                      collapsed ? TextOverflow.ellipsis : TextOverflow.clip,
+                ),
+                'p': Style(
+                  margin: Margins.zero,
+                  lineHeight: const LineHeight(1.5),
+                ),
+                'a': Style(
+                  color: scheme.primary,
+                  textDecoration: TextDecoration.underline,
+                  fontWeight: AppTypography.weightMedium,
+                ),
+                'strong': Style(
+                  fontWeight: AppTypography.weightSemiBold,
+                ),
+                'em': Style(
+                  fontStyle: FontStyle.italic,
+                ),
+                'code': Style(
+                  backgroundColor:
+                      scheme.primaryContainer.withAlpha(AppColors.alphaLowest),
+                  color: scheme.primary,
+                  padding: HtmlPaddings.symmetric(horizontal: 4, vertical: 2),
+                  fontFamily: 'monospace',
+                  fontSize: FontSize(AppTypography.sizeSM - 1),
+                ),
+              },
+              shrinkWrap: true,
+              onLinkTap: (url, _, __) {
+                if (url != null) widget.onLinkTap(url);
+              },
+            ),
+            if (collapsible)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 28),
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                  child: Text(_expanded ? '收起' : '展开'),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 详情页正文区块的轻量入场：淡入 + 上移 10dp，由页面共享的
+/// [AnimationController] 统一驱动，按 [order] 做小幅错峰（每节为总时长的
+/// 8%，约 26ms；最多错峰 90ms，所有区块在总时长内完成）。
+///
+/// - 只在整个页面首次渲染正文时播放一次；数据后续更新不重播；
+/// - 滚动后才懒挂载的后续区块在共享进度已为 1 时直接静态展示，不会在滚动中
+///   突然播放动画；
+/// - 用固定 10dp 位移而不是按区块高度的百分比，避免长下载列表大幅平移；
+/// - 动画完成后直接返回 child，不保留 `Opacity` 合成层。
+class _SectionReveal extends StatelessWidget {
+  const _SectionReveal({
+    super.key,
+    required this.animation,
+    required this.order,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final int order;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final double delay = (order * 0.08).clamp(0.0, 0.28).toDouble();
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (BuildContext context, Widget? child) {
+        final double progress =
+            ((animation.value - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+        if (progress >= 1.0) return child!;
+        final double t = AppAnimation.curve.transform(progress);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, (1.0 - t) * 10),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }

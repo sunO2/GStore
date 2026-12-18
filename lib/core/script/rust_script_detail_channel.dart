@@ -529,10 +529,19 @@ class RustScriptDetailChannel implements IDetailChannel {
     final packageName = detail['packageName']?.toString() ?? '';
     final des = detail['des']?.toString() ?? '';
     var description = detail['description']?.toString() ?? '';
-    if (description.isEmpty ||
+    final invalidDescription = description.isEmpty ||
         description == appId ||
-        (packageName.isNotEmpty && description == packageName)) {
-      if (des.isNotEmpty) description = des;
+        (packageName.isNotEmpty && description == packageName);
+    if (invalidDescription) {
+      // des 也必须是有效介绍；都缺失时把 description 清空，交给页面回退
+      // request / 上一次有效描述，绝不把 packageName 当描述展示。
+      final validDes = des.trim().isEmpty ||
+              des == appId ||
+              (packageName.isNotEmpty && des == packageName)
+          ? ''
+          : des;
+      description = validDes;
+      detail['description'] = description;
     }
     if (description.trim().isNotEmpty) {
       detail['description'] = description;

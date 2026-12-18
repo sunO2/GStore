@@ -160,8 +160,10 @@ class DetailLogic
     state.libraryBusy = true;
     try {
       final detail = state.detailInfo;
-      final packageName = detail?.packageName ?? req.packageName;
-      final ownerRepo = _githubOwnerRepo(detail?.projectUrl) ??
+      final resolved = detail == null ? null : state.resolveDetail(detail);
+      final packageName =
+          state.displayPackageName.isNotEmpty ? state.displayPackageName : req.packageName;
+      final ownerRepo = _githubOwnerRepo(resolved?.projectUrl) ??
           _githubOwnerRepoFromAppId(req.appId);
       final extra = <String, dynamic>{
         if (packageName != null && packageName.isNotEmpty)
@@ -169,13 +171,17 @@ class DetailLogic
       };
       final categories = _categoriesFromExtra(detail?.extra);
       final summary = AppSummary(
-        appId: detail?.appId ?? req.appId,
+        appId: resolved?.appId ?? req.appId,
         packageName: packageName,
-        name: detail?.appName ?? req.name,
+        name: state.displayName.isNotEmpty ? state.displayName : req.name,
         user: ownerRepo?.$1 ?? '',
         repositories: ownerRepo?.$2 ?? '',
-        icon: detail?.icon ?? req.icon ?? '',
-        des: detail?.description ?? req.description ?? '',
+        icon: state.displayIcon.isNotEmpty
+            ? state.displayIcon
+            : (req.icon ?? ''),
+        des: state.displayDescription.isNotEmpty
+            ? state.displayDescription
+            : (req.description ?? ''),
         category: categories,
         extra: extra.isEmpty ? null : extra,
       );

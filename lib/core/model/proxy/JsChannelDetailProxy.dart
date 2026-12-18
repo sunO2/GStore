@@ -39,12 +39,19 @@ class JsChannelDetailProxy extends ChannelDetailProxy {
   String get description {
     final description = data['description']?.toString() ?? '';
     final des = data['des']?.toString() ?? '';
-    // Older pingan packs put the query appId into description while the real
-    // intro stayed in des. Prefer des when description is just the appId.
-    if (description.isEmpty ||
+    final pkg = packageName;
+    // 旧脚本渠道会把 appId / packageName 填进 description；此时优先真实
+    // 简介 des，des 也没有则视为缺失返回空串（由页面回退到 request/旧描述）。
+    final invalidDescription = description.isEmpty ||
         description == appId ||
-        (packageName.isNotEmpty && description == packageName)) {
-      return des.isNotEmpty ? des : description;
+        (pkg.isNotEmpty && description == pkg);
+    if (invalidDescription) {
+      final validDes = des.trim().isEmpty ||
+              des == appId ||
+              (pkg.isNotEmpty && des == pkg)
+          ? ''
+          : des;
+      return validDes;
     }
     return description;
   }

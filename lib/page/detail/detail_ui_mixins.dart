@@ -80,17 +80,18 @@ mixin DetailBrowserMixin {
   }
 
   AppSummary _detailToAppInfo(IDetailInfo detail) {
-    final packageName = detail.packageName.isNotEmpty
-        ? detail.packageName
+    final resolved = state.resolveDetail(detail);
+    final packageName = resolved.packageName.isNotEmpty
+        ? resolved.packageName
         : null;
     return AppSummary(
-      appId: detail.appId,
+      appId: resolved.appId,
       packageName: packageName,
-      name: detail.name,
-      user: detail.developer ?? '',
-      repositories: detail.packageName,
-      icon: detail.icon,
-      des: detail.description,
+      name: resolved.name,
+      user: resolved.developer ?? '',
+      repositories: resolved.packageName,
+      icon: resolved.icon,
+      des: resolved.description,
     );
   }
 

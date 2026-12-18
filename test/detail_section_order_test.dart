@@ -12,6 +12,7 @@ import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/module/module_manager.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/model/AppDetailInfo.dart';
+import 'package:gstore/core/model/AppDetailRequest.dart';
 import 'package:gstore/core/model/IDetailInfo.dart';
 import 'package:gstore/core/model/StatTag.dart';
 import 'package:gstore/page/detail/logic.dart';
@@ -35,6 +36,7 @@ class _FakeSectionOrderDetail implements IDetailInfo {
   List<AppLabel> get labels => const [];
   List<DetailSection> sectionsValue = const [];
   List<DownloadInfo> downloadsValue = const [];
+  Map<String, dynamic> extraValue = const {};
   String? readmeValue;
 
   @override
@@ -66,7 +68,7 @@ class _FakeSectionOrderDetail implements IDetailInfo {
   @override
   List<DetailSection> get sections => sectionsValue;
   @override
-  Map<String, dynamic> get extra => const {};
+  Map<String, dynamic> get extra => extraValue;
   @override
   String? get readme => readmeValue;
   @override
@@ -194,6 +196,7 @@ void main() {
         DetailSection.developer,
         DetailSection.readme,
       ]
+      ..extraValue = const {'developer': 'owner'}
       ..downloadsValue = [
         DownloadInfo(
           url: 'https://example.com/a.apk',
@@ -203,6 +206,9 @@ void main() {
       ]
       ..readmeValue = '# 说明\nREADME 正文';
 
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await pumpDetailPage(tester, detail);
 
     final developerDy = tester.getTopLeft(find.byType(DeveloperSection)).dy;
@@ -210,6 +216,125 @@ void main() {
     final readmeDy = tester.getTopLeft(find.text('详细介绍')).dy;
     expect(developerDy, lessThan(downloadsDy));
     expect(downloadsDy, lessThan(readmeDy));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('进入动画未结束时已到达的详情延后渲染，转场结束后再构建正文',
+      (tester) async {
+    final detail = _FakeSectionOrderDetail()
+      ..sectionsValue = const [
+        DetailSection.developer,
+        DetailSection.readme,
+      ]
+      ..downloadsValue = [
+        DownloadInfo(
+          url: 'https://example.com/a.apk',
+          name: 'a.apk',
+          version: '1.2.0',
+        ),
+      ]
+      ..readmeValue = '# 说明\nREADME 正文';
+
+    final logic = DetailLogic();
+    addTearDown(logic.shutdown);
+    logic.state
+      ..detailInfo = detail
+      ..request = const AppDetailRequest(
+        appId: 'owner/repo',
+        name: '请求名',
+        description: '请求描述',
+        channel: ChannelType.github,
+      );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [detailStateProvider.overrideWith((ref) => logic.state)],
+        child: MaterialApp(
+          navigatorKey: appNavigatorKey,
+          scaffoldMessengerKey: AppDialogs.scaffoldMessengerKey,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  PageRouteBuilder<void>(
+                    transitionDuration: const Duration(milliseconds: 300),
+                    pageBuilder: (_, __, ___) => const DetailPage(),
+                    transitionsBuilder: (_, animation, __, child) =>
+                        SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(1, 0),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                ),
+                child: const Text('进入详情'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('进入详情'));
+    await tester.pump();
+    // 页面 start 的无路由参数错误清掉，保留已就绪的 detailInfo。
+    logic.state.errorMessage = '';
+    await tester.pump(const Duration(milliseconds: 60));
+
+    expect(find.byType(AppInfoSection), findsNothing,
+        reason: '路由转场未完成时不得渲染数据依赖的正文区块');
+    expect(find.byType(AppInfoSectionPlaceholder), findsOneWidget,
+        reason: '转场中应以应用信息占位骨架填充，数据到达后再原地替换');
+    expect(find.byType(DownloadsSection), findsNothing,
+        reason: '下载区块必须等转场结束后再构建');
+    expect(find.text('详细介绍'), findsNothing,
+        reason: 'README 区块必须等转场结束后再构建');
+    expect(find.text('请求名'), findsWidgets,
+        reason: '转场中 Header/AppBar 只展示路由请求快照');
+    expect(find.text('请求描述'), findsOneWidget,
+        reason: '转场中 Header 应渲染路由请求里的基础描述，而不是空白或骨架');
+    expect(find.text('测试应用'), findsNothing,
+        reason: '转场中不得用已到达的详情数据改写 Header');
+    expect(find.text('测试描述'), findsNothing,
+        reason: '转场中 Header 不得提前渲染接口详情里的描述');
+
+    await tester.pump(const Duration(milliseconds: 280));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    expect(find.byType(AppInfoSection), findsOneWidget);
+    expect(find.byType(AppInfoSectionPlaceholder), findsNothing,
+        reason: '数据到达后占位骨架应被真实应用信息区替换');
+    expect(find.byType(DownloadsSection), findsOneWidget);
+    expect(find.text('详细介绍'), findsOneWidget);
+    expect(find.text('测试应用'), findsWidgets,
+        reason: '转场结束后 Header/AppBar 切换为真实详情数据');
+    expect(find.text('请求名'), findsNothing);
+    expect(find.textContaining('请求描述'), findsOneWidget,
+        reason: '详情描述为空时保留 request 描述，Header 不得变空白');
+    expect(find.byType(AnimatedSize), findsWidgets,
+        reason: 'Header 高度变化应通过 AnimatedSize 平滑过渡');
+    final appInfoOpacity = find.ancestor(
+      of: find.byType(AppInfoSection),
+      matching: find.byType(Opacity),
+    );
+    expect(appInfoOpacity, findsOneWidget,
+        reason: '应用信息区域应在转场结束后淡入，而不是直接闪现');
+    expect(
+      tester.widget<Opacity>(appInfoOpacity).opacity,
+      inExclusiveRange(0.0, 1.0),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      find.ancestor(
+        of: find.byType(AppInfoSection),
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+      reason: '淡入完成后移除 Opacity 合成层',
+    );
     expect(tester.takeException(), isNull);
   });
 }
