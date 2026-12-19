@@ -215,7 +215,8 @@ class FrbAddedAppsBackend implements AddedAppsBackend {
       _call((api) async {
         final page = await api.page(offset: offset, limit: limit);
         final apps = page.entries
-            .map(aggregatedAppFromLibraryEntry)
+            .map((entry) =>
+                aggregatedAppFromLibraryEntry(entry, decodeExtra: false))
             .toList(growable: false);
         return (apps, page.total.toInt());
       });
@@ -308,13 +309,19 @@ rust.ChannelAppInfo _channelAppInfo(String appId, AppSummary? appInfo) {
 }
 
 /// Maps one `LibraryEntry` from `LibraryApi.page` to the home-list model.
-AggregatedAppInfo aggregatedAppFromLibraryEntry(rust.LibraryEntry entry) {
+///
+/// [decodeExtra] defaults to `true`; the home page path passes `false` because
+/// summary cards never read [AppSummary.extra].
+AggregatedAppInfo aggregatedAppFromLibraryEntry(
+  rust.LibraryEntry entry, {
+  bool decodeExtra = true,
+}) {
   final channel = ChannelType.fromCode(entry.channelKind) ??
       ChannelType.fromCode(entry.channelCode) ??
       ChannelType.custom;
   return AggregatedAppInfo(
     addedAppInfo: addedAppFromRust(entry.added),
-    appInfo: appSummaryFromRust(entry.app),
+    appInfo: appSummaryFromRust(entry.app, decodeExtra: decodeExtra),
     channel: channel,
     channelCode: entry.channelCode,
     isFromCache: entry.isFromCache,

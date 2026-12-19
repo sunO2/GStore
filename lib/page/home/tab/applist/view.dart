@@ -39,8 +39,11 @@ class AppListState extends ConsumerState<ApplistPage>
   /// 列表滚动控制器（ApplistNotifier 持有；initState 取引用，dispose 时 ref 不可用）
   late final ScrollController _scroll;
 
-  /// 距底部多少像素内触发加载更多
-  static const double _loadMoreThreshold = 400;
+  /// 距底部多少像素内触发加载更多（随视口高度自适应，在 build 中更新）
+  double _loadMoreThreshold = 600;
+
+  /// 是否已调度过延迟加载更多（避免滚动帧内同步写 state / 重复调度）
+  bool _loadScheduled = false;
 
   @override
   void initState() {
@@ -58,12 +61,21 @@ class AppListState extends ConsumerState<ApplistPage>
   }
 
   void _onScroll() {
-    if (!_scroll.hasClients) return;
+    if (!_scroll.hasClients || _loadScheduled) return;
     final position = _scroll.position;
-    if (position.pixels >= position.maxScrollExtent - _loadMoreThreshold &&
-        logic.canLoadMore) {
-      logic.loadMoreApps();
+    if (position.pixels < position.maxScrollExtent - _loadMoreThreshold) {
+      return;
     }
+    if (!logic.canLoadMore) return;
+    // 不在滚动监听里同步写 provider state（会让当前滚动帧 dirty）：
+    // 推迟到帧结束再启动，回调内重新检查 mounted / canLoadMore。
+    _loadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadScheduled = false;
+      if (!mounted) return;
+      if (!logic.canLoadMore) return;
+      unawaited(logic.loadMoreApps());
+    });
   }
 
   @override
@@ -72,6 +84,11 @@ class AppListState extends ConsumerState<ApplistPage>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final textTheme = theme.textTheme;
+    // 提前触发分页：阈值随视口高度自适应（约 0.9 屏，限制在 600~1000dp），
+    // 小屏/大字体下也不会早到首帧就触发，或晚到滚动到底才请求。
+    _loadMoreThreshold = (MediaQuery.sizeOf(context).height * 0.9)
+        .clamp(600.0, 1000.0)
+        .toDouble();
     return Scaffold(
       appBar: AppBar(
         title: Container(
@@ -267,28 +284,25 @@ class _ApplistBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 只订阅影响本层分支/网格的数据；isLoadingMore/isRefreshing 等状态变化
-    // 不再重建整棵 CustomScrollView（顶部筛选/横向区/网格）。
+    // 只订阅决定当前分支的标量；filteredApps/updateStates/totalCount 由
+    // 标题、网格、footer 各自独立订阅，分页追加不会重建整棵
+    // RefreshIndicator/CustomScrollView 外壳。
     final view = ref.watch(
       applistProvider.select(
         (s) => (
           s.isLoading,
           s.errorMessage,
           s.searchKeyword,
-          s.filteredApps,
-          s.updateStates,
-          s.totalCount,
           s.apps.isEmpty,
+          s.filteredApps.isEmpty,
         ),
       ),
     );
     final isLoading = view.$1;
     final errorMessage = view.$2;
     final searchKeyword = view.$3;
-    final filteredApps = view.$4;
-    final updateStates = view.$5;
-    final totalCount = view.$6;
-    final appsEmpty = view.$7;
+    final appsEmpty = view.$4;
+    final filteredEmpty = view.$5;
     final logic = ref.read(applistProvider.notifier);
 
     // 加载状态（仅列表为空时的首屏加载；已有列表时绝不白屏）
@@ -306,7 +320,7 @@ class _ApplistBody extends ConsumerWidget {
     }
 
     // 空状态
-    if (filteredApps.isEmpty) {
+    if (filteredEmpty) {
       // 搜索无结果
       if (searchKeyword.isNotEmpty) {
         final theme = Theme.of(context);
@@ -354,12 +368,6 @@ class _ApplistBody extends ConsumerWidget {
 
     // 应用列表
     final isSearching = searchKeyword.isNotEmpty;
-    // 网格列数只依赖可用宽度，与滚动无关：在 build 里算一次，
-    // 避免用 SliverLayoutBuilder（其 layoutInfo 含 scrollOffset，会让
-    // 整个网格在每个滚动帧重建）。
-    final gridCrossAxisExtent =
-        MediaQuery.sizeOf(context).width - AppSpacing.sm * 2;
-    final gridCrossAxisCount = (gridCrossAxisExtent / 90).floor().clamp(3, 6);
 
     return RefreshIndicator(
       // 下拉刷新走静默刷新：不置 isLoading，保留旧列表
@@ -378,41 +386,8 @@ class _ApplistBody extends ConsumerWidget {
           if (!isSearching) const _TopRowsSection(),
 
           // 全部应用（增强网格）
-          SliverToBoxAdapter(
-            child: SectionTitle(
-              title: isSearching ? '搜索结果' : '全部应用',
-              subtitle: logic.hasMore
-                  ? '已加载 ${filteredApps.length}/$totalCount 个应用 · 添加时间排序'
-                  : '${filteredApps.length} 个应用 · 添加时间排序',
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-            sliver: SliverGrid(
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: gridCrossAxisCount,
-                mainAxisSpacing: AppSpacing.sm,
-                crossAxisSpacing: AppSpacing.sm,
-                childAspectRatio: 0.75,
-              ),
-              // 卡片是纯 Stateless、无需 KeepAlive：关掉 AutomaticKeepAlive /
-              // _SelectionKeepAlive 包装，减少每个可见网格项的 State/监听开销。
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final app = filteredApps[index];
-                  return AppCardWidget(
-                    app: app,
-                    hasUpdate: updateStates[app.appInfo.appId] ?? false,
-                    onTap: () => logic.appDetail(app),
-                  );
-                },
-                childCount: filteredApps.length,
-                addAutomaticKeepAlives: false,
-                addRepaintBoundaries: true,
-                addSemanticIndexes: true,
-              ),
-            ),
-          ),
+          _ApplistSectionTitle(isSearching: isSearching),
+          const _ApplistGrid(),
           // 底部加载更多 / 已全部加载 指示（独立订阅 isLoadingMore）
           const SliverToBoxAdapter(child: _LoadMoreFooter()),
           // 底部避让悬浮导航胶囊（extendBody 后内容延伸至胶囊后方）
@@ -425,6 +400,175 @@ class _ApplistBody extends ConsumerWidget {
         ],
       ),
     );
+  }
+}
+
+/// 全部应用/搜索结果标题（独立订阅标题所需标量，避免追加时随父级重建）。
+class _ApplistSectionTitle extends ConsumerWidget {
+  const _ApplistSectionTitle({required this.isSearching});
+
+  final bool isSearching;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final view = ref.watch(
+      applistProvider.select(
+        (s) => (s.filteredApps.length, s.totalCount, s.isLoadingMore),
+      ),
+    );
+    final loadedCount = view.$1;
+    final totalCount = view.$2;
+    // isLoadingMore 参与订阅：分页结束时即使 totalCount/长度不变，
+    // 也重新读取 logic.hasMore 更新副标题。
+    final logic = ref.read(applistProvider.notifier);
+    return SliverToBoxAdapter(
+      child: SectionTitle(
+        title: isSearching ? '搜索结果' : '全部应用',
+        subtitle: logic.hasMore
+            ? '已加载 $loadedCount/$totalCount 个应用 · 添加时间排序'
+            : '$loadedCount 个应用 · 添加时间排序',
+      ),
+    );
+  }
+}
+
+/// 应用网格（独立订阅 filteredApps/updateStates，并协调新追加页图标预热）。
+class _ApplistGrid extends ConsumerStatefulWidget {
+  const _ApplistGrid();
+
+  @override
+  ConsumerState<_ApplistGrid> createState() => _ApplistGridState();
+}
+
+class _ApplistGridState extends ConsumerState<_ApplistGrid> {
+  /// 单次追加最多预热的图标数（避免搜索/分类切换时一次性解码过多）。
+  static const int _maxWarmUrlsPerBatch = 24;
+
+  /// 与 AppCardWidget 中图标槽位一致。
+  static const double _iconWarmSize = 64;
+
+  List<AggregatedAppInfo>? _observedList;
+  int _observedLength = 0;
+  bool _resetBaseline = false;
+  final Set<String> _knownAppKeys = <String>{};
+  final Set<String> _pendingWarmUrls = <String>{};
+  bool _warmupScheduled = false;
+
+  static String _appKey(AggregatedAppInfo app) =>
+      '${app.channelCode}\u0000${app.appInfo.appId}';
+
+  @override
+  Widget build(BuildContext context) {
+    // 搜索/分类/排序切换时重置预热基线（不触发本组件重建，仅登记标记）。
+    ref.listen(
+      applistProvider.select(
+        (s) => (s.searchKeyword, s.selectedCategory, s.sortMode),
+      ),
+      (_, __) => _resetBaseline = true,
+    );
+
+    final view = ref.watch(
+      applistProvider.select((s) => (s.filteredApps, s.updateStates)),
+    );
+    final filteredApps = view.$1;
+    final updateStates = view.$2;
+    _observeIconList(filteredApps);
+
+    // 网格列数只依赖可用宽度，与滚动无关：在 build 里算一次，
+    // 避免用 SliverLayoutBuilder（其 layoutInfo 含 scrollOffset，会让
+    // 整个网格在每个滚动帧重建）。
+    final gridCrossAxisExtent =
+        MediaQuery.sizeOf(context).width - AppSpacing.sm * 2;
+    final gridCrossAxisCount = (gridCrossAxisExtent / 90).floor().clamp(3, 6);
+    final logic = ref.read(applistProvider.notifier);
+
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      sliver: SliverGrid(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: gridCrossAxisCount,
+          mainAxisSpacing: AppSpacing.sm,
+          crossAxisSpacing: AppSpacing.sm,
+          childAspectRatio: 0.75,
+        ),
+        // 卡片是纯 Stateless、无需 KeepAlive：关掉 AutomaticKeepAlive /
+        // _SelectionKeepAlive 包装，减少每个可见网格项的 State/监听开销。
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final app = filteredApps[index];
+            return AppCardWidget(
+              key: ValueKey('applist_${app.channelCode}_${app.appInfo.appId}'),
+              app: app,
+              hasUpdate: updateStates[app.appInfo.appId] ?? false,
+              onTap: () => logic.appDetail(app),
+            );
+          },
+          childCount: filteredApps.length,
+          addAutomaticKeepAlives: false,
+          addRepaintBoundaries: true,
+          addSemanticIndexes: true,
+        ),
+      ),
+    );
+  }
+
+  /// 记录已见应用列表，仅在分页追加（列表增长）时安排新增页图标预热。
+  void _observeIconList(List<AggregatedAppInfo> list) {
+    final previous = _observedList;
+    if (identical(previous, list) && !_resetBaseline) return;
+
+    final shouldReset = _resetBaseline ||
+        previous == null ||
+        list.length <= _observedLength;
+    _observedList = list;
+    _resetBaseline = false;
+    _observedLength = list.length;
+
+    if (shouldReset) {
+      // 首次挂载 / 缩短 / 搜索、分类、排序切换：重置基线，避免旧前缀错位。
+      _knownAppKeys
+        ..clear()
+        ..addAll(list.map(_appKey));
+      _pendingWarmUrls.clear();
+      return;
+    }
+
+    // 列表增长：只取未见过的新增应用图标，单次最多 24 个。
+    final urls = <String>[];
+    for (final app in list) {
+      if (!_knownAppKeys.add(_appKey(app))) continue;
+      if (urls.length >= _maxWarmUrlsPerBatch) continue;
+      final icon = app.appInfo.icon;
+      if (icon.isNotEmpty) urls.add(icon);
+    }
+    if (urls.isEmpty) return;
+    _pendingWarmUrls.addAll(urls);
+    _scheduleWarmup();
+  }
+
+  void _scheduleWarmup() {
+    if (_warmupScheduled || _pendingWarmUrls.isEmpty) return;
+    _warmupScheduled = true;
+    // 不在 build 中同步预热：等当前帧布局完成后再用同一 provider 缓存解码。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _warmupScheduled = false;
+      if (!mounted) {
+        _pendingWarmUrls.clear();
+        return;
+      }
+      if (_pendingWarmUrls.isEmpty) return;
+      final urls = List<String>.of(_pendingWarmUrls);
+      _pendingWarmUrls.clear();
+      unawaited(
+        AppIcon.warmUpIcons(
+          context,
+          urls,
+          size: _iconWarmSize,
+          maxConcurrent: 3,
+        ),
+      );
+      if (_pendingWarmUrls.isNotEmpty) _scheduleWarmup();
+    });
   }
 }
 
@@ -554,6 +698,10 @@ class _TopRowsKey {
 class _LoadMoreFooter extends ConsumerWidget {
   const _LoadMoreFooter();
 
+  /// 固定占位高度（40 + 16 = 56）：加载更多 / 已全部加载 / 仍有更多占位
+  /// 统一同高，避免 footer 出现或消失导致 maxScrollExtent 跳变。
+  static const double footerHeight = AppSpacing.huge + AppSpacing.lg;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(
@@ -579,42 +727,47 @@ class _LoadMoreFooter extends ConsumerWidget {
       return const SizedBox.shrink();
     }
 
-    // 正在加载更多：显示小型 loading
+    final scheme = Theme.of(context).colorScheme;
+    final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+
+    Widget content;
     if (isLoadingMore) {
-      final scheme = Theme.of(context).colorScheme;
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const AppLoading(size: AppLoadingSize.small),
-            const SizedBox(width: AppSpacing.sm),
-            Text(
-              '加载更多...',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      );
-    }
-
-    // 已全部加载：显示完成提示（仅当列表超过一屏数据时）
-    if (!logic.hasMore && totalCount > 0) {
-      final scheme = Theme.of(context).colorScheme;
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
-        child: Center(
-          child: Text(
-            '已全部加载 · 共 $totalCount 个应用',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
+      // 正在加载更多：显示小型 loading
+      content = Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const RepaintBoundary(
+            child: AppLoading(size: AppLoadingSize.small),
           ),
-        ),
+          const SizedBox(width: AppSpacing.sm),
+          Text('加载更多...', style: textStyle),
+        ],
       );
+    } else if (!logic.hasMore && totalCount > 0) {
+      // 已全部加载：显示完成提示（仅当列表超过一屏数据时）
+      content = Text(
+        '已全部加载 · 共 $totalCount 个应用',
+        style: textStyle,
+        textAlign: TextAlign.center,
+      );
+    } else {
+      // 仍有更多未加载：保留同高占位，避免 footer 高度跳变
+      content = const SizedBox.shrink();
     }
 
-    return const SizedBox.shrink();
+    return SizedBox(
+      key: const Key('applist_load_more_footer'),
+      height: footerHeight,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: FittedBox(fit: BoxFit.scaleDown, child: content),
+        ),
+      ),
+    );
   }
 }
 

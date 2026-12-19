@@ -207,12 +207,21 @@ List<AppLabel> _labelsFromRust(List<rust.ChannelLabel> labels) => labels
 
 /// Maps one FRB app summary to the Dart model (same shape as
 /// `ChannelManager._toAppSummary`).
-AppSummary appSummaryFromRust(rust.ChannelAppInfo info) {
+///
+/// [decodeExtra] defaults to `true` to preserve the full detail contract. List
+/// and paging callers that only render summary cards can pass `false` to skip
+/// `jsonDecode(extraJson)` and leave [AppSummary.extra] null.
+AppSummary appSummaryFromRust(
+  rust.ChannelAppInfo info, {
+  bool decodeExtra = true,
+}) {
   Map<String, dynamic>? extra;
-  final rawExtra = info.extraJson;
-  if (rawExtra != null && rawExtra.trim().isNotEmpty) {
-    final decoded = jsonDecode(rawExtra);
-    if (decoded is Map<String, dynamic>) extra = decoded;
+  if (decodeExtra) {
+    final rawExtra = info.extraJson;
+    if (rawExtra != null && rawExtra.trim().isNotEmpty) {
+      final decoded = jsonDecode(rawExtra);
+      if (decoded is Map<String, dynamic>) extra = decoded;
+    }
   }
   return AppSummary(
     appId: info.appId,

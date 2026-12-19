@@ -149,29 +149,176 @@ class AppIcon extends StatelessWidget {
   });
 
   /// 是否为本地文件路径
-  bool get _isLocalPath {
-    if (url == null || url!.isEmpty) return false;
-    return url!.startsWith('/') || url!.startsWith('file://');
+  bool get _isLocalPath => _isLocalPathString(url ?? '');
+
+  static bool _isLocalPathString(String url) {
+    if (url.isEmpty) return false;
+    return url.startsWith('/') || url.startsWith('file://');
+  }
+
+  static String _localPathOf(String url) {
+    return url.startsWith('file://') ? url.substring(7) : url;
   }
 
   /// 复用 ImageProvider：列表滚动时每张卡片重建都会调用 build，避免反复
   /// 创建 File / ResizeImage / CachedNetworkImageProvider 造成垃圾回收尖峰。
   /// 以 (地址, 解码边长) 为键；有界 256 条，避免长期持有旧图标。
+  static const int _providerCacheCapacity = 256;
   static final Map<String, ImageProvider> _providerCache =
       <String, ImageProvider>{};
 
-  ImageProvider _providerFor({
+  static ImageProvider _providerFor({
     required String key,
     required ImageProvider Function() create,
   }) {
-    final cached = _providerCache[key];
-    if (cached != null) return cached;
-    if (_providerCache.length >= 256) {
+    // 命中时移到末尾，实现简单的 LRU 淘汰。
+    final cached = _providerCache.remove(key);
+    if (cached != null) {
+      _providerCache[key] = cached;
+      return cached;
+    }
+    if (_providerCache.length >= _providerCacheCapacity) {
       _providerCache.remove(_providerCache.keys.first);
     }
     final provider = create();
     _providerCache[key] = provider;
     return provider;
+  }
+
+  /// 按与 [build] 完全一致的规则把地址解析为缓存的 [ImageProvider]。
+  static ImageProvider? _providerForUrl(String url, int decodePx) {
+    if (url.isEmpty) return null;
+    if (_isLocalPathString(url)) {
+      final path = _localPathOf(url);
+      return _providerFor(
+        key: 'local:$path:$decodePx',
+        create: () =>
+            ResizeImage.resizeIfNeeded(decodePx, null, FileImage(File(path))),
+      );
+    }
+    // 网络图标保留两层尺寸控制，但职责不同，不是重复解码/重复缓存键：
+    // - 内层 CachedNetworkImageProvider 的 maxWidth/maxHeight 交给
+    //   flutter_cache_manager 的 ImageCacheManager 把磁盘缓存文件缩放后
+    //   存成 resized_wN_hN_<url>（仅控制磁盘缓存尺寸，其 loadImage 只调用
+    //   decode(bytes)，并不传递内存解码目标尺寸）；
+    // - 外层 ResizeImage 决定 ImageCache key（ResizeImageKey）并把内存解码
+    //   尺寸固定为 decodePx×decodePx。对 webp/gif 等不在磁盘缩放支持列表内
+    //   的格式，外层仍是保证内存解码尺寸的唯一防线。
+    // 因此两层都保留，磁盘缓存键与按物理像素解码的行为与优化前一致。
+    return _providerFor(
+      key: 'net:$url:$decodePx',
+      create: () => ResizeImage.resizeIfNeeded(
+        decodePx,
+        decodePx,
+        CachedNetworkImageProvider(
+          url,
+          maxWidth: decodePx,
+          maxHeight: decodePx,
+        ),
+      ),
+    );
+  }
+
+  @visibleForTesting
+  static int get debugProviderCacheLength => _providerCache.length;
+
+  @visibleForTesting
+  static void resetProviderCacheForTesting() => _providerCache.clear();
+
+  @visibleForTesting
+  static String? debugLocalPathFor(String? url) {
+    if (url == null || url.isEmpty) return null;
+    return _isLocalPathString(url) ? _localPathOf(url) : null;
+  }
+
+  @visibleForTesting
+  static ImageProvider debugProviderFor(String url, int decodePx) {
+    return _providerForUrl(url, decodePx) ??
+        (throw ArgumentError.value(url, 'url', 'url must not be empty'));
+  }
+
+  /// 空闲时以低并发把一批图标预热进 [ImageCache]。
+  ///
+  /// 第二页数据追加后调用，避免图标进入视口时集中读取/解码造成掉帧。
+  /// 会去重并忽略空地址；本地/网络判定与解码尺寸规则与 [build] 一致。
+  /// 预热失败全部吞掉，不向业务抛异常；context 已卸载时安全返回。
+  static Future<void> warmUpIcons(
+    BuildContext context,
+    Iterable<String?> urls, {
+    double size = 64,
+    int maxConcurrent = 3,
+  }) async {
+    final uniqueUrls = <String>{};
+    for (final url in urls) {
+      if (url == null || url.isEmpty) continue;
+      uniqueUrls.add(url);
+    }
+    if (uniqueUrls.isEmpty) return;
+    if (!context.mounted) return;
+
+    final int decodePx;
+    final ImageConfiguration configuration;
+    try {
+      // 在 context 仍 mounted 时同步捕获所需信息，后续不再依赖它读取配置。
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      decodePx = (size * dpr).round();
+      configuration = createLocalImageConfiguration(context);
+    } catch (_) {
+      return;
+    }
+    if (decodePx <= 0) return;
+
+    final cache = PaintingBinding.instance.imageCache;
+    final providers = <ImageProvider>[];
+    for (final url in uniqueUrls) {
+      final provider = _providerForUrl(url, decodePx);
+      if (provider == null) continue;
+      try {
+        final key = await provider.obtainKey(configuration);
+        // pending=加载中，keepAlive=已缓存，live=仍在展示，均已由 ImageCache
+        // 跟踪，跳过可避免重复触发网络/解码。
+        if (cache.statusForKey(key).tracked) continue;
+      } catch (_) {
+        continue;
+      }
+      providers.add(provider);
+    }
+    if (providers.isEmpty) return;
+
+    final batchSize = maxConcurrent < 1 ? 1 : maxConcurrent;
+    for (var i = 0; i < providers.length; i += batchSize) {
+      if (!context.mounted) return;
+      final end = i + batchSize > providers.length
+          ? providers.length
+          : i + batchSize;
+      await Future.wait<void>(
+        providers.sublist(i, end).map((provider) {
+          if (!context.mounted) return Future<void>.value();
+          return _precacheIcon(provider, context);
+        }),
+      );
+      // 批次之间让出事件循环，避免在滚动帧里连续启动多批解码。
+      if (end < providers.length) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+  }
+
+  static Future<void> _precacheIcon(
+    ImageProvider provider,
+    BuildContext context,
+  ) async {
+    try {
+      await precacheImage(
+        provider,
+        context,
+        onError: (Object exception, StackTrace? stackTrace) {
+          // 预热失败不抛出；真正展示时由 AppIcon 的 errorBuilder 兜底。
+        },
+      );
+    } catch (_) {
+      // 忽略任何预热异常（如 context 在异步间隙失效）。
+    }
   }
 
   @override
@@ -193,15 +340,9 @@ class AppIcon extends StatelessWidget {
     // FadeTransition / OpacityLayer（默认图占位还会跑 1s 淡出），快速滑动
     // 一段网格会同时积累几十个合成层和动画，在 120Hz 等高刷设备上挤压帧预算。
     // 这里保留磁盘缓存与按物理像素解码，但图标就绪即显示、不做淡入淡出。
+    final provider = _providerForUrl(url!, decodePx)!;
     final Widget image;
     if (_isLocalPath) {
-      final raw = url!;
-      final path = raw.startsWith('file://') ? raw.substring(7) : raw;
-      final provider = _providerFor(
-        key: 'local:$path:$decodePx',
-        create: () =>
-            ResizeImage.resizeIfNeeded(decodePx, null, FileImage(File(path))),
-      );
       image = Image(
         image: provider,
         width: width,
@@ -212,18 +353,6 @@ class AppIcon extends StatelessWidget {
             _default(Theme.of(context).colorScheme),
       );
     } else {
-      final provider = _providerFor(
-        key: 'net:$url:$decodePx',
-        create: () => ResizeImage.resizeIfNeeded(
-          decodePx,
-          decodePx,
-          CachedNetworkImageProvider(
-            url!,
-            maxWidth: decodePx,
-            maxHeight: decodePx,
-          ),
-        ),
-      );
       image = Image(
         image: provider,
         width: width,

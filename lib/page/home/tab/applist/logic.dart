@@ -335,6 +335,7 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
     if (!canLoadMore) return;
 
     state = state.copyWith(isLoadingMore: true);
+    var committed = false;
     try {
       // 与首屏同源：走 facade 分页（flag on 读 core / flag off 回落旧 backend）
       final (moreApps, total) = await AddedAppsFacade.instance
@@ -351,9 +352,22 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
           ? total
           : _loadedOffset + _pageSize;
       final nextApps = [...state.apps, ...moreApps];
-      // 新加载应用的可更新状态需要同步（红点/可更新分区）；
-      // 追加、分区、筛选、排序一次提交，避免同帧内多次 state 通知。
-      final updateStates = _computeUpdateStates(nextApps);
+      // 新加载应用的可更新状态需要同步（红点/可更新分区）；旧 app 复用
+      // state.updateStates 中已有标记，只对本次追加的 moreApps 查询 UpdateManager
+      // （旧 app 的变化由既有 update stream 的 _refreshUpdateStates 统一刷新）。
+      // 补齐旧 app 缺失的键（如尚未同步过），保证键覆盖全部 apps。
+      final updateStates = Map<String, bool>.of(state.updateStates);
+      for (final app in state.apps) {
+        updateStates.putIfAbsent(app.appInfo.appId, () => false);
+      }
+      final updateManager = UpdateFacade.instance;
+      for (final app in moreApps) {
+        updateStates[app.appInfo.appId] = updateManager.cachedHasUpdate(
+          app.appInfo.appId,
+        );
+      }
+      // 追加、分区、筛选、排序与复位 isLoadingMore 一次提交，避免同帧内
+      // 先发一次 isLoadingMore=true 的追加态、再单独发一次 false 的两次通知。
       state = state.copyWith(
         apps: nextApps,
         totalCount: total,
@@ -366,13 +380,19 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
           mode: state.sortMode,
           updateStates: updateStates,
         ),
+        isLoadingMore: false,
       );
+      committed = true;
       appLog.info('ApplistNotifier: 加载更多完成，累计 ${state.apps.length}/$total');
     } catch (e) {
       appLog.error('ApplistNotifier: ❌ 加载更多失败 - $e');
     } finally {
       if (!_disposed) {
-        state = state.copyWith(isLoadingMore: false);
+        // 成功追加已在同一次提交中带上 isLoadingMore: false；
+        // 仅异常、空页/提前返回等未提交路径在此复位。
+        if (!committed) {
+          state = state.copyWith(isLoadingMore: false);
+        }
         if (_pendingRefresh) {
           _pendingRefresh = false;
           // 追加已提交到 state，安全重跑一次被合并的静默刷新。
@@ -434,6 +454,9 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
   }
 
   /// 分类去重列表（从应用数据提取）。
+  ///
+  /// 内容（去重 + 排序规则不变）与现有 [ApplistState.categories] 完全一致时
+  /// 复用旧 List 引用，避免每页追加都换实例触发分类栏 Riverpod select 重建。
   List<String> _computeCategories(List<AggregatedAppInfo> apps) {
     final set = <String>{};
     for (final app in apps) {
@@ -444,7 +467,19 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
         }
       }
     }
-    return set.toList()..sort();
+    final next = set.toList()..sort();
+    final current = state.categories;
+    if (current.length == next.length) {
+      var same = true;
+      for (var i = 0; i < current.length; i++) {
+        if (current[i] != next[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return current;
+    }
+    return next;
   }
 
   /// 选择分类（空串 = 全部），与搜索组合过滤
