@@ -174,9 +174,6 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
     }
   }
 
-  /// 是否正在加载更早历史（去重）
-  bool _loadingHistory = false;
-
   /// service 订阅句柄（dispose 取消，防泄漏）
   final List<VoidCallback> _serviceListeners = [];
 
@@ -718,37 +715,6 @@ class AgentNotifier extends AutoDisposeNotifier<AgentState> {
   }
 
   bool get _hasClients => scrollController.hasClients;
-
-  /// 滚动到顶部时加载更早的历史消息（保持当前视觉位置不跳动）
-  void loadMoreHistoryIfNeeded() {
-    final svc = service;
-    if (svc == null) return;
-    if (!svc.hasMoreHistory) return;
-    if (_loadingHistory) return;
-    _loadingHistory = true;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (scrollController.hasClients) {
-        // 记录加载前的偏移量
-        final oldPixels = scrollController.position.pixels;
-
-        svc.loadMoreHistory();
-
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (scrollController.hasClients) {
-            // reverse 列表：offset 0 = 底部（最新），maxScrollExtent = 顶部（最早）。
-            // 更早消息插入数组开头 = 视觉顶部，offset 不变即可保持当前视觉位置。
-            scrollController.jumpTo(
-              oldPixels.clamp(0.0, scrollController.position.maxScrollExtent),
-            );
-          }
-          _loadingHistory = false;
-        });
-      } else {
-        _loadingHistory = false;
-      }
-    });
-  }
 }
 
 /// AI 助手页 provider（页面级 autoDispose：

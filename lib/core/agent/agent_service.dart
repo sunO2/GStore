@@ -150,6 +150,51 @@ bool hasRecentA2uiSurface(List<AgentMessage> messages) {
   return false;
 }
 
+/// 历史分页状态（可监听）：页面顶部 loader / hasMoreHistory 响应式来源。
+@immutable
+class AgentHistoryPagination {
+  const AgentHistoryPagination({
+    this.hasMore = false,
+    this.isLoading = false,
+    this.loadedCount = 0,
+  });
+
+  /// 是否还有更早的历史消息可加载。
+  final bool hasMore;
+
+  /// 是否正在异步加载更早历史。
+  final bool isLoading;
+
+  /// 当前已加载的历史消息条数。
+  final int loadedCount;
+
+  AgentHistoryPagination copyWith({
+    bool? hasMore,
+    bool? isLoading,
+    int? loadedCount,
+  }) =>
+      AgentHistoryPagination(
+        hasMore: hasMore ?? this.hasMore,
+        isLoading: isLoading ?? this.isLoading,
+        loadedCount: loadedCount ?? this.loadedCount,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentHistoryPagination &&
+      other.hasMore == hasMore &&
+      other.isLoading == isLoading &&
+      other.loadedCount == loadedCount;
+
+  @override
+  int get hashCode => Object.hash(hasMore, isLoading, loadedCount);
+
+  @override
+  String toString() =>
+      'AgentHistoryPagination(hasMore: $hasMore, isLoading: $isLoading, '
+      'loadedCount: $loadedCount)';
+}
+
 class AgentService {
   AgentService({
     AgentSkillStore? skillStore,
@@ -703,6 +748,13 @@ class AgentService {
   /// 是否正在分页加载历史（分页期间禁止自动滚动到底，避免加载更多后跳回底部）
   bool isPaginatingHistory = false;
 
+  /// 历史分页状态变更世代（会话切换/重载/清空时自增，丢弃过期异步加载）
+  int _historyGeneration = 0;
+
+  /// 历史分页状态（可监听）：页面顶部 loader / hasMoreHistory 响应式来源。
+  final ValueNotifier<AgentHistoryPagination> historyPagination =
+      ValueNotifier(const AgentHistoryPagination());
+
   /// 是否还有更早的历史消息可加载
   bool get hasMoreHistory => _loadedMessageCount < _allSessionMessages.length;
 
@@ -811,28 +863,80 @@ class AgentService {
   /// 保证每次加载都能补全一组完整对话，而非按固定条数切分。
   /// 返回本次新增的 AgentMessage 列表（view 用于增量同步到 controller）
   List<AgentMessage> loadMoreHistory() {
-    if (!hasMoreHistory) return const [];
-
-    // 未加载区域：[0, unloadedEnd)，其中 unloadedEnd = L - loaded
-    final unloadedEnd = _allSessionMessages.length - _loadedMessageCount;
-    if (unloadedEnd <= 0) return const [];
-
-    // 从未加载区域末尾往前找最近的用户消息作为锚点
-    var anchor = unloadedEnd - 1;
-    while (anchor >= 0 && !_allSessionMessages[anchor].isUser) {
-      anchor--;
+    if (_disposed) return const [];
+    final range = _nextHistoryPageRange();
+    if (range == null) {
+      _publishHistoryPagination(isLoading: false);
+      return const [];
     }
-    // 锚点 = 用户消息位置（含），加载它及后续全部未加载消息
-    final from = anchor < 0 ? 0 : anchor;
-    final count = unloadedEnd - from;
     final older = _buildAgentMessages(
-      _allSessionMessages.sublist(from, from + count),
+      _allSessionMessages.sublist(range.from, range.from + range.count),
     );
     // 插入头部（更早消息在前）
     _prependMessages(older);
-    _loadedMessageCount += count;
-    appLog.info('AgentService: 加载更早历史 $count 条 (累计 $_loadedMessageCount)');
+    _loadedMessageCount += range.count;
+    _publishHistoryPagination(isLoading: false);
+    appLog.info('AgentService: 加载更早历史 ${range.count} 条 (累计 $_loadedMessageCount)');
     return older;
+  }
+
+  /// 异步加载更早的一组完整对话（以用户消息为锚点）。
+  ///
+  /// - 调用瞬间同步置位 loading（防重入，页面可立刻显示顶部 loader）；
+  /// - 在第一个 await 前让出事件循环，映射时按批让步，降低单帧峰值；
+  /// - 会话切换/重载/清空后世代变化，过期结果直接丢弃，不写入新会话。
+  Future<List<AgentMessage>> loadMoreHistoryAsync() async {
+    if (_disposed) return const [];
+    if (isPaginatingHistory || historyPagination.value.isLoading) {
+      return const [];
+    }
+    if (_nextHistoryPageRange() == null) {
+      _publishHistoryPagination(isLoading: false);
+      return const [];
+    }
+
+    final generation = _historyGeneration;
+    isPaginatingHistory = true;
+    _publishHistoryPagination(isLoading: true);
+
+    try {
+      // 让出当前事件循环/帧，避免在触发加载的滚动/手势帧同步执行重活。
+      await Future<void>.delayed(Duration.zero);
+      if (_disposed || generation != _historyGeneration) return const [];
+
+      // 重新计算范围，兼容让出期间同会话追加了新消息。
+      final range = _nextHistoryPageRange();
+      if (range == null) return const [];
+      final slice = _allSessionMessages.sublist(
+        range.from,
+        range.from + range.count,
+      );
+      final older = await _buildAgentMessagesAsync(slice, generation);
+      if (older == null || _disposed || generation != _historyGeneration) {
+        return const [];
+      }
+
+      // 保持 isPaginatingHistory=true 贯穿 _prependMessages 的通知派发，
+      // 让消息监听方跳过自动滚底；完成后再在 finally 复位。
+      _prependMessages(older);
+      _loadedMessageCount += older.length;
+      appLog.info(
+        'AgentService: 异步加载更早历史 ${older.length} 条 (累计 $_loadedMessageCount)',
+      );
+      return older;
+    } catch (e) {
+      if (!_disposed) {
+        appLog.warning('AgentService: 异步加载更早历史失败 - $e');
+      }
+      return const [];
+    } finally {
+      // 仅当仍是同一会话世代时复位状态；过期加载的 loading 已由会话重载复位，
+      // 不能覆盖新会话可能正在进行的另一轮加载。
+      if (!_disposed && generation == _historyGeneration) {
+        isPaginatingHistory = false;
+        _publishHistoryPagination(isLoading: false);
+      }
+    }
   }
 
 
@@ -1029,11 +1133,14 @@ class AgentService {
     }
     _allSessionMessages = [];
     _loadedMessageCount = 0;
+    _historyGeneration++;
+    isPaginatingHistory = false;
     _lastTurnToolNames = const <String>[];
     _sessionSummary = '';
     _summaryPersisted = '';
     _lastSummaryShape = '';
     messages.value = List<AgentMessage>.of(restored);
+    _publishHistoryPagination(isLoading: false);
   }
 
   /// 旁路会话（网页问答）：清空 UI 与模型上下文。
@@ -1047,11 +1154,14 @@ class AgentService {
     ];
     _allSessionMessages = [];
     _loadedMessageCount = 0;
+    _historyGeneration++;
+    isPaginatingHistory = false;
     _lastTurnToolNames = const <String>[];
     _sessionSummary = '';
     _summaryPersisted = '';
     _lastSummaryShape = '';
     messages.value = const <AgentMessage>[];
+    _publishHistoryPagination(isLoading: false);
   }
 
 
@@ -1796,11 +1906,13 @@ class AgentService {
     _store?.removeListener(_onModelStoreChanged);
     _modelStoreListenerAttached = false;
     _messages = [];
+    _historyGeneration++;
     messages.dispose();
     busy.dispose();
     sessionTokens.dispose();
     fileAccessEnabled.dispose();
     currentWorkspace.dispose();
+    historyPagination.dispose();
   }
 
 }

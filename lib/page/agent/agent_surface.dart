@@ -67,6 +67,7 @@ class AgentSurface extends StatefulWidget {
     this.inputFocusNode,
     this.initialized,
     this.hasMoreHistory = false,
+    this.isLoadingHistory = false,
     this.onLoadMore,
     this.uiPaused = false,
     this.uiPausedListenable,
@@ -118,6 +119,9 @@ class AgentSurface extends StatefulWidget {
 
   /// 是否还有更早历史（AI 助手页分页用）。
   final bool hasMoreHistory;
+
+  /// 顶部历史是否正在加载（透传给消息列表顶部加载指示；默认 false）。
+  final bool isLoadingHistory;
 
   /// 顶部加载更早历史。
   final VoidCallback? onLoadMore;
@@ -327,6 +331,7 @@ class _AgentSurfaceState extends State<AgentSurface> {
                 scrollController: _scroll,
                 isGenerating: busy,
                 hasMoreHistory: widget.hasMoreHistory,
+                isLoadingHistory: widget.isLoadingHistory,
                 uiPaused: widget.uiPaused,
                 uiPausedListenable: widget.uiPausedListenable,
                 onLoadMore: widget.onLoadMore,

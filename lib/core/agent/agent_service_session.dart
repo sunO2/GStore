@@ -10,12 +10,16 @@ extension _AgentServiceSessionPart on AgentService {
   /// 加载从最早那条用户消息到末尾的全部消息（完整回合，避免切分对话）
   void _loadSessionMessages() {
     if (_disposed) return;
+    // 会话切换/重载：世代自增使在途异步分页失效，并复位分页 loading。
+    _historyGeneration++;
+    isPaginatingHistory = false;
     _persistedToolIds.clear();
     final session = _sessionStore?.current;
     if (session == null) {
-      _clearMessages();
       _allSessionMessages = [];
       _loadedMessageCount = 0;
+      _publishHistoryPagination(isLoading: false);
+      _clearMessages();
       return;
     }
     // 按 time 排序（真实创建时间，seq 作 tiebreaker，原始顺序兜底保证稳定）
@@ -60,6 +64,7 @@ extension _AgentServiceSessionPart on AgentService {
 
     _loadedMessageCount = _allSessionMessages.length - anchorStart;
     if (_disposed) return;
+    _publishHistoryPagination(isLoading: false);
     messages.value = _buildAgentMessages(
       _allSessionMessages.sublist(anchorStart),
     );
@@ -68,9 +73,64 @@ extension _AgentServiceSessionPart on AgentService {
     // 用户重新进入页面点确认/取消仍能完成工具等待（原 completer 在内存中已丢失）
     _restorePendingConfirmations();
   }
+
+  /// 同步发布历史分页状态（dispose 后禁止写已销毁 ValueNotifier）。
+  ///
+  /// [isLoading] 为 null 时保留当前 loading 标志（供消息缓存同步等路径使用）。
+  void _publishHistoryPagination({bool? isLoading}) {
+    if (_disposed) return;
+    final current = historyPagination.value;
+    final next = AgentHistoryPagination(
+      hasMore: hasMoreHistory,
+      isLoading: isLoading ?? current.isLoading,
+      loadedCount: _loadedMessageCount,
+    );
+    if (current == next) return;
+    historyPagination.value = next;
+  }
+
+  /// 计算下一批要加载的未加载区间（以用户消息为锚点）。无更多时返回 null。
+  ({int from, int count})? _nextHistoryPageRange() {
+    if (!hasMoreHistory) return null;
+    // 未加载区域：[0, unloadedEnd)，其中 unloadedEnd = L - loaded
+    final unloadedEnd = _allSessionMessages.length - _loadedMessageCount;
+    if (unloadedEnd <= 0) return null;
+
+    // 从未加载区域末尾往前找最近的用户消息作为锚点
+    var anchor = unloadedEnd - 1;
+    while (anchor >= 0 && !_allSessionMessages[anchor].isUser) {
+      anchor--;
+    }
+    // 锚点 = 用户消息位置（含），加载它及后续全部未加载消息
+    final from = anchor < 0 ? 0 : anchor;
+    final count = unloadedEnd - from;
+    if (count <= 0) return null;
+    return (from: from, count: count);
+  }
+
   /// 将 SessionMessage 列表构建为 AgentMessage 列表。
   List<AgentMessage> _buildAgentMessages(List<SessionMessage> list) =>
       list.map(AgentMessage.fromSessionMessage).toList();
+
+  /// 分批异步构建 AgentMessage（每批 12 条让出事件循环）。
+  ///
+  /// 世代变化或 dispose 时返回 null，由调用方丢弃结果。
+  Future<List<AgentMessage>?> _buildAgentMessagesAsync(
+    List<SessionMessage> list,
+    int generation,
+  ) async {
+    const batchSize = 12;
+    final built = <AgentMessage>[];
+    for (var i = 0; i < list.length; i++) {
+      if (_disposed || generation != _historyGeneration) return null;
+      built.add(AgentMessage.fromSessionMessage(list[i]));
+      if ((i + 1) % batchSize == 0 && i + 1 < list.length) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+    if (_disposed || generation != _historyGeneration) return null;
+    return built;
+  }
   /// 从会话恢复 Genkit 上下文消息
   /// 跳过工具消息（避免向 LLM 注入冗长工具记录，仅保留用户/助手文本）
   void _restoreMessagesFromSession() {
@@ -208,5 +268,6 @@ extension _AgentServiceSessionPart on AgentService {
       // 消息被删除（清空等）：重置
       _loadedMessageCount = _allSessionMessages.length;
     }
+    _publishHistoryPagination();
   }
 }

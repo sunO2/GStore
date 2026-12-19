@@ -55,6 +55,9 @@ class AgentChatListView extends StatefulWidget {
   /// 是否还有更早历史（顶部加载更多）
   final bool hasMoreHistory;
 
+  /// 是否正在加载更早历史（异步分页中；显示顶部加载态且禁用重复触发）
+  final bool isLoadingHistory;
+
   /// 顶部加载更早历史（reverse 列表滚到顶部时触发）
   final VoidCallback? onLoadMore;
 
@@ -80,6 +83,7 @@ class AgentChatListView extends StatefulWidget {
     required this.scrollController,
     required this.isGenerating,
     required this.hasMoreHistory,
+    this.isLoadingHistory = false,
     this.uiPaused = false,
     this.uiPausedListenable,
     this.onLoadMore,
@@ -117,6 +121,12 @@ class AgentChatListViewState extends State<AgentChatListView> {
   /// item key → 当前 reverse 列表中的下标（给 findChildIndexCallback 用，
   /// 保证插入新消息/建议时已有 item 的 Element 不被按位置错配重建）。
   Map<String, int> _itemIndexByKey = const {};
+
+  /// 上次成功同步后的消息快照（仅保存引用；用于判定「头部纯 prepend」）。
+  List<AgentMessage>? _lastSyncedMessages;
+
+  /// 上次同步时的生成态（生成态变化会影响最新回合的签名，需走全量路径）。
+  bool _lastSyncedGenerating = false;
 
   /// 订阅句柄
   VoidCallback? _messagesSub;
@@ -182,6 +192,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
       _dirtyKeys.clear();
       _keys = const [];
       _itemIndexByKey = const {};
+      _lastSyncedMessages = null;
+      _lastSyncedGenerating = false;
       needSync = true;
     }
     final oldPaused = oldWidget.uiPausedListenable?.value ?? oldWidget.uiPaused;
@@ -436,6 +448,12 @@ class AgentChatListViewState extends State<AgentChatListView> {
     }
     _lastSyncAt = DateTime.now();
     final msgs = widget.messages.value;
+    // 头部纯 prepend（加载更早历史）快速路径：复用已有 items / 签名 / widget
+    // 缓存，只分组并登记新增的历史条目，避免历史越长每次加载越 O(n) 的全量
+    // 分组与签名计算。
+    if (_trySyncPrependOnly(msgs, notify: notify)) {
+      return;
+    }
     final grouped = _groupTimeline(msgs);
     // reverse 列表：index 0 = 视觉底部 = 最新消息。
     // 分组结果是时间正序（旧→新），需反转让最新消息位于列表 index 0。
@@ -486,6 +504,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
     _signatures
       ..clear()
       ..addAll(newSigs);
+    _lastSyncedMessages = List<AgentMessage>.of(msgs);
+    _lastSyncedGenerating = widget.isGenerating;
     // 仅在有可见变化时 setState；挂起态不重建。
     if (notify &&
         !_paused &&
@@ -494,6 +514,71 @@ class AgentChatListViewState extends State<AgentChatListView> {
       setState(() {});
     }
     _scheduleQuickJumpCheck();
+  }
+
+  /// 尝试走「仅头部 prepend」快速路径。
+  ///
+  /// 判定条件（保守，任一不满足即返回 false 走全量同步）：
+  /// - 已有同步快照且此前列表非空；
+  /// - 新列表比旧列表长，且旧消息按引用（identical）完整位于新列表尾部；
+  /// - 旧列表首条是用户消息：`_groupTimeline` 遇到用户消息会 flush 当前
+  ///   turn 并重置 lastUserText，因此新前置段与旧段的分组互不影响；若旧段
+  ///   从非用户消息开始，跨边界可能落在同一 turn 或继承前置段的 userText，
+  ///   必须退回全量分组；
+  /// - 生成态未变化（旧 item 的 activeGenerating 签名依赖它）；
+  /// - 新增条目的 key 不与现有 key 冲突。
+  ///
+  /// 通过后仅对新增前置消息分组、反转后追加到 reverse 列表尾部（视觉顶部），
+  /// 已有 item 的下标/缓存/签名/锚点全部保持不动。
+  bool _trySyncPrependOnly(
+    List<AgentMessage> msgs, {
+    required bool notify,
+  }) {
+    final old = _lastSyncedMessages;
+    if (old == null || old.isEmpty) return false;
+    if (_keys.isEmpty) return false;
+    if (msgs.length <= old.length) return false;
+    if (widget.isGenerating != _lastSyncedGenerating) return false;
+    if (!old.first.isUser) return false;
+    final addedCount = msgs.length - old.length;
+    // 旧消息必须原样（同一实例）位于新列表尾部。
+    for (var i = 0; i < old.length; i++) {
+      if (!identical(msgs[addedCount + i], old[i])) return false;
+    }
+    final prefix = msgs.sublist(0, addedCount);
+    final grouped = _groupTimeline(prefix);
+    if (grouped.isEmpty) return false;
+    final prependedItems = grouped.reversed.toList();
+    // key 冲突保护（正常分页不会重复，防御异常历史）。
+    for (final item in prependedItems) {
+      if (_signatures.containsKey(item.key)) return false;
+    }
+
+    final oldItemCount = _items.length;
+    final nextItems = List<_ChatItem>.of(_items)..addAll(prependedItems);
+    final nextKeys = List<String>.of(_keys);
+    final nextIndex = Map<String, int>.of(_itemIndexByKey);
+    for (var i = 0; i < prependedItems.length; i++) {
+      final item = prependedItems[i];
+      final key = item.key;
+      final index = oldItemCount + i;
+      final sig = _signatureOf(item, activeGenerating: false);
+      nextKeys.add(key);
+      nextIndex[key] = index;
+      _signatures[key] = sig;
+      _dirtyKeys.add(key);
+    }
+    _items = nextItems;
+    _keys = nextKeys;
+    _itemIndexByKey = nextIndex;
+    _refreshSuggestions();
+    _lastSyncedMessages = List<AgentMessage>.of(msgs);
+    _lastSyncedGenerating = widget.isGenerating;
+    if (notify && !_paused && mounted) {
+      setState(() {});
+    }
+    _scheduleQuickJumpCheck();
+    return true;
   }
 
   static bool _listEquals(List<String> a, List<String> b) {
@@ -615,7 +700,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
     final suggestions = _visibleSuggestions;
     final extra = suggestions.isEmpty ? 0 : 1;
     final listView = ListView.builder(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+      // 保守预取：既保证快速滑动不露白，又降低加载更早历史后首帧同时
+      // 构建多个新回合（Markdown/A2UI）的峰值。
+      scrollCacheExtent: const ScrollCacheExtent.pixels(300),
       controller: widget.scrollController,
       reverse: true,
       // 按 key 定位已有 item 的当前下标：新增消息/建议导致下标变化时，
@@ -705,15 +792,66 @@ class AgentChatListViewState extends State<AgentChatListView> {
     return const SizedBox(height: 8);
   }
 
-  /// 顶部（视觉最上）：加载更早历史触发区
+  /// 顶部加载区固定高度（AppSpacing.xl * 2 + AppSpacing.sm = 48）：
+  /// 加载态/可点击态切换时保持高度一致，减少 maxScrollExtent 抖动。
+  static const double _topLoaderHeight = AppSpacing.xl * 2 + AppSpacing.sm;
+
+  /// 顶部（视觉最上）：加载更早历史触发区 / 加载中指示 / 无更多占位
   Widget _buildTopLoader() {
-    if (!widget.hasMoreHistory) return const SizedBox.shrink();
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Center(
-        child: GestureDetector(
-          onTap: widget.onLoadMore,
-          child: const Text('加载更早消息', style: TextStyle(fontSize: 12)),
+    if (widget.isLoadingHistory) {
+      // 加载中：固定高度 + 不可点击，避免重复触发分页回调。
+      final theme = Theme.of(context);
+      final scheme = theme.colorScheme;
+      return SizedBox(
+        height: _topLoaderHeight,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const RepaintBoundary(
+                  child: AppLoading(size: AppLoadingSize.small),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Flexible(
+                  child: Text(
+                    '正在加载更早消息…',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (!widget.hasMoreHistory) {
+      // 已无更早历史：小占位而非 shrink，避免列表末尾高度突变。
+      return const SizedBox(height: AppSpacing.sm);
+    }
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return SizedBox(
+      height: _topLoaderHeight,
+      width: double.infinity,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onLoadMore,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: Text(
+              '加载更早消息',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
         ),
       ),
     );

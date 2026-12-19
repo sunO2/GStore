@@ -65,6 +65,12 @@ class _AgentPageState extends ConsumerState<AgentPage>
   /// 是否正在分页加载（分页时跳过自动滚动，避免跳回底部）
   bool _isPaginating = false;
 
+  /// 顶部历史加载是否已调度/进行中（防滚动回调同帧重复触发）
+  bool _loadScheduled = false;
+
+  /// 顶部历史预取阈值（随视口高度自适应，build 时更新）
+  double _historyPrefetchExtent = 400;
+
   /// 是否显示"回到底部"按钮（用户上翻阅读/偏离底部时出现，回底后隐藏）
   bool _showScrollToBottom = false;
 
@@ -366,18 +372,14 @@ class _AgentPageState extends ConsumerState<AgentPage>
     );
   }
 
-  /// 滚动位置变化：接近 reverse 列表顶部时加载更早历史；
+  /// 滚动位置变化：接近 reverse 列表顶部时调度加载更早历史；
   /// 偏离底部超过容差时显示"回到底部"按钮，回底隐藏
   void _onScrollChanged() {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
     // reverse 列表：offset 0 = 底部（最新），maxScrollExtent = 顶部（最早）
-    if (position.maxScrollExtent > 0 &&
-        position.pixels >= position.maxScrollExtent - 100) {
-      debugPrint(
-        'AgentView nearTop: pixels=${position.pixels.toStringAsFixed(0)} max=${position.maxScrollExtent.toStringAsFixed(0)}',
-      );
-      _triggerLoadMore();
+    if (_isWithinHistoryPrefetchWindow(position)) {
+      _scheduleLoadMore();
     }
     // 挂起态：滚动回到底部附近 → 解除挂起（补充恢复路径）。
     // 消息列表监听 uiPausedListenable 自行恢复渲染，页面无需 setState。
@@ -411,43 +413,89 @@ class _AgentPageState extends ConsumerState<AgentPage>
     super.dispose();
   }
 
-  /// 触发加载更早历史（自绘列表顶部触发；loadMoreHistory 会更新
-  /// controller.messages → 自绘列表签名 diff 自动增量插入）
+  /// 是否进入 reverse 列表顶部历史预取窗口。
   ///
-  /// 分页（hasMoreHistory/loadedHistoryCount/loadMoreHistory/isPaginatingHistory）
-  /// 不在会话契约内，仍直接用 [AgentService]。
-  void _triggerLoadMore() {
-    if (_notifier.agentUnavailable) return;
-    final svc = _notifier.service!;
-    debugPrint(
-      'AgentView triggerLoadMore: hasMore=${svc.hasMoreHistory} paginating=$_isPaginating loaded=${svc.loadedHistoryCount}',
-    );
-    if (!svc.hasMoreHistory) return;
-    if (_isPaginating) return;
-    _isPaginating = true;
-    // 标记分页：logic 的 messages listener 跳过自动滚动，避免跳回底部
-    svc.isPaginatingHistory = true;
+  /// 列表仅略超一屏时，把阈值收敛到可滚动范围的一半，避免在底部轻微
+  /// 滚动就误触发加载；长列表按 `_historyPrefetchExtent` 提前预取。
+  bool _isWithinHistoryPrefetchWindow(ScrollMetrics position) {
+    final maxExtent = position.maxScrollExtent;
+    if (maxExtent <= 0) return false;
+    final halfRange = maxExtent * 0.5;
+    final threshold =
+        _historyPrefetchExtent < halfRange ? _historyPrefetchExtent : halfRange;
+    return position.pixels >= maxExtent - threshold;
+  }
 
-    try {
-      final older = svc.loadMoreHistory();
-      if (older.isEmpty) {
+  /// 是否已进入 reverse 列表顶部历史预取窗口。
+  bool _isNearHistoryTop() =>
+      _scroll.hasClients && _isWithinHistoryPrefetchWindow(_scroll.position);
+
+  /// 滚动回调只做帧后调度：不在滚动/布局回调中同步执行分页重活。
+  void _scheduleLoadMore() {
+    if (_loadScheduled || _isPaginating) return;
+    if (!mounted) return;
+    if (_notifier.agentUnavailable) return;
+    final svc = _notifier.service;
+    if (svc == null) return;
+    final pagination = svc.historyPagination.value;
+    if (!pagination.hasMore || pagination.isLoading) return;
+    _loadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        _loadScheduled = false;
         return;
       }
-      debugPrint('AgentView loaded older: ${older.length} 条（自绘列表自动增量插入）');
+      _loadScheduled = false;
+      // 帧后重新确认仍在顶部预取窗口（用户可能已滚离顶部）
+      if (!_isNearHistoryTop()) return;
+      _triggerLoadMore();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 触发加载更早历史（滚动接近顶部 / 顶部"加载更早消息"点击共用）。
+  ///
+  /// 统一走异步路径：guard（无更多/已加载中/已调度）→ 置本页分页态 →
+  /// 调度 [_runLoadMore]。不手动读写 `svc.isPaginatingHistory`（由 service 管理）。
+  void _triggerLoadMore() {
+    if (_notifier.agentUnavailable) return;
+    final svc = _notifier.service;
+    if (svc == null) return;
+    final pagination = svc.historyPagination.value;
+    if (!pagination.hasMore || pagination.isLoading) return;
+    if (_isPaginating || _loadScheduled) return;
+    _isPaginating = true;
+    _loadScheduled = true;
+    unawaited(_runLoadMore(svc));
+  }
+
+  Future<void> _runLoadMore(AgentService svc) async {
+    try {
+      await svc.loadMoreHistoryAsync();
     } catch (e) {
       appLog.error('AgentView: 加载更早历史失败 - $e');
     } finally {
-      _isPaginating = false;
-      // 延迟重置：等消息通知（异步）派发完成后，避免滚动监听误触发
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        svc.isPaginatingHistory = false;
-      });
+      if (!mounted) {
+        _isPaginating = false;
+        _loadScheduled = false;
+      } else {
+        // 等新页完成布局（下一帧）后再复位，避免滚动监听在布局完成前重复触发
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _isPaginating = false;
+          _loadScheduled = false;
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context); // AutomaticKeepAliveClientMixin 要求
+    _historyPrefetchExtent = agentHistoryPrefetchExtent(
+      MediaQuery.sizeOf(context).height,
+    );
     // 按字段拆分监听（而不是整体 watch agentProvider）：
     // 流式输出时 messageCount 每个 chunk 都变化，整体 watch 会导致整页（含
     // 消息列表外层 Stack/键盘动画）每 chunk 重建一次 → 视觉跳动。
@@ -709,22 +757,30 @@ class _AgentPageState extends ConsumerState<AgentPage>
       controller: svc.actionController,
       // 统一 AgentSurface：消息列表 + 确认卡片解析走同一契约。
       // AI 页自己维护滚动/手势状态，故关闭 Surface 的自动滚底。
-      child: AgentSurface(
-        controller: controller,
-        scrollController: logic.scrollController,
-        showInput: false,
-        autoScroll: false,
-        hasMoreHistory: svc.hasMoreHistory,
-        uiPausedListenable: logic.uiPausedListenable,
-        onLoadMore: _triggerLoadMore,
-        onSendExample: (text) {
-          if (logic.agentUnavailable) {
-            AppDialogs.showError('Agent 模块未启用');
-            return;
-          }
-          logic.sendText(text);
+      // 分页状态经 historyPagination 响应式更新（hasMore/loading 变化即时
+      // 反映到顶部加载区），避免页面不重建时状态滞后。
+      child: ValueListenableBuilder<AgentHistoryPagination>(
+        valueListenable: svc.historyPagination,
+        builder: (context, pagination, _) {
+          return AgentSurface(
+            controller: controller,
+            scrollController: logic.scrollController,
+            showInput: false,
+            autoScroll: false,
+            hasMoreHistory: pagination.hasMore,
+            isLoadingHistory: pagination.isLoading,
+            uiPausedListenable: logic.uiPausedListenable,
+            onLoadMore: _triggerLoadMore,
+            onSendExample: (text) {
+              if (logic.agentUnavailable) {
+                AppDialogs.showError('Agent 模块未启用');
+                return;
+              }
+              logic.sendText(text);
+            },
+            bottomPadding: bottomPadding,
+          );
         },
-        bottomPadding: bottomPadding,
       ),
     );
   }
@@ -1064,3 +1120,11 @@ class _AgentPageState extends ConsumerState<AgentPage>
     return '${time.month}/${time.day}';
   }
 }
+
+/// 计算 reverse 消息列表顶部历史预取阈值（px）。
+///
+/// 随视口高度自适应（约 80% 屏高），并限制在 400~800 之间：
+/// 小屏避免阈值过大误触发，大屏也能提前预取、不会等到贴顶才加载。
+@visibleForTesting
+double agentHistoryPrefetchExtent(double screenHeight) =>
+    (screenHeight * 0.8).clamp(400.0, 800.0).toDouble();
