@@ -118,7 +118,11 @@ void main() {
       reason: '启动时必须注册 llm 确认处理器',
     );
     expect(
-      RegExp(r'ModuleInstallBanner\(\s*child:\s*Material\(').hasMatch(source),
+      // Paperlight 纸纹背景可在 ModuleInstallBanner 与 Material 之间插入
+      // PaperBackdrop；仍要求 Material 位于 ModuleInstallBanner 之内。
+      RegExp(
+        r'ModuleInstallBanner\(\s*child:\s*(?:PaperBackdrop\([\s\S]*?child:\s*)?Material\(',
+      ).hasMatch(source),
       isTrue,
       reason: 'MaterialApp.builder 必须将 Material 挂到 ModuleInstallBanner 之下',
     );
