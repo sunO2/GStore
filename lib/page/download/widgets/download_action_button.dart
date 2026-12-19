@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:gstore/core/design/app_colors.dart';
 
 /// 圆形图标操作按钮（暂停 / 继续 / 重试 / 取消）。
 ///
@@ -10,7 +11,7 @@ class DownloadRoundActionButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onPressed,
-    this.size = 40,
+    this.size = 44,
     this.color,
   });
 
@@ -29,10 +30,14 @@ class DownloadRoundActionButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: enabled
-            ? tint.withValues(alpha: 0.12)
-            : scheme.surfaceContainerHighest,
-        shape: const CircleBorder(),
+        color: enabled ? tint.withValues(alpha: 0.12) : scheme.surfaceRaised,
+        shape: CircleBorder(
+          side: BorderSide(
+            color: enabled
+                ? tint.withValues(alpha: 0.22)
+                : scheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onPressed,
@@ -41,7 +46,7 @@ class DownloadRoundActionButton extends StatelessWidget {
             height: size,
             child: Icon(
               icon,
-              size: size * 0.5,
+              size: size * 0.45,
               color: enabled
                   ? tint
                   : scheme.onSurfaceVariant.withValues(alpha: 0.4),

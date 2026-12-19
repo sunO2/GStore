@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_borders.dart';
+import 'app_colors.dart';
 import 'app_radius.dart';
 import 'app_spacing.dart';
 
@@ -45,6 +46,7 @@ class AppCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // 从主题中获取卡片样式
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final cardTheme = theme.cardTheme;
 
     // 确定形状：优先使用自定义边框，然后是自定义圆角，最后是主题形状
@@ -66,9 +68,7 @@ class AppCard extends StatelessWidget {
           side: themeShape.side,
         );
       } else {
-        effectiveShape = RoundedRectangleBorder(
-          borderRadius: borderRadius!,
-        );
+        effectiveShape = RoundedRectangleBorder(borderRadius: borderRadius!);
       }
     } else if (cardTheme.shape is OutlinedBorder) {
       // 如果主题形状是 OutlinedBorder，使用它
@@ -82,13 +82,11 @@ class AppCard extends StatelessWidget {
     final card = Card(
       margin: margin,
       elevation: elevation ?? cardTheme.elevation ?? 0,
-      color: backgroundColor ?? cardTheme.color,
+      color: backgroundColor ?? cardTheme.color ?? scheme.surfaceCard,
       shape: effectiveShape,
       shadowColor: shadowColor,
-      child: Padding(
-        padding: padding ?? AppSpacing.cardPadding,
-        child: child,
-      ),
+      clipBehavior: cardTheme.clipBehavior ?? Clip.antiAlias,
+      child: Padding(padding: padding ?? AppSpacing.cardPadding, child: child),
     );
 
     if (onTap != null || onLongPress != null) {

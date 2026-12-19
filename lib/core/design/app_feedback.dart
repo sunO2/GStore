@@ -9,6 +9,9 @@ import 'app_radius.dart';
 import 'app_spacing.dart';
 import 'app_typography.dart';
 
+/// 空态/错误态图标底容器边长（88 圆角方，符合 Paperlight 空态规范）。
+const double _stateIconContainerSize = 88;
+
 // ========== EmptyState ==========
 /// Unified empty state component
 class EmptyState extends StatelessWidget {
@@ -27,6 +30,8 @@ class EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Center(
       child: Padding(
         padding: AppSpacing.allXXL,
@@ -34,17 +39,26 @@ class EmptyState extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (icon != null) ...[
-              Icon(
-                icon,
-                size: AppTypography.iconXXXL,
-                color: AppColors.grey400,
+              Container(
+                width: _stateIconContainerSize,
+                height: _stateIconContainerSize,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(AppRadius.xxl),
+                ),
+                child: Icon(
+                  icon,
+                  size: AppTypography.iconXXXL,
+                  color: scheme.onPrimaryContainer,
+                ),
               ),
               const SizedBox(height: AppSpacing.lg),
             ],
             Text(
               message,
-              style: AppTypography.bodyMedium.copyWith(
-                color: AppColors.textSecondary,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
               textAlign: TextAlign.center,
             ),
@@ -79,22 +93,33 @@ class ErrorState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Center(
       child: Padding(
         padding: AppSpacing.allXXL,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(
-              TablerIcons.alert_circle,
-              size: AppTypography.iconXXXL,
-              color: AppColors.error,
+            Container(
+              width: _stateIconContainerSize,
+              height: _stateIconContainerSize,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: scheme.errorContainer,
+                borderRadius: BorderRadius.circular(AppRadius.xxl),
+              ),
+              child: Icon(
+                TablerIcons.alert_circle,
+                size: AppTypography.iconXXXL,
+                color: scheme.error,
+              ),
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(
               message,
-              style: AppTypography.bodyMedium.copyWith(
-                color: AppColors.textSecondary,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
               textAlign: TextAlign.center,
             ),
@@ -129,7 +154,8 @@ class InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final config = _getConfig();
+    final theme = Theme.of(context);
+    final config = _getConfig(theme);
 
     return AppCard(
       padding: AppSpacing.horizontalMD_verticalSM,
@@ -148,7 +174,7 @@ class InfoCard extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: AppTypography.bodySmall.copyWith(
+              style: theme.textTheme.bodySmall?.copyWith(
                 color: config.textColor,
               ),
             ),
@@ -158,39 +184,41 @@ class InfoCard extends StatelessWidget {
     );
   }
 
-  _InfoCardConfig _getConfig() {
+  _InfoCardConfig _getConfig(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    final status = theme.statusColors;
     switch (type) {
       case InfoCardType.info:
         return _InfoCardConfig(
           icon: TablerIcons.info_circle,
-          iconColor: AppColors.info,
-          backgroundColor: AppColors.infoLight,
-          borderColor: AppColors.info,
-          textColor: AppColors.infoDark,
+          iconColor: status.info,
+          backgroundColor: status.infoContainer,
+          borderColor: status.info.withValues(alpha: 0.4),
+          textColor: status.onInfoContainer,
         );
       case InfoCardType.success:
         return _InfoCardConfig(
           icon: TablerIcons.circle_check,
-          iconColor: AppColors.success,
-          backgroundColor: AppColors.successLight,
-          borderColor: AppColors.success,
-          textColor: AppColors.successDark,
+          iconColor: status.success,
+          backgroundColor: status.successContainer,
+          borderColor: status.success.withValues(alpha: 0.4),
+          textColor: status.onSuccessContainer,
         );
       case InfoCardType.warning:
         return _InfoCardConfig(
           icon: TablerIcons.alert_triangle,
-          iconColor: AppColors.warning,
-          backgroundColor: AppColors.warningLight,
-          borderColor: AppColors.warning,
-          textColor: AppColors.warningDark,
+          iconColor: status.warning,
+          backgroundColor: status.warningContainer,
+          borderColor: status.warning.withValues(alpha: 0.4),
+          textColor: status.onWarningContainer,
         );
       case InfoCardType.error:
         return _InfoCardConfig(
           icon: TablerIcons.alert_circle,
-          iconColor: AppColors.error,
-          backgroundColor: AppColors.errorLight,
-          borderColor: AppColors.error,
-          textColor: AppColors.errorDark,
+          iconColor: scheme.error,
+          backgroundColor: scheme.errorContainer,
+          borderColor: scheme.error.withValues(alpha: 0.4),
+          textColor: scheme.onErrorContainer,
         );
     }
   }

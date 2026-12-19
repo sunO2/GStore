@@ -296,6 +296,7 @@ class _DiscoveryAddAppSearchSheetState
                       label: Text(_channelName(code)),
                       selected: selected,
                       onSelected: (_) => _toggleChannel(code),
+                      selectedColor: scheme.secondaryContainer,
                       visualDensity: VisualDensity.compact,
                     ),
                   );
@@ -323,7 +324,7 @@ class _DiscoveryAddAppSearchSheetState
                   onPressed: _clearSearch,
                 ),
                 filled: true,
-                fillColor: scheme.surfaceContainerHighest,
+                fillColor: scheme.inputFill,
                 border: const OutlineInputBorder(
                   borderRadius: AppRadius.allMD,
                   borderSide: BorderSide.none,

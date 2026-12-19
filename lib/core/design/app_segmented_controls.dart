@@ -78,6 +78,8 @@ class AppSegmentedButton<T> extends StatelessWidget {
           )
           .toList(),
       selected: {value},
+      // 选中态仅通过背景/前景高亮表达，保留原始功能图标，不替换为对勾。
+      showSelectedIcon: false,
       onSelectionChanged: enabled
           ? (Set<T> newSelection) {
               if (newSelection.isNotEmpty) {
@@ -90,29 +92,25 @@ class AppSegmentedButton<T> extends StatelessWidget {
         // null = 不覆盖，保留默认密度（既有调用点外观零变化）
         visualDensity: density,
         // 背景色
-        backgroundColor: WidgetStateProperty.resolveWith<Color?>(
-          (states) {
-            if (!enabled) {
-              return colorScheme.surfaceContainerHighest.withValues(alpha: 0.3);
-            }
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.primaryContainer;
-            }
-            return Colors.transparent;
-          },
-        ),
+        backgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
+          if (!enabled) {
+            return colorScheme.surfaceContainerHighest.withValues(alpha: 0.3);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.primaryContainer;
+          }
+          return Colors.transparent;
+        }),
         // 前景色（文字/图标）
-        foregroundColor: WidgetStateProperty.resolveWith<Color?>(
-          (states) {
-            if (!enabled) {
-              return colorScheme.onSurface.withValues(alpha: 0.38);
-            }
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.onPrimaryContainer;
-            }
-            return colorScheme.onSurface;
-          },
-        ),
+        foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
+          if (!enabled) {
+            return colorScheme.onSurface.withValues(alpha: 0.38);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return colorScheme.onPrimaryContainer;
+          }
+          return colorScheme.onSurface;
+        }),
         // 边框（宽度/透明度随主题 borderStyle；无边框档保留 0.5 最小边框，
         // 分段可识别性，颜色回退 outlineVariant 随主题）
         side: WidgetStateProperty.all<BorderSide>(
@@ -122,6 +120,13 @@ class AppSegmentedButton<T> extends StatelessWidget {
                 : themeSide.color,
             width: themeSide.width < 0.5 ? 0.5 : themeSide.width,
           ),
+        ),
+        // 文字统一走主题 TextTheme（labelLarge），不绕过字体/字号缩放。
+        textStyle: WidgetStatePropertyAll<TextStyle?>(
+          theme.textTheme.labelLarge,
+        ),
+        shape: const WidgetStatePropertyAll<OutlinedBorder>(
+          RoundedRectangleBorder(borderRadius: AppRadius.allMD),
         ),
       ),
     );
@@ -202,7 +207,9 @@ class _AppTabBarState<T> extends State<AppTabBar<T>>
   late TabController _controller;
 
   int _indexOf(T value) {
-    final index = widget.segments.indexWhere((segment) => segment.value == value);
+    final index = widget.segments.indexWhere(
+      (segment) => segment.value == value,
+    );
     return index < 0 ? 0 : index;
   }
 
@@ -324,8 +331,8 @@ class AppPillToggle<T> extends StatelessWidget {
             color: !enabled
                 ? colorScheme.onSurface.withValues(alpha: 0.38)
                 : selected
-                    ? colorScheme.onPrimaryContainer
-                    : colorScheme.onSurfaceVariant,
+                ? colorScheme.onPrimaryContainer
+                : colorScheme.onSurfaceVariant,
           ),
         ),
       ),

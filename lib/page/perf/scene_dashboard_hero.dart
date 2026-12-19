@@ -388,7 +388,7 @@ class _SceneDashboardHeroState extends State<SceneDashboardHero> {
       width: ScenePerfStyle.coreTileWidth,
       padding: ScenePerfStyle.compactPadding,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allSM,
       ),
       child: Column(
@@ -646,7 +646,8 @@ class _SceneDashboardHeroState extends State<SceneDashboardHero> {
   }
 
   Widget _modeButton(BuildContext context, PerfMode mode, bool blocked) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final selected = _selectedMode == mode;
     return OutlinedButton(
       key: Key('scene_hero_mode_${mode.wireName}'),
@@ -655,21 +656,21 @@ class _SceneDashboardHeroState extends State<SceneDashboardHero> {
           ? OutlinedButton.styleFrom(
               backgroundColor: scheme.secondaryContainer,
               foregroundColor: scheme.onSecondaryContainer,
+              side: BorderSide(color: scheme.primary),
             )
           : null,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Icon(
-            selected ? TablerIcons.check : _kModeIcons[mode]!,
-            size: AppTypography.iconMD,
-          ),
+          Icon(_kModeIcons[mode]!, size: AppTypography.iconMD),
           const SizedBox(height: AppSpacing.xs),
           Text(
             mode.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: selected ? AppTypography.weightSemiBold : null,
+            ),
           ),
         ],
       ),

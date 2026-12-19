@@ -372,7 +372,7 @@ class _PerfMonitorPageState extends ConsumerState<PerfMonitorPage> {
       key: const Key('perf_device_header'),
       padding: ScenePerfStyle.compactPadding,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceCard,
         borderRadius: ScenePerfStyle.cardBorderRadius,
       ),
       child: Row(
@@ -876,7 +876,7 @@ class _PerfMonitorPageState extends ConsumerState<PerfMonitorPage> {
       child: Container(
         padding: AppSpacing.allMD,
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
+          color: scheme.surfaceRaised,
           borderRadius: AppRadius.allMD,
         ),
         child: Column(

@@ -49,10 +49,7 @@ class AppButton extends StatelessWidget {
 
       if (icon != null) {
         final iconWidget = Icon(icon, size: _getButtonIconSize());
-        final textWidget = Text(
-          text,
-          style: _getTextStyle(),
-        );
+        final textWidget = Text(text, style: _getTextStyle(context));
 
         return Row(
           mainAxisSize: isFullWidth ? MainAxisSize.max : MainAxisSize.min,
@@ -65,7 +62,7 @@ class AppButton extends StatelessWidget {
 
       return Text(
         text,
-        style: _getTextStyle(),
+        style: _getTextStyle(context),
         textAlign: TextAlign.center,
       );
     }
@@ -83,11 +80,10 @@ class AppButton extends StatelessWidget {
     Widget child,
   ) {
     final padding = _getButtonPadding();
+    final minimumSize = _getMinimumSize();
     final disabledBackgroundColor = scheme.onSurface.withValues(alpha: 0.12);
     final disabledForegroundColor = scheme.onSurface.withValues(alpha: 0.38);
-    final shape = RoundedRectangleBorder(
-      borderRadius: _getBorderRadius(),
-    );
+    final shape = RoundedRectangleBorder(borderRadius: _getBorderRadius());
 
     switch (style) {
       case AppButtonStyle.primary:
@@ -100,6 +96,7 @@ class AppButton extends StatelessWidget {
             disabledBackgroundColor: disabledBackgroundColor,
             disabledForegroundColor: disabledForegroundColor,
             padding: padding,
+            minimumSize: minimumSize,
             shape: shape,
             elevation: 0,
           ),
@@ -114,6 +111,7 @@ class AppButton extends StatelessWidget {
             foregroundColor: _getForegroundColor(scheme),
             disabledForegroundColor: disabledForegroundColor,
             padding: padding,
+            minimumSize: minimumSize,
             side: BorderSide(
               color: isEnabled
                   ? _getBorderColor(scheme)
@@ -132,6 +130,7 @@ class AppButton extends StatelessWidget {
             foregroundColor: _getForegroundColor(scheme),
             disabledForegroundColor: disabledForegroundColor,
             padding: padding,
+            minimumSize: minimumSize,
             shape: shape,
           ),
           child: child,
@@ -147,6 +146,7 @@ class AppButton extends StatelessWidget {
             disabledBackgroundColor: disabledBackgroundColor,
             disabledForegroundColor: disabledForegroundColor,
             padding: padding,
+            minimumSize: minimumSize,
             shape: shape,
             elevation: 0,
           ),
@@ -183,7 +183,18 @@ class AppButton extends StatelessWidget {
   }
 
   BorderRadius _getBorderRadius() {
-    return AppRadius.allSM;
+    return BorderRadius.circular(AppRadius.radiusButton);
+  }
+
+  Size _getMinimumSize() {
+    switch (size) {
+      case AppButtonSize.small:
+        return const Size(0, 32);
+      case AppButtonSize.medium:
+        return const Size(0, 42);
+      case AppButtonSize.large:
+        return const Size(0, 48);
+    }
   }
 
   EdgeInsets _getButtonPadding() {
@@ -197,15 +208,21 @@ class AppButton extends StatelessWidget {
     }
   }
 
-  TextStyle _getTextStyle() {
+  TextStyle? _getTextStyle(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     switch (size) {
       case AppButtonSize.small:
-        return AppTypography.labelMedium;
+        return textTheme.labelMedium?.copyWith(
+          fontWeight: AppTypography.weightMedium,
+        );
       case AppButtonSize.medium:
-        return AppTypography.labelLarge;
+        return textTheme.labelLarge?.copyWith(
+          fontWeight: AppTypography.weightMedium,
+        );
       case AppButtonSize.large:
-        return AppTypography.titleMedium.copyWith(
+        return textTheme.titleMedium?.copyWith(
           fontSize: AppTypography.sizeMD,
+          fontWeight: AppTypography.weightMedium,
         );
     }
   }
@@ -223,5 +240,7 @@ class AppButton extends StatelessWidget {
 }
 
 enum AppButtonStyle { primary, secondary, text, danger }
+
 enum AppButtonSize { small, medium, large }
+
 enum AppButtonIconPosition { left, right }

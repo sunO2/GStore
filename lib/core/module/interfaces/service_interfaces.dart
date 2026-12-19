@@ -21,6 +21,7 @@ import 'package:gstore/core/service/backup_service.dart';
 import 'package:gstore/core/theme/app_theme_config.dart';
 import 'package:gstore/core/webdav/webdav_client.dart';
 import 'package:gstore/core/download/model/download_task.dart';
+import 'package:gstore/core/download/model/manual_download_request.dart';
 import 'package:gstore/core/webdav/webdav_config.dart';
 
 /// 下载服务接口
@@ -146,6 +147,34 @@ extension IDownloadServiceTaskOperations on IDownloadService {
         () => (this as dynamic).removeTask(task),
         (id) => remove(id),
       );
+}
+
+/// 手动添加下载能力（可选扩展接口）。
+///
+/// 用扩展 + 动态分派，保证仅实现旧 [IDownloadService] 方法的 fake 仍可编译；
+/// 具体实现（如 RustDownloadService）声明同名实例方法即可被调用，缺失时抛
+/// [UnsupportedError]。
+extension IDownloadServiceManualAdd on IDownloadService {
+  Future<DownloadTask> startManualDownload(ManualDownloadRequest request) async {
+    Future<DownloadTask>? pending;
+    try {
+      final dynamic result = (this as dynamic).startManualDownload(request);
+      if (result is Future<DownloadTask>) {
+        pending = result;
+      } else if (result is Future) {
+        pending = result.then((value) => value as DownloadTask);
+      } else if (result is DownloadTask) {
+        return result;
+      } else {
+        throw StateError(
+          'startManualDownload 返回值类型非法: ${result.runtimeType}',
+        );
+      }
+    } on NoSuchMethodError {
+      throw UnsupportedError('当前下载服务不支持手动添加下载');
+    }
+    return await pending;
+  }
 }
 
 /// 调用具体实现类上的任务态方法；缺失时回退旧 `int id` 方法。

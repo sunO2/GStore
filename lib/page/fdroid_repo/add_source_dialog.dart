@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_sheet.dart';
@@ -227,7 +228,6 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
               labelText: '仓库地址',
               hintText: 'example.com 或 fdroidrepos://…?fingerprint=…',
               helperText: '只填域名即可，会自动尝试 /fdroid/repo',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -235,7 +235,6 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
             controller: _nameController,
             decoration: const InputDecoration(
               labelText: '源名称',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -245,7 +244,6 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
               labelText: 'Archive 仓库地址（可选）',
               hintText: 'https://archive.example.com/fdroid/repo',
               helperText: '用于旧版本/归档索引，可留空',
-              border: OutlineInputBorder(),
             ),
           ),
           if (_fingerprint != null) ...[
@@ -254,7 +252,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
             Container(
               padding: AppSpacing.allMD,
               decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
+                color: theme.colorScheme.surfaceRaised,
                 borderRadius: AppRadius.allMD,
               ),
               child: Column(
@@ -274,7 +272,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   const SizedBox(height: AppSpacing.xs),
                   SelectableText(
                     AddSourceDialog.formatFingerprint(_fingerprint!),
-                    style: AppTypography.code.copyWith(fontSize: 12),
+                    style: AppTypography.code.copyWith(
+                      fontSize: AppTypography.sizeXS,
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   Text(

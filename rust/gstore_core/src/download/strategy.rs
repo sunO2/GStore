@@ -76,6 +76,10 @@ impl DownloadStrategy for LocalDbStrategy {
             expected_sha256: input.expected_sha256.clone(),
             install_after_download: input.install_after_download,
             headers: std::collections::HashMap::new(),
+            priority: 0,
+            connections: None,
+            conflict: "keep".to_string(),
+            strict_dedup: false,
         })
     }
 }
@@ -170,6 +174,10 @@ mod tests {
             assert_eq!(req.version, "1.2.3");
             assert_eq!(req.file_name, case.file_name);
             assert_eq!(req.url, "https://example.com/app.apk");
+            assert_eq!(req.priority, 0);
+            assert_eq!(req.connections, None);
+            assert_eq!(req.conflict, "keep");
+            assert!(!req.strict_dedup);
         }
     }
 

@@ -22,6 +22,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_sheet.dart';
@@ -937,7 +938,7 @@ class _ProxyDiagnosticsPageState extends State<ProxyDiagnosticsPage> {
             width: double.infinity,
             padding: AppSpacing.allMD,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
+              color: scheme.surfaceRaised,
               borderRadius: BorderRadius.circular(AppSpacing.sm),
             ),
             child: Column(

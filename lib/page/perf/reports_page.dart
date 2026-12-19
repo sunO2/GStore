@@ -422,25 +422,14 @@ class _AutoExportCardState extends ConsumerState<_AutoExportCard> {
           type: MaterialType.transparency,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (var i = 0; i < PerfAutoExportFormat.values.length; i++) ...[
                 if (i > 0) const Divider(height: 1),
-                ListTile(
-                  key: Key(
-                    'perf_auto_export_format_'
-                    '${PerfAutoExportFormat.values[i].value}',
-                  ),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(PerfAutoExportFormat.values[i].label),
-                  trailing: settings.format == PerfAutoExportFormat.values[i]
-                      ? Icon(
-                          TablerIcons.check,
-                          color: Theme.of(sheetContext).colorScheme.primary,
-                        )
-                      : null,
-                  onTap: () =>
-                      Navigator.of(sheetContext)
-                          .pop(PerfAutoExportFormat.values[i]),
+                _buildFormatTile(
+                  sheetContext,
+                  settings,
+                  PerfAutoExportFormat.values[i],
                 ),
               ],
             ],
@@ -450,6 +439,41 @@ class _AutoExportCardState extends ConsumerState<_AutoExportCard> {
     );
     if (selected == null || !mounted) return;
     await _save(settings.copyWith(format: selected));
+  }
+
+  Widget _buildFormatTile(
+    BuildContext sheetContext,
+    PerfAutoExportSettings settings,
+    PerfAutoExportFormat format,
+  ) {
+    final selected = settings.format == format;
+    return AppSelectionStyle.wrapRow(
+      context: sheetContext,
+      selected: selected,
+      child: Material(
+        // 材质透明：露出下方 AppSelectionStyle 的整行选中底色。
+        color: Colors.transparent,
+        child: ListTile(
+          key: Key('perf_auto_export_format_${format.value}'),
+          selected: selected,
+          contentPadding: const EdgeInsetsDirectional.only(
+            start: AppSpacing.md,
+            end: AppSpacing.md,
+          ),
+          title: Text(
+            format.label,
+            style: Theme.of(sheetContext).textTheme.bodyLarge?.copyWith(
+              color: AppSelectionStyle.foregroundColor(
+                sheetContext,
+                selected: selected,
+              ),
+              fontWeight: selected ? AppTypography.weightMedium : null,
+            ),
+          ),
+          onTap: () => Navigator.of(sheetContext).pop(format),
+        ),
+      ),
+    );
   }
 }
 
@@ -698,7 +722,7 @@ class _FpsSessionCardState extends ConsumerState<_FpsSessionCard> {
       width: double.infinity,
       padding: AppSpacing.allMD,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
       ),
       child: recording

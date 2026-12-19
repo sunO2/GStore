@@ -152,17 +152,17 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
       case _RestoreState.preparing || _RestoreState.restoring:
         return const AppLoading(size: AppLoadingSize.small);
       case _RestoreState.restoreSuccess:
-        return const Icon(
+        return Icon(
           TablerIcons.circle_check_filled,
-          color: AppColors.success,
+          color: theme.statusColors.success,
           size: 24,
         );
       case _RestoreState.prepareFailed ||
           _RestoreState.noBackup ||
           _RestoreState.restoreFailed:
-        return const Icon(
+        return Icon(
           TablerIcons.alert_circle_filled,
-          color: AppColors.error,
+          color: theme.colorScheme.error,
           size: 24,
         );
       case _RestoreState.selecting:
@@ -192,7 +192,7 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
       width: double.infinity,
       padding: AppSpacing.allMD,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
+        color: theme.colorScheme.surfaceRaised,
         borderRadius: AppRadius.allLG,
       ),
       child: ListView.builder(
@@ -206,7 +206,7 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
               log.text,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: log.isError
-                    ? AppColors.error
+                    ? theme.colorScheme.error
                     : theme.colorScheme.onSurfaceVariant,
                 height: 1.4,
               ),
@@ -276,19 +276,20 @@ class _BackupRestoreSheetState extends State<BackupRestoreSheet> {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.success.withValues(alpha: 0.15),
+                        color: theme.statusColors.successContainer,
                         borderRadius: AppRadius.allSM,
                         border: Border.all(
-                          color: AppColors.success.withValues(alpha: 0.5),
+                          color: theme.statusColors.success.withValues(
+                            alpha: 0.5,
+                          ),
                           width: 1,
                         ),
                       ),
-                      child: const Text(
+                      child: Text(
                         '最新',
-                        style: TextStyle(
-                          fontSize: AppTypography.sizeXXS,
+                        style: theme.textTheme.labelSmall?.copyWith(
                           fontWeight: AppTypography.weightMedium,
-                          color: AppColors.success,
+                          color: theme.statusColors.success,
                         ),
                       ),
                     ),

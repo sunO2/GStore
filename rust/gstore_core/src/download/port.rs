@@ -35,6 +35,18 @@ pub struct DownloadRequest {
     /// Extra request headers forwarded verbatim to the download module.
     #[serde(default)]
     pub headers: std::collections::HashMap<String, String>,
+    /// Scheduler priority forwarded to the download module (higher runs first).
+    #[serde(default)]
+    pub priority: i32,
+    /// Optional per-task connection override (1..=16); `None` uses global config.
+    #[serde(default)]
+    pub connections: Option<u32>,
+    /// Dedup conflict policy: `keep` / `replace` / `append`.
+    #[serde(default)]
+    pub conflict: String,
+    /// Reject duplicate active dedup keys instead of reusing the existing task.
+    #[serde(default)]
+    pub strict_dedup: bool,
 }
 
 /// Typed failures of the download port.
@@ -636,7 +648,7 @@ impl TaskRecord {
             segments_explicit_empty: false,
             error: Some(None),
             retries: Some(0),
-            priority: Some(0),
+            priority: Some(i64::from(req.priority)),
             server_meta: Some(None),
             headers_json: Some(headers_json),
         }
@@ -759,6 +771,10 @@ fn record_differs(core: &DownloadTaskRow, record: &TaskRecord) -> bool {
 fn start_payload(req: &DownloadRequest) -> Value {
     // gstore_mod_download deserializes with camelCase; the core contract also
     // names snake_case keys, so emit both spellings for compatibility.
+    let conflict = match req.conflict.trim() {
+        "" => "keep",
+        other => other,
+    };
     json!({
         "app_id": req.app_id,
         "appId": req.app_id,
@@ -782,6 +798,11 @@ fn start_payload(req: &DownloadRequest) -> Value {
         "expectedSha256": req.expected_sha256,
         "install_after_download": req.install_after_download,
         "installAfterDownload": req.install_after_download,
+        "priority": req.priority,
+        "connections": req.connections,
+        "conflict": conflict,
+        "strict_dedup": req.strict_dedup,
+        "strictDedup": req.strict_dedup,
     })
 }
 
@@ -978,6 +999,11 @@ mod tests {
                 "download.start" => {
                     assert_eq!(body["dedup_key"], "dedup:example");
                     assert_eq!(body["file_path"], "/tmp/example.apk");
+                    assert_eq!(body["priority"], 0);
+                    assert_eq!(body["conflict"], "keep");
+                    assert_eq!(body["strict_dedup"], false);
+                    assert_eq!(body["strictDedup"], false);
+                    assert!(body["connections"].is_null());
                     self.present.lock().unwrap().insert(42);
                     serde_json::to_vec(&task_json(42)).map_err(|e| e.to_string())
                 }
@@ -1030,6 +1056,10 @@ mod tests {
             expected_sha256: Some("abc123".to_string()),
             install_after_download: true,
             headers: std::collections::HashMap::new(),
+            priority: 0,
+            connections: None,
+            conflict: "keep".to_string(),
+            strict_dedup: false,
         }
     }
 
@@ -1107,6 +1137,38 @@ mod tests {
         assert_eq!(rows[0].status, NEEDS_RESTART);
         assert_eq!(port.watch_all().unwrap(), rows);
         assert_eq!(port.db_path(), Path::new("/tmp/core.db"));
+    }
+
+    #[test]
+    fn download_start_payload_forwards_extended_options_and_persists_priority() {
+        let mut req = request();
+        req.priority = 7;
+        req.connections = Some(4);
+        req.conflict = "replace".to_string();
+        req.strict_dedup = true;
+
+        let payload = start_payload(&req);
+        assert_eq!(payload["priority"], 7);
+        assert_eq!(payload["connections"], 4);
+        assert_eq!(payload["conflict"], "replace");
+        assert_eq!(payload["strict_dedup"], true);
+        assert_eq!(payload["strictDedup"], true);
+        assert_eq!(payload["install_after_download"], true);
+        assert_eq!(payload["installAfterDownload"], true);
+
+        // An empty conflict falls back to the module's default `keep`.
+        let mut defaulted = req.clone();
+        defaulted.conflict = String::new();
+        assert_eq!(start_payload(&defaulted)["conflict"], "keep");
+
+        let record = TaskRecord::from_request(&req, "42".to_string(), "running");
+        assert_eq!(record.priority, Some(7));
+
+        let (port, conn) = port_with(ReconcileBridge::default());
+        assert_eq!(port.start(&req).unwrap(), 42);
+        let guard = conn.lock().unwrap();
+        let row = crate::download::load_task(&guard, "42").unwrap().unwrap();
+        assert_eq!(row.priority, 7);
     }
 
     struct TempDir(PathBuf);

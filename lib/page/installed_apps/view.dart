@@ -431,7 +431,11 @@ class _InstalledAppsPageState extends State<InstalledAppsPage> {
                 color: Theme.of(context).colorScheme.primaryContainer,
                 child: ListTile(
                   dense: true,
-                  leading: const Icon(TablerIcons.shield_filled, size: AppTypography.iconMD, color: Colors.green),
+                  leading: Icon(
+                    TablerIcons.shield_filled,
+                    size: AppTypography.iconMD,
+                    color: Theme.of(context).statusColors.success,
+                  ),
                   title: const Text('Shizuku 已授权'),
                   subtitle: const Text('可卸载应用、清理数据/缓存'),
                 ),
@@ -449,7 +453,7 @@ class _InstalledAppsPageState extends State<InstalledAppsPage> {
                 prefixIcon: const Icon(TablerIcons.search, size: 20),
                 isDense: true,
                 filled: true,
-                fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                fillColor: Theme.of(context).colorScheme.inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(AppRadius.lg),
                   borderSide: BorderSide.none,
@@ -480,6 +484,9 @@ class _InstalledAppsPageState extends State<InstalledAppsPage> {
   }
 
   Widget _buildAppTile(BuildContext context, installed.AppInfo app) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusColors = theme.statusColors;
     // 外层 PressableScale 仅做按压反馈（保留 PopupMenuButton 等原交互）
     return PressableScale(
       child: Card(
@@ -489,7 +496,7 @@ class _InstalledAppsPageState extends State<InstalledAppsPage> {
         borderRadius: BorderRadius.circular(AppRadius.md),
         side: AppBorders.sideOf(
           context,
-          color: Theme.of(context).colorScheme.outlineVariant,
+          color: scheme.outlineVariant,
         ),
       ),
       child: ListTile(
@@ -516,8 +523,8 @@ class _InstalledAppsPageState extends State<InstalledAppsPage> {
           '${app.packageName}\n版本: ${app.versionName}',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppColors.textSecondary,
+          style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
         ),
         isThreeLine: true,
@@ -543,53 +550,53 @@ class _InstalledAppsPageState extends State<InstalledAppsPage> {
             }
           },
           itemBuilder: (context) => [
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'uninstall',
               child: Row(
                 children: [
-                  Icon(TablerIcons.trash, color: AppColors.error, size: 18),
-                  SizedBox(width: AppSpacing.sm),
-                  Text('卸载应用'),
+                  Icon(TablerIcons.trash, color: scheme.error, size: 18),
+                  const SizedBox(width: AppSpacing.sm),
+                  const Text('卸载应用'),
                 ],
               ),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'clear_data',
               child: Row(
                 children: [
-                  Icon(TablerIcons.reload, color: Colors.orange, size: 18),
-                  SizedBox(width: AppSpacing.sm),
-                  Text('清理数据'),
+                  Icon(TablerIcons.reload, color: statusColors.warning, size: 18),
+                  const SizedBox(width: AppSpacing.sm),
+                  const Text('清理数据'),
                 ],
               ),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'clear_cache',
               child: Row(
                 children: [
-                  Icon(TablerIcons.clear_all, color: Colors.teal, size: 18),
-                  SizedBox(width: AppSpacing.sm),
-                  Text('清理缓存'),
+                  Icon(TablerIcons.clear_all, color: statusColors.info, size: 18),
+                  const SizedBox(width: AppSpacing.sm),
+                  const Text('清理缓存'),
                 ],
               ),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'force_stop',
               child: Row(
                 children: [
-                  Icon(TablerIcons.player_stop, color: Colors.blueGrey, size: 18),
-                  SizedBox(width: AppSpacing.sm),
-                  Text('强制停止'),
+                  Icon(TablerIcons.player_stop, color: scheme.secondary, size: 18),
+                  const SizedBox(width: AppSpacing.sm),
+                  const Text('强制停止'),
                 ],
               ),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'sdk_analysis',
               child: Row(
                 children: [
-                  Icon(TablerIcons.cpu, color: Colors.indigo, size: 18),
-                  SizedBox(width: AppSpacing.sm),
-                  Text('应用分析'),
+                  Icon(TablerIcons.cpu, color: scheme.tertiary, size: 18),
+                  const SizedBox(width: AppSpacing.sm),
+                  const Text('应用分析'),
                 ],
               ),
             ),

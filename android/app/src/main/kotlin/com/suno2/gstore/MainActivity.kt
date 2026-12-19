@@ -51,6 +51,10 @@ class MainActivity : FlutterActivity() {
         /// 外部链接打开通道（EventChannel）：其他应用/分享把 http(s) 链接交给本应用。
         private const val BROWSER_INTENT_CHANNEL = "gstore/browser_intent"
 
+        /// 添加到下载通道（EventChannel）：下载管理页监听时，外部分享/外链 http(s)
+        /// 链接改送本通道而非浏览器通道；未监听时保持浏览器通道行为不变。
+        private const val DOWNLOAD_ADD_INTENT_CHANNEL = "gstore/download_add_intent"
+
         /// F-Droid 仓库深链通道（EventChannel）：fdroidrepo(s):// → 仓库页确认添加。
         private const val FDROID_REPO_INTENT_CHANNEL = "gstore/fdroid_repo_intent"
 
@@ -108,6 +112,10 @@ class MainActivity : FlutterActivity() {
     private var fdroidRepoIntentSink: EventChannel.EventSink? = null
     private var pendingFdroidRepoUrl: String? = null
 
+    /// 添加到下载 EventChannel sink；仅当下载管理页正在监听时生效。
+    private var downloadAddIntentSink: EventChannel.EventSink? = null
+    private var pendingDownloadAddUrl: String? = null
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -161,7 +169,12 @@ class MainActivity : FlutterActivity() {
                 if (scheme == "fdroidrepo" || scheme == "fdroidrepos") {
                     queueFdroidRepoUrl(intent.dataString)
                 } else {
-                    queueBrowserUrl(intent.dataString)
+                    val raw = intent.dataString?.trim().orEmpty()
+                    if (downloadAddIntentSink != null && isHttpUrl(raw)) {
+                        queueDownloadAddUrl(raw)
+                    } else {
+                        queueBrowserUrl(intent.dataString)
+                    }
                 }
             }
             Intent.ACTION_SEND -> {
@@ -169,10 +182,28 @@ class MainActivity : FlutterActivity() {
                 if (url == null) {
                     // 分享的是纯文本：保持应用现状，不强行关闭。
                     Toast.makeText(this, "没有可打开的链接", Toast.LENGTH_SHORT).show()
+                } else if (downloadAddIntentSink != null && isHttpUrl(url)) {
+                    queueDownloadAddUrl(url)
                 } else {
                     queueBrowserUrl(url)
                 }
             }
+        }
+    }
+
+    private fun isHttpUrl(raw: String?): Boolean {
+        val url = raw?.trim().orEmpty()
+        return url.startsWith("http://") || url.startsWith("https://")
+    }
+
+    private fun queueDownloadAddUrl(raw: String?) {
+        val url = raw?.trim().orEmpty()
+        if (!isHttpUrl(url)) return
+        val sink = downloadAddIntentSink
+        if (sink != null) {
+            sink.success(url)
+        } else {
+            pendingDownloadAddUrl = url
         }
     }
 
@@ -356,6 +387,20 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     browserIntentSink = null
+                }
+            })
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, DOWNLOAD_ADD_INTENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    downloadAddIntentSink = events
+                    pendingDownloadAddUrl?.let {
+                        events.success(it)
+                        pendingDownloadAddUrl = null
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    downloadAddIntentSink = null
                 }
             })
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, FDROID_REPO_INTENT_CHANNEL)

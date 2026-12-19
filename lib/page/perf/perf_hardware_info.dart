@@ -422,7 +422,7 @@ class PerfDisplayFeaturesCard extends ConsumerWidget {
               Container(
                 padding: AppSpacing.horizontalSM_verticalXS,
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
+                  color: scheme.surfaceRaised,
                   borderRadius: AppRadius.allSM,
                 ),
                 child: Text(
@@ -507,7 +507,7 @@ class PerfSensorsCard extends ConsumerWidget {
       width: double.infinity,
       padding: AppSpacing.allSM,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allSM,
       ),
       child: Column(
@@ -579,7 +579,7 @@ Widget _specTag(BuildContext context, String text) {
       vertical: 2,
     ),
     decoration: BoxDecoration(
-      color: theme.colorScheme.surface,
+      color: theme.colorScheme.surfaceRaised,
       borderRadius: AppRadius.allSM,
     ),
     child: Text(

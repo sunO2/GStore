@@ -18,8 +18,8 @@ class AppBottomCapsule {
   /// 底部外边距（在 SafeArea 安全区之上再留出的距离）。
   static const double bottomMargin = AppSpacing.md;
 
-  /// 大圆角：高度 64 时近似全圆。
-  static const double radius = AppRadius.xxl + AppRadius.sm;
+  /// 全圆角胶囊：高度 64 时近似全圆。
+  static const double radius = AppRadius.circle;
 
   /// 胶囊自身占用的垂直空间（高度 + 底部外边距），用于列表避让计算。
   static const double occupiedHeight = height + bottomMargin;

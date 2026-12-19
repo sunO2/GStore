@@ -440,7 +440,7 @@ class _BatteryDiagnosticsCardState extends State<BatteryDiagnosticsCard> {
       margin: const EdgeInsets.only(top: AppSpacing.sm),
       padding: AppSpacing.allSM,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allSM,
       ),
       child: Column(
@@ -498,7 +498,7 @@ class _BatteryDiagnosticsCardState extends State<BatteryDiagnosticsCard> {
                 width: double.infinity,
                 padding: AppSpacing.allSM,
                 decoration: BoxDecoration(
-                  color: scheme.surface,
+                  color: scheme.surfaceCard,
                   borderRadius: AppRadius.allXS,
                 ),
                 child: SingleChildScrollView(

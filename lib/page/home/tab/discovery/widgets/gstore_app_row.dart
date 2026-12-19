@@ -33,7 +33,7 @@ class GStoreAppRow extends StatelessWidget {
     return Card(
       elevation: 0,
       margin: AppSpacing.onlyVerticalXS,
-      color: theme.colorScheme.surface,
+      color: theme.colorScheme.surfaceCard,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.allMD,
         side: BorderSide(color: theme.colorScheme.outlineVariant),

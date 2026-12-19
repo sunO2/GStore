@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,11 +7,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
+import 'package:gstore/core/download/download_file_opener.dart';
+import 'package:gstore/core/download/manual_download_copy_service.dart';
+import 'package:gstore/core/download/model/manual_download_request.dart';
 import 'package:gstore/core/download/model/download_task.dart';
+import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/page/download/download_page_providers.dart';
 import 'package:gstore/page/download/download_status_utils.dart';
+import 'package:gstore/page/download/widgets/download_app_icon.dart';
 import 'package:gstore/page/download/widgets/download_detail_sheet.dart';
+import 'package:gstore/page/download/widgets/download_file_type_icon.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // ---------------------------------------------------------------------------
 // 可注入测试替身：不触碰真实 sqlite / 下载内核 / 平台调用
@@ -85,6 +93,99 @@ class _TestDownloadNotifier extends DownloadManagerNotifier {
     return _record('delete');
   }
 }
+
+class _FakeCopyDownloadService implements IDownloadService {
+  _FakeCopyDownloadService(this._watchAll);
+
+  final Stream<DownloadTask> _watchAll;
+
+  @override
+  Stream<DownloadTask> watchAll() => _watchAll;
+
+  @override
+  Future<List<DownloadTask>> listTasks() async => const [];
+
+  @override
+  Future<DownloadTask?> getTask(int id) async => null;
+
+  @override
+  Stream<DownloadTask> watch(int id) => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+/// 1x1 透明 PNG，用于验证详情头部图片缩略图。
+const List<int> _onePixelPng = [
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1F,
+  0x15,
+  0xC4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0A,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9C,
+  0x63,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x0D,
+  0x0A,
+  0x2D,
+  0xB4,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
+];
 
 DownloadTask _task({
   int id = 1,
@@ -601,6 +702,7 @@ void main() {
       expect(find.text('删除下载'), findsOneWidget);
       expect(find.text('仅删除记录'), findsOneWidget);
       expect(find.text('删除文件和记录'), findsOneWidget);
+      expect(find.textContaining('自定义文件夹中的副本不会被删除'), findsOneWidget);
       expect(find.text('取消'), findsOneWidget);
 
       await tester.tap(find.text('仅删除记录'));
@@ -985,6 +1087,337 @@ void main() {
       await tester.tap(find.text('关闭'));
       await _settleFrames(tester);
       expect(find.text('下载详情'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('文件类型与分享', () {
+    testWidgets('通用文件任务头部使用 DownloadFileTypeIcon，补充文件类型/资源标识与校验摘要', (
+      tester,
+    ) async {
+      final notifier = _TestDownloadNotifier();
+      final task = _task(
+        id: 100,
+        status: DownloadStatusEnum.completed,
+        appId: '',
+        appName: '',
+        kind: 'file',
+        version: '',
+        fileName: 'report.pdf',
+        resourceId: 'res-123',
+        expectedSha256: 'aaaaaaaaaaaa1111',
+        actualSha256: 'bbbbbbbbbbbb2222',
+        segments: const [],
+      );
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(tester, notifier, task);
+
+      expect(find.byType(DownloadFileTypeIcon), findsOneWidget);
+      expect(find.byType(DownloadAppIcon), findsNothing);
+      expect(find.byTooltip('文档'), findsOneWidget);
+      expect(find.text('文件类型'), findsOneWidget);
+      expect(find.text('文档'), findsWidgets);
+      expect(find.text('资源标识'), findsOneWidget);
+      expect(find.text('res-123'), findsOneWidget);
+      expect(find.text('校验信息'), findsOneWidget);
+      expect(find.textContaining('校验不一致'), findsOneWidget);
+      expect(find.textContaining('期望 SHA-256'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('普通应用任务保持 DownloadAppIcon', (tester) async {
+      final notifier = _TestDownloadNotifier();
+      final task = _task(
+        id: 101,
+        status: DownloadStatusEnum.completed,
+        appId: 'com.example.app',
+        kind: 'app',
+        fileName: 'app.apk',
+        segments: const [],
+      );
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(tester, notifier, task);
+
+      expect(find.byType(DownloadAppIcon), findsOneWidget);
+      expect(find.byType(DownloadFileTypeIcon), findsNothing);
+      expect(find.text('文件类型'), findsOneWidget);
+      expect(find.text('安装包'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('completed 本地图片详情头部展示缩略图', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('gstore_detail_img_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/pic.png')..writeAsBytesSync(_onePixelPng);
+
+      final notifier = _TestDownloadNotifier();
+      final task = _task(
+        id: 102,
+        status: DownloadStatusEnum.completed,
+        appId: '',
+        appName: '',
+        kind: 'file',
+        fileName: 'pic.png',
+        filePath: file.path,
+        segments: const [],
+      );
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(tester, notifier, task);
+
+      final iconFinder = find.byType(DownloadFileTypeIcon);
+      expect(iconFinder, findsOneWidget);
+      expect(
+        find.descendant(of: iconFinder, matching: find.byType(Image)),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('图片'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('已完成任务展示分享按钮（含 APK），调用 shareFile 并提示失败', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = MethodChannel(DownloadFileOpener.channelName);
+      final calls = <MethodCall>[];
+      var succeed = true;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'shareFile') return succeed;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final notifier = _TestDownloadNotifier();
+      final task = _task(
+        id: 103,
+        status: DownloadStatusEnum.completed,
+        appName: '季度报告',
+        fileName: 'report.pdf',
+        filePath: '/tmp/report.pdf',
+        segments: const [],
+      );
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(tester, notifier, task);
+
+      expect(find.text('分享'), findsOneWidget);
+      await tester.tap(find.text('分享'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'shareFile');
+      final args = calls.first.arguments as Map;
+      expect(args['path'], '/tmp/report.pdf');
+      expect(args['title'], '季度报告');
+
+      succeed = false;
+      await tester.tap(find.text('分享'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(calls, hasLength(2));
+      expect(find.textContaining('分享文件失败'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('已完成 APK 保留安装主操作且可分享', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = MethodChannel(DownloadFileOpener.channelName);
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'shareFile') return true;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final notifier = _TestDownloadNotifier();
+      final task = _task(
+        id: 104,
+        status: DownloadStatusEnum.completed,
+        fileName: 'app.apk',
+        segments: const [],
+      );
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(tester, notifier, task);
+
+      expect(find.text('安装'), findsOneWidget);
+      expect(find.text('分享'), findsOneWidget);
+      await tester.tap(find.text('分享'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(calls.map((c) => c.method), contains('shareFile'));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('自定义文件夹复制状态', () {
+    late StreamController<DownloadTask> events;
+
+    setUp(() async {
+      events = StreamController<DownloadTask>.broadcast();
+      SharedPreferences.setMockInitialValues({});
+      await ManualDownloadCopyService.instance.resetForTest();
+      ManualDownloadCopyService.copyOverride = null;
+    });
+
+    tearDown(() async {
+      ManualDownloadCopyService.copyOverride = null;
+      await ManualDownloadCopyService.instance.resetForTest();
+      if (!events.isClosed) await events.close();
+    });
+
+    Future<DownloadTask> startFixture({
+      required int taskId,
+      required ManualDownloadDestination destination,
+      required Future<String?> Function(
+        ManualDownloadDestination dest,
+        String sourcePath,
+        String fileName,
+      )
+      copy,
+    }) async {
+      final fakeService = _FakeCopyDownloadService(events.stream);
+      ManualDownloadCopyService.copyOverride = copy;
+      await ManualDownloadCopyService.instance.track(
+        taskId: taskId,
+        destination: destination,
+        fileName: 'report.pdf',
+        sourcePath: '/tmp/report.pdf',
+      );
+      await ManualDownloadCopyService.instance.start(fakeService);
+      return _task(
+        id: taskId,
+        status: DownloadStatusEnum.completed,
+        appId: '',
+        appName: '',
+        kind: 'file',
+        fileName: 'report.pdf',
+        filePath: '/tmp/report.pdf',
+        segments: const [],
+      );
+    }
+
+    testWidgets('pending → copying → completed 实时刷新目标与 copiedName', (
+      tester,
+    ) async {
+      const destination = ManualDownloadDestination.saf(
+        treeUri: 'content://tree/1',
+        label: '我的文档',
+      );
+      final gate = Completer<String?>();
+      final task = await startFixture(
+        taskId: 200,
+        destination: destination,
+        copy: (_, __, ___) => gate.future,
+      );
+      final notifier = _TestDownloadNotifier();
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(tester, notifier, task);
+
+      expect(find.text('自定义文件夹副本'), findsOneWidget);
+      expect(find.text('等待复制'), findsOneWidget);
+      expect(find.text('我的文档'), findsOneWidget);
+      expect(find.textContaining('下载完成后会自动复制到所选文件夹'), findsOneWidget);
+      expect(find.text('重试复制'), findsNothing);
+
+      events.add(task);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('复制中'), findsOneWidget);
+
+      gate.complete('report (1).pdf');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('已复制'), findsOneWidget);
+      expect(find.text('report (1).pdf'), findsOneWidget);
+      expect(find.textContaining('不会删除自定义文件夹中的副本'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed 展示 error + 重试复制 busy guard，重试成功变更为已复制', (tester) async {
+      const destination = ManualDownloadDestination.saf(
+        treeUri: 'content://tree/2',
+        label: '备份目录',
+      );
+      var copyCalls = 0;
+      final retryGate = Completer<String?>();
+      final task = await startFixture(
+        taskId: 201,
+        destination: destination,
+        copy: (_, __, ___) async {
+          copyCalls++;
+          if (copyCalls == 1) throw Exception('磁盘空间不足');
+          return retryGate.future;
+        },
+      );
+      final notifier = _TestDownloadNotifier();
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(tester, notifier, task);
+
+      events.add(task);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('复制失败'), findsOneWidget);
+      expect(find.textContaining('磁盘空间不足'), findsOneWidget);
+      expect(find.text('重试复制'), findsOneWidget);
+      expect(find.textContaining('不会删除自定义文件夹中的副本'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('download_detail_copy_retry')));
+      // busy 期间重复点击（尚未 rebuild 时）不会再次触发复制
+      await tester.tap(
+        find.byKey(const Key('download_detail_copy_retry')),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      expect(copyCalls, 2);
+      expect(find.text('复制中'), findsOneWidget);
+
+      retryGate.complete('report.pdf');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('已复制'), findsOneWidget);
+      expect(find.text('report.pdf'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('320dp + 大字体：复制状态区与重试按钮不溢出', (tester) async {
+      const destination = ManualDownloadDestination.saf(
+        treeUri: 'content://tree/3',
+        label: '一个非常非常长的自定义文件夹名称用于窄屏测试',
+      );
+      final task = await startFixture(
+        taskId: 202,
+        destination: destination,
+        copy: (_, __, ___) async => throw Exception('复制失败：目标文件夹不可写或存储空间不足'),
+      );
+      final notifier = _TestDownloadNotifier();
+      notifier.seed([
+        [task],
+      ]);
+      await _pumpSheet(
+        tester,
+        notifier,
+        task,
+        viewSize: const Size(320, 800),
+        textScaler: const TextScaler.linear(1.8),
+      );
+
+      events.add(task);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('复制失败'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

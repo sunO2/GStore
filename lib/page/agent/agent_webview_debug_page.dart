@@ -131,7 +131,7 @@ class _AgentWebViewDebugPageState extends State<AgentWebViewDebugPage> {
       body: Column(
         children: [
           Material(
-            color: scheme.surfaceContainerHighest,
+            color: scheme.surfaceRaised,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.md,
@@ -301,7 +301,6 @@ class _AgentWebViewDebugPageState extends State<AgentWebViewDebugPage> {
                       decoration: const InputDecoration(
                         hintText: 'https://example.com',
                         isDense: true,
-                        border: OutlineInputBorder(),
                       ),
                     ),
                   ),

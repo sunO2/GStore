@@ -39,7 +39,6 @@ Future<WebSearchEngine?> showSearchEngineSheet(
   BuildContext context, {
   required WebSearchEngine current,
 }) {
-  final scheme = Theme.of(context).colorScheme;
   return AppSheet.show<WebSearchEngine>(
     context: context,
     title: '默认搜索引擎',
@@ -49,16 +48,48 @@ Future<WebSearchEngine?> showSearchEngineSheet(
       child: Column(
         children: [
           for (final engine in WebSearchEngine.values)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(kSearchEngineLabels[engine] ?? engine.name),
-              subtitle: engine == WebSearchEngine.custom
-                  ? const Text('在浏览器设置中填写搜索地址模板')
-                  : null,
-              trailing: engine == current
-                  ? Icon(TablerIcons.check, color: scheme.primary)
-                  : null,
-              onTap: () => Navigator.of(context).pop(engine),
+            Builder(
+              builder: (context) {
+                final selected = engine == current;
+                final scheme = Theme.of(context).colorScheme;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: Semantics(
+                    selected: selected,
+                    child: AppSelectionStyle.wrapRow(
+                      context: context,
+                      selected: selected,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          selected: selected,
+                          selectedColor: scheme.primary,
+                          title: Text(
+                            kSearchEngineLabels[engine] ?? engine.name,
+                            style: TextStyle(
+                              color: selected
+                                  ? scheme.primary
+                                  : scheme.onSurface,
+                            ),
+                          ),
+                          subtitle: engine == WebSearchEngine.custom
+                              ? Text(
+                                  '在浏览器设置中填写搜索地址模板',
+                                  style: TextStyle(
+                                    color: selected
+                                        ? scheme.primary
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                )
+                              : null,
+                          onTap: () => Navigator.of(context).pop(engine),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
         ],
       ),
@@ -360,8 +391,8 @@ class _WebMorePanelState extends State<_WebMorePanel> {
         label: _toolsExpanded ? '收起' : '更多',
         trailing: AnimatedRotation(
           turns: _toolsExpanded ? 0.5 : 0,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
           child: Icon(
             TablerIcons.chevron_down,
             size: AppTypography.iconMD,
@@ -530,8 +561,8 @@ class _WebMorePanelState extends State<_WebMorePanel> {
                         ),
                         const SizedBox(height: AppSpacing.md),
                         AnimatedSize(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutCubic,
+                          duration: AppMotion.fast,
+                          curve: AppMotion.standard,
                           alignment: Alignment.topCenter,
                           child: _MoreGroup(children: moreRows),
                         ),
@@ -580,7 +611,7 @@ class _MoreGroup extends StatelessWidget {
           Container(
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHigh,
+              color: scheme.surfaceRaised,
               borderRadius: _segmentRadius(i, count),
             ),
             child: Material(
@@ -755,7 +786,7 @@ class _QuickTile extends StatelessWidget {
         height: height,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh,
+          color: scheme.surfaceRaised,
           borderRadius: borderRadius,
         ),
         child: Material(
@@ -1415,36 +1446,102 @@ class _DownloadSheetState extends State<_DownloadSheet> {
             ),
           ],
           const SizedBox(height: AppSpacing.md),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('应用下载目录'),
-            subtitle: const Text('下载中心里可以直接打开'),
-            trailing: _location.target == WebDownloadTarget.appDownloads
-                ? Icon(TablerIcons.check, color: scheme.primary)
-                : null,
-            onTap: () => setState(
-              () => _location = _location.copyWith(
-                target: WebDownloadTarget.appDownloads,
-              ),
-            ),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            enabled: _location.treeUri.isNotEmpty,
-            title: const Text('自选文件夹'),
-            subtitle: Text(
-              _location.treeUri.isEmpty ? '还没有选择文件夹' : _location.label,
-            ),
-            trailing: _location.target == WebDownloadTarget.safDirectory
-                ? Icon(TablerIcons.check, color: scheme.primary)
-                : null,
-            onTap: _location.treeUri.isEmpty
-                ? null
-                : () => setState(
-                    () => _location = _location.copyWith(
-                      target: WebDownloadTarget.safDirectory,
+          Builder(
+            builder: (context) {
+              final selected =
+                  _location.target == WebDownloadTarget.appDownloads;
+              final scheme = Theme.of(context).colorScheme;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Semantics(
+                  selected: selected,
+                  child: AppSelectionStyle.wrapRow(
+                    context: context,
+                    selected: selected,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        selected: selected,
+                        selectedColor: scheme.primary,
+                        title: Text(
+                          '应用下载目录',
+                          style: TextStyle(
+                            color: selected
+                                ? scheme.primary
+                                : scheme.onSurface,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '下载中心里可以直接打开',
+                          style: TextStyle(
+                            color: selected
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        onTap: () => setState(
+                          () => _location = _location.copyWith(
+                            target: WebDownloadTarget.appDownloads,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
+                ),
+              );
+            },
+          ),
+          Builder(
+            builder: (context) {
+              final selected =
+                  _location.target == WebDownloadTarget.safDirectory;
+              final scheme = Theme.of(context).colorScheme;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Semantics(
+                  selected: selected,
+                  child: AppSelectionStyle.wrapRow(
+                    context: context,
+                    selected: selected,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        enabled: _location.treeUri.isNotEmpty,
+                        selected: selected,
+                        selectedColor: scheme.primary,
+                        title: Text(
+                          '自选文件夹',
+                          style: TextStyle(
+                            color: selected
+                                ? scheme.primary
+                                : scheme.onSurface,
+                          ),
+                        ),
+                        subtitle: Text(
+                          _location.treeUri.isEmpty
+                              ? '还没有选择文件夹'
+                              : _location.label,
+                          style: TextStyle(
+                            color: selected
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        onTap: _location.treeUri.isEmpty
+                            ? null
+                            : () => setState(
+                                () => _location = _location.copyWith(
+                                  target: WebDownloadTarget.safDirectory,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
           Align(
             alignment: Alignment.centerLeft,

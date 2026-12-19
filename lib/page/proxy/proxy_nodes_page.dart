@@ -1203,68 +1203,80 @@ class _GridTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final Color fg = active ? scheme.onPrimaryContainer : scheme.onSurface;
+    final Color fg = AppSelectionStyle.foregroundColor(
+      context,
+      selected: active,
+    );
 
     return Card(
       margin: EdgeInsets.zero,
-      color: active ? scheme.primaryContainer : null,
+      color: active
+          ? AppSelectionStyle.backgroundColor(context, selected: true)
+          : null,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.allLG,
         side: BorderSide(
-          color: active ? scheme.primary : scheme.outlineVariant,
+          color: active
+              ? scheme.primary.withValues(alpha: AppSelectionStyle.borderAlpha)
+              : scheme.outlineVariant,
         ),
       ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: AppRadius.allLG,
-        child: Padding(
-          padding: AppSpacing.allMD,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Row(
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: <Widget>[
+          InkWell(
+            onTap: onTap,
+            borderRadius: AppRadius.allLG,
+            child: Padding(
+              padding: AppSpacing.allMD,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Icon(
                     icon,
                     size: AppTypography.iconMD,
                     color: active ? scheme.primary : scheme.onSurfaceVariant,
                   ),
-                  const Spacer(),
-                  if (active)
-                    Icon(
-                      TablerIcons.circle_check_filled,
-                      key: activeKey,
-                      size: AppTypography.iconMD,
-                      color: scheme.primary,
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(color: fg),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: active
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurfaceVariant,
                     ),
+                  ),
+                  if (badge != null) ...<Widget>[
+                    const SizedBox(height: AppSpacing.xs),
+                    Align(alignment: Alignment.centerLeft, child: badge!),
+                  ],
                 ],
               ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall?.copyWith(color: fg),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: active
-                      ? scheme.onPrimaryContainer
-                      : scheme.onSurfaceVariant,
-                ),
-              ),
-              if (badge != null) ...<Widget>[
-                const SizedBox(height: AppSpacing.xs),
-                Align(alignment: Alignment.centerLeft, child: badge!),
-              ],
-            ],
+            ),
           ),
-        ),
+          if (active)
+            PositionedDirectional(
+              start: 0,
+              top: 0,
+              bottom: 0,
+              child: Container(
+                key: activeKey,
+                width: AppSelectionStyle.indicatorWidth,
+                color: scheme.primary,
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1508,90 +1520,96 @@ class _NodePickerSheetState extends State<_NodePickerSheet> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final bool selected = entry.name == widget.activeName;
-    final Widget row = InkWell(
-      key: Key(
-        widget.nodeMode
-            ? 'proxy_nodes_sheet_node'
-            : 'proxy_nodes_sheet_member_${entry.name}',
-      ),
-      onTap: widget.selectable ? () => _select(context, entry.name) : null,
-      borderRadius: AppRadius.allSM,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.md,
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              entry.isGroupRef ? TablerIcons.folder : TablerIcons.server,
-              size: AppTypography.iconMD,
-              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+    final Widget row = AppSelectionStyle.wrapRow(
+      context: context,
+      selected: selected,
+      child: SizedBox(
+        width: double.infinity,
+        child: InkWell(
+          key: Key(
+            widget.nodeMode
+                ? 'proxy_nodes_sheet_node'
+                : 'proxy_nodes_sheet_member_${entry.name}',
+          ),
+          onTap: widget.selectable
+              ? () => _select(context, entry.name)
+              : null,
+          borderRadius: AppRadius.allSM,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.md,
             ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: selected ? scheme.primary : scheme.onSurface,
-                      fontWeight: selected
-                          ? AppTypography.weightMedium
-                          : AppTypography.weightRegular,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            if (!entry.isGroupRef)
-              _LatencyBadge(
-                key: Key('proxy_nodes_sheet_delay_${entry.name}'),
-                state: widget.delayOf(entry.name),
-                pending: widget.isPending(entry.name),
-              ),
-            // 分组弹层内每个节点行提供一个单节点测速按钮（节点弹层用底部
-            // 动作行 / 头部测速，故 `!nodeMode`；组引用无节点可测）。
-            if (!widget.nodeMode &&
-                !entry.isGroupRef &&
-                widget.onTestNode != null)
-              IconButton(
-                key: Key('proxy_nodes_row_test_${entry.name}'),
-                tooltip: '测速',
-                icon: const Icon(TablerIcons.gauge, size: AppTypography.iconMD),
-                color: scheme.onSurfaceVariant,
-                onPressed: widget.isPending(entry.name)
-                    ? null
-                    : () => widget.onTestNode!(entry.name),
-              ),
-            if (selected && widget.selectable)
-              Padding(
-                padding: AppSpacing.onlyLeftSM,
-                child: Icon(
-                  TablerIcons.circle_check_filled,
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  entry.isGroupRef ? TablerIcons.folder : TablerIcons.server,
                   size: AppTypography.iconMD,
-                  color: scheme.primary,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
                 ),
-              ),
-          ],
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        entry.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: AppSelectionStyle.foregroundColor(
+                            context,
+                            selected: selected,
+                          ),
+                          fontWeight: selected
+                              ? AppTypography.weightMedium
+                              : AppTypography.weightRegular,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        entry.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                if (!entry.isGroupRef)
+                  _LatencyBadge(
+                    key: Key('proxy_nodes_sheet_delay_${entry.name}'),
+                    state: widget.delayOf(entry.name),
+                    pending: widget.isPending(entry.name),
+                  ),
+                // 分组弹层内每个节点行提供一个单节点测速按钮（节点弹层用底部
+                // 动作行 / 头部测速，故 `!nodeMode`；组引用无节点可测）。
+                if (!widget.nodeMode &&
+                    !entry.isGroupRef &&
+                    widget.onTestNode != null)
+                  IconButton(
+                    key: Key('proxy_nodes_row_test_${entry.name}'),
+                    tooltip: '测速',
+                    icon: const Icon(
+                      TablerIcons.gauge,
+                      size: AppTypography.iconMD,
+                    ),
+                    color: scheme.onSurfaceVariant,
+                    onPressed: widget.isPending(entry.name)
+                        ? null
+                        : () => widget.onTestNode!(entry.name),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
 
-    return row;
+    return Semantics(selected: selected, child: row);
   }
 
   /// 宫格模式下的单个磁贴。
@@ -1606,14 +1624,18 @@ class _NodePickerSheetState extends State<_NodePickerSheet> {
         !widget.nodeMode && !entry.isGroupRef && widget.onTestNode != null;
 
     // 与主视图 [_GridTile] 保持一致的边界 + 背景：当前项 primary 系，其余
-    // surfaceContainerLow + outlineVariant 描边，避免裸 InkWell 无边界。
+    // L1 卡片色（surfaceCard）+ outlineVariant 描边，避免裸 InkWell 无边界。
     return Card(
       margin: EdgeInsets.zero,
-      color: selected ? scheme.primaryContainer : scheme.surfaceContainerLow,
+      color: selected
+          ? AppSelectionStyle.backgroundColor(context, selected: true)
+          : scheme.surfaceCard,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.allLG,
         side: BorderSide(
-          color: selected ? scheme.primary : scheme.outlineVariant,
+          color: selected
+              ? scheme.primary.withValues(alpha: AppSelectionStyle.borderAlpha)
+              : scheme.outlineVariant,
         ),
       ),
       child: InkWell(
@@ -1647,19 +1669,16 @@ class _NodePickerSheetState extends State<_NodePickerSheet> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyLarge?.copyWith(
-                        color: selected ? scheme.primary : scheme.onSurface,
+                        color: AppSelectionStyle.foregroundColor(
+                          context,
+                          selected: selected,
+                        ),
                         fontWeight: selected
                             ? AppTypography.weightMedium
                             : AppTypography.weightRegular,
                       ),
                     ),
                   ),
-                  if (selected && widget.selectable)
-                    Icon(
-                      TablerIcons.circle_check_filled,
-                      size: AppTypography.iconMD,
-                      color: scheme.primary,
-                    ),
                 ],
               ),
               const SizedBox(height: 2),
@@ -2051,7 +2070,7 @@ class _LatencyBadge extends StatelessWidget {
   }
 }
 
-/// 统一弹层内的可选行（选中态用主题 primary 打勾）。
+/// 统一弹层内的可选行（选中态用主题高亮/边框/左侧指示条）。
 class _SheetOption extends StatelessWidget {
   const _SheetOption({
     super.key,
@@ -2067,32 +2086,34 @@ class _SheetOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        // 左右内边距由弹层内容卡片统一提供，此处只给舒适的行高。
-        padding: AppSpacing.onlyVerticalMD,
-        child: Row(
-          children: <Widget>[
-            Expanded(
+    return Semantics(
+      selected: selected,
+      child: AppSelectionStyle.wrapRow(
+        context: context,
+        selected: selected,
+        child: SizedBox(
+          width: double.infinity,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: AppRadius.allSM,
+            child: Padding(
+              // 左右内边距由弹层内容卡片统一提供，此处只给舒适的行高，
+              // 并为左侧 3px 选中指示条留出间距。
+              padding: AppSpacing.horizontalSM_verticalMD,
               child: Text(
                 label,
                 style: theme.textTheme.bodyLarge?.copyWith(
-                  color: selected ? scheme.primary : scheme.onSurface,
+                  color: AppSelectionStyle.foregroundColor(
+                    context,
+                    selected: selected,
+                  ),
                   fontWeight: selected
                       ? AppTypography.weightMedium
                       : AppTypography.weightRegular,
                 ),
               ),
             ),
-            if (selected)
-              Icon(
-                TablerIcons.check,
-                size: AppTypography.iconLG,
-                color: scheme.primary,
-              ),
-          ],
+          ),
         ),
       ),
     );

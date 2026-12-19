@@ -90,11 +90,13 @@ class ProxyHomeTrafficCard extends StatelessWidget {
             const SizedBox(height: AppSpacing.sm),
             _trafficMetricRow(theme, '实时速率', <Widget>[
               _speedValue(
+                theme,
                 '↑ ${byteSize(upBps)}/s',
                 color: scheme.tertiary,
                 key: const Key('proxy-upload-speed'),
               ),
               _speedValue(
+                theme,
                 '↓ ${byteSize(downBps)}/s',
                 color: scheme.primary,
                 key: const Key('proxy-download-speed'),
@@ -187,14 +189,25 @@ class ProxyHomeTrafficCard extends StatelessWidget {
     );
   }
 
-  /// 实时速率数值：`AppTypography.number` 强调，颜色取主题令牌。
-  Widget _speedValue(String text, {required Color color, required Key key}) {
+  /// 实时速率数值：主题 `headlineMedium` + 等宽数字，颜色取主题令牌。
+  Widget _speedValue(
+    ThemeData theme,
+    String text, {
+    required Color color,
+    required Key key,
+  }) {
+    final TextStyle base =
+        theme.textTheme.headlineMedium ??
+        theme.textTheme.titleLarge ??
+        const TextStyle();
     return Text(
       text,
       key: key,
       textAlign: TextAlign.right,
       overflow: TextOverflow.ellipsis,
-      style: AppTypography.number.copyWith(color: color),
+      style: AppTypography.tabular(
+        base.copyWith(color: color, fontWeight: AppTypography.weightSemiBold),
+      ),
     );
   }
 

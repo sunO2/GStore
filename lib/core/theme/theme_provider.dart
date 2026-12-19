@@ -67,6 +67,11 @@ class ThemeNotifier extends Notifier<ThemeState> {
     return ThemeStateStore.instance.setFontStyle(style);
   }
 
+  /// 设置字体家族（未知 id 归一化为系统默认）。
+  Future<void> setFontId(String fontId) {
+    return ThemeStateStore.instance.setFontId(fontId);
+  }
+
   /// 设置圆角风格。
   Future<void> setRadiusStyle(AppRadiusStyle style) {
     return ThemeStateStore.instance.setRadiusStyle(style);
@@ -75,6 +80,11 @@ class ThemeNotifier extends Notifier<ThemeState> {
   /// 设置边框风格。
   Future<void> setBorderStyle(AppBorderStyle style) {
     return ThemeStateStore.instance.setBorderStyle(style);
+  }
+
+  /// 设置纸张纹理模式。
+  Future<void> setPaperTexture(AppPaperTexture texture) {
+    return ThemeStateStore.instance.setPaperTexture(texture);
   }
 
   /// 切换是否使用自定义颜色。

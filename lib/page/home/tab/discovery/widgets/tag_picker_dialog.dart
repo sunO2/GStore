@@ -123,7 +123,6 @@ class _TagPickerDialogState extends State<_TagPickerDialog> {
                     selected: _selectedTags.contains(tag),
                     onSelected: (_) => _togglePreset(tag),
                     selectedColor: colorScheme.secondaryContainer,
-                    checkmarkColor: colorScheme.onSecondaryContainer,
                   ),
               ],
             ),

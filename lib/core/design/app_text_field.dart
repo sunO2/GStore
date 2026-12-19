@@ -75,6 +75,7 @@ class _AppTextFieldState extends State<AppTextField> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final borderRadius = BorderRadius.circular(AppRadius.radiusInput);
     return TextField(
       controller: widget.controller,
       obscureText: _obscureText,
@@ -102,29 +103,39 @@ class _AppTextFieldState extends State<AppTextField> {
         hintStyle: theme.textTheme.bodyMedium?.copyWith(
           color: scheme.onSurfaceVariant,
         ),
-        border: OutlineInputBorder(
-          borderRadius: AppRadius.allSM,
-          borderSide: AppBorders.sideOf(context, color: scheme.outline),
+        labelStyle: theme.textTheme.bodyMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
         ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: AppRadius.allSM,
-          borderSide: AppBorders.sideOf(context, color: scheme.outline),
+        helperStyle: theme.textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant,
         ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: AppRadius.allSM,
-          borderSide: BorderSide(color: scheme.primary, width: 2),
+        errorStyle: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+        border: AppBorders.inputBorder(context, borderRadius: borderRadius),
+        enabledBorder: AppBorders.inputBorder(
+          context,
+          borderRadius: borderRadius,
         ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: AppRadius.allSM,
-          borderSide: BorderSide(color: scheme.error),
+        focusedBorder: AppBorders.inputBorder(
+          context,
+          borderRadius: borderRadius,
+          color: scheme.primary,
+          width: 2,
         ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: AppRadius.allSM,
-          borderSide: BorderSide(color: scheme.error, width: 2),
+        errorBorder: AppBorders.inputBorder(
+          context,
+          borderRadius: borderRadius,
+          color: scheme.error,
         ),
-        disabledBorder: OutlineInputBorder(
-          borderRadius: AppRadius.allSM,
-          borderSide: AppBorders.sideOf(context, color: scheme.outlineVariant),
+        focusedErrorBorder: AppBorders.inputBorder(
+          context,
+          borderRadius: borderRadius,
+          color: scheme.error,
+          width: 2,
+        ),
+        disabledBorder: AppBorders.inputBorder(
+          context,
+          borderRadius: borderRadius,
+          color: AppBorders.inputBorderColor(context).withValues(alpha: 0.38),
         ),
         filled: true,
         fillColor: widget.enabled

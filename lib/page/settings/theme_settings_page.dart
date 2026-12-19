@@ -6,6 +6,7 @@ import 'package:gstore/core/design/app_borders.dart';
 import 'package:gstore/core/theme/theme_provider.dart';
 import 'package:gstore/core/theme/app_theme_config.dart';
 import 'package:gstore/core/theme/theme_reveal.dart';
+import 'package:gstore/page/settings/widgets/font_settings_section.dart';
 
 /// Theme settings page with live preview
 class ThemeSettingsPage extends ConsumerStatefulWidget {
@@ -86,33 +87,12 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     final theme = ref.watch(themeProvider);
     final notifier = ref.read(themeProvider.notifier);
     return ListView(
+      // 页面统一左右 16；卡片 margin 归零，由列表 padding 控制。
+      padding: AppSpacing.pagePadding,
       children: [
         // Info banner
-        Container(
-          margin: AppSpacing.allLG,
-          padding: AppSpacing.allMD,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primaryContainer
-                .withValues(alpha: 0.5),
-            borderRadius: AppRadius.allMD,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                TablerIcons.info_circle,
-                color: Theme.of(context).colorScheme.primary,
-                size: AppTypography.iconLG,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Text(
-                  '点击下方选项即可立即切换主题，可在预览区域查看效果',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
-        ),
+        _buildInfoBanner(context),
+        const SizedBox(height: AppSpacing.xxl),
 
         // Theme mode selector
         _buildSectionHeader('主题模式'),
@@ -122,6 +102,14 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
         // Color customization
         _buildSectionHeader('颜色设置'),
         _buildColorSettings(context, theme, notifier),
+        const SizedBox(height: AppSpacing.xxl),
+
+        // Font family
+        _buildSectionHeader('字体'),
+        FontSettingsSection(
+          config: theme.config,
+          onSelectFont: notifier.setFontId,
+        ),
         const SizedBox(height: AppSpacing.xxl),
 
         // Font style
@@ -139,6 +127,11 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
         _buildBorderStyleSelector(context, theme, notifier),
         const SizedBox(height: AppSpacing.xxl),
 
+        // Paper texture
+        _buildSectionHeader('纸张纹理'),
+        _buildPaperTextureSelector(context, theme, notifier),
+        const SizedBox(height: AppSpacing.xxl),
+
         // Preview section
         _buildSectionHeader('预览'),
         _buildPreviewSection(context),
@@ -146,15 +139,38 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     );
   }
 
+  Widget _buildInfoBanner(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: AppSpacing.allMD,
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.5),
+        borderRadius: AppRadius.allMD,
+      ),
+      child: Row(
+        children: [
+          Icon(TablerIcons.info_circle, color: scheme.primary, size: AppTypography.iconLG),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Text(
+              '点击下方选项即可立即切换主题，可在预览区域查看效果',
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurface),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSectionHeader(String title) {
+    final theme = Theme.of(context);
     return Padding(
-      padding: AppSpacing.onlyHorizontalLG,
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Text(
         title,
-        style: TextStyle(
-          fontSize: AppTypography.sizeSM,
-          fontWeight: AppTypography.weightMedium,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -165,6 +181,8 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     ThemeState theme,
     ThemeNotifier notifier,
   ) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     return Listener(
       // 只记录按下位置（不参与手势竞争），供圆形揭示动画取圆心。
       onPointerDown: (event) {
@@ -172,38 +190,56 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
         ThemeReveal.instance.precapture();
       },
       child: Card(
-        margin: AppSpacing.allLG,
+        margin: EdgeInsets.zero,
         child: Column(
           children: AppThemeMode.values.map((mode) {
             final isSelected = theme.mode == mode;
+            final foreground = AppSelectionStyle.foregroundColor(
+              context,
+              selected: isSelected,
+              fallback: scheme.onSurface,
+            );
             return Column(
               children: [
                 if (mode != AppThemeMode.system) const Divider(height: 1),
-                ListTile(
-                  leading: Icon(_getIconForMode(mode)),
-                  title: Text(mode.displayName),
-                  trailing: isSelected
-                      ? Icon(
-                          TablerIcons.check,
-                          color: Theme.of(context).colorScheme.primary,
-                        )
-                      : null,
-                  onTap: () {
-                    if (mode == theme.mode) return;
-                    final size = MediaQuery.sizeOf(context);
-                    final origin =
-                        _lastPointerDown ??
-                        Offset(size.width / 2, size.height * 0.35);
-                    // 亮度没变化（如深色 → 跟随系统且系统即深色）时不放动画。
-                    if (!themeModeChangesBrightness(context, mode)) {
-                      notifier.setThemeModeOptimistic(mode);
-                      return;
-                    }
-                    ThemeReveal.instance.run(
-                      origin: origin,
-                      apply: () => notifier.setThemeModeOptimistic(mode),
-                    );
-                  },
+                AppSelectionStyle.wrapRow(
+                  context: context,
+                  selected: isSelected,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ListTile(
+                      selected: isSelected,
+                      leading: Icon(
+                        _getIconForMode(mode),
+                        color: foreground,
+                      ),
+                      title: Text(
+                        mode.displayName,
+                        style: textTheme.bodyLarge?.copyWith(
+                          color: foreground,
+                          fontWeight: isSelected
+                              ? AppTypography.weightSemiBold
+                              : AppTypography.weightRegular,
+                        ),
+                      ),
+                      onTap: () {
+                        if (mode == theme.mode) return;
+                        final size = MediaQuery.sizeOf(context);
+                        final origin =
+                            _lastPointerDown ??
+                            Offset(size.width / 2, size.height * 0.35);
+                        // 亮度没变化（如深色 → 跟随系统且系统即深色）时不放动画。
+                        if (!themeModeChangesBrightness(context, mode)) {
+                          notifier.setThemeModeOptimistic(mode);
+                          return;
+                        }
+                        ThemeReveal.instance.run(
+                          origin: origin,
+                          apply: () => notifier.setThemeModeOptimistic(mode),
+                        );
+                      },
+                    ),
+                  ),
                 ),
               ],
             );
@@ -218,26 +254,37 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     ThemeState theme,
     ThemeNotifier notifier,
   ) {
+    final themeData = Theme.of(context);
+    final scheme = themeData.colorScheme;
+    final textTheme = themeData.textTheme;
     final config = theme.config;
     final useCustom = config.useCustomColors;
+    final effectivePrimary =
+        config.primaryColor ?? config.seedColor ?? AppColorPresets.defaultSeed;
 
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           // Toggle custom colors
           SwitchListTile(
             title: const Text('自定义颜色'),
-            subtitle: Text(useCustom ? '使用自定义颜色' : '使用壁纸动态色'),
+            subtitle: Text(useCustom ? '使用自定义颜色搭配' : '跟随壁纸动态取色'),
             value: useCustom,
             onChanged: (value) async {
               await notifier.toggleCustomColors();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(value ? '已启用自定义颜色' : '已恢复动态色'),
-                    duration: AppAnimations.snackBar,
-                  ),
+              if (!context.mounted) return;
+              if (value) {
+                AppDialogs.showSuccess(
+                  '已启用自定义颜色',
+                  context: context,
+                  duration: AppMotion.snackBar,
+                );
+              } else {
+                AppDialogs.showInfo(
+                  '已恢复动态色',
+                  context: context,
+                  duration: AppMotion.snackBar,
                 );
               }
             },
@@ -246,32 +293,77 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
           // Custom color options
           if (useCustom) ...[
             const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.lg,
+                0,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '预设主色',
+                    style: textTheme.titleSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    '选择协调的主题色，也可在下方微调次要色 / 第三色',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.md,
+                    children: [
+                      for (final preset in AppColorPresets.values)
+                        _buildPresetSwatch(
+                          context,
+                          preset,
+                          selected:
+                              effectivePrimary.toARGB32() ==
+                              preset.color.toARGB32(),
+                          onTap: () async {
+                            await notifier.setCustomColorTheme(
+                              primaryColor: preset.color,
+                              secondaryColor: null,
+                              tertiaryColor: null,
+                            );
+                            if (!context.mounted) return;
+                            AppDialogs.showSuccess(
+                              '已应用${preset.name}主色',
+                              context: context,
+                              duration: AppMotion.snackBar,
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
             ListTile(
               leading: const Icon(TablerIcons.palette),
               title: const Text('主色'),
               subtitle: Text(
                 config.primaryColor != null
-                    ? '#${config.primaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
+                    ? _colorToHex(config.primaryColor!)
                     : '未设置',
               ),
-              trailing: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color:
-                      config.primaryColor ??
-                      Theme.of(context).colorScheme.primary,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant
-                        .withValues(alpha: 0.3),
-                  ),
-                ),
+              trailing: _buildColorSwatch(
+                context,
+                config.primaryColor ?? scheme.primary,
               ),
               onTap: () => _showColorPicker(
                 context,
                 '主色',
-                config.primaryColor ?? Theme.of(context).colorScheme.primary,
+                config.primaryColor ?? scheme.primary,
                 (color) => notifier.setCustomColorTheme(
                   primaryColor: color,
                   secondaryColor: config.secondaryColor,
@@ -284,29 +376,19 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
               title: const Text('次要色'),
               subtitle: Text(
                 config.secondaryColor != null
-                    ? '#${config.secondaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
+                    ? _colorToHex(config.secondaryColor!)
                     : '自动生成',
               ),
-              trailing: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: config.secondaryColor ?? Colors.grey,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant
-                        .withValues(alpha: 0.3),
-                  ),
-                ),
+              trailing: _buildColorSwatch(
+                context,
+                config.secondaryColor ?? scheme.secondary,
               ),
               onTap: () => _showColorPicker(
                 context,
                 '次要色',
-                config.secondaryColor ?? Colors.grey,
+                config.secondaryColor ?? scheme.secondary,
                 (color) => notifier.setCustomColorTheme(
-                  primaryColor:
-                      config.primaryColor ??
-                      Theme.of(context).colorScheme.primary,
+                  primaryColor: config.primaryColor ?? scheme.primary,
                   secondaryColor: color,
                   tertiaryColor: config.tertiaryColor,
                 ),
@@ -317,29 +399,19 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
               title: const Text('第三色'),
               subtitle: Text(
                 config.tertiaryColor != null
-                    ? '#${config.tertiaryColor!.toARGB32().toRadixString(16).substring(2).toUpperCase()}'
+                    ? _colorToHex(config.tertiaryColor!)
                     : '自动生成',
               ),
-              trailing: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: config.tertiaryColor ?? Colors.grey,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant
-                        .withValues(alpha: 0.3),
-                  ),
-                ),
+              trailing: _buildColorSwatch(
+                context,
+                config.tertiaryColor ?? scheme.tertiary,
               ),
               onTap: () => _showColorPicker(
                 context,
                 '第三色',
-                config.tertiaryColor ?? Colors.grey,
+                config.tertiaryColor ?? scheme.tertiary,
                 (color) => notifier.setCustomColorTheme(
-                  primaryColor:
-                      config.primaryColor ??
-                      Theme.of(context).colorScheme.primary,
+                  primaryColor: config.primaryColor ?? scheme.primary,
                   secondaryColor: config.secondaryColor,
                   tertiaryColor: color,
                 ),
@@ -356,14 +428,12 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
               subtitle: const Text('恢复为壁纸动态色'),
               onTap: () async {
                 await notifier.resetToDefault();
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('已恢复为默认主题'),
-                      duration: AppAnimations.snackBar,
-                    ),
-                  );
-                }
+                if (!context.mounted) return;
+                AppDialogs.showSuccess(
+                  '已恢复为默认主题',
+                  context: context,
+                  duration: AppMotion.snackBar,
+                );
               },
             ),
           ],
@@ -372,45 +442,153 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     );
   }
 
+  Widget _buildPresetSwatch(
+    BuildContext context,
+    AppColorPreset preset, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final borderWidth = AppBorders.sideOf(context).width;
+    final ringWidth = borderWidth <= 0 ? 2.0 : borderWidth * 2;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${preset.name}主色',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+        child: SizedBox(
+          width: 64,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: AppSpacing.huge,
+                  height: AppSpacing.huge,
+                  padding: const EdgeInsets.all(AppSpacing.xs),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: scheme.surface,
+                    border: Border.all(
+                      color: selected
+                          ? scheme.primary
+                          : scheme.outlineVariant.withValues(alpha: 0.3),
+                      width: selected ? ringWidth : borderWidth,
+                    ),
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: preset.color,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  preset.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                    fontWeight: selected
+                        ? AppTypography.weightSemiBold
+                        : AppTypography.weightRegular,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 24x24 色块预览（边框使用 outlineVariant 系，避免硬编码灰色）。
+  Widget _buildColorSwatch(BuildContext context, Color color) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: 24,
+      height: 24,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(AppRadius.xs),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.3),
+        ),
+      ),
+    );
+  }
+
+  String _colorToHex(Color color) {
+    return '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+  }
+
   Widget _buildFontStyleSelector(
     BuildContext context,
     ThemeState theme,
     ThemeNotifier notifier,
   ) {
+    final themeData = Theme.of(context);
+    final scheme = themeData.colorScheme;
+    final textTheme = themeData.textTheme;
     final currentStyle = theme.config.fontStyle;
+    final baseTitleStyle = textTheme.bodyLarge;
+    final baseTitleSize = baseTitleStyle?.fontSize ?? AppTypography.sizeMD;
 
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: AppFontStyle.values.map((style) {
           final isSelected = currentStyle == style;
           final styleName = _getFontStyleName(style);
+          final foreground = AppSelectionStyle.foregroundColor(
+            context,
+            selected: isSelected,
+            fallback: scheme.onSurface,
+          );
           return Column(
             children: [
               if (style != AppFontStyle.default_) const Divider(height: 1),
-              ListTile(
-                title: Text(
-                  styleName,
-                  style: TextStyle(fontSize: _getFontScale(style) * 14),
-                ),
-                subtitle: Text(_getFontStyleDescription(style)),
-                trailing: isSelected
-                    ? Icon(
-                        TablerIcons.check,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () async {
-                  await notifier.setFontStyle(style);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('已设置为$styleName'),
-                        duration: AppAnimations.snackBar,
+              AppSelectionStyle.wrapRow(
+                context: context,
+                selected: isSelected,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    selected: isSelected,
+                    title: Text(
+                      styleName,
+                      style: baseTitleStyle?.copyWith(
+                        fontSize: baseTitleSize * _getFontScale(style),
+                        color: foreground,
+                        fontWeight: isSelected
+                            ? AppTypography.weightSemiBold
+                            : AppTypography.weightRegular,
                       ),
-                    );
-                  }
-                },
+                    ),
+                    subtitle: Text(
+                      _getFontStyleDescription(style),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: isSelected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    onTap: () async {
+                      await notifier.setFontStyle(style);
+                      if (!context.mounted) return;
+                      AppDialogs.showSuccess(
+                        '已设置为$styleName',
+                        context: context,
+                        duration: AppMotion.snackBar,
+                      );
+                    },
+                  ),
+                ),
               ),
             ],
           );
@@ -424,57 +602,176 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     ThemeState theme,
     ThemeNotifier notifier,
   ) {
+    final themeData = Theme.of(context);
+    final scheme = themeData.colorScheme;
+    final textTheme = themeData.textTheme;
     final currentStyle = theme.config.radiusStyle;
 
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: AppRadiusStyle.values.map((style) {
           final isSelected = currentStyle == style;
           final styleName = _getRadiusStyleName(style);
+          final foreground = AppSelectionStyle.foregroundColor(
+            context,
+            selected: isSelected,
+            fallback: scheme.onSurface,
+          );
           return Column(
             children: [
               if (style != AppRadiusStyle.default_) const Divider(height: 1),
-              ListTile(
-                title: Text(styleName),
-                subtitle: Text(_getRadiusStyleDescription(style)),
-                leading: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(
-                      _getRadiusPreview(style),
+              AppSelectionStyle.wrapRow(
+                context: context,
+                selected: isSelected,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    selected: isSelected,
+                    title: Text(
+                      styleName,
+                      style: textTheme.bodyLarge?.copyWith(
+                        color: foreground,
+                        fontWeight: isSelected
+                            ? AppTypography.weightSemiBold
+                            : AppTypography.weightRegular,
+                      ),
                     ),
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.outline
-                          .withValues(alpha: 0.5),
+                    subtitle: Text(
+                      _getRadiusStyleDescription(style),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: isSelected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
                     ),
+                    leading: Container(
+                      width: AppSpacing.huge,
+                      height: AppSpacing.huge,
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(
+                          _getRadiusPreview(style),
+                        ),
+                        border: Border.all(
+                          color: isSelected
+                              ? scheme.primary
+                              : scheme.outline.withValues(alpha: 0.5),
+                          width: AppBorders.sideOf(context).width,
+                        ),
+                      ),
+                    ),
+                    onTap: () async {
+                      await notifier.setRadiusStyle(style);
+                      if (!context.mounted) return;
+                      AppDialogs.showSuccess(
+                        '已设置为$styleName',
+                        context: context,
+                        duration: AppMotion.snackBar,
+                      );
+                    },
                   ),
                 ),
-                trailing: isSelected
-                    ? Icon(
-                        TablerIcons.check,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () async {
-                  await notifier.setRadiusStyle(style);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('已设置为$styleName'),
-                        duration: AppAnimations.snackBar,
-                      ),
-                    );
-                  }
-                },
               ),
             ],
           );
         }).toList(),
       ),
     );
+  }
+
+  Widget _buildPaperTextureSelector(
+    BuildContext context,
+    ThemeState theme,
+    ThemeNotifier notifier,
+  ) {
+    final themeData = Theme.of(context);
+    final scheme = themeData.colorScheme;
+    final textTheme = themeData.textTheme;
+    final current = theme.config.paperTexture;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Column(
+        children: AppPaperTexture.values.map((mode) {
+          final isSelected = current == mode;
+          final foreground = AppSelectionStyle.foregroundColor(
+            context,
+            selected: isSelected,
+            fallback: scheme.onSurface,
+          );
+          return Column(
+            children: [
+              if (mode != AppPaperTexture.off) const Divider(height: 1),
+              AppSelectionStyle.wrapRow(
+                context: context,
+                selected: isSelected,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    key: ValueKey('theme_paper_item_${mode.name}'),
+                    selected: isSelected,
+                    leading: ClipRRect(
+                      borderRadius: AppRadius.allSM,
+                      child: SizedBox(
+                        width: AppSpacing.huge,
+                        height: AppSpacing.huge,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(color: scheme.surfaceCanvas),
+                            if (mode != AppPaperTexture.off)
+                              const PaperGrainOverlay(),
+                          ],
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      mode.displayName,
+                      style: textTheme.bodyLarge?.copyWith(
+                        color: foreground,
+                        fontWeight: isSelected
+                            ? AppTypography.weightSemiBold
+                            : AppTypography.weightRegular,
+                      ),
+                    ),
+                    subtitle: Text(
+                      _getPaperTextureDescription(mode),
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: isSelected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    onTap: () async {
+                      if (mode == current) return;
+                      await notifier.setPaperTexture(mode);
+                      if (!context.mounted) return;
+                      AppDialogs.showSuccess(
+                        '已设置纸张纹理：${mode.displayName}',
+                        context: context,
+                        duration: AppMotion.snackBar,
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  String _getPaperTextureDescription(AppPaperTexture mode) {
+    switch (mode) {
+      case AppPaperTexture.off:
+        return '纯色纸面，不显示颗粒纹理';
+      case AppPaperTexture.canvas:
+        return '冷纸底 + 颗粒在内容之下，文字最锐利（默认）';
+      case AppPaperTexture.overlay:
+        return '颗粒极淡叠加在全部界面之上，卡片也带纸感';
+    }
   }
 
   Widget _buildBorderStyleSelector(
@@ -482,49 +779,72 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     ThemeState theme,
     ThemeNotifier notifier,
   ) {
+    final themeData = Theme.of(context);
+    final scheme = themeData.colorScheme;
+    final textTheme = themeData.textTheme;
     final currentStyle = theme.config.borderStyle;
 
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: AppBorderStyle.values.map((style) {
           final isSelected = currentStyle == style;
           final styleName = _getBorderStyleName(style);
+          final foreground = AppSelectionStyle.foregroundColor(
+            context,
+            selected: isSelected,
+            fallback: scheme.onSurface,
+          );
           return Column(
             children: [
               if (style != AppBorderStyle.default_) const Divider(height: 1),
-              ListTile(
-                title: Text(styleName),
-                subtitle: Text(_getBorderStyleDescription(style)),
-                leading: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surface,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.outline,
-                      width: AppBorders.sideOf(context).width,
+              AppSelectionStyle.wrapRow(
+                context: context,
+                selected: isSelected,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    selected: isSelected,
+                    title: Text(
+                      styleName,
+                      style: textTheme.bodyLarge?.copyWith(
+                        color: foreground,
+                        fontWeight: isSelected
+                            ? AppTypography.weightSemiBold
+                            : AppTypography.weightRegular,
+                      ),
                     ),
+                    subtitle: Text(
+                      _getBorderStyleDescription(style),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: isSelected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    leading: Container(
+                      width: AppSpacing.xxxl,
+                      height: AppSpacing.xxxl,
+                      decoration: BoxDecoration(
+                        color: scheme.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        border: Border.all(
+                          color: isSelected ? scheme.primary : scheme.outline,
+                          width: AppBorders.sideOf(context).width,
+                        ),
+                      ),
+                    ),
+                    onTap: () async {
+                      await notifier.setBorderStyle(style);
+                      if (!context.mounted) return;
+                      AppDialogs.showSuccess(
+                        '已设置为$styleName',
+                        context: context,
+                        duration: AppMotion.snackBar,
+                      );
+                    },
                   ),
                 ),
-                trailing: isSelected
-                    ? Icon(
-                        TablerIcons.check,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () async {
-                  await notifier.setBorderStyle(style);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('已设置为$styleName'),
-                        duration: AppAnimations.snackBar,
-                      ),
-                    );
-                  }
-                },
               ),
             ],
           );
@@ -533,30 +853,36 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     );
   }
 
-  void _showColorPicker(
+  Future<void> _showColorPicker(
     BuildContext context,
     String title,
     Color currentColor,
     ValueChanged<Color> onColorSelected,
-  ) {
-    AppSheet.show<void>(
+  ) async {
+    var selectedColor = currentColor;
+    final confirmed = await AppSheet.showCustom<bool>(
       context: context,
-      title: '选择$title',
-      content: ColorPicker(
-        color: currentColor,
-        onColorChanged: onColorSelected,
+      builder: (sheetContext) => AppSheetScaffold(
+        title: '选择$title',
+        content: ColorPicker(
+          color: currentColor,
+          onColorChanged: (color) => selectedColor = color,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(sheetContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(sheetContext).pop(true),
+            child: const Text('确定'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('确定'),
-        ),
-      ],
     );
+    if (confirmed == true) {
+      onColorSelected(selectedColor);
+    }
   }
 
   IconData _getIconForMode(AppThemeMode mode) {
@@ -588,15 +914,15 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
   String _getFontStyleDescription(AppFontStyle style) {
     switch (style) {
       case AppFontStyle.default_:
-        return '使用设计令牌默认设置';
+        return '使用设计令牌默认设置 (100%)';
       case AppFontStyle.compact:
-        return '小字号，紧凑行高 (90%)';
+        return '小字号，紧凑行高 (94%)';
       case AppFontStyle.standard:
         return '标准字号和行高 (100%)';
       case AppFontStyle.spacious:
-        return '大字号，宽松行高 (110%)';
+        return '大字号，宽松行高 (108%)';
       case AppFontStyle.large:
-        return '更大字号，适合无障碍 (120%)';
+        return '更大字号，适合无障碍 (118%)';
     }
   }
 
@@ -606,11 +932,11 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
       case AppFontStyle.standard:
         return 1.0;
       case AppFontStyle.compact:
-        return 0.9;
+        return 0.94;
       case AppFontStyle.spacious:
-        return 1.1;
+        return 1.08;
       case AppFontStyle.large:
-        return 1.2;
+        return 1.18;
     }
   }
 
@@ -638,30 +964,36 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
       case AppRadiusStyle.square:
         return '无圆角 (0%)';
       case AppRadiusStyle.slight:
-        return '小圆角 (50%)';
+        return '小圆角 (65%)';
       case AppRadiusStyle.standard:
         return '标准圆角 (100%)';
       case AppRadiusStyle.rounded:
-        return '大圆角 (150%)';
+        return '大圆角 (135%)';
       case AppRadiusStyle.circular:
-        return '最大圆角 (200%)';
+        return '最大圆角 (175%)';
+    }
+  }
+
+  double _getRadiusScale(AppRadiusStyle style) {
+    switch (style) {
+      case AppRadiusStyle.default_:
+      case AppRadiusStyle.standard:
+        return 1.0;
+      case AppRadiusStyle.square:
+        return 0.0;
+      case AppRadiusStyle.slight:
+        return 0.65;
+      case AppRadiusStyle.rounded:
+        return 1.35;
+      case AppRadiusStyle.circular:
+        return 1.75;
     }
   }
 
   double _getRadiusPreview(AppRadiusStyle style) {
-    switch (style) {
-      case AppRadiusStyle.default_:
-      case AppRadiusStyle.standard:
-        return 8;
-      case AppRadiusStyle.square:
-        return 0;
-      case AppRadiusStyle.slight:
-        return 4;
-      case AppRadiusStyle.rounded:
-        return 12;
-      case AppRadiusStyle.circular:
-        return 16;
-    }
+    // 预览块 40×40（半径上限 20）；以 AppRadius.sm(10) 为基准乘风格倍率，
+    // circular 17.5 仍完整保留圆角差异。
+    return AppRadius.sm * _getRadiusScale(style);
   }
 
   String _getBorderStyleName(AppBorderStyle style) {
@@ -688,36 +1020,49 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
       case AppBorderStyle.light:
         return '细边框，低透明度 (0.5px, 30%)';
       case AppBorderStyle.standard:
-        return '标准边框 (1px, 50%)';
+        return '标准边框 (1px, 60%)';
       case AppBorderStyle.bold:
         return '粗边框，高透明度 (1.5px, 70%)';
     }
   }
 
   Widget _buildPreviewSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final statusColors = theme.statusColors;
+
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: AppSpacing.allLG,
+        padding: AppSpacing.cardPadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Sample card
             Card(
+              margin: EdgeInsets.zero,
               child: Padding(
                 padding: AppSpacing.allMD,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '示例卡片',
-                      style: Theme.of(context).textTheme.titleMedium
-                          ?.copyWith(fontWeight: AppTypography.weightSemiBold),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
+                    Text('示例卡片', style: textTheme.titleLarge),
+                    const SizedBox(height: AppSpacing.xs),
                     Text(
                       '这是一个示例卡片，用于预览当前主题的效果。',
-                      style: Theme.of(context).textTheme.bodySmall,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Text('标题层级', style: textTheme.titleMedium),
+                    Text('正文内容', style: textTheme.bodyMedium),
+                    Text(
+                      '辅助说明文字',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),
@@ -725,21 +1070,77 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
             ),
             const SizedBox(height: AppSpacing.md),
 
-            // Sample buttons
-            Row(
+            // Sample buttons（Wrap 避免窄屏/大字号溢出）
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
               children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {},
-                    child: const Text('主要按钮'),
+                FilledButton(
+                  onPressed: () {},
+                  child: const Text('主要按钮'),
+                ),
+                OutlinedButton(
+                  onPressed: () {},
+                  child: const Text('次要按钮'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: scheme.error,
+                    foregroundColor: scheme.onError,
+                  ),
+                  onPressed: () {},
+                  child: const Text('危险按钮'),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+
+            // Input preview
+            const TextField(
+              readOnly: true,
+              decoration: InputDecoration(
+                labelText: '输入框预览',
+                hintText: '查看主题填充、圆角与边框',
+                prefixIcon: Icon(TablerIcons.search),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+
+            // Chips / tags / status colors
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: [
+                Container(
+                  padding: AppSpacing.horizontalSM_verticalXS,
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: AppRadius.allCircle,
+                  ),
+                  child: Text(
+                    '标签 Chip',
+                    style: textTheme.labelMedium?.copyWith(
+                      color: scheme.onPrimaryContainer,
+                    ),
                   ),
                 ),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {},
-                    child: const Text('次要按钮'),
-                  ),
+                _buildStatusChip(
+                  context,
+                  icon: TablerIcons.circle_check_filled,
+                  label: '成功',
+                  color: statusColors.success,
+                ),
+                _buildStatusChip(
+                  context,
+                  icon: TablerIcons.alert_triangle_filled,
+                  label: '警告',
+                  color: statusColors.warning,
+                ),
+                _buildStatusChip(
+                  context,
+                  icon: TablerIcons.info_circle_filled,
+                  label: '信息',
+                  color: statusColors.info,
                 ),
               ],
             ),
@@ -748,9 +1149,9 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
             // Sample navigation bar
             Container(
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primary
-                    .withAlpha(AppColors.withAlphaLower),
-                borderRadius: AppRadius.allMD,
+                color: scheme.surfaceRaised,
+                borderRadius: AppRadius.allCircle,
+                border: AppBorders.all(context, color: scheme.borderLight),
               ),
               padding: AppSpacing.allMD,
               child: Row(
@@ -783,27 +1184,62 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     );
   }
 
+  Widget _buildStatusChip(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required Color color,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: AppSpacing.horizontalSM_verticalXS,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: AppRadius.allCircle,
+        border: Border.all(
+          color: color.withValues(alpha: 0.35),
+          width: AppBorders.sideOf(context).width,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: AppTypography.iconSM, color: color),
+          const SizedBox(width: AppSpacing.xs),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: scheme.onSurface,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildNavItem(
     BuildContext context, {
     required IconData icon,
     required String label,
     required bool isSelected,
   }) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final color = isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
           icon,
           size: AppTypography.iconLG,
-          color: isSelected ? colorScheme.primary : colorScheme.onSurface,
+          color: color,
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
           label,
-          style: TextStyle(
-            fontSize: AppTypography.sizeXS,
-            color: isSelected ? colorScheme.primary : colorScheme.onSurface,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: color,
             fontWeight: isSelected
                 ? AppTypography.weightSemiBold
                 : AppTypography.weightRegular,
@@ -814,7 +1250,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
   }
 }
 
-/// Simple color picker widget
+/// Simple color picker widget（颜色来自 [AppColorPresets] 主题预设，色块响应 colorScheme）
 class ColorPicker extends StatefulWidget {
   final Color color;
   final ValueChanged<Color> onColorChanged;
@@ -832,20 +1268,6 @@ class ColorPicker extends StatefulWidget {
 class _ColorPickerState extends State<ColorPicker> {
   late Color _selectedColor;
 
-  // Predefined colors
-  static const List<Color> _presetColors = [
-    Color(0xFF1976D2), // Blue
-    Color(0xFF388E3C), // Green
-    Color(0xFFD32F2F), // Red
-    Color(0xFFF57C00), // Orange
-    Color(0xFF7B1FA2), // Purple
-    Color(0xFF0097A7), // Cyan
-    Color(0xFFC2185B), // Pink
-    Color(0xFF5D4037), // Brown
-    Color(0xFF455A64), // Blue Grey
-    Color(0xFF212121), // Black
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -853,69 +1275,95 @@ class _ColorPickerState extends State<ColorPicker> {
   }
 
   @override
+  void didUpdateWidget(covariant ColorPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.color != widget.color) {
+      _selectedColor = widget.color;
+    }
+  }
+
+  String _colorToHex(Color color) {
+    return '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    const presets = AppColorPresets.values;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Preset colors grid
         GridView.builder(
           shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 5,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
+            crossAxisSpacing: AppSpacing.sm,
+            mainAxisSpacing: AppSpacing.sm,
           ),
-          itemCount: _presetColors.length,
+          itemCount: presets.length,
           itemBuilder: (context, index) {
-            final color = _presetColors[index];
+            final preset = presets[index];
+            final color = preset.color;
             final isSelected = _selectedColor.toARGB32() == color.toARGB32();
-            return GestureDetector(
-              onTap: () {
-                setState(() => _selectedColor = color);
-                widget.onColorChanged(color);
-              },
-              child: Container(
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: isSelected
-                        ? Colors.white
-                        : Theme.of(context).colorScheme.outlineVariant
-                              .withValues(alpha: 0.3),
-                    width: isSelected ? 3 : 1,
-                  ),
-                ),
+            return Semantics(
+              button: true,
+              selected: isSelected,
+              label: preset.name,
+              child: GestureDetector(
+                onTap: () {
+                  setState(() => _selectedColor = color);
+                  widget.onColorChanged(color);
+                },
                 child: isSelected
-                    ? const Icon(TablerIcons.check, color: Colors.white)
-                    : null,
+                    ? Container(
+                        // 选中态：primary 外环 + surface 间隔 + 色块本体（不用对勾）
+                        padding: const EdgeInsets.all(AppSpacing.xs),
+                        decoration: BoxDecoration(
+                          color: scheme.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: scheme.primary,
+                            width: AppSelectionStyle.indicatorWidth,
+                          ),
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      )
+                    : Container(
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: scheme.outlineVariant.withValues(alpha: 0.3),
+                          ),
+                        ),
+                      ),
               ),
             );
           },
         ),
-        const SizedBox(height: 16),
-        // Current color preview
+        const SizedBox(height: AppSpacing.lg),
+        // Current color preview（色块 + 独立十六进制文本，不再硬编码黑白前景）
         Container(
-          height: 50,
+          height: 48,
           decoration: BoxDecoration(
             color: _selectedColor,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppRadius.md),
             border: Border.all(
-              color: Theme.of(context).colorScheme.outlineVariant
-                  .withValues(alpha: 0.3),
+              color: scheme.outlineVariant.withValues(alpha: 0.3),
             ),
           ),
-          child: Center(
-            child: Text(
-              '#${_selectedColor.toARGB32().toRadixString(16).substring(2).toUpperCase()}',
-              style: TextStyle(
-                color: _selectedColor.computeLuminance() > 0.5
-                    ? Colors.black
-                    : Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          _colorToHex(_selectedColor),
+          style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
         ),
       ],
     );

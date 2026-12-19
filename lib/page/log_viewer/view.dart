@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_spacing.dart';
@@ -333,7 +334,7 @@ class _LogViewerPageState extends ConsumerState<LogViewerPage> {
                 hintText: '如 RUST- / repo / error',
                 prefixIcon: const Icon(TablerIcons.search),
                 filled: true,
-                fillColor: scheme.surfaceContainerHighest,
+                fillColor: scheme.inputFill,
                 border: capsuleBorder,
                 enabledBorder: capsuleBorder,
                 focusedBorder: capsuleBorder,
@@ -413,10 +414,13 @@ class _LogItemView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
     final levelColor = _logLevelColor(scheme, log.level);
     final levelIcon = _levelIcon(log.level);
 
+    // 日志/终端固定等宽字体并保留紧凑字号层级，属代码日志场景例外。
     return InkWell(
       onLongPress: () => _copyToClipboard(context),
       child: Padding(
@@ -430,9 +434,8 @@ class _LogItemView extends StatelessWidget {
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 log.timeString,
-                style: TextStyle(
-                  fontSize: AppTypography.sizeXXS,
-                  color: Theme.of(context).colorScheme.outline,
+                style: textTheme.labelSmall?.copyWith(
+                  color: scheme.outline,
                   fontFamily: 'monospace',
                 ),
               ),
@@ -447,9 +450,8 @@ class _LogItemView extends StatelessWidget {
                 children: [
                   Text(
                     log.message,
-                    style: TextStyle(
+                    style: textTheme.bodySmall?.copyWith(
                       fontFamily: 'monospace',
-                      fontSize: AppTypography.sizeXS,
                       color: levelColor,
                     ),
                   ),
@@ -457,10 +459,9 @@ class _LogItemView extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       _formatData(log.data!),
-                      style: TextStyle(
+                      style: textTheme.labelSmall?.copyWith(
                         fontFamily: 'monospace',
-                        fontSize: AppTypography.sizeXXS,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -521,7 +522,7 @@ class _ActiveFilterBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
-      color: scheme.surfaceContainerHighest,
+      color: scheme.surfaceRaised,
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.lg,
         vertical: AppSpacing.xs,

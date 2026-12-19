@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 // Todo 18: theme call sites read/write the grouped `theme.*` keys through
 // ConfigService, with Riverpod remaining the runtime authority.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,11 +11,40 @@ import 'package:gstore/core/theme/app_theme_config.dart';
 import 'package:gstore/core/theme/theme_provider.dart';
 import 'package:gstore/core/theme/theme_state_store.dart';
 
+import 'package:gstore/core/rust/generated/config_api.dart' as generated;
+
 import 'support/grouped_config_fake.dart';
 
 Future<void> _settle() => Future<void>.delayed(
       const Duration(milliseconds: 20),
     );
+
+/// Models cold start before Core/Config is initialized: list/get fail until
+/// [ready] becomes true, then expose the persisted values.
+class _ColdStartConfigApiClient extends GroupedConfigApiClient {
+  _ColdStartConfigApiClient(this.seeded);
+
+  final Map<String, Object?> seeded;
+  bool ready = false;
+
+  @override
+  Future<List<generated.ConfigEntryDto>> list({String? module}) async {
+    if (!ready) throw StateError('CORE_E_NOT_INITIALIZED');
+    return super.list(module: module);
+  }
+
+  @override
+  Future<String> get({
+    required String module,
+    required String key,
+    required bool masked,
+  }) async {
+    if (!ready) throw StateError('CORE_E_NOT_INITIALIZED');
+    final wireKey = '$module.$key';
+    if (seeded.containsKey(wireKey)) return jsonEncode(seeded[wireKey]);
+    return super.get(module: module, key: key, masked: masked);
+  }
+}
 
 /// Reads the current value, then deliberately delays the response: this models
 /// a startup load that returns a stale snapshot after a newer write landed.
@@ -53,16 +84,18 @@ void main() {
   });
 
   group('theme grouped config', () {
-    test('default theme uses compact font and light border', () async {
+    test('default theme uses standard font and light border', () async {
       const defaults = AppThemeConfig.default_;
-      expect(defaults.fontStyle, AppFontStyle.compact);
+      expect(defaults.fontStyle, AppFontStyle.standard);
+      expect(defaults.fontId, 'system');
       expect(defaults.radiusStyle, AppRadiusStyle.default_);
       expect(defaults.borderStyle, AppBorderStyle.light);
 
       final parsed = AppThemeConfig.fromJson(<String, dynamic>{});
-      expect(parsed.fontStyle, AppFontStyle.compact);
+      expect(parsed.fontStyle, AppFontStyle.standard);
+      expect(parsed.fontId, 'system');
       expect(parsed.borderStyle, AppBorderStyle.light);
-      expect(parsed.fontScale, 0.9);
+      expect(parsed.fontScale, 1.0);
       expect(parsed.borderWidth, 0.5);
 
       final container = ProviderContainer();
@@ -70,11 +103,45 @@ void main() {
       await _settle();
       expect(
         container.read(themeProvider).config.fontStyle,
-        AppFontStyle.compact,
+        AppFontStyle.standard,
       );
       expect(
         container.read(themeProvider).config.borderStyle,
         AppBorderStyle.light,
+      );
+      expect(container.read(themeProvider).config.fontId, 'system');
+    });
+
+    test('fontId defaults/normalizes to system and round-trips through config',
+        () {
+      expect(AppThemeConfig.fromJson(<String, dynamic>{}).fontId, 'system');
+      expect(
+        AppThemeConfig.fromJson(<String, dynamic>{'fontId': 'unknown_font'})
+            .fontId,
+        'system',
+      );
+      expect(
+        AppThemeConfig.fromJson(<String, dynamic>{'fontId': 123}).fontId,
+        'system',
+      );
+      expect(
+        AppThemeConfig.fromJson(<String, dynamic>{'fontId': 'ubuntu'})
+            .fontId,
+        'ubuntu',
+      );
+
+      const config = AppThemeConfig(fontId: 'inter');
+      expect(config.toJson()['fontId'], 'inter');
+      final copied = config.copyWith(fontStyle: AppFontStyle.large);
+      expect(copied.fontId, 'inter');
+      expect(copied == config, isFalse);
+      expect(
+        config == const AppThemeConfig(fontId: 'inter'),
+        isTrue,
+      );
+      expect(
+        config.hashCode,
+        const AppThemeConfig(fontId: 'inter').hashCode,
       );
     });
 
@@ -139,12 +206,14 @@ void main() {
 
       final notifier = container.read(themeProvider.notifier);
       await notifier.setFontStyle(AppFontStyle.large);
+      await notifier.setFontId('roboto');
       await notifier.setRadiusStyle(AppRadiusStyle.circular);
       await notifier.toggleCustomColors();
       await _settle();
 
       final raw = await service.getRaw(ConfigKeys.themeConfig) as Map;
       expect(raw['fontStyle'], AppFontStyle.large.index);
+      expect(raw['fontId'], 'roboto');
       expect(raw['radiusStyle'], AppRadiusStyle.circular.index);
       expect(raw['useCustomColors'], isTrue);
 
@@ -154,8 +223,34 @@ void main() {
       await _settle();
       final config = reloaded.read(themeProvider).config;
       expect(config.fontStyle, AppFontStyle.large);
+      expect(config.fontId, 'roboto');
       expect(config.radiusStyle, AppRadiusStyle.circular);
       expect(config.useCustomColors, isTrue);
+    });
+
+    test('cold start before config ready retries persisted theme + font', () async {
+      await service.resetForTest();
+      final cold = _ColdStartConfigApiClient(<String, Object?>{
+        'theme.mode': AppThemeMode.dark.index,
+        'theme.config': <String, dynamic>{'fontId': 'roboto'},
+      });
+      service.debugSetApi(ConfigRustApi(cold));
+      addTearDown(cold.close);
+
+      final store = ThemeStateStore.instance;
+      store.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      // Config not ready yet: stays default, no crash.
+      expect(store.state.value.mode, AppThemeMode.system);
+      expect(store.state.value.config.fontId, 'system');
+
+      // Core/Config becomes ready; later initialize() retry must hydrate
+      // persisted mode + font.
+      cold.ready = true;
+      store.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(store.state.value.mode, AppThemeMode.dark);
+      expect(store.state.value.config.fontId, 'roboto');
     });
 
     test('malformed theme JSON keeps the previous state', () async {

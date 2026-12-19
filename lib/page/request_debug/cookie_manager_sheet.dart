@@ -283,7 +283,6 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
           decoration: const InputDecoration(
             labelText: 'Host',
             hintText: 'example.com',
-            border: OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -292,7 +291,6 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
           controller: _name,
           decoration: const InputDecoration(
             labelText: 'Cookie 名',
-            border: OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -301,7 +299,6 @@ class _CookieManagerSheetState extends State<CookieManagerSheet> {
           controller: _value,
           decoration: const InputDecoration(
             labelText: '值',
-            border: OutlineInputBorder(),
           ),
         ),
         if (_error != null)

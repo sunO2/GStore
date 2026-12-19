@@ -1,5 +1,34 @@
 import 'package:flutter/material.dart';
 
+import 'package:gstore/core/theme/app_font_catalog.dart';
+
+/// 单个主题预设色。
+class AppColorPreset {
+  final String name;
+  final Color color;
+
+  const AppColorPreset(this.name, this.color);
+}
+
+/// 主题预设色板（Paperlight 8 色）。
+class AppColorPresets {
+  AppColorPresets._();
+
+  /// 默认种子色：钴蓝。
+  static const Color defaultSeed = Color(0xFF2563EB);
+
+  static const List<AppColorPreset> values = <AppColorPreset>[
+    AppColorPreset('钴蓝', Color(0xFF2563EB)),
+    AppColorPreset('青绿', Color(0xFF0D9488)),
+    AppColorPreset('翠绿', Color(0xFF16A34A)),
+    AppColorPreset('琥珀', Color(0xFFD97706)),
+    AppColorPreset('朱红', Color(0xFFDC2626)),
+    AppColorPreset('玫紫', Color(0xFFBE185D)),
+    AppColorPreset('靛紫', Color(0xFF7C3AED)),
+    AppColorPreset('石墨', Color(0xFF475569)),
+  ];
+}
+
 /// 主题模式枚举
 enum AppThemeMode {
   /// 跟随系统
@@ -66,11 +95,17 @@ class AppThemeConfig {
   /// 字体风格
   final AppFontStyle fontStyle;
 
+  /// 字体家族 id（默认 'system' 使用系统字体；下载字体见 AppFontCatalog）
+  final String fontId;
+
   /// 圆角风格
   final AppRadiusStyle radiusStyle;
 
   /// 边框风格
   final AppBorderStyle borderStyle;
+
+  /// 纸张纹理模式（Paperlight：冷纸底 + 静态高斯噪声颗粒）
+  final AppPaperTexture paperTexture;
 
   const AppThemeConfig({
     this.useCustomColors = false,
@@ -78,9 +113,11 @@ class AppThemeConfig {
     this.primaryColor,
     this.secondaryColor,
     this.tertiaryColor,
-    this.fontStyle = AppFontStyle.compact,
+    this.fontStyle = AppFontStyle.standard,
+    this.fontId = AppFontCatalog.systemFontId,
     this.radiusStyle = AppRadiusStyle.default_,
     this.borderStyle = AppBorderStyle.light,
+    this.paperTexture = AppPaperTexture.canvas,
   });
 
   /// 默认配置（使用动态色）
@@ -102,9 +139,15 @@ class AppThemeConfig {
       tertiaryColor: json['tertiaryColor'] != null
           ? Color(int.parse(json['tertiaryColor'], radix: 16))
           : null,
-      fontStyle: AppFontStyle.values[json['fontStyle'] ?? AppFontStyle.compact.index],
+      fontStyle: AppFontStyle.values[
+          json['fontStyle'] ?? AppFontStyle.standard.index],
+      fontId: AppFontCatalog.byId(
+        json['fontId'] is String ? json['fontId'] as String : null,
+      ).id,
       radiusStyle: AppRadiusStyle.values[json['radiusStyle'] ?? 0],
       borderStyle: AppBorderStyle.values[json['borderStyle'] ?? AppBorderStyle.light.index],
+      paperTexture: AppPaperTexture.values[
+          json['paperTexture'] ?? AppPaperTexture.canvas.index],
     );
   }
 
@@ -117,8 +160,10 @@ class AppThemeConfig {
       'secondaryColor': secondaryColor?.toARGB32().toRadixString(16).padLeft(8, '0'),
       'tertiaryColor': tertiaryColor?.toARGB32().toRadixString(16).padLeft(8, '0'),
       'fontStyle': fontStyle.index,
+      'fontId': fontId,
       'radiusStyle': radiusStyle.index,
       'borderStyle': borderStyle.index,
+      'paperTexture': paperTexture.index,
     };
   }
 
@@ -130,8 +175,10 @@ class AppThemeConfig {
     Color? secondaryColor,
     Color? tertiaryColor,
     AppFontStyle? fontStyle,
+    String? fontId,
     AppRadiusStyle? radiusStyle,
     AppBorderStyle? borderStyle,
+    AppPaperTexture? paperTexture,
   }) {
     return AppThemeConfig(
       useCustomColors: useCustomColors ?? this.useCustomColors,
@@ -140,8 +187,10 @@ class AppThemeConfig {
       secondaryColor: secondaryColor ?? this.secondaryColor,
       tertiaryColor: tertiaryColor ?? this.tertiaryColor,
       fontStyle: fontStyle ?? this.fontStyle,
+      fontId: fontId ?? this.fontId,
       radiusStyle: radiusStyle ?? this.radiusStyle,
       borderStyle: borderStyle ?? this.borderStyle,
+      paperTexture: paperTexture ?? this.paperTexture,
     );
   }
 
@@ -155,8 +204,10 @@ class AppThemeConfig {
         other.secondaryColor == secondaryColor &&
         other.tertiaryColor == tertiaryColor &&
         other.fontStyle == fontStyle &&
+        other.fontId == fontId &&
         other.radiusStyle == radiusStyle &&
-        other.borderStyle == borderStyle;
+        other.borderStyle == borderStyle &&
+        other.paperTexture == paperTexture;
   }
 
   @override
@@ -168,8 +219,10 @@ class AppThemeConfig {
       secondaryColor,
       tertiaryColor,
       fontStyle,
+      fontId,
       radiusStyle,
       borderStyle,
+      paperTexture,
     );
   }
 }
@@ -213,6 +266,29 @@ enum AppRadiusStyle {
   circular;
 }
 
+/// 纸张纹理模式（Paperlight 轻纸背景）
+enum AppPaperTexture {
+  /// 关闭
+  off,
+
+  /// 仅画布纸纹：冷纸底 + 颗粒在页面内容之下（FluxDown 风格，文字最锐利）
+  canvas,
+
+  /// 全局极淡叠加：颗粒覆盖全界面（卡片与弹层也带一点纸感）
+  overlay;
+
+  String get displayName {
+    switch (this) {
+      case AppPaperTexture.off:
+        return '关闭';
+      case AppPaperTexture.canvas:
+        return '画布纸纹';
+      case AppPaperTexture.overlay:
+        return '全局叠加';
+    }
+  }
+}
+
 /// 边框风格枚举
 enum AppBorderStyle {
   /// 默认（设计令牌）
@@ -240,11 +316,11 @@ extension AppThemeConfigExtension on AppThemeConfig {
       case AppFontStyle.standard:
         return 1.0;
       case AppFontStyle.compact:
-        return 0.9;
+        return 0.94;
       case AppFontStyle.spacious:
-        return 1.1;
+        return 1.08;
       case AppFontStyle.large:
-        return 1.2;
+        return 1.18;
     }
   }
 
@@ -257,11 +333,11 @@ extension AppThemeConfigExtension on AppThemeConfig {
       case AppRadiusStyle.square:
         return 0.0;
       case AppRadiusStyle.slight:
-        return 0.5;
+        return 0.65;
       case AppRadiusStyle.rounded:
-        return 1.5;
+        return 1.35;
       case AppRadiusStyle.circular:
-        return 2.0;
+        return 1.75;
     }
   }
 
@@ -296,27 +372,36 @@ extension AppThemeConfigExtension on AppThemeConfig {
   }
 }
 
-/// ColorScheme 生成器
+/// ColorScheme 生成器（全应用统一入口）。
+///
+/// [ThemeDataBuilder] 与主题设置预览均通过本方法生成 ColorScheme，确保
+/// 默认种子、自定义色与动态色优先级完全一致。
 class ColorSchemeGenerator {
-  /// 生成 ColorScheme
+  ColorSchemeGenerator._();
+
+  /// 生成 ColorScheme。
+  ///
+  /// 优先级：
+  /// - `useCustomColors && primaryColor != null`：以 primaryColor 为种子，
+  ///   并覆盖 secondary/tertiary；
+  /// - `useCustomColors && seedColor != null`：以 seedColor 为种子；
+  /// - 否则优先使用动态色 [dynamicColorScheme]，无动态色时回退到
+  ///   [AppColorPresets.defaultSeed]（钴蓝）。
   static ColorScheme generate({
     required Brightness brightness,
     required AppThemeConfig config,
     ColorScheme? dynamicColorScheme,
   }) {
-    // 如果使用自定义颜色
     if (config.useCustomColors) {
-      // 如果指定了主色，直接使用
       if (config.primaryColor != null) {
-        return _generateCustomColorScheme(
+        return ColorScheme.fromSeed(
+          seedColor: config.primaryColor!,
           brightness: brightness,
-          primaryColor: config.primaryColor!,
-          secondaryColor: config.secondaryColor,
-          tertiaryColor: config.tertiaryColor,
+          secondary: config.secondaryColor,
+          tertiary: config.tertiaryColor,
         );
       }
 
-      // 如果指定了种子色，从种子色生成
       if (config.seedColor != null) {
         return ColorScheme.fromSeed(
           seedColor: config.seedColor!,
@@ -325,42 +410,10 @@ class ColorSchemeGenerator {
       }
     }
 
-    // 使用动态色（壁纸提取的颜色）
     return dynamicColorScheme ??
         ColorScheme.fromSeed(
-          seedColor: Colors.blue,
+          seedColor: AppColorPresets.defaultSeed,
           brightness: brightness,
         );
-  }
-
-  /// 生成自定义 ColorScheme（直接指定颜色）
-  static ColorScheme _generateCustomColorScheme({
-    required Brightness brightness,
-    required Color primaryColor,
-    Color? secondaryColor,
-    Color? tertiaryColor,
-  }) {
-    // 使用 fromSeed 从主色生成完整的 Material 3 色系
-    // 这样可以确保 secondaryContainer 等容器色有丰富的色阶
-    final baseScheme = ColorScheme.fromSeed(
-      seedColor: primaryColor,
-      brightness: brightness,
-    );
-
-    // 如果用户指定了 secondary 或 tertiary，需要覆盖默认值
-    // 但保留其他 Material 3 自动生成的颜色
-    if (secondaryColor == null && tertiaryColor == null) {
-      // 没有自定义 secondary/tertiary，直接使用生成的完整色板
-      return baseScheme;
-    }
-
-    // 有自定义颜色，从 seedColor 生成并覆盖
-    // 注意：fromSeed 会生成完整的色板，我们只需要覆盖指定的颜色
-    return ColorScheme.fromSeed(
-      seedColor: primaryColor,
-      secondary: secondaryColor,
-      tertiary: tertiaryColor,
-      brightness: brightness,
-    );
   }
 }

@@ -7,9 +7,11 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gstore/core/theme/app_theme_config.dart';
 import 'package:gstore/core/theme/theme_utils.dart';
 import 'package:gstore/core/theme/theme_provider.dart';
 import 'package:gstore/core/theme/theme_reveal.dart';
+import 'package:gstore/core/theme/theme_state_store.dart';
 import 'package:gstore/core/theme/theme_data_builder.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
@@ -943,6 +945,16 @@ Future<void> _bootAfterFirstFrame(Stopwatch bootSw) async {
         'stack': stackTrace.toString(),
       });
     }
+    // 首帧可能早于配置初始化：主题存储的首次持久化读取会失败；配置阶段完成后
+    // 补读一次，确保重启恢复主题模式/主题配置（含在线字体选择）。
+    try {
+      ThemeStateStore.instance.initialize();
+    } catch (error, stackTrace) {
+      appLog.error('主题持久化配置补读失败（降级继续）', data: {
+        'error': error.toString(),
+        'stack': stackTrace.toString(),
+      });
+    }
 
     try {
       await registerService();
@@ -1078,8 +1090,37 @@ Future<void> _schedulePostStartupInventoryAndUpdateCheck() async {
 }
 
 /// 应用根 widget：与拆分前 `runApp` 内联的树逐字一致。
-class _AppRoot extends StatelessWidget {
+class _AppRoot extends StatefulWidget {
   const _AppRoot();
+
+  @override
+  State<_AppRoot> createState() => _AppRootState();
+}
+
+class _AppRootState extends State<_AppRoot> {
+  String? _requestedFontId;
+
+  /// 幂等触发本地字体加载（失败只记日志，不阻塞首帧/启动）。
+  void _ensureSelectedFontLoaded(String fontId) {
+    if (_requestedFontId == fontId) return;
+    _requestedFontId = fontId;
+    if (fontId == AppFontCatalog.systemFontId) {
+      // 系统字体无需 FontLoader 注册；仍异步扫描一次本地字体目录（不联网）。
+      unawaited(
+        AppFontManager.instance.initialize().catchError((Object error) {
+          debugPrint('[AppFont] 扫描本地字体失败（已忽略）: $error');
+        }),
+      );
+      return;
+    }
+    unawaited(
+      AppFontManager.instance.ensureFontLoaded(fontId).catchError(
+        (Object error) {
+          debugPrint('[AppFont] 加载字体 $fontId 失败，回退系统字体: $error');
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1088,44 +1129,59 @@ class _AppRoot extends StatelessWidget {
         // 主题状态由 Riverpod 权威管理（themeProvider 常驻，不随 theme 模块
         // 上下线而失效——模块开关只影响 IThemeService 服务绑定/agent 工具）
         final theme = ref.watch(themeProvider);
-        return _ManageSpaceRouter(
-          child: MaterialApp.router(
-            // AppDialogs Snackbar 通道：ScaffoldMessenger 优先于 GetX overlay
-            scaffoldMessengerKey: AppDialogs.scaffoldMessengerKey,
-            routerConfig: appRouter,
-            builder: (context, child) {
-              configStatusBar(context);
-              // 顶部「模块安装中」横幅：覆盖在 Material 之上，不位移/不遮挡
-              // 应用内容（overlay 包 IgnorePointer，触摸穿透）。
-              return ThemeRevealHost(
-                child: RepaintBoundary(
-                  key: ThemeReveal.instance.captureKey,
-                  child: ModuleInstallBanner(
-                    child: Material(
-                      child: SafeArea(
-                        top: false,
-                        bottom: false,
-                        child: child!,
+        _ensureSelectedFontLoaded(theme.config.fontId);
+        return ListenableBuilder(
+          listenable: AppFontManager.instance,
+          builder: (context, _) {
+            return _ManageSpaceRouter(
+              child: MaterialApp.router(
+                // AppDialogs Snackbar 通道：ScaffoldMessenger 优先于 GetX overlay
+                scaffoldMessengerKey: AppDialogs.scaffoldMessengerKey,
+                routerConfig: appRouter,
+                builder: (context, child) {
+                  configStatusBar(context);
+                  // 顶部「模块安装中」横幅：覆盖在 Material 之上，不位移/不遮挡
+                  // 应用内容（overlay 包 IgnorePointer，触摸穿透）。
+                  final paperMode = theme.config.paperTexture;
+                  return ThemeRevealHost(
+                    child: RepaintBoundary(
+                      key: ThemeReveal.instance.captureKey,
+                      child: ModuleInstallBanner(
+                        child: PaperBackdrop(
+                          mode: paperMode,
+                          child: Material(
+                            // 画布纸纹模式下根 Material 必须透明，否则会盖住
+                            // PaperBackdrop 的纸基色与颗粒层。
+                            type: paperMode == AppPaperTexture.canvas
+                                ? MaterialType.transparency
+                                : MaterialType.canvas,
+                            child: SafeArea(
+                              top: false,
+                              bottom: false,
+                              child: child!,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                  );
+                },
+                themeMode: theme.themeModeValue,
+                // 换肤走 ThemeReveal 的圆形揭示：禁用 MaterialApp 内建的
+                // 200ms 主题颜色插值，避免「先淡变到新主题、再播放揭示动画」的
+                // 双重过渡（AnimatedTheme 会逐帧插值整棵树）。
+                themeAnimationDuration: Duration.zero,
+                theme: ThemeDataBuilder.buildLightTheme(
+                  light,
+                  config: theme.config,
                 ),
-              );
-            },
-            themeMode: theme.themeModeValue,
-            // 换肤走 ThemeReveal 的圆形揭示：禁用 MaterialApp 内建的
-            // 200ms 主题颜色插值，避免「先淡变到新主题、再播放揭示动画」的
-            // 双重过渡（AnimatedTheme 会逐帧插值整棵树）。
-            themeAnimationDuration: Duration.zero,
-            theme: ThemeDataBuilder.buildLightTheme(
-              light,
-              config: theme.config,
-            ),
-            darkTheme: ThemeDataBuilder.buildDarkTheme(
-              dark,
-              config: theme.config,
-            ),
-          ),
+                darkTheme: ThemeDataBuilder.buildDarkTheme(
+                  dark,
+                  config: theme.config,
+                ),
+              ),
+            );
+          },
         );
       });
     });

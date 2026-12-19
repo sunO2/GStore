@@ -91,7 +91,6 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
               labelText: 'Tavily API Key（可选）',
               hintText: '留空 = keyless 模式',
               helperText: 'Key 只保存在本机，用于提高配额',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.key),
             ),
           ),
@@ -104,7 +103,6 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: '每日搜索上限',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ),
@@ -115,7 +113,6 @@ class _WebSearchSettingsSheetState extends State<WebSearchSettingsSheet> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: '每日抓取上限',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ),

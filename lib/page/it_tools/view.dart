@@ -6,9 +6,7 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:gstore/core/design/app_components.dart';
-import 'package:gstore/core/design/app_sheet.dart';
-import 'package:gstore/core/design/app_spacing.dart';
+import 'package:gstore/core/design/design_tokens.dart';
 import 'package:gstore/core/service/it_tools_service.dart';
 import 'package:gstore/core/webview/it_tools_webview_policy.dart';
 
@@ -236,19 +234,10 @@ class _ItToolsPageState extends State<ItToolsPage> {
         title: '语言',
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final entry in _availableLocales.entries)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(entry.value),
-                trailing: entry.key == _pageLocale
-                    ? Icon(
-                        TablerIcons.check,
-                        color: Theme.of(sheetContext).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () => Navigator.of(sheetContext).pop(entry.key),
-              ),
+              _buildLocaleTile(sheetContext, entry),
           ],
         ),
       ),
@@ -259,6 +248,39 @@ class _ItToolsPageState extends State<ItToolsPage> {
     if (mounted) {
       setState(() => _pageLocale = picked);
     }
+  }
+
+  Widget _buildLocaleTile(
+    BuildContext sheetContext,
+    MapEntry<String, String> entry,
+  ) {
+    final selected = entry.key == _pageLocale;
+    final theme = Theme.of(sheetContext);
+    return AppSelectionStyle.wrapRow(
+      context: sheetContext,
+      selected: selected,
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          selected: selected,
+          contentPadding: const EdgeInsetsDirectional.only(
+            start: AppSpacing.md,
+            end: AppSpacing.md,
+          ),
+          title: Text(
+            entry.value,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: AppSelectionStyle.foregroundColor(
+                sheetContext,
+                selected: selected,
+              ),
+              fontWeight: selected ? AppTypography.weightMedium : null,
+            ),
+          ),
+          onTap: () => Navigator.of(sheetContext).pop(entry.key),
+        ),
+      ),
+    );
   }
 
   @override

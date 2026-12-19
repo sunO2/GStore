@@ -79,7 +79,7 @@ class AppItemWidget extends StatelessWidget {
                 appName ?? "",
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   fontWeight: AppTypography.weightExtraBold,
                 ),
               )),

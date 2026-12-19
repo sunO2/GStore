@@ -1,7 +1,8 @@
-/// 下载文件打开封装（`gstore/system_intent` 的 `openFile`）。
+/// 下载文件打开/分享封装（`gstore/system_intent` 的 `openFile` / `shareFile`）。
 ///
 /// 通过宿主 `MainActivity` 的 `gstore/system_intent` 通道，以
-/// `Intent.ACTION_VIEW` + `FileProvider` Uri 调起系统默认应用打开已下载文件。
+/// `Intent.ACTION_VIEW` 打开已下载文件，或以 `Intent.ACTION_SEND` +
+/// `FileProvider` Uri 调起系统分享面板。
 /// 空路径 / 平台通道缺失 / 异常一律降级为 `false`，绝不向 UI 抛异常。
 library;
 
@@ -40,6 +41,38 @@ class DownloadFileOpener {
       return ok ?? false;
     } catch (error) {
       debugPrint('[DownloadFileOpener] openFile 失败（降级 false）: $error');
+      return false;
+    }
+  }
+
+  /// 分享本地文件（经 `FileProvider` Uri 调起系统分享面板）。
+  ///
+  /// [mimeType] 为空时按 [path] 扩展名推断，未知扩展名回落
+  /// `application/octet-stream`。返回宿主是否成功调起分享面板。
+  static Future<bool> shareFile(
+    String path, {
+    String? mimeType,
+    String? title,
+    String? subject,
+  }) async {
+    final trimmedPath = path.trim();
+    if (trimmedPath.isEmpty) {
+      debugPrint('[DownloadFileOpener] shareFile 跳过：路径为空');
+      return false;
+    }
+    final resolvedMime = (mimeType != null && mimeType.trim().isNotEmpty)
+        ? mimeType.trim()
+        : mimeTypeForPath(trimmedPath);
+    try {
+      final ok = await channel.invokeMethod<bool>('shareFile', <String, dynamic>{
+        'path': trimmedPath,
+        'mimeType': resolvedMime,
+        'title': title,
+        'subject': subject,
+      });
+      return ok ?? false;
+    } catch (error) {
+      debugPrint('[DownloadFileOpener] shareFile 失败（降级 false）: $error');
       return false;
     }
   }

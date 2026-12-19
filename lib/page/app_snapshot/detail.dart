@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/design/app_spacing.dart';
+import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/snapshot/snapshot_diff_engine.dart';
 import 'package:gstore/core/snapshot/snapshot_models.dart';
 import 'package:gstore/page/app_snapshot/compare.dart';
@@ -49,14 +50,14 @@ class AppSnapshotDetailPage extends StatelessWidget {
           _structureSection(p),
           _signatureSection(p),
           _permissionSection(p),
-          _componentSection(p),
+          _componentSection(context, p),
           _nativeSection(p),
           _dexSection(p),
           _assetsSection(p),
           _arscSection(p),
           _featureSection(p),
           _metaSection(p),
-          _ruleHitSection(p),
+          _ruleHitSection(context, p),
         ],
       ),
     );
@@ -281,7 +282,8 @@ class AppSnapshotDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _componentSection(SnapshotPayload p) {
+  Widget _componentSection(BuildContext context, SnapshotPayload p) {
+    final textTheme = Theme.of(context).textTheme;
     final byKind = <String, List<SnapshotComponent>>{};
     for (final c in p.components) {
       byKind.putIfAbsent(c.kind, () => []).add(c);
@@ -300,7 +302,8 @@ class AppSnapshotDetailPage extends StatelessWidget {
                 for (final entry in byKind.entries) ...[
                   Text(
                     entry.key,
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                    style: textTheme.labelMedium
+                        ?.copyWith(fontWeight: AppTypography.weightSemiBold),
                   ),
                   for (final c in entry.value)
                     SnapshotTextRow(
@@ -460,7 +463,8 @@ class AppSnapshotDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _ruleHitSection(SnapshotPayload p) {
+  Widget _ruleHitSection(BuildContext context, SnapshotPayload p) {
+    final textTheme = Theme.of(context).textTheme;
     final groups = <String, List<SnapshotRuleHit>>{
       '原生库': p.nativeHits,
       'DEX': p.dexHits,
@@ -483,8 +487,8 @@ class AppSnapshotDetailPage extends StatelessWidget {
                   if (g.value.isNotEmpty) ...[
                     Text(
                       '${g.key}（${g.value.length}）',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w600, fontSize: 12),
+                      style: textTheme.labelMedium
+                          ?.copyWith(fontWeight: AppTypography.weightSemiBold),
                     ),
                     Wrap(
                       children: [

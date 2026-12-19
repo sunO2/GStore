@@ -10,6 +10,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:gstore/core/core.dart';
+import 'package:gstore/core/design/app_borders.dart';
 import 'package:gstore/core/rust/ModuleBootstrap.dart';
 import 'package:gstore/core/rust/QrRustDecoder.dart';
 import 'package:path_provider/path_provider.dart';
@@ -342,7 +343,8 @@ class _QrToolPageState extends State<QrToolPage> {
                               Theme.of(context).textTheme.bodyMedium?.copyWith(
                                     color: colorScheme.outline,
                                   ),
-                          border: const OutlineInputBorder(
+                          border: AppBorders.inputBorder(
+                            context,
                             borderRadius: AppRadius.allLG,
                           ),
                         ),
@@ -590,7 +592,7 @@ class _QrToolPageState extends State<QrToolPage> {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow,
+        color: colorScheme.surfaceCard,
         borderRadius: AppRadius.allLG,
         border: Border.all(color: colorScheme.borderLight),
       ),
@@ -655,7 +657,7 @@ class _QrToolPageState extends State<QrToolPage> {
       width: 240,
       height: 240,
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest,
+        color: colorScheme.surfaceRaised,
         borderRadius: AppRadius.allLG,
       ),
       child: Column(
@@ -693,6 +695,7 @@ class _QrToolPageState extends State<QrToolPage> {
           data: _text,
           version: QrVersions.auto,
           size: 240,
+          // 二维码需要浅色底才能被识别扫描：功能必需，非主题配色
           backgroundColor: Colors.white,
         ),
       ),
@@ -759,6 +762,7 @@ class _QrToolPageState extends State<QrToolPage> {
     const rect = Rect.fromLTWH(0, 0, _qrSaveSize, _qrSaveSize);
     canvas.drawRRect(
       RRect.fromRectAndRadius(rect, const Radius.circular(_qrSaveRadius)),
+      // 保存 PNG 的二维码白底：需保持高对比黑白，非主题配色
       Paint()..color = Colors.white,
     );
     canvas.translate(_qrSavePadding, _qrSavePadding);
@@ -906,7 +910,7 @@ class _QrModulePhaseChipState extends ConsumerState<_QrModulePhaseChip> {
       case ModuleBootstrapPhase.failed:
         return _buildChip(
           context,
-          background: scheme.surfaceContainerHighest,
+          background: scheme.surfaceRaised,
           foreground: scheme.outline,
           leading: Icon(
             TablerIcons.alert_circle,
@@ -920,7 +924,7 @@ class _QrModulePhaseChipState extends ConsumerState<_QrModulePhaseChip> {
       case ModuleBootstrapPhase.initializing:
         return _buildChip(
           context,
-          background: scheme.surfaceContainerHighest,
+          background: scheme.surfaceRaised,
           foreground: scheme.onSurfaceVariant,
           leading: const AppLoading(size: AppLoadingSize.small),
           label: '准备中',

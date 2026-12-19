@@ -159,7 +159,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     final notice = tester.widget<Text>(find.text('未找到备份'));
-    expect(notice.style?.color, AppColors.error);
+    expect(
+      notice.style?.color,
+      Theme.of(tester.element(find.text('未找到备份'))).colorScheme.error,
+    );
     expect(find.byIcon(TablerIcons.alert_circle_filled), findsOneWidget);
     expect(find.text('关闭'), findsOneWidget);
     expect(find.text('重试'), findsNothing);
@@ -190,7 +193,12 @@ void main() {
     // 阶段1 失败：✗ + 红色错误日志 + 重试/关闭
     expect(find.byIcon(TablerIcons.alert_circle_filled), findsOneWidget);
     final errorLog = tester.widget<Text>(find.textContaining('连接超时'));
-    expect(errorLog.style?.color, AppColors.error);
+    expect(
+      errorLog.style?.color,
+      Theme.of(tester.element(find.textContaining('连接超时')))
+          .colorScheme
+          .error,
+    );
     expect(find.text('重试'), findsOneWidget);
     expect(find.text('关闭'), findsOneWidget);
 

@@ -633,7 +633,6 @@ class _ControlSectionState extends ConsumerState<_ControlSection> {
         decoration: const InputDecoration(
           labelText: '包名 / pid',
           isDense: true,
-          border: OutlineInputBorder(),
         ),
       ),
       const SizedBox(height: AppSpacing.sm),
@@ -1228,7 +1227,7 @@ class _ControlSectionState extends ConsumerState<_ControlSection> {
       width: double.infinity,
       padding: AppSpacing.horizontalMD_verticalSM,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
+        color: theme.colorScheme.surfaceRaised,
         borderRadius: AppRadius.allSM,
       ),
       child: Text(
@@ -1281,7 +1280,6 @@ class _ControlSectionState extends ConsumerState<_ControlSection> {
       decoration: InputDecoration(
         labelText: label,
         isDense: true,
-        border: const OutlineInputBorder(),
       ),
       items: [
         for (final item in items)
@@ -1420,7 +1418,6 @@ class _AutoEntrySheetState extends State<_AutoEntrySheet> {
               labelText: '包名',
               hintText: 'com.example.app',
               isDense: true,
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -1432,7 +1429,6 @@ class _AutoEntrySheetState extends State<_AutoEntrySheet> {
             decoration: const InputDecoration(
               labelText: '名称（可选，缺省用包名）',
               isDense: true,
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -1595,7 +1591,6 @@ Widget _levelDropdown({
     decoration: InputDecoration(
       labelText: label,
       isDense: true,
-      border: const OutlineInputBorder(),
     ),
     items: [
       for (final option in options)

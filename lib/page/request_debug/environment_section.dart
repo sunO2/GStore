@@ -237,55 +237,76 @@ class _RequestDebugEnvironmentSectionState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isActive = _facade.store.activeEnvironmentId == environment.id;
-    return ListTile(
-      key: Key('request-debug-environment-${environment.id}'),
-      leading: IconButton(
-        key: Key('request-debug-environment-active-${environment.id}'),
-        tooltip: isActive ? '取消当前环境' : '设为当前环境',
-        icon: Icon(
-          isActive ? TablerIcons.circle_check : TablerIcons.circle,
-          color: isActive ? scheme.primary : scheme.onSurfaceVariant,
+    final foreground = AppSelectionStyle.foregroundColor(
+      context,
+      selected: isActive,
+      fallback: scheme.onSurface,
+    );
+    return AppSelectionStyle.wrapRow(
+      context: context,
+      selected: isActive,
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          key: Key('request-debug-environment-${environment.id}'),
+          selected: isActive,
+          leading: IconButton(
+            key: Key('request-debug-environment-active-${environment.id}'),
+            tooltip: isActive ? '取消当前环境' : '设为当前环境',
+            icon: Icon(
+              isActive ? TablerIcons.circle_dot : TablerIcons.circle,
+              color: isActive ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            onPressed: () => _toggleActive(environment),
+          ),
+          title: Text(
+            environment.name,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: foreground,
+              fontWeight: isActive
+                  ? AppTypography.weightSemiBold
+                  : AppTypography.weightRegular,
+            ),
+          ),
+          subtitle: Text(
+            '${environment.vars.length} 个变量${isActive ? ' · 当前环境' : ''}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: isActive ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
+          onTap: () => _openEditor(environment),
+          trailing: PopupMenuButton<String>(
+            key: Key('request-debug-environment-menu-${environment.id}'),
+            icon: const Icon(TablerIcons.dots),
+            onSelected: (value) {
+              switch (value) {
+                case 'edit':
+                  _openEditor(environment);
+                case 'duplicate':
+                  _duplicateEnvironment(environment);
+                case 'delete':
+                  _delete(environment);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                key: Key('request-debug-environment-edit-${environment.id}'),
+                value: 'edit',
+                child: const Text('编辑'),
+              ),
+              PopupMenuItem<String>(
+                key: Key('request-debug-environment-duplicate-${environment.id}'),
+                value: 'duplicate',
+                child: const Text('复制环境'),
+              ),
+              PopupMenuItem<String>(
+                key: Key('request-debug-environment-delete-${environment.id}'),
+                value: 'delete',
+                child: const Text('删除'),
+              ),
+            ],
+          ),
         ),
-        onPressed: () => _toggleActive(environment),
-      ),
-      title: Text(environment.name),
-      subtitle: Text(
-        '${environment.vars.length} 个变量${isActive ? ' · 当前环境' : ''}',
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: isActive ? scheme.primary : scheme.onSurfaceVariant,
-        ),
-      ),
-      onTap: () => _openEditor(environment),
-      trailing: PopupMenuButton<String>(
-        key: Key('request-debug-environment-menu-${environment.id}'),
-        icon: const Icon(TablerIcons.dots),
-        onSelected: (value) {
-          switch (value) {
-            case 'edit':
-              _openEditor(environment);
-            case 'duplicate':
-              _duplicateEnvironment(environment);
-            case 'delete':
-              _delete(environment);
-          }
-        },
-        itemBuilder: (_) => [
-          PopupMenuItem<String>(
-            key: Key('request-debug-environment-edit-${environment.id}'),
-            value: 'edit',
-            child: const Text('编辑'),
-          ),
-          PopupMenuItem<String>(
-            key: Key('request-debug-environment-duplicate-${environment.id}'),
-            value: 'duplicate',
-            child: const Text('复制环境'),
-          ),
-          PopupMenuItem<String>(
-            key: Key('request-debug-environment-delete-${environment.id}'),
-            value: 'delete',
-            child: const Text('删除'),
-          ),
-        ],
       ),
     );
   }
@@ -446,7 +467,6 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
             decoration: const InputDecoration(
               labelText: '环境名称',
               hintText: 'dev / staging / prod …',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -537,7 +557,6 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
             controller: row.key,
             decoration: const InputDecoration(
               labelText: '键',
-              border: OutlineInputBorder(),
             ),
           );
           final valueField = TextField(
@@ -545,7 +564,6 @@ class _EnvironmentEditorSheetState extends State<_EnvironmentEditorSheet> {
             controller: row.value,
             decoration: const InputDecoration(
               labelText: '值',
-              border: OutlineInputBorder(),
             ),
           );
           final secretButton = IconButton(

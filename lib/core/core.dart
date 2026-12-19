@@ -57,6 +57,8 @@ export 'package:gstore/core/error/ErrorHandler.dart';
 export 'package:gstore/core/security/UrlValidator.dart';
 
 // 主题控制
+export 'package:gstore/core/theme/app_font_catalog.dart';
+export 'package:gstore/core/theme/app_font_manager.dart';
 export 'package:gstore/core/theme/theme_controller.dart';
 
 // 缓存管理

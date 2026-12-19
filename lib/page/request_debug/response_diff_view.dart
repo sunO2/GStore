@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:gstore/core/design/app_dialogs.dart';
+import 'package:gstore/core/design/app_motion.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
@@ -136,8 +137,8 @@ class _ResponseDiffViewState extends State<ResponseDiffView> {
     );
     _scrollController.animateTo(
       target,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
+      duration: AppMotion.fast,
+      curve: AppMotion.standard,
     );
   }
 

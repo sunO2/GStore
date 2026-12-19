@@ -122,10 +122,10 @@ class _BackupPageState extends State<BackupPage> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(
+              Icon(
                 TablerIcons.alert_circle,
                 size: AppTypography.iconXXXL,
-                color: AppColors.error,
+                color: Theme.of(context).colorScheme.error,
               ),
               const SizedBox(height: AppSpacing.lg),
               Text(
@@ -580,7 +580,7 @@ class _BackupPageState extends State<BackupPage> {
                               : Theme.of(context).colorScheme.outlineVariant,
                         ),
                   ),
-                  trailing: _buildStatusIndicator(status),
+                  trailing: _buildStatusIndicator(context, status),
                   onTap: () async {
                     final result = await context.push<bool>(AppRoute.webdavConfig);
                     if (result == true) {
@@ -633,25 +633,31 @@ class _BackupPageState extends State<BackupPage> {
   }
 
   /// 构建状态指示器
-  Widget _buildStatusIndicator(WebDavConnectionStatus status) {
+  Widget _buildStatusIndicator(
+    BuildContext context,
+    WebDavConnectionStatus status,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusColors = theme.statusColors;
     Color color;
     double size;
 
     switch (status) {
       case WebDavConnectionStatus.notConfigured:
-        color = AppColors.grey400;
+        color = scheme.outline;
         size = 8;
         break;
       case WebDavConnectionStatus.connected:
-        color = AppColors.success;
+        color = statusColors.success;
         size = 8;
         break;
       case WebDavConnectionStatus.failed:
-        color = AppColors.error;
+        color = scheme.error;
         size = 8;
         break;
       case WebDavConnectionStatus.testing:
-        color = AppColors.info;
+        color = statusColors.info;
         size = 12;
         break;
     }
@@ -659,7 +665,7 @@ class _BackupPageState extends State<BackupPage> {
     if (status == WebDavConnectionStatus.testing) {
       return AppLoading(
         size: AppLoadingSize.small,
-        color: AppColors.info,
+        color: statusColors.info,
       );
     }
 

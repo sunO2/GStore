@@ -456,12 +456,12 @@ class _ApkEntryPreviewPageState extends State<ApkEntryPreviewPage> {
           const SizedBox(height: AppSpacing.sm),
           Text(
             'ABCDEFG abcdefg 0123456789',
-            style: TextStyle(fontFamily: family, fontSize: 22),
+            style: theme.textTheme.headlineLarge?.copyWith(fontFamily: family),
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
             '中文字体预览：应用文件浏览器 快照对比 原生库',
-            style: TextStyle(fontFamily: family, fontSize: 18),
+            style: theme.textTheme.headlineMedium?.copyWith(fontFamily: family),
           ),
         ],
       ),
@@ -1086,7 +1086,6 @@ class _CertPasswordSheetState extends State<_CertPasswordSheet> {
         textInputAction: TextInputAction.done,
         decoration: const InputDecoration(
           labelText: '密码',
-          border: OutlineInputBorder(),
         ),
         onSubmitted: (_) => _confirm(),
       ),

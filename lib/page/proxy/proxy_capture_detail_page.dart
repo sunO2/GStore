@@ -36,6 +36,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
@@ -582,7 +583,7 @@ class _UndecryptedNotice extends StatelessWidget {
       ),
       padding: AppSpacing.horizontalMD_verticalSM,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
       ),
       child: Column(
@@ -1127,7 +1128,7 @@ class _CollapsibleSectionState extends State<_CollapsibleSection> {
       key: Key('section_${widget.sectionKey}'),
       margin: AppSpacing.onlyBottomMD,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceCard,
         borderRadius: AppRadius.allMD,
       ),
       child: Column(
@@ -1647,7 +1648,7 @@ class _BodyBlockState extends State<_BodyBlock> {
             key: Key('body_truncated_${widget.id}'),
             padding: AppSpacing.horizontalSM_verticalXS,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
+              color: scheme.surfaceRaised,
               borderRadius: AppRadius.allSM,
             ),
             child: Column(
@@ -1704,7 +1705,6 @@ class _BodyBlockState extends State<_BodyBlock> {
                 size: AppTypography.iconMD,
                 color: scheme.onSurfaceVariant,
               ),
-              border: const OutlineInputBorder(),
             ),
             onChanged: _onSearchChanged,
           ),

@@ -380,8 +380,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
         if (next <= current + 0.5) break;
         await controller.animateTo(
           next,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
         );
         if (!mounted) return;
         await WidgetsBinding.instance.endOfFrame;
@@ -402,8 +402,8 @@ class AgentChatListViewState extends State<AgentChatListView> {
     if (anchorContext == null) return;
     await Scrollable.ensureVisible(
       anchorContext,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.medium,
+      curve: AppMotion.standard,
       alignment: 0.05,
     );
   }
@@ -1193,8 +1193,8 @@ class _TurnTimelineState extends State<_TurnTimeline> {
             const SizedBox(width: 4),
             AnimatedRotation(
               turns: expanded ? 0.5 : 0,
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
+              duration: AppMotion.fast,
+              curve: AppMotion.standard,
               child: Icon(
                 TablerIcons.chevron_down,
                 size: 14,
@@ -1211,8 +1211,8 @@ class _TurnTimelineState extends State<_TurnTimeline> {
       children: [
         summary,
         AnimatedSize(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
           alignment: Alignment.topCenter,
           clipBehavior: Clip.hardEdge,
           child: expanded
@@ -1374,7 +1374,7 @@ class _TurnTimelineState extends State<_TurnTimeline> {
       decoration: BoxDecoration(
         color: pending
             ? scheme.primaryContainer.withValues(alpha: 0.6)
-            : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+            : scheme.surfaceRaised,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: pending ? scheme.primary : scheme.outlineVariant,

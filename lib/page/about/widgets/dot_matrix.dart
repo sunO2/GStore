@@ -177,6 +177,9 @@ class _DotMatrixState extends State<DotMatrix>
   double _radius = 0;
   double _maxDist = 1;
 
+  // 品牌点阵装饰的初始占位色（黑/透明）；首帧依赖后会在
+  // didChangeDependencies 中按主题注入 onSurface / primary / primary α
+  // 作为实际墨色、强调色与光晕，故此处常量仅作安全默认值，属品牌装饰例外。
   Color _ink = const Color(0xFF000000);
   Color _hi = const Color(0xFF000000);
   Color _glow = const Color(0x00000000);

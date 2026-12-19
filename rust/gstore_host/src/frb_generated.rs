@@ -12609,6 +12609,10 @@ impl SseDecode for crate::bridge::DownloadStartRequest {
         let mut var_expectedSha256 = <Option<String>>::sse_decode(deserializer);
         let mut var_installAfterDownload = <bool>::sse_decode(deserializer);
         let mut var_headers = <std::collections::HashMap<String, String>>::sse_decode(deserializer);
+        let mut var_priority = <i32>::sse_decode(deserializer);
+        let mut var_connections = <Option<u32>>::sse_decode(deserializer);
+        let mut var_conflict = <String>::sse_decode(deserializer);
+        let mut var_strictDedup = <bool>::sse_decode(deserializer);
         return crate::bridge::DownloadStartRequest {
             app_id: var_appId,
             app_name: var_appName,
@@ -12623,6 +12627,10 @@ impl SseDecode for crate::bridge::DownloadStartRequest {
             expected_sha256: var_expectedSha256,
             install_after_download: var_installAfterDownload,
             headers: var_headers,
+            priority: var_priority,
+            connections: var_connections,
+            conflict: var_conflict,
+            strict_dedup: var_strictDedup,
         };
     }
 }
@@ -13567,6 +13575,17 @@ impl SseDecode for Option<crate::bridge::ScriptVersionOptions> {
             return Some(<crate::bridge::ScriptVersionOptions>::sse_decode(
                 deserializer,
             ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<u32>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -15536,6 +15555,10 @@ impl flutter_rust_bridge::IntoDart for crate::bridge::DownloadStartRequest {
             self.expected_sha256.into_into_dart().into_dart(),
             self.install_after_download.into_into_dart().into_dart(),
             self.headers.into_into_dart().into_dart(),
+            self.priority.into_into_dart().into_dart(),
+            self.connections.into_into_dart().into_dart(),
+            self.conflict.into_into_dart().into_dart(),
+            self.strict_dedup.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -17165,6 +17188,10 @@ impl SseEncode for crate::bridge::DownloadStartRequest {
         <Option<String>>::sse_encode(self.expected_sha256, serializer);
         <bool>::sse_encode(self.install_after_download, serializer);
         <std::collections::HashMap<String, String>>::sse_encode(self.headers, serializer);
+        <i32>::sse_encode(self.priority, serializer);
+        <Option<u32>>::sse_encode(self.connections, serializer);
+        <String>::sse_encode(self.conflict, serializer);
+        <bool>::sse_encode(self.strict_dedup, serializer);
     }
 }
 
@@ -17844,6 +17871,16 @@ impl SseEncode for Option<crate::bridge::ScriptVersionOptions> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::bridge::ScriptVersionOptions>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <u32>::sse_encode(value, serializer);
         }
     }
 }

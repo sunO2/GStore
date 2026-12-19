@@ -339,7 +339,6 @@ class _BatteryStatsPageState extends State<BatteryStatsPage> {
             decoration: const InputDecoration(
               labelText: '会话',
               isDense: true,
-              border: OutlineInputBorder(),
             ),
             items: [
               for (final session in sessions)

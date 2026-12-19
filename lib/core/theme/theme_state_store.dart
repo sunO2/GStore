@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:gstore/core/config/config_registry.dart';
 import 'package:gstore/core/config/config_service.dart';
+import 'package:gstore/core/theme/app_font_catalog.dart';
 import 'package:gstore/core/theme/app_theme_config.dart';
 import 'package:gstore/core/theme/theme_config_normalizer.dart';
 
@@ -64,33 +65,73 @@ class ThemeStateStore {
   /// 时落地，避免晚到的初值覆盖更新的写入。
   int _stateGeneration = 0;
 
-  /// 幂等初始化：读取持久化初值并订阅 ConfigService 变化。
+  /// 是否已成功完成持久化初值加载（或已有更新写入替代初值）。
+  bool _persistedLoaded = false;
+  bool _persistedLoadInFlight = false;
+  bool _persistedReloadRequested = false;
+  int _storeEpoch = 0;
+
+  /// 幂等初始化：订阅 ConfigService 变化并读取持久化初值。
+  ///
+  /// 首帧阶段可能早于 Core/Config 初始化，读取会失败并保持默认状态；
+  /// 配置初始化完成后再次调用 [initialize] 会补读尚未加载的持久化初值。
   void initialize() {
-    if (_initialized || _disposed) return;
+    if (_disposed) return;
+    final first = !_initialized;
     _initialized = true;
-    _loadPersisted();
-    _configSub = ConfigService.instance.onChange.listen(
-      _onConfigChange,
-      onError: (Object error, StackTrace stackTrace) {
-        debugPrint('ThemeStateStore: 配置变更订阅异常: $error');
-      },
-    );
+    if (first) {
+      _configSub = ConfigService.instance.onChange.listen(
+        _onConfigChange,
+        onError: (Object error, StackTrace stackTrace) {
+          debugPrint('ThemeStateStore: 配置变更订阅异常: $error');
+        },
+      );
+    }
+    if (_persistedLoaded) return;
+    if (_persistedLoadInFlight) {
+      // 已有读请求在途：标记待重试，避免配置刚就绪时的在途失败被丢掉。
+      _persistedReloadRequested = true;
+      return;
+    }
+    unawaited(_loadPersisted());
   }
 
-  /// 读取持久化主题初值；失败时保持默认状态。
+  /// 读取持久化主题初值；配置系统未就绪时保持默认，等待后续重试。
   Future<void> _loadPersisted() async {
+    if (_disposed || _persistedLoaded || _persistedLoadInFlight) return;
+    _persistedLoadInFlight = true;
+    final epoch = _storeEpoch;
     final generation = _stateGeneration;
     try {
       final service = ConfigService.instance;
       final modeValue = await service.getRaw(ConfigKeys.themeMode);
       final configValue = await service.getRaw(ConfigKeys.themeConfig);
-      if (generation != _stateGeneration) return;
+      if (_disposed || epoch != _storeEpoch) return;
+      if (generation != _stateGeneration) {
+        // 加载期间已有更新写入落地，保留新状态并停止初值加载。
+        _persistedLoaded = true;
+        return;
+      }
 
+      _persistedLoaded = true;
       _applyMode(_modeFromValue(modeValue));
       _applyConfig(ThemeConfigNormalizer.parse(configValue));
     } catch (error) {
-      // 读取失败保持默认（配置系统可能尚未就绪）。
-      debugPrint('ThemeStateStore: 读取持久化主题失败: $error');
+      if (_disposed || epoch != _storeEpoch) return;
+      if (generation != _stateGeneration) {
+        _persistedLoaded = true;
+        return;
+      }
+      debugPrint('ThemeStateStore: 读取持久化主题失败（等待配置就绪后重试）: $error');
+    } finally {
+      if (epoch == _storeEpoch) {
+        _persistedLoadInFlight = false;
+        final reload = _persistedReloadRequested;
+        _persistedReloadRequested = false;
+        if (reload && !_disposed && !_persistedLoaded) {
+          unawaited(_loadPersisted());
+        }
+      }
     }
   }
 
@@ -216,8 +257,10 @@ class ThemeStateStore {
         secondaryColor: secondaryColor,
         tertiaryColor: tertiaryColor,
         fontStyle: current.fontStyle,
+        fontId: current.fontId,
         radiusStyle: current.radiusStyle,
         borderStyle: current.borderStyle,
+        paperTexture: current.paperTexture,
       ),
     );
   }
@@ -225,6 +268,12 @@ class ThemeStateStore {
   /// 设置字体风格。
   Future<void> setFontStyle(AppFontStyle style) async {
     await setThemeConfig(state.value.config.copyWith(fontStyle: style));
+  }
+
+  /// 设置字体家族（未知 id 归一化为系统默认）。
+  Future<void> setFontId(String fontId) async {
+    final normalized = AppFontCatalog.byId(fontId).id;
+    await setThemeConfig(state.value.config.copyWith(fontId: normalized));
   }
 
   /// 设置圆角风格。
@@ -235,6 +284,11 @@ class ThemeStateStore {
   /// 设置边框风格。
   Future<void> setBorderStyle(AppBorderStyle style) async {
     await setThemeConfig(state.value.config.copyWith(borderStyle: style));
+  }
+
+  /// 设置纸张纹理模式。
+  Future<void> setPaperTexture(AppPaperTexture texture) async {
+    await setThemeConfig(state.value.config.copyWith(paperTexture: texture));
   }
 
   /// 切换是否使用自定义颜色。
@@ -289,8 +343,12 @@ class ThemeStateStore {
 
   /// 测试重置：取消订阅、清空世代与状态，但不销毁 ValueNotifier。
   void resetForTest() {
+    _storeEpoch++;
     _configSub?.cancel();
     _configSub = null;
+    _persistedLoaded = false;
+    _persistedLoadInFlight = false;
+    _persistedReloadRequested = false;
     _initialized = false;
     _disposed = false;
     _stateGeneration = 0;
@@ -300,8 +358,12 @@ class ThemeStateStore {
   /// 释放订阅（单例本身保持存活，ValueNotifier 不关闭）。
   void dispose() {
     _disposed = true;
+    _storeEpoch++;
     _configSub?.cancel();
     _configSub = null;
+    _persistedLoaded = false;
+    _persistedLoadInFlight = false;
+    _persistedReloadRequested = false;
     _initialized = false;
   }
 }

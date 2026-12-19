@@ -42,9 +42,12 @@ bool hasUnclosedCodeBlock(String text, {bool inFence = false}) {
 }
 
 /// 代码块 compact ↔ full 切换动画时长。
+///
+/// 测试 `agent_markdown_stream_test` 断言精确 170ms + `Curves.easeOutCubic`，
+/// 属于需保留精确时序的动画，暂不替换为 [AppMotion] 令牌。
 const Duration _kCodeTransitionDuration = Duration(milliseconds: 170);
 
-/// 代码块 compact ↔ full 切换动画曲线。
+/// 代码块 compact ↔ full 切换动画曲线（同上，随测试精确断言保留）。
 const Curve _kCodeTransitionCurve = Curves.easeOutCubic;
 
 /// 测试接缝：流式期间稳定块 `MarkdownBody` 实际构建次数（缓存命中不增加）。
@@ -394,7 +397,7 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
           fit: BoxFit.fitWidth,
           placeholder: (context, url) => Container(
             height: 120,
-            color: scheme.surfaceContainerHighest,
+            color: scheme.surfaceRaised,
             child: const Center(
               child: SizedBox(
                 width: 24,
@@ -405,7 +408,7 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
           ),
           errorWidget: (context, url, error) => Container(
             height: 80,
-            color: scheme.surfaceContainerHighest,
+            color: scheme.surfaceRaised,
             child: const Icon(TablerIcons.photo_off),
           ),
         ),
@@ -426,6 +429,7 @@ class _AgentMarkdownMessageState extends State<AgentMarkdownMessage> {
   /// 图片全屏预览
   void _previewImage(BuildContext context, Uri uri) {
     // 全屏图片预览固定使用深色遮罩/背景，保证任意主题下图片对比度。
+    // 合理例外：固定深色媒体查看器底色不随主题切换，遮罩白色 loading/图标同理。
     AppDialogs.showFullscreenPreview<void>(
       context: context,
       barrierColor: Colors.black87,
@@ -576,7 +580,8 @@ class _CompactCodeBlock extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        // 代码块专用等宽文本底：使用 L2 浮起色，保持与正文层级区分。
+        color: scheme.surfaceRaised.withValues(alpha: 0.5),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
@@ -657,9 +662,10 @@ class _StyledTableBuilder extends MarkdownElementBuilder {
               decoration: BoxDecoration(
                 color: r == 0
                     ? scheme.primaryContainer.withAlpha(80)
+                    // 斑马纹：偶数行透明透出底层（纯常量例外）；奇数行走 L2 浮起色。
                     : (r.isEven
                           ? Colors.transparent
-                          : scheme.surfaceContainerHighest.withAlpha(50)),
+                          : scheme.surfaceRaised.withAlpha(50)),
               ),
               children: [
                 for (var c = 0; c < colCount; c++)

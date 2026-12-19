@@ -2,6 +2,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 
@@ -55,7 +56,7 @@ class A2uiSurfaceShell extends StatelessWidget {
     return Container(
       margin: margin,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLowest,
+        color: scheme.surfaceCard,
         borderRadius: BorderRadius.circular(AppRadius.radiusCard),
         border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
       ),
@@ -183,7 +184,7 @@ class A2uiSurfaceTheme extends StatelessWidget {
         cardTheme: CardThemeData(
           elevation: 0,
           margin: EdgeInsets.zero,
-          color: scheme.surfaceContainerLow,
+          color: scheme.surfaceRaised,
           shape: RoundedRectangleBorder(borderRadius: radius),
           clipBehavior: Clip.antiAlias,
         ),

@@ -146,7 +146,7 @@ class _DiscoverySearchFieldState extends State<DiscoverySearchField> {
             ),
             filled: true,
             // 半透明填充（透出磨砂质感，随主题变化）
-            fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.65),
+            fillColor: scheme.inputFill.withValues(alpha: 0.65),
             contentPadding: AppSpacing.allMD,
           ),
         ),

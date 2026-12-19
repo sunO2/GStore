@@ -119,58 +119,76 @@ class _AgentModelPickerSheetState extends State<_AgentModelPickerSheet> {
         ? 'Gemini'
         : 'OpenAI 兼容';
 
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      enabled: !_saving,
-      onTap: () => _select(model),
-      leading: CircleAvatar(
-        backgroundColor: selected ? scheme.primary : scheme.primaryContainer,
-        child: Icon(
-          model.provider == AgentLlmProvider.google
-              ? TablerIcons.sparkles
-              : TablerIcons.cloud,
-          color: selected ? scheme.onPrimary : scheme.onPrimaryContainer,
-        ),
-      ),
-      title: Row(
-        children: [
-          Expanded(
-            child: Text(
-              model.displayName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: AppTypography.weightSemiBold,
-              ),
-            ),
-          ),
-          if (selected)
-            Container(
-              padding: AppSpacing.horizontalXS_verticalXS,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Text(
-                '使用中',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onPrimary,
+    return Semantics(
+      selected: selected,
+      child: AppSelectionStyle.wrapRow(
+        context: context,
+        selected: selected,
+        child: SizedBox(
+          width: double.infinity,
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              contentPadding: AppSpacing.onlyHorizontalSM,
+              enabled: !_saving,
+              onTap: () => _select(model),
+              leading: CircleAvatar(
+                backgroundColor:
+                    selected ? scheme.primary : scheme.primaryContainer,
+                child: Icon(
+                  model.provider == AgentLlmProvider.google
+                      ? TablerIcons.sparkles
+                      : TablerIcons.cloud,
+                  color: selected ? scheme.onPrimary : scheme.onPrimaryContainer,
                 ),
               ),
+              title: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      model.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: AppSelectionStyle.foregroundColor(
+                          context,
+                          selected: selected,
+                        ),
+                        fontWeight: AppTypography.weightSemiBold,
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Container(
+                      padding: AppSpacing.horizontalXS_verticalXS,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                      ),
+                      child: Text(
+                        '使用中',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              subtitle: Text(
+                '${model.effectiveModel} · $providerLabel',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              trailing: selected
+                  ? null
+                  : const Icon(TablerIcons.chevron_right),
             ),
-        ],
-      ),
-      subtitle: Text(
-        '${model.effectiveModel} · $providerLabel',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: scheme.onSurfaceVariant,
+          ),
         ),
       ),
-      trailing: selected
-          ? Icon(TablerIcons.circle_check_filled, color: scheme.primary)
-          : const Icon(TablerIcons.chevron_right),
     );
   }
 }

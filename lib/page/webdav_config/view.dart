@@ -152,7 +152,6 @@ class _WebDavConfigPageState extends ConsumerState<WebDavConfigPage> {
               labelText: '服务器地址',
               hintText: 'example.com/dav',
               prefixIcon: Icon(TablerIcons.server),
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -163,7 +162,6 @@ class _WebDavConfigPageState extends ConsumerState<WebDavConfigPage> {
               labelText: '用户名',
               hintText: '请输入用户名',
               prefixIcon: Icon(TablerIcons.user_filled),
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -175,7 +173,6 @@ class _WebDavConfigPageState extends ConsumerState<WebDavConfigPage> {
               labelText: '密码',
               hintText: '请输入密码',
               prefixIcon: const Icon(TablerIcons.lock),
-              border: const OutlineInputBorder(),
               suffixIcon: IconButton(
                 icon: Icon(
                   ui.obscurePassword ? TablerIcons.eye_off : TablerIcons.eye,
@@ -194,7 +191,6 @@ class _WebDavConfigPageState extends ConsumerState<WebDavConfigPage> {
               labelText: '备份路径',
               hintText: '/GStore',
               prefixIcon: Icon(TablerIcons.folder_filled),
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),

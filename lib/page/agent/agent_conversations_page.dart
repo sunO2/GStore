@@ -875,7 +875,7 @@ class _AgentConversationDetailPageState
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
       ),
       child: Column(
@@ -939,7 +939,7 @@ class _AgentConversationDetailPageState
     final label = conversationMessageRoleLabel(message);
     final background = isUser
         ? scheme.primaryContainer
-        : (isTool ? scheme.surfaceContainerHighest : scheme.surfaceContainer);
+        : (isTool ? scheme.surfaceRaised : scheme.surfaceCard);
     final foreground = isUser
         ? scheme.onPrimaryContainer
         : scheme.onSurfaceVariant;

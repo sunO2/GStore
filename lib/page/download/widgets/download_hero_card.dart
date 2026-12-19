@@ -4,8 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/design/app_borders.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_radius.dart';
-import 'package:gstore/core/design/app_shadows.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/page/download/download_status_utils.dart';
@@ -164,19 +164,37 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
     final compactOpacity = ((t - 0.35) / 0.65).clamp(0.0, 1.0);
     final padding = EdgeInsets.lerp(
       const EdgeInsets.fromLTRB(
-        AppSpacing.xl,
         AppSpacing.lg,
         AppSpacing.lg,
         AppSpacing.lg,
+        AppSpacing.md,
       ),
       const EdgeInsets.fromLTRB(
-        AppSpacing.xl,
+        AppSpacing.lg,
         AppSpacing.sm,
         AppSpacing.lg,
         AppSpacing.sm,
       ),
       t,
     )!;
+    final speedValueStyle = AppTypography.tabular(
+      (text.displayMedium ?? const TextStyle()).copyWith(
+        height: AppTypography.heightTight,
+        color: scheme.onSurface,
+        fontWeight: AppTypography.weightBold,
+      ),
+    );
+    final speedUnitStyle = text.titleMedium?.copyWith(
+      color: scheme.onSurfaceVariant,
+      fontWeight: AppTypography.weightMedium,
+    );
+    final compactValueStyle = AppTypography.tabular(
+      (text.titleLarge ?? const TextStyle()).copyWith(
+        height: AppTypography.heightTight,
+        color: scheme.onSurface,
+        fontWeight: AppTypography.weightBold,
+      ),
+    );
 
     return Container(
       key: const Key('download_hero'),
@@ -205,7 +223,9 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                       softWrap: false,
                       overflow: TextOverflow.ellipsis,
                       style: text.labelMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
+                        color: _live
+                            ? scheme.onSurface
+                            : scheme.onSurfaceVariant,
                         fontWeight: AppTypography.weightMedium,
                         letterSpacing: AppTypography.spacingWider,
                       ),
@@ -230,11 +250,7 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                                 reading.value,
                                 maxLines: 1,
                                 softWrap: false,
-                                style: text.titleLarge?.copyWith(
-                                  height: AppTypography.heightTight,
-                                  color: scheme.onSurface,
-                                  fontWeight: AppTypography.weightBold,
-                                ),
+                                style: compactValueStyle,
                               ),
                               const SizedBox(width: AppSpacing.xs),
                               Text(
@@ -278,12 +294,7 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                                 reading.value,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: text.displayLarge?.copyWith(
-                                  fontSize: AppTypography.sizeHuge,
-                                  height: AppTypography.heightTight,
-                                  color: scheme.onSurface,
-                                  fontWeight: AppTypography.weightBold,
-                                ),
+                                style: speedValueStyle,
                               ),
                             ),
                             const SizedBox(width: AppSpacing.sm),
@@ -293,18 +304,14 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                                 maxLines: 1,
                                 softWrap: false,
                                 overflow: TextOverflow.ellipsis,
-                                style: text.titleMedium?.copyWith(
-                                  fontSize: AppTypography.sizeXL,
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: AppTypography.weightMedium,
-                                ),
+                                style: speedUnitStyle,
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: AppSpacing.sm),
                         SizedBox(
-                          height: AppSpacing.huge + AppSpacing.md,
+                          height: AppSpacing.huge,
                           child: RepaintBoundary(
                             key: const Key('download_hero_sparkline'),
                             child: CustomPaint(
@@ -312,10 +319,10 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
                                 samples: _samples,
                                 lineColor: scheme.primary,
                                 fillColor: scheme.primary.withValues(
-                                  alpha: 0.16,
+                                  alpha: 0.14,
                                 ),
                                 baselineColor: scheme.outlineVariant.withValues(
-                                  alpha: 0.5,
+                                  alpha: 0.45,
                                 ),
                               ),
                               child: const SizedBox.expand(),
@@ -335,21 +342,14 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
     );
   }
 
-  /// 卡面装饰（展开/简化共用）。
+  /// 卡面装饰（展开/简化共用）：Paperlight 零阴影，L1 表面 + 发丝描边。
   BoxDecoration _decoration(BuildContext context, ColorScheme scheme) {
     return BoxDecoration(
       borderRadius: AppRadius.allXL,
-      border: AppBorders.all(context, color: scheme.outlineVariant),
-      boxShadow: AppShadows.shadowSM,
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          scheme.primary.withValues(alpha: 0.07),
-          scheme.surfaceContainerLow,
-          scheme.surfaceContainer,
-        ],
-        stops: const [0.0, 0.45, 1.0],
+      color: scheme.surfaceCard,
+      border: AppBorders.all(
+        context,
+        color: scheme.outlineVariant.withValues(alpha: 0.65),
       ),
     );
   }
@@ -369,6 +369,7 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
               label: '暂停全部',
               icon: TablerIcons.player_pause,
               enabled: true,
+              primary: true,
               onTap: widget.onPauseAll,
               scheme: scheme,
             ),
@@ -379,6 +380,7 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
             label: '恢复全部',
             icon: TablerIcons.player_play,
             enabled: true,
+            primary: false,
             onTap: widget.onResumeAll,
             scheme: scheme,
           ),
@@ -397,6 +399,7 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
       label: label,
       icon: icon,
       enabled: enabled,
+      primary: true,
       onTap: widget.canPause ? widget.onPauseAll : widget.onResumeAll,
       scheme: scheme,
     );
@@ -407,67 +410,106 @@ class _DownloadHeroCardState extends State<DownloadHeroCard> {
     required String label,
     required IconData icon,
     required bool enabled,
+    required bool primary,
     required VoidCallback onTap,
     required ColorScheme scheme,
   }) {
+    final background = !enabled
+        ? scheme.surfaceRaised
+        : primary
+        ? scheme.primaryContainer
+        : scheme.surfaceRaised;
+    final foreground = !enabled
+        ? scheme.onSurfaceVariant.withValues(alpha: 0.4)
+        : primary
+        ? scheme.onPrimaryContainer
+        : scheme.onSurface;
+    final borderColor = !enabled
+        ? scheme.outlineVariant.withValues(alpha: 0.3)
+        : primary
+        ? scheme.primary.withValues(alpha: 0.2)
+        : scheme.outlineVariant.withValues(alpha: 0.5);
     return Tooltip(
       message: label,
       child: Material(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.85),
-        shape: const CircleBorder(),
+        color: background,
+        shape: CircleBorder(side: BorderSide(color: borderColor)),
         child: InkWell(
           key: key,
           customBorder: const CircleBorder(),
           onTap: enabled ? onTap : null,
           child: SizedBox(
-            width: AppSpacing.massive,
-            height: AppSpacing.massive,
-            child: Icon(
-              icon,
-              size: AppTypography.iconLG,
-              color: enabled
-                  ? scheme.onSurface
-                  : scheme.onSurfaceVariant.withValues(alpha: 0.4),
-            ),
+            width: AppSpacing.massive - AppSpacing.xs,
+            height: AppSpacing.massive - AppSpacing.xs,
+            child: Icon(icon, size: AppTypography.iconLG, color: foreground),
           ),
         ),
       ),
     );
   }
 
-  /// 统计行：`活跃 n · 排队 n · 完成 n · 失败 n`（数字加重，分隔点用 outline）。
+  /// 统计行：`活跃 n · 排队 n · 完成 n · 失败 n`（数字等宽加重 + 语义色，外壳为柔和胶囊）。
   Widget _buildStats(TextTheme text, ColorScheme scheme) {
-    TextStyle? numberStyle() => text.bodySmall?.copyWith(
-      color: scheme.onSurface,
-      fontWeight: AppTypography.weightSemiBold,
-      letterSpacing: AppTypography.spacingNormal,
+    final statuses = Theme.of(context).statusColors;
+    TextStyle numberStyle(Color color) => AppTypography.tabular(
+      (text.bodySmall ?? const TextStyle()).copyWith(
+        color: color,
+        fontWeight: AppTypography.weightSemiBold,
+        letterSpacing: AppTypography.spacingNormal,
+      ),
     );
     final base = text.bodySmall?.copyWith(
       color: scheme.onSurfaceVariant,
       letterSpacing: AppTypography.spacingNormal,
     );
     const separator = ' · ';
+    final activeColor = widget.active > 0 ? scheme.primary : scheme.onSurface;
+    final queuedColor =
+        widget.queued > 0 ? statuses.warning : scheme.onSurface;
+    final completedColor =
+        widget.completed > 0 ? statuses.success : scheme.onSurface;
+    final failedColor = widget.failed > 0 ? scheme.error : scheme.onSurface;
+    final waitingColor = scheme.onSurfaceVariant;
 
-    return Text.rich(
-      TextSpan(
-        style: base,
-        children: [
-          const TextSpan(text: '活跃 '),
-          TextSpan(text: '${widget.active}', style: numberStyle()),
-          const TextSpan(text: '$separator排队 '),
-          TextSpan(text: '${widget.queued}', style: numberStyle()),
-          const TextSpan(text: '$separator完成 '),
-          TextSpan(text: '${widget.completed}', style: numberStyle()),
-          const TextSpan(text: '$separator失败 '),
-          TextSpan(text: '${widget.failed}', style: numberStyle()),
-          if (widget.waiting > 0) ...[
-            const TextSpan(text: '$separator等待 '),
-            TextSpan(text: '${widget.waiting}', style: numberStyle()),
-          ],
-        ],
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
       ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+      decoration: BoxDecoration(
+        color: scheme.surfaceRaised,
+        borderRadius: AppRadius.allCircle,
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Text.rich(
+        TextSpan(
+          style: base,
+          children: [
+            const TextSpan(text: '活跃 '),
+            TextSpan(text: '${widget.active}', style: numberStyle(activeColor)),
+            const TextSpan(text: '$separator排队 '),
+            TextSpan(text: '${widget.queued}', style: numberStyle(queuedColor)),
+            const TextSpan(text: '$separator完成 '),
+            TextSpan(
+              text: '${widget.completed}',
+              style: numberStyle(completedColor),
+            ),
+            const TextSpan(text: '$separator失败 '),
+            TextSpan(text: '${widget.failed}', style: numberStyle(failedColor)),
+            if (widget.waiting > 0) ...[
+              const TextSpan(text: '$separator等待 '),
+              TextSpan(
+                text: '${widget.waiting}',
+                style: numberStyle(waitingColor),
+              ),
+            ],
+          ],
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
     );
   }
 }
@@ -542,14 +584,6 @@ class _LiveDotState extends State<_LiveDot>
           decoration: BoxDecoration(
             color: widget.color.withValues(alpha: alpha),
             shape: BoxShape.circle,
-            boxShadow: widget.live
-                ? [
-                    BoxShadow(
-                      color: widget.color.withValues(alpha: 0.35 * pulse),
-                      blurRadius: AppSpacing.sm,
-                    ),
-                  ]
-                : null,
           ),
         );
       },

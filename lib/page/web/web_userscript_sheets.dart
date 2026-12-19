@@ -201,7 +201,8 @@ class _InstallSheet extends StatelessWidget {
           Container(
             padding: AppSpacing.allSM,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
+              // 提示条使用 L2 浮起色，和弹层内容区形成层级差。
+              color: scheme.surfaceRaised,
               borderRadius: AppRadius.allSM,
             ),
             child: Text(

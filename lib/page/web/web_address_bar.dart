@@ -190,6 +190,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
           child: const Text(
             'D',
             style: TextStyle(
+              // 品牌标固定白字（DuckDuckGo 品牌橙色圆底，不随主题切换）。
               color: Colors.white,
               fontSize: 11,
               fontWeight: FontWeight.w700,
@@ -336,6 +337,7 @@ class _WebAddressBarState extends State<WebAddressBar> {
                       right: 2,
                     ),
                     decoration: BoxDecoration(
+                      // 输入框填充走 Input 令牌（surfaceContainerHighest）。
                       color: scheme.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(12),
                       // 外框保留；内层输入框本身不再有边框。

@@ -324,6 +324,13 @@ class _ResourcesBodyState extends State<_ResourcesBody> {
             ChoiceChip(
               label: Text('全部 ${_items.length}'),
               selected: _filter == null,
+              showCheckmark: false,
+              selectedColor: scheme.primaryContainer,
+              labelStyle: textTheme.labelMedium?.copyWith(
+                color: _filter == null
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
+              ),
               onSelected: (_) => setState(() => _filter = null),
             ),
             for (final kind in _ResourceKind.values)
@@ -331,6 +338,13 @@ class _ResourcesBodyState extends State<_ResourcesBody> {
                 ChoiceChip(
                   label: Text('${_kindName(kind)} ${counts[kind]}'),
                   selected: _filter == kind,
+                  showCheckmark: false,
+                  selectedColor: scheme.primaryContainer,
+                  labelStyle: textTheme.labelMedium?.copyWith(
+                    color: _filter == kind
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant,
+                  ),
                   onSelected: (_) => setState(() => _filter = kind),
                 ),
           ],

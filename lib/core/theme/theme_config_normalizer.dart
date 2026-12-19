@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:gstore/core/theme/app_font_catalog.dart';
 import 'package:gstore/core/theme/app_theme_config.dart';
 
 /// 主题配置规范化工具（纯逻辑，无 UI 依赖）。
@@ -55,10 +56,16 @@ class ThemeConfigNormalizer {
   /// - 输出颜色统一为 8 位 ARGB 十六进制字符串（无 `#` / `0x` 前缀）；
   /// - 出现自定义颜色且 `useCustomColors` 缺失/null 时自动置为 true；
   /// - 显式 `useCustomColors: false` 保持不变；
+  /// - `fontId` 统一归一化为目录中的合法 id（缺省/未知/非字符串回落 system）；
   /// - 不修改入参 map；非法枚举索引原样保留，使 [parse] 返回 null。
   static Map<String, dynamic> normalizeJson(Map<String, dynamic> json) {
     final result = <String, dynamic>{...json};
     var hasCustomColor = false;
+
+    final rawFontId = result['fontId'];
+    result['fontId'] = AppFontCatalog.byId(
+      rawFontId is String ? rawFontId : null,
+    ).id;
 
     for (final key in colorKeys) {
       final value = result[key];

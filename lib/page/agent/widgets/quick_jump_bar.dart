@@ -2,6 +2,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:gstore/core/design/app_colors.dart';
 
 /// 长会话轻量快捷定位条：目前提供「上一条提问」入口。
 ///
@@ -20,7 +21,7 @@ class QuickJumpBar extends StatelessWidget {
     return Tooltip(
       message: '上一条提问',
       child: Material(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.94),
+        color: scheme.surfaceOverlay.withValues(alpha: 0.94),
         elevation: 1,
         shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
         clipBehavior: Clip.antiAlias,

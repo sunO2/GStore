@@ -270,8 +270,8 @@ class _AgentSurfaceState extends State<AgentSurface> {
       unawaited(
         scroll.animateTo(
           0,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.medium,
+          curve: AppMotion.standard,
         ),
       );
     });

@@ -103,14 +103,13 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   Widget _buildSectionHeader(BuildContext context, String title) {
+    final theme = Theme.of(context);
     return Padding(
       padding: AppSpacing.onlyHorizontalLG,
       child: Text(
         title,
-        style: TextStyle(
-          fontSize: AppTypography.sizeSM,
-          fontWeight: AppTypography.weightMedium,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
     );

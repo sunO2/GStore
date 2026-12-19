@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gstore/core/design/design_tokens.dart';
+import 'package:gstore/core/theme/app_font_catalog.dart';
 import 'package:gstore/core/theme/app_page_transitions.dart';
 import 'package:gstore/core/theme/app_theme_config.dart';
 
@@ -24,197 +25,197 @@ class ThemeDataBuilder {
 
   // ========== 文字主题构建 ==========
 
-  /// 构建完整的 TextTheme
+  /// 构建完整的 TextTheme（Paperlight 字号阶梯）。
+  ///
+  /// 只负责字号/字重/行高/字距（字号乘以 `fontScale`），颜色统一取自
+  /// [ColorScheme]（onSurface / onSurfaceVariant）。
   static TextTheme _buildTextTheme(
     ColorScheme colorScheme,
-    Brightness brightness,
     double fontScale,
   ) {
-    // 根据亮度选择文字颜色
-    final isLight = brightness == Brightness.light;
-    final textPrimary = isLight ? const Color(0xFF212121) : Colors.white;
-    final textSecondary = isLight
-        ? const Color(0xFF757575)
-        : const Color(0xB2FFFFFF); // 70% white
-    final textTertiary = isLight
-        ? const Color(0xFF9E9E9E)
-        : const Color(0x80FFFFFF); // 50% white
+    final textPrimary = colorScheme.onSurface;
+    final textSecondary = colorScheme.onSurfaceVariant;
+
+    TextStyle style({
+      required double size,
+      required FontWeight weight,
+      required double height,
+      double letterSpacing = 0,
+      Color? color,
+    }) {
+      return TextStyle(
+        fontSize: size * fontScale,
+        fontWeight: weight,
+        height: height,
+        letterSpacing: letterSpacing,
+        color: color ?? textPrimary,
+      );
+    }
 
     return TextTheme(
-      // ========== Display 系列（超大标题）==========
-      displayLarge: TextStyle(
-        fontSize: AppTypography.sizeHuge * fontScale,
-        fontWeight: AppTypography.weightBold,
-        height: AppTypography.heightTight,
-        letterSpacing: AppTypography.spacingTight,
-        color: colorScheme.onSurface,
+      // ========== Display 系列 ==========
+      displayLarge: style(
+        size: 40,
+        weight: FontWeight.w700,
+        height: 1.2,
+        letterSpacing: -0.5,
       ),
-      displayMedium: TextStyle(
-        fontSize: AppTypography.sizeXXXL * fontScale,
-        fontWeight: AppTypography.weightBold,
-        height: AppTypography.heightTight,
-        letterSpacing: AppTypography.spacingNormal,
-        color: colorScheme.onSurface,
+      displayMedium: style(
+        size: 32,
+        weight: FontWeight.w700,
+        height: 1.2,
       ),
-      displaySmall: TextStyle(
-        fontSize: AppTypography.sizeXXL * fontScale,
-        fontWeight: AppTypography.weightSemiBold,
-        height: AppTypography.heightSnug,
-        letterSpacing: AppTypography.spacingNormal,
-        color: colorScheme.onSurface,
+      displaySmall: style(
+        size: 28,
+        weight: FontWeight.w700,
+        height: 1.2,
+        letterSpacing: -0.3,
       ),
 
-      // ========== Headline 系列（页面标题）==========
-      headlineLarge: TextStyle(
-        fontSize: AppTypography.sizeXL * fontScale,
-        fontWeight: AppTypography.weightSemiBold,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingNormal,
-        color: colorScheme.onSurface,
+      // ========== Headline 系列 ==========
+      headlineLarge: style(
+        size: 22,
+        weight: FontWeight.w600,
+        height: 1.3,
+        letterSpacing: -0.2,
       ),
-      headlineMedium: TextStyle(
-        fontSize: AppTypography.sizeLG * fontScale,
-        fontWeight: AppTypography.weightSemiBold,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingNormal,
-        color: colorScheme.onSurface,
+      headlineMedium: style(
+        size: 18,
+        weight: FontWeight.w600,
+        height: 1.35,
       ),
-      headlineSmall: TextStyle(
-        fontSize: AppTypography.sizeMD * fontScale,
-        fontWeight: AppTypography.weightMedium,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingNormal,
-        color: textPrimary,
+      headlineSmall: style(
+        size: 16,
+        weight: FontWeight.w500,
+        height: 1.5,
       ),
 
-      // ========== Title 系列（卡片标题）==========
-      titleLarge: TextStyle(
-        fontSize: AppTypography.sizeMD * fontScale,
-        fontWeight: AppTypography.weightSemiBold,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingNormal,
-        color: colorScheme.onSurface,
+      // ========== Title 系列 ==========
+      titleLarge: style(
+        size: 16,
+        weight: FontWeight.w600,
+        height: 1.4,
       ),
-      titleMedium: TextStyle(
-        fontSize: AppTypography.sizeMD * fontScale,
-        fontWeight: AppTypography.weightMedium,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingNormal,
-        color: textPrimary,
+      titleMedium: style(
+        size: 15,
+        weight: FontWeight.w500,
+        height: 1.4,
       ),
-      titleSmall: TextStyle(
-        fontSize: AppTypography.sizeSM * fontScale,
-        fontWeight: AppTypography.weightMedium,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingWide,
-        color: textPrimary,
+      titleSmall: style(
+        size: 14,
+        weight: FontWeight.w600,
+        height: 1.4,
       ),
 
-      // ========== Body 系列（正文）==========
-      bodyLarge: TextStyle(
-        fontSize: AppTypography.sizeMD * fontScale,
-        fontWeight: AppTypography.weightRegular,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingNormal,
-        color: textPrimary,
+      // ========== Body 系列 ==========
+      bodyLarge: style(
+        size: 15,
+        weight: FontWeight.w400,
+        height: 1.55,
       ),
-      bodyMedium: TextStyle(
-        fontSize: AppTypography.sizeSM * fontScale,
-        fontWeight: AppTypography.weightRegular,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingNormal,
+      bodyMedium: style(
+        size: 14,
+        weight: FontWeight.w400,
+        height: 1.55,
         color: textSecondary,
       ),
-      bodySmall: TextStyle(
-        fontSize: AppTypography.sizeXS * fontScale,
-        fontWeight: AppTypography.weightRegular,
-        height: AppTypography.heightRelaxed,
-        letterSpacing: AppTypography.spacingWide,
+      bodySmall: style(
+        size: 12,
+        weight: FontWeight.w400,
+        height: 1.6,
+        letterSpacing: 0.1,
         color: textSecondary,
       ),
 
-      // ========== Label 系列（标签/按钮）==========
-      labelLarge: TextStyle(
-        fontSize: AppTypography.sizeSM * fontScale,
-        fontWeight: AppTypography.weightMedium,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingWide,
-        color: colorScheme.onSurface,
+      // ========== Label 系列 ==========
+      labelLarge: style(
+        size: 14,
+        weight: FontWeight.w500,
+        height: 1.3,
+        letterSpacing: 0.1,
       ),
-      labelMedium: TextStyle(
-        fontSize: AppTypography.sizeXS * fontScale,
-        fontWeight: AppTypography.weightMedium,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingWide,
-        color: textTertiary,
+      labelMedium: style(
+        size: 12,
+        weight: FontWeight.w500,
+        height: 1.3,
+        letterSpacing: 0.2,
+        color: textSecondary,
       ),
-      labelSmall: TextStyle(
-        fontSize: AppTypography.sizeXXS * fontScale,
-        fontWeight: AppTypography.weightMedium,
-        height: AppTypography.heightNormal,
-        letterSpacing: AppTypography.spacingWider,
-        color: textTertiary,
+      labelSmall: style(
+        size: 11,
+        weight: FontWeight.w500,
+        height: 1.3,
+        letterSpacing: 0.4,
+        color: textSecondary,
       ),
     );
   }
 
   // ========== 颜色辅助方法 ==========
 
-  /// 根据缩放系数获取圆角值
+  /// 根据缩放系数获取圆角值（0 档返回 0，确保直角风格生效）
   static double _getRadiusValue(double baseRadius, double scale) {
     if (scale == 0) return 0;
     if (scale == 1) return baseRadius;
     return baseRadius * scale;
   }
 
-  /// 将颜色调淡（用于亮色模式）
-  static Color _lightenColor(Color color, double factor) {
-    assert(factor >= 0.0 && factor <= 1.0);
-    final hsl = HSLColor.fromColor(color);
-    final lightness = hsl.lightness + (1.0 - hsl.lightness) * factor;
-    return hsl.withLightness(lightness.clamp(0.0, 1.0)).toColor();
-  }
+  /// 构建全局输入框装饰主题：边框颜色统一走设计令牌/语义色。
+  static InputDecorationTheme _buildInputDecorationTheme({
+    required ColorScheme colorScheme,
+    required TextTheme textTheme,
+    required double radiusScale,
+    required double borderWidth,
+    required bool borderNone,
+    required Color enabledBorderColor,
+  }) {
+    final radius = BorderRadius.circular(
+      _getRadiusValue(AppRadius.radiusInput, radiusScale),
+    );
+    BorderSide side(Color color, double width) => borderNone
+        ? BorderSide.none
+        : BorderSide(color: color, width: width);
+    OutlineInputBorder border(BorderSide borderSide) => OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: borderSide,
+        );
 
-  /// 将颜色调深（用于暗色模式）
-  static Color _darkenColor(Color color, double factor) {
-    assert(factor >= 0.0 && factor <= 1.0);
-    final hsl = HSLColor.fromColor(color);
-    final lightness = hsl.lightness * (1.0 - factor);
-    return hsl.withLightness(lightness.clamp(0.0, 1.0)).toColor();
+    return InputDecorationTheme(
+      contentPadding: AppSpacing.allMD,
+      border: border(side(enabledBorderColor, borderWidth)),
+      enabledBorder: border(side(enabledBorderColor, borderWidth)),
+      focusedBorder: border(side(colorScheme.primary, borderWidth * 2)),
+      errorBorder: border(side(colorScheme.error, borderWidth)),
+      focusedErrorBorder: border(
+        side(colorScheme.error, borderWidth * 2),
+      ),
+      disabledBorder: border(
+        side(enabledBorderColor.withValues(alpha: 0.5), borderWidth),
+      ),
+      filled: true,
+      fillColor: colorScheme.surfaceContainerHighest,
+      hintStyle: textTheme.bodyMedium?.copyWith(
+        color: colorScheme.onSurfaceVariant,
+      ),
+    );
   }
 
   // ========== 完整主题构建 ==========
 
-  /// Build light theme using colorSchemeSeed (Material 3 新方案)
-  static ThemeData buildLightTheme(
-    ColorScheme? dynamicColorScheme, {
+  /// 统一的亮/暗主题构建实现（消除亮暗漂移）。
+  static ThemeData _buildTheme({
+    required Brightness brightness,
+    ColorScheme? dynamicColorScheme,
     AppThemeConfig? config,
   }) {
     config ??= AppThemeConfig.default_;
+    final isDark = brightness == Brightness.dark;
 
-    // 使用 colorSchemeSeed 方案：一个种子色自动生成完整配色
-    final ColorScheme colorScheme;
-    if (config.useCustomColors && config.primaryColor != null) {
-      // 自定义主色
-      colorScheme = ColorScheme.fromSeed(
-        seedColor: config.primaryColor!,
-        brightness: Brightness.light,
-        secondary: config.secondaryColor,
-        tertiary: config.tertiaryColor,
-      );
-    } else if (config.useCustomColors && config.seedColor != null) {
-      // 自定义种子色
-      colorScheme = ColorScheme.fromSeed(
-        seedColor: config.seedColor!,
-        brightness: Brightness.light,
-      );
-    } else {
-      // 动态色或默认蓝色
-      colorScheme = dynamicColorScheme ?? ColorScheme.fromSeed(
-        seedColor: Colors.blue,
-        brightness: Brightness.light,
-      );
-    }
+    final colorScheme = ColorSchemeGenerator.generate(
+      brightness: brightness,
+      config: config,
+      dynamicColorScheme: dynamicColorScheme,
+    );
 
     final fontScale = config.fontScale;
     final radiusScale = config.radiusScale;
@@ -223,47 +224,65 @@ class ThemeDataBuilder {
     // 无边框档：BorderSide(width:0) 会渲染 hairline 细线，需用 BorderSide.none 真无边框
     final borderNone = config.borderStyle == AppBorderStyle.none;
 
-    final textTheme = _buildTextTheme(colorScheme, Brightness.light, fontScale);
+    final fontFamily = AppFontCatalog.familyFor(config.fontId);
+    final textTheme = _buildTextTheme(
+      colorScheme,
+      fontScale,
+    ).apply(fontFamily: fontFamily);
+
+    final surfaceCanvas = colorScheme.surfaceCanvas;
+    final borderColor =
+        colorScheme.outlineVariant.withValues(alpha: borderOpacity);
 
     return ThemeData(
       colorScheme: colorScheme,
       useMaterial3: true,
-      brightness: Brightness.light,
+      brightness: brightness,
+      fontFamily: fontFamily,
       textTheme: textTheme, // 完整的文字主题
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.android: SlidePageTransitionsBuilder(),
         },
       ),
+      extensions: <ThemeExtension<dynamic>>[
+        isDark ? GStoreStatusColors.dark : GStoreStatusColors.light,
+      ],
 
-      // 扁平化风格：使用 secondaryContainer 调淡 65% 的纯色作为背景
-      scaffoldBackgroundColor: _lightenColor(colorScheme.secondaryContainer, 0.4),
+      // 页面底 = L0 Canvas（亮=surfaceContainerLowest，暗=surface）
+      scaffoldBackgroundColor: surfaceCanvas,
 
-      // App bar theme - 扁平化
+      // App bar theme - 扁平化，底色与页面一致
       appBarTheme: AppBarTheme(
-        centerTitle: false, // 标题在左侧
+        centerTitle: false, // 标题左对齐
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: _lightenColor(colorScheme.secondaryContainer, 0.4),
+        backgroundColor: surfaceCanvas,
         foregroundColor: colorScheme.onSurface,
-        titleTextStyle: textTheme.headlineLarge, // 使用更大的标题字号
-        systemOverlayStyle: const SystemUiOverlayStyle(
-          statusBarBrightness: Brightness.light,
-          statusBarIconBrightness: Brightness.dark,
-        ),
+        titleTextStyle: textTheme.headlineLarge,
+        systemOverlayStyle: isDark
+            ? const SystemUiOverlayStyle(
+                statusBarBrightness: Brightness.dark,
+                statusBarIconBrightness: Brightness.light,
+              )
+            : const SystemUiOverlayStyle(
+                statusBarBrightness: Brightness.light,
+                statusBarIconBrightness: Brightness.dark,
+              ),
       ),
 
-      // Card theme - 扁平化，无阴影，纯白
+      // Card theme - 扁平化，L1 卡片底色 + 统一发丝描边
       cardTheme: CardThemeData(
         elevation: 0,
-        color: colorScheme.surface,
+        color: colorScheme.surfaceCard,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+          borderRadius: BorderRadius.circular(
+            _getRadiusValue(AppRadius.radiusCard, radiusScale),
+          ),
           side: borderNone
               ? BorderSide.none
               : BorderSide(
-                  // 亮色下使用较深的 outline，增强卡片与背景的边界
-                  color: colorScheme.outline.withValues(alpha: borderOpacity),
+                  color: borderColor,
                   width: borderWidth,
                 ),
         ),
@@ -273,8 +292,10 @@ class ThemeDataBuilder {
 
       // Navigation bar theme
       navigationBarTheme: NavigationBarThemeData(
-        // 磨砂胶囊底色：surface 半透明，与页面底保持原视觉（原内联值收编至全局主题）
-        backgroundColor: colorScheme.surface.withValues(alpha: 0.82),
+        // 磨砂胶囊底色：亮色 surface@82%，暗色 surfaceContainerHighest@90%
+        backgroundColor: isDark
+            ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.90)
+            : colorScheme.surface.withValues(alpha: 0.82),
         elevation: 0,
         height: 80,
         indicatorColor: colorScheme.primaryContainer,
@@ -286,19 +307,20 @@ class ThemeDataBuilder {
                 : colorScheme.onSurfaceVariant,
           ),
         ),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            fontSize: 12,
-            color: states.contains(WidgetState.selected)
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          final base = textTheme.labelSmall ?? const TextStyle();
+          return base.copyWith(
+            color: selected
                 ? colorScheme.primary
                 : colorScheme.onSurfaceVariant,
-          ),
-        ),
+          );
+        }),
       ),
 
       // Navigation rail theme (for larger screens)
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: _lightenColor(colorScheme.secondaryContainer, 0.4),
+        backgroundColor: surfaceCanvas,
         elevation: 0,
       ),
 
@@ -309,7 +331,9 @@ class ThemeDataBuilder {
           shadowColor: Colors.transparent,
           padding: AppSpacing.onlyHorizontalMD,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+            borderRadius: BorderRadius.circular(
+              _getRadiusValue(AppRadius.radiusButton, radiusScale),
+            ),
           ),
           textStyle: textTheme.labelLarge,
           foregroundColor: colorScheme.onPrimary,
@@ -324,7 +348,9 @@ class ThemeDataBuilder {
           shadowColor: Colors.transparent,
           padding: AppSpacing.onlyHorizontalMD,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+            borderRadius: BorderRadius.circular(
+              _getRadiusValue(AppRadius.radiusButton, radiusScale),
+            ),
           ),
           textStyle: textTheme.labelLarge,
           foregroundColor: colorScheme.primary,
@@ -358,7 +384,9 @@ class ThemeDataBuilder {
           shadowColor: Colors.transparent,
           padding: AppSpacing.onlyHorizontalMD,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+            borderRadius: BorderRadius.circular(
+              _getRadiusValue(AppRadius.radiusButton, radiusScale),
+            ),
           ),
           textStyle: textTheme.labelLarge,
           foregroundColor: colorScheme.primary,
@@ -366,63 +394,42 @@ class ThemeDataBuilder {
       ),
 
       // Input decoration theme
-      inputDecorationTheme: InputDecorationTheme(
-        contentPadding: AppSpacing.allMD,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          borderSide: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.outline,
-                  width: borderWidth,
-                ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          borderSide: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.outline,
-                  width: borderWidth,
-                ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          borderSide: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.primary,
-                  width: borderWidth * 2,
-                ),
-        ),
-        filled: true,
-        fillColor: colorScheme.surfaceContainerHighest,
-        hintStyle: textTheme.bodyMedium?.copyWith(
-          color: colorScheme.onSurfaceVariant,
-        ),
+      inputDecorationTheme: _buildInputDecorationTheme(
+        colorScheme: colorScheme,
+        textTheme: textTheme,
+        radiusScale: radiusScale,
+        borderWidth: borderWidth,
+        borderNone: borderNone,
+        enabledBorderColor: isDark
+            ? AppColors.inputBorderDark
+            : AppColors.inputBorderLight,
       ),
 
-      // Dialog theme - 扁平化
+      // Dialog theme - 暖层令牌
       dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+          borderRadius: BorderRadius.circular(
+            _getRadiusValue(AppRadius.radiusDialog, radiusScale),
+          ),
         ),
         elevation: 0,
-        backgroundColor: colorScheme.surface,
+        backgroundColor: colorScheme.surfaceCard,
         titleTextStyle: textTheme.headlineSmall,
         contentTextStyle: textTheme.bodyMedium,
       ),
 
-      // Bottom sheet theme - 扁平化
+      // Bottom sheet theme - 暖层令牌，顶部圆角 = sheet(28) * radiusScale
       bottomSheetTheme: BottomSheetThemeData(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppRadius.xl * radiusScale),
+            top: Radius.circular(
+              _getRadiusValue(AppRadius.radiusSheet, radiusScale),
+            ),
           ),
         ),
         elevation: 0,
-        backgroundColor: colorScheme.surface,
-        modalBackgroundColor: colorScheme.surfaceContainerLow,
+        backgroundColor: colorScheme.surfaceOverlay,
+        modalBackgroundColor: colorScheme.surfaceOverlay,
         clipBehavior: Clip.antiAlias,
       ),
 
@@ -430,36 +437,41 @@ class ThemeDataBuilder {
       dividerTheme: DividerThemeData(
         thickness: borderWidth,
         space: 1,
-        color: colorScheme.outlineVariant.withValues(alpha: borderOpacity),
+        color: borderColor,
       ),
 
       // ListTile theme - 扁平化
       listTileTheme: ListTileThemeData(
         contentPadding: AppSpacing.horizontalLG_verticalMD,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-        ),
+        // 列表行点击/焦点高亮直接铺满整行矩形区域，不使用圆角裁剪。
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
         titleTextStyle: textTheme.titleMedium,
         subtitleTextStyle: textTheme.bodySmall,
       ),
 
-      // Chip theme - 扁平化
+      // Chip theme - 胶囊圆角（full 始终 999）
       chipTheme: ChipThemeData(
         labelStyle: textTheme.labelMedium,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadius.allCircle,
           side: BorderSide.none,
         ),
         elevation: 0,
         backgroundColor: colorScheme.surfaceContainerHighest,
         selectedColor: colorScheme.primaryContainer,
+        // 选中态用背景高亮表达，不追加默认对勾。
+        showCheckmark: false,
       ),
 
       // Snack bar theme - 扁平化
       snackBarTheme: SnackBarThemeData(
-        contentTextStyle: textTheme.bodyMedium,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: colorScheme.onSurface,
+        ),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+          borderRadius: BorderRadius.circular(
+            _getRadiusValue(AppRadius.lg, radiusScale),
+          ),
         ),
         behavior: SnackBarBehavior.floating,
         elevation: 0,
@@ -471,7 +483,9 @@ class ThemeDataBuilder {
         elevation: 0,
         highlightElevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
+          borderRadius: BorderRadius.circular(
+            _getRadiusValue(AppRadius.lg, radiusScale),
+          ),
         ),
       ),
 
@@ -518,338 +532,27 @@ class ThemeDataBuilder {
     );
   }
 
-  /// Build dark theme using colorSchemeSeed (Material 3 新方案)
+  /// Build light theme using unified color scheme generation.
+  static ThemeData buildLightTheme(
+    ColorScheme? dynamicColorScheme, {
+    AppThemeConfig? config,
+  }) {
+    return _buildTheme(
+      brightness: Brightness.light,
+      dynamicColorScheme: dynamicColorScheme,
+      config: config,
+    );
+  }
+
+  /// Build dark theme using unified color scheme generation.
   static ThemeData buildDarkTheme(
     ColorScheme? dynamicColorScheme, {
     AppThemeConfig? config,
   }) {
-    config ??= AppThemeConfig.default_;
-
-    // 使用 colorSchemeSeed 方案：一个种子色自动生成完整配色
-    final ColorScheme colorScheme;
-    if (config.useCustomColors && config.primaryColor != null) {
-      // 自定义主色
-      colorScheme = ColorScheme.fromSeed(
-        seedColor: config.primaryColor!,
-        brightness: Brightness.dark,
-        secondary: config.secondaryColor,
-        tertiary: config.tertiaryColor,
-      );
-    } else if (config.useCustomColors && config.seedColor != null) {
-      // 自定义种子色
-      colorScheme = ColorScheme.fromSeed(
-        seedColor: config.seedColor!,
-        brightness: Brightness.dark,
-      );
-    } else {
-      // 动态色或默认蓝色
-      colorScheme = dynamicColorScheme ?? ColorScheme.fromSeed(
-        seedColor: Colors.blue,
-        brightness: Brightness.dark,
-      );
-    }
-
-    final fontScale = config.fontScale;
-    final radiusScale = config.radiusScale;
-    final borderWidth = config.borderWidth;
-    final borderOpacity = 0.4; // 暗色模式边框更透明
-    // 无边框档：BorderSide(width:0) 会渲染 hairline 细线，需用 BorderSide.none 真无边框
-    final borderNone = config.borderStyle == AppBorderStyle.none;
-
-    final textTheme = _buildTextTheme(colorScheme, Brightness.dark, fontScale);
-
-    return ThemeData(
-      colorScheme: colorScheme,
-      useMaterial3: true,
+    return _buildTheme(
       brightness: Brightness.dark,
-      textTheme: textTheme,
-      pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.android: SlidePageTransitionsBuilder(),
-        },
-      ),
- // 完整的文字主题
-
-      // 扁平化风格：使用 secondaryContainer 调淡 65% 的纯色作为背景
-      scaffoldBackgroundColor: _darkenColor(colorScheme.secondaryContainer, 0.72),
-
-      // App bar theme - 扁平化
-      appBarTheme: AppBarTheme(
-        centerTitle: false, // 标题在左侧
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        backgroundColor: _darkenColor(colorScheme.secondaryContainer, 0.72),
-        foregroundColor: colorScheme.onSurface,
-        titleTextStyle: textTheme.headlineLarge, // 使用更大的标题字号
-        systemOverlayStyle: const SystemUiOverlayStyle(
-          statusBarBrightness: Brightness.dark,
-          statusBarIconBrightness: Brightness.light,
-        ),
-      ),
-
-      // Card theme - 扁平化，无阴影，深色（比背景更亮，增强层次）
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: colorScheme.surfaceContainerHigh,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          side: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.outlineVariant.withValues(alpha: borderOpacity),
-                  width: borderWidth,
-                ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        margin: const EdgeInsets.all(0),
-      ),
-
-      // Navigation bar theme
-      navigationBarTheme: NavigationBarThemeData(
-        // 深色磨砂胶囊底色：surfaceContainerHighest 比页面底（darken secondaryContainer）
-        // 提升两档亮度层次（实测 computeLuminance 差 ~0.028 > 0.02），
-        // 避免与 scaffold 背景融合
-        backgroundColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.90),
-        elevation: 0,
-        height: 80,
-        indicatorColor: colorScheme.primaryContainer,
-        // 统一所有 tab 图标颜色（含自定义字体图标）
-        iconTheme: WidgetStateProperty.resolveWith(
-          (states) => IconThemeData(
-            color: states.contains(WidgetState.selected)
-                ? colorScheme.primary
-                : colorScheme.onSurfaceVariant,
-          ),
-        ),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            fontSize: 12,
-            color: states.contains(WidgetState.selected)
-                ? colorScheme.primary
-                : colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-
-      // Navigation rail theme (for larger screens)
-      navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: _darkenColor(colorScheme.secondaryContainer, 0.72),
-        elevation: 0,
-      ),
-
-      // Elevated button theme - 扁平化
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          elevation: 0,
-          shadowColor: Colors.transparent,
-          padding: AppSpacing.onlyHorizontalMD,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          ),
-          textStyle: textTheme.labelLarge,
-          foregroundColor: colorScheme.onPrimary,
-          backgroundColor: colorScheme.primary,
-        ),
-      ),
-
-      // Outlined button theme
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          elevation: 0,
-          shadowColor: Colors.transparent,
-          padding: AppSpacing.onlyHorizontalMD,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          ),
-          textStyle: textTheme.labelLarge,
-          foregroundColor: colorScheme.primary,
-          side: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.outline,
-                  width: borderWidth,
-                ),
-        ),
-      ),
-
-      // Segmented button theme - 分段选择器保留最小边框（无边框档 0.5 细线，分段可识别）
-      segmentedButtonTheme: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          side: WidgetStateProperty.all<BorderSide>(
-            BorderSide(
-              color: borderNone
-                  ? colorScheme.outlineVariant
-                  : colorScheme.outline,
-              width: borderWidth < 0.5 ? 0.5 : borderWidth,
-            ),
-          ),
-        ),
-      ),
-
-      // Text button theme
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          elevation: 0,
-          shadowColor: Colors.transparent,
-          padding: AppSpacing.onlyHorizontalMD,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          ),
-          textStyle: textTheme.labelLarge,
-          foregroundColor: colorScheme.primary,
-        ),
-      ),
-
-      // Input decoration theme
-      inputDecorationTheme: InputDecorationTheme(
-        contentPadding: AppSpacing.allMD,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          borderSide: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.outline,
-                  width: borderWidth,
-                ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          borderSide: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.outline,
-                  width: borderWidth,
-                ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          borderSide: borderNone
-              ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.primary,
-                  width: borderWidth * 2,
-                ),
-        ),
-        filled: true,
-        fillColor: colorScheme.surfaceContainerHighest,
-        hintStyle: textTheme.bodyMedium?.copyWith(
-          color: colorScheme.onSurfaceVariant,
-        ),
-      ),
-
-      // Dialog theme - 扁平化
-      dialogTheme: DialogThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-        ),
-        elevation: 0,
-        backgroundColor: colorScheme.surfaceContainerLow,
-        titleTextStyle: textTheme.headlineSmall,
-        contentTextStyle: textTheme.bodyMedium,
-      ),
-
-      // Bottom sheet theme - 扁平化
-      bottomSheetTheme: BottomSheetThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppRadius.xl * radiusScale),
-          ),
-        ),
-        elevation: 0,
-        backgroundColor: colorScheme.surfaceContainerLow,
-        modalBackgroundColor: colorScheme.surface,
-        clipBehavior: Clip.antiAlias,
-      ),
-
-      // Divider theme
-      dividerTheme: DividerThemeData(
-        thickness: borderWidth,
-        space: 1,
-        color: colorScheme.outlineVariant.withValues(alpha: borderOpacity),
-      ),
-
-      // ListTile theme - 扁平化
-      listTileTheme: ListTileThemeData(
-        contentPadding: AppSpacing.horizontalLG_verticalMD,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-        ),
-        titleTextStyle: textTheme.titleMedium,
-        subtitleTextStyle: textTheme.bodySmall,
-      ),
-
-      // Chip theme - 扁平化
-      chipTheme: ChipThemeData(
-        labelStyle: textTheme.labelMedium,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-          side: BorderSide.none,
-        ),
-        elevation: 0,
-        backgroundColor: colorScheme.surfaceContainerHighest,
-        selectedColor: colorScheme.primaryContainer,
-      ),
-
-      // Snack bar theme - 扁平化
-      snackBarTheme: SnackBarThemeData(
-        contentTextStyle: textTheme.bodyMedium,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-        ),
-        behavior: SnackBarBehavior.floating,
-        elevation: 0,
-        backgroundColor: colorScheme.surfaceContainerHigh,
-      ),
-
-      // Floating action button theme - 扁平化
-      floatingActionButtonTheme: FloatingActionButtonThemeData(
-        elevation: 0,
-        highlightElevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_getRadiusValue(AppRadius.lg, radiusScale)),
-        ),
-      ),
-
-      // Switch theme - 扁平化
-      switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.primary;
-          }
-          return colorScheme.outline;
-        }),
-        trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.primaryContainer;
-          }
-          return colorScheme.surfaceContainerHighest;
-        }),
-      ),
-
-      // Checkbox theme - 扁平化
-      checkboxTheme: CheckboxThemeData(
-        fillColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.primary;
-          }
-          return Colors.transparent;
-        }),
-        checkColor: WidgetStateProperty.all(colorScheme.onPrimary),
-        side: BorderSide(
-          color: colorScheme.outline,
-          width: borderWidth,
-        ),
-      ),
-
-      // Radio theme - 扁平化
-      radioTheme: RadioThemeData(
-        fillColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return colorScheme.primary;
-          }
-          return Colors.transparent;
-        }),
-      ),
+      dynamicColorScheme: dynamicColorScheme,
+      config: config,
     );
   }
 }

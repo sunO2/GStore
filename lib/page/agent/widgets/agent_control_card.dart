@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:gstore/core/agent/agent_inline_cards.dart';
 import 'package:gstore/core/config/config_registry.dart';
 import 'package:gstore/core/config/config_service.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
@@ -621,7 +622,7 @@ Widget _cardSurface(BuildContext context, {required Widget child}) {
       vertical: AppSpacing.sm,
     ),
     decoration: BoxDecoration(
-      color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+      color: scheme.surfaceCard,
       borderRadius: BorderRadius.circular(AppRadius.md),
       border: Border.all(color: scheme.outlineVariant),
     ),

@@ -45,6 +45,75 @@ void main() {
     });
   });
 
+  group('shareFile channel', () {
+    test('returns false for empty/blank path without touching channel',
+        () async {
+      var calls = 0;
+      messenger.setMockMethodCallHandler(testChannel, (call) async {
+        calls++;
+        return true;
+      });
+
+      expect(await DownloadFileOpener.shareFile(''), isFalse);
+      expect(await DownloadFileOpener.shareFile('   '), isFalse);
+      expect(calls, 0);
+    });
+
+    test('invokes shareFile with inferred mime, title and subject', () async {
+      MethodCall? received;
+      messenger.setMockMethodCallHandler(testChannel, (call) async {
+        received = call;
+        return true;
+      });
+
+      final ok = await DownloadFileOpener.shareFile(
+        '/storage/report.PDF',
+        title: '分享报告',
+        subject: '报告标题',
+      );
+
+      expect(ok, isTrue);
+      expect(received?.method, 'shareFile');
+      expect(received?.arguments, <String, dynamic>{
+        'path': '/storage/report.PDF',
+        'mimeType': 'application/pdf',
+        'title': '分享报告',
+        'subject': '报告标题',
+      });
+    });
+
+    test('explicit mimeType overrides extension inference', () async {
+      MethodCall? received;
+      messenger.setMockMethodCallHandler(testChannel, (call) async {
+        received = call;
+        return true;
+      });
+
+      final ok = await DownloadFileOpener.shareFile(
+        '/storage/file.bin',
+        mimeType: ' application/x-custom ',
+      );
+
+      expect(ok, isTrue);
+      expect((received?.arguments as Map)['mimeType'], 'application/x-custom');
+      expect((received?.arguments as Map)['path'], '/storage/file.bin');
+    });
+
+    test('returns false when host returns null', () async {
+      messenger.setMockMethodCallHandler(testChannel, (call) async => null);
+
+      expect(await DownloadFileOpener.shareFile('/storage/app.apk'), isFalse);
+    });
+
+    test('returns false when channel throws', () async {
+      messenger.setMockMethodCallHandler(testChannel, (call) async {
+        throw PlatformException(code: 'SHARE_FILE', message: 'failed');
+      });
+
+      expect(await DownloadFileOpener.shareFile('/storage/app.apk'), isFalse);
+    });
+  });
+
   group('openFile channel', () {
     test('returns false for empty/blank path without touching channel',
         () async {

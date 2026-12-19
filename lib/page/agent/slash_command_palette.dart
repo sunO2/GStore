@@ -29,7 +29,7 @@ class AgentSlashCommandPalette extends StatelessWidget {
         AppSpacing.sm,
       ),
       child: Material(
-        color: scheme.surfaceContainerHigh,
+        color: scheme.surfaceOverlay,
         elevation: 4,
         borderRadius: AppRadius.allLG,
         clipBehavior: Clip.antiAlias,

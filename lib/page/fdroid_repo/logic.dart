@@ -861,9 +861,11 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 16, bottom: 6),
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            child: Builder(
+              builder: (BuildContext context) => Text(
+                label,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
             ),
           ),
           GestureDetector(
@@ -889,10 +891,10 @@ class FdroidRepoNotifier extends Notifier<FdroidRepoState> {
                 errorBuilder: (c, e, st) => Container(
                   height: height,
                   alignment: Alignment.center,
-                  color: Theme.of(c).colorScheme.surfaceContainerHighest,
-                  child: const Text(
+                  color: Theme.of(c).colorScheme.surfaceRaised,
+                  child: Text(
                     '图片加载失败（长按可复制地址）',
-                    style: TextStyle(fontSize: 12),
+                    style: Theme.of(c).textTheme.bodySmall,
                   ),
                 ),
               ),

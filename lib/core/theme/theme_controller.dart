@@ -73,6 +73,11 @@ class ThemeController implements IThemeService {
     return ThemeStateStore.instance.setFontStyle(fontStyle);
   }
 
+  /// 设置字体家族（未知 id 归一化为系统默认）
+  Future<void> setFontId(String fontId) {
+    return ThemeStateStore.instance.setFontId(fontId);
+  }
+
   /// 设置圆角风格
   Future<void> setRadiusStyle(AppRadiusStyle radiusStyle) {
     return ThemeStateStore.instance.setRadiusStyle(radiusStyle);
@@ -81,6 +86,11 @@ class ThemeController implements IThemeService {
   /// 设置边框风格
   Future<void> setBorderStyle(AppBorderStyle borderStyle) {
     return ThemeStateStore.instance.setBorderStyle(borderStyle);
+  }
+
+  /// 设置纸张纹理模式
+  Future<void> setPaperTexture(AppPaperTexture texture) {
+    return ThemeStateStore.instance.setPaperTexture(texture);
   }
 
   /// 切换是否使用自定义颜色

@@ -520,11 +520,36 @@ Future<void> _expandApkSelector(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// 某候选行是否带勾选图标
-Finder _checkedIconOf(String name) => find.descendant(
-      of: find.byKey(ValueKey('apk_option_$name')),
-      matching: find.byIcon(TablerIcons.circle_check_filled),
-    );
+/// 某候选行是否处于选中高亮态（无对勾图标，依赖 AppSelectionStyle 高亮）
+bool _isOptionSelected(WidgetTester tester, String name) {
+  final element = tester.element(
+    find.byKey(ValueKey('apk_option_$name')),
+  );
+  final container =
+      element.findAncestorWidgetOfExactType<AnimatedContainer>();
+  expect(container, isNotNull);
+  final decoration = container!.decoration! as BoxDecoration;
+  return decoration.color != Colors.transparent;
+}
+
+/// 候选行内不含任何对勾/圈勾图标
+void _expectNoCheckIcon(String name) {
+  final option = find.byKey(ValueKey('apk_option_$name'));
+  expect(
+    find.descendant(
+      of: option,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Icon &&
+            (widget.icon == TablerIcons.circle_check_filled ||
+                widget.icon == TablerIcons.circle_check ||
+                widget.icon == TablerIcons.circle ||
+                widget.icon == TablerIcons.check),
+      ),
+    ),
+    findsNothing,
+  );
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -563,10 +588,13 @@ void main() {
       expect(find.text('app-universal-v2.0.0.apk'), findsNWidgets(2));
       expect(find.text('app-arm64-v8a-v2.0.0.apk'), findsOneWidget);
       expect(find.text('app-x86_64-v2.0.0.apk'), findsOneWidget);
-      // 默认勾选 = 现规则结果（latestDownload.name = universal）
-      expect(_checkedIconOf('app-universal-v2.0.0.apk'), findsOneWidget);
-      expect(_checkedIconOf('app-arm64-v8a-v2.0.0.apk'), findsNothing);
-      expect(_checkedIconOf('app-x86_64-v2.0.0.apk'), findsNothing);
+      // 默认选中 = 现规则结果（latestDownload.name = universal）
+      expect(_isOptionSelected(tester, 'app-universal-v2.0.0.apk'), isTrue);
+      expect(_isOptionSelected(tester, 'app-arm64-v8a-v2.0.0.apk'), isFalse);
+      expect(_isOptionSelected(tester, 'app-x86_64-v2.0.0.apk'), isFalse);
+      _expectNoCheckIcon('app-universal-v2.0.0.apk');
+      _expectNoCheckIcon('app-arm64-v8a-v2.0.0.apk');
+      _expectNoCheckIcon('app-x86_64-v2.0.0.apk');
       expect(tester.takeException(), isNull);
     });
 
@@ -578,9 +606,11 @@ void main() {
       await tester.tap(find.text('app-arm64-v8a-v2.0.0.apk'));
       await tester.pumpAndSettle();
 
-      // 勾选已切换
-      expect(_checkedIconOf('app-universal-v2.0.0.apk'), findsNothing);
-      expect(_checkedIconOf('app-arm64-v8a-v2.0.0.apk'), findsOneWidget);
+      // 选中态已切换（高亮行切换，无对勾）
+      expect(_isOptionSelected(tester, 'app-universal-v2.0.0.apk'), isFalse);
+      expect(_isOptionSelected(tester, 'app-arm64-v8a-v2.0.0.apk'), isTrue);
+      _expectNoCheckIcon('app-universal-v2.0.0.apk');
+      _expectNoCheckIcon('app-arm64-v8a-v2.0.0.apk');
 
       // 偏好已写入 core backend（复合键）
       expect(
@@ -602,9 +632,11 @@ void main() {
       );
       await _expandApkSelector(tester);
 
-      // 默认勾选 = core 重投影的 latestDownload（arm），而非 universal
-      expect(_checkedIconOf('app-arm64-v8a-v2.0.0.apk'), findsOneWidget);
-      expect(_checkedIconOf('app-universal-v2.0.0.apk'), findsNothing);
+      // 默认选中 = core 重投影的 latestDownload（arm），而非 universal
+      expect(_isOptionSelected(tester, 'app-arm64-v8a-v2.0.0.apk'), isTrue);
+      expect(_isOptionSelected(tester, 'app-universal-v2.0.0.apk'), isFalse);
+      _expectNoCheckIcon('app-arm64-v8a-v2.0.0.apk');
+      _expectNoCheckIcon('app-universal-v2.0.0.apk');
       expect(tester.takeException(), isNull);
     });
 
@@ -622,7 +654,8 @@ void main() {
       expect(find.text('app-universal-v2.0.0.apk'), findsNWidgets(2));
       expect(find.text('app-arm64-v8a-v2.0.0.apk'), findsOneWidget);
       expect(find.text('app-x86_64-v2.0.0.apk'), findsOneWidget);
-      expect(_checkedIconOf('app-universal-v2.0.0.apk'), findsOneWidget);
+      expect(_isOptionSelected(tester, 'app-universal-v2.0.0.apk'), isTrue);
+      _expectNoCheckIcon('app-universal-v2.0.0.apk');
       expect(tester.takeException(), isNull);
     });
 
@@ -680,7 +713,8 @@ void main() {
       expect(find.text('app-universal-v2.0.0.apk'), findsNWidgets(2));
       expect(find.text('app-arm64-v8a-v2.0.0.apk'), findsOneWidget);
       expect(find.text('app-x86_64-v2.0.0.apk'), findsOneWidget);
-      expect(_checkedIconOf('app-universal-v2.0.0.apk'), findsOneWidget);
+      expect(_isOptionSelected(tester, 'app-universal-v2.0.0.apk'), isTrue);
+      _expectNoCheckIcon('app-universal-v2.0.0.apk');
       expect(tester.takeException(), isNull);
     });
 

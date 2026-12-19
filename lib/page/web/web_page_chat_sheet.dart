@@ -28,6 +28,7 @@ Future<void> showWebPageChatSheet(
   return AppSheet.showCustom<void>(
     context: context,
     // 完全透明：操作页面时收起成悬浮球，webview 要能完整看见。
+    // 合理例外：透明遮罩是纯常量，不属于主题语义色。
     barrierColor: Colors.transparent,
     // 收起成球时不能误点遮罩/下滑把 sheet 关掉（会中断进行中的请求）。
     isDismissible: false,
@@ -380,8 +381,8 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       }
       _scroll.animateTo(
         0,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+        duration: AppMotion.medium,
+        curve: AppMotion.standard,
       );
     });
   }
@@ -457,8 +458,8 @@ class _WebPageChatSheetState extends State<WebPageChatSheet> {
       ),
     );
     return AnimatedSize(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.fast,
+      curve: AppMotion.standard,
       alignment: Alignment.bottomCenter,
       child: _collapsed ? _buildCollapsedBall() : panel,
     );

@@ -185,12 +185,16 @@ class DebugKvEditor extends StatelessWidget {
             TextButton.icon(
               key: const Key('request-editor-kv-sort'),
               onPressed: onToggleSort,
-              icon: Icon(
-                sortMode ? TablerIcons.check : TablerIcons.arrows_sort,
-              ),
+              icon: const Icon(TablerIcons.arrows_sort),
               label: const Text('排序'),
               style: sortMode
-                  ? TextButton.styleFrom(foregroundColor: scheme.primary)
+                  ? TextButton.styleFrom(
+                      foregroundColor: scheme.primary,
+                      backgroundColor: AppSelectionStyle.backgroundColor(
+                        context,
+                        selected: true,
+                      ),
+                    )
                   : null,
             ),
           ],

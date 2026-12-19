@@ -7,6 +7,7 @@ import 'package:gstore/core/navigation/nav_key.dart';
 
 import 'app_colors.dart';
 import 'app_borders.dart';
+import 'app_motion.dart';
 import 'app_spacing.dart';
 import 'app_radius.dart';
 import 'app_typography.dart';
@@ -90,6 +91,12 @@ class AppDialogs {
     final ctx = _navContext;
     if (ctx != null) return Theme.of(ctx);
     return ThemeData.light();
+  }
+
+  /// 优先使用显式传入的上下文主题，否则回退全局导航上下文主题。
+  static ThemeData _resolveTheme(BuildContext? context) {
+    if (context != null && context.mounted) return Theme.of(context);
+    return _theme;
   }
 
   // ========== 确认 / 提示框（统一底部弹层）==========
@@ -251,7 +258,7 @@ class AppDialogs {
   static void showSuccess(
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 3),
+    Duration duration = AppMotion.snackBar,
     String? actionLabel,
     VoidCallback? onAction,
     BuildContext? context,
@@ -271,7 +278,7 @@ class AppDialogs {
   static void showError(
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 4),
+    Duration duration = AppMotion.snackBar,
     BuildContext? context,
   }) {
     _showSnackbar(
@@ -287,7 +294,7 @@ class AppDialogs {
   static void showWarning(
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 3),
+    Duration duration = AppMotion.snackBar,
     BuildContext? context,
   }) {
     _showSnackbar(
@@ -303,7 +310,7 @@ class AppDialogs {
   static void showInfo(
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 3),
+    Duration duration = AppMotion.snackBar,
     BuildContext? context,
   }) {
     _showSnackbar(
@@ -319,7 +326,7 @@ class AppDialogs {
   static void showSnackbar(
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 3),
+    Duration duration = AppMotion.snackBar,
     BuildContext? context,
   }) {
     _showSnackbar(
@@ -354,6 +361,7 @@ class AppDialogs {
       theme = _theme;
     }
     final scheme = theme.colorScheme;
+    final statusColors = theme.statusColors;
     final textTheme = theme.textTheme;
     final messenger = explicitContext != null
         ? (ScaffoldMessenger.maybeOf(explicitContext) ??
@@ -373,7 +381,7 @@ class AppDialogs {
     switch (type) {
       case _SnackbarType.success:
         icon = TablerIcons.circle_check_filled;
-        indicatorColor = scheme.primary;
+        indicatorColor = statusColors.success;
         break;
       case _SnackbarType.error:
         icon = TablerIcons.alert_circle_filled;
@@ -381,11 +389,11 @@ class AppDialogs {
         break;
       case _SnackbarType.warning:
         icon = TablerIcons.alert_triangle_filled;
-        indicatorColor = AppColors.warning;
+        indicatorColor = statusColors.warning;
         break;
       case _SnackbarType.info:
         icon = TablerIcons.info_circle_filled;
-        indicatorColor = scheme.primary;
+        indicatorColor = statusColors.info;
         break;
       case _SnackbarType.normal:
         icon = null;
@@ -422,9 +430,11 @@ class AppDialogs {
               ),
             ],
           ),
-          backgroundColor: scheme.surface,
+          backgroundColor: scheme.surfaceRaised,
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: AppRadius.allMD),
+          shape: const RoundedRectangleBorder(
+            borderRadius: AppRadius.allMD,
+          ),
           margin: AppSpacing.allLG,
           duration: duration,
           action: actionLabel == null || onAction == null
@@ -557,12 +567,13 @@ class AppDialogs {
     String confirmText = '确定',
     BuildContext? context,
   }) {
+    final theme = _resolveTheme(context);
     return showAlertSheet(
       title: title,
       message: message ?? '',
       confirmText: confirmText,
       icon: const Icon(TablerIcons.circle_check_filled),
-      iconColor: AppColors.success,
+      iconColor: theme.statusColors.success,
       context: context,
     );
   }
@@ -574,12 +585,13 @@ class AppDialogs {
     String confirmText = '确定',
     BuildContext? context,
   }) {
+    final theme = _resolveTheme(context);
     return showAlertSheet(
       title: title,
       message: message ?? '',
       confirmText: confirmText,
       icon: const Icon(TablerIcons.alert_circle_filled),
-      iconColor: AppColors.error,
+      iconColor: theme.colorScheme.error,
       context: context,
     );
   }
@@ -592,13 +604,14 @@ class AppDialogs {
     String cancelText = '取消',
     BuildContext? context,
   }) {
+    final theme = _resolveTheme(context);
     return showConfirmSheet(
       title: title,
       message: message ?? '',
       confirmText: confirmText,
       cancelText: cancelText,
       icon: const Icon(TablerIcons.alert_triangle_filled),
-      iconColor: AppColors.warning,
+      iconColor: theme.statusColors.warning,
       context: context,
     );
   }
@@ -611,6 +624,7 @@ class AppDialogs {
     String cancelText = '取消',
     BuildContext? context,
   }) {
+    final theme = _resolveTheme(context);
     return showConfirmSheet(
       title: title,
       message: message,
@@ -618,7 +632,7 @@ class AppDialogs {
       cancelText: cancelText,
       isDangerous: true,
       icon: const Icon(TablerIcons.trash),
-      iconColor: AppColors.error,
+      iconColor: theme.colorScheme.error,
       context: context,
     );
   }
@@ -789,42 +803,49 @@ class _SelectionItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    const rowPadding = EdgeInsets.symmetric(
+      // 外层选中容器无边框，水平 12 直接与卡片外边距 8 组成 20 对齐。
+      horizontal: AppSpacing.md,
+      vertical: AppSpacing.md,
+    );
 
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        // 卡片默认水平外边距 8 + 行内 12 = 距弹层左缘 20，与标题对齐。
-        padding: AppSpacing.allMD,
-        decoration: BoxDecoration(
-          border: Border(
-            top: AppBorders.sideOf(
-              context,
-              color: theme.colorScheme.borderLight,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: AppSelectionStyle.wrapRow(
+        context: context,
+        selected: isSelected,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            // 卡片默认水平外边距 8 + 行内 12 = 距弹层左缘 20，与标题对齐。
+            padding: rowPadding,
+            decoration: BoxDecoration(
+              border: Border(
+                top: AppBorders.sideOf(context, color: scheme.borderLight),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: AppSelectionStyle.foregroundColor(
+                        context,
+                        selected: isSelected,
+                        fallback: scheme.onSurface,
+                      ),
+                      fontWeight: isSelected
+                          ? AppTypography.weightSemiBold
+                          : AppTypography.weightRegular,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurface,
-                  fontWeight: isSelected
-                      ? AppTypography.weightMedium
-                      : AppTypography.weightRegular,
-                ),
-              ),
-            ),
-            if (isSelected)
-              Icon(
-                TablerIcons.check,
-                color: theme.colorScheme.primary,
-                size: 20,
-              ),
-          ],
         ),
       ),
     );

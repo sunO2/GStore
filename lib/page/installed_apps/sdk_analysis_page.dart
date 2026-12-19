@@ -1262,7 +1262,7 @@ class _SdkAnalysisPageState extends State<SdkAnalysisPage> {
                     final granted = state?.granted ?? true;
                     final bg = granted
                         ? colorScheme.secondaryContainer
-                        : colorScheme.surfaceContainerHighest;
+                        : colorScheme.surfaceRaised;
                     final fg = granted
                         ? colorScheme.onSecondaryContainer
                         : colorScheme.outline;
@@ -1726,7 +1726,7 @@ class _SdkAnalysisPageState extends State<SdkAnalysisPage> {
           Container(
             padding: AppSpacing.chipPadding,
             decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest,
+              color: colorScheme.surfaceRaised,
               borderRadius: BorderRadius.circular(AppRadius.circle),
             ),
             child: Text(

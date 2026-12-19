@@ -101,7 +101,7 @@ class AppSpacing {
 
   static const EdgeInsets horizontalLG_verticalXS = EdgeInsets.symmetric(horizontal: lg, vertical: xs);
   static const EdgeInsets horizontalLG_verticalSM = EdgeInsets.symmetric(horizontal: lg, vertical: sm);
-  static const EdgeInsets horizontalLG_verticalMD = EdgeInsets.symmetric(horizontal: lg, vertical: xs);
+  static const EdgeInsets horizontalLG_verticalMD = EdgeInsets.symmetric(horizontal: lg, vertical: md);
   static const EdgeInsets horizontalLG_verticalXL = EdgeInsets.symmetric(horizontal: lg, vertical: xl);
 
   static const EdgeInsets horizontalXL_verticalXS = EdgeInsets.symmetric(horizontal: xl, vertical: xs);

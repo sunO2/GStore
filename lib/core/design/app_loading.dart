@@ -3,9 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'app_colors.dart';
 import 'app_spacing.dart';
-import 'app_typography.dart';
 
 // ========== AppLoading ==========
 
@@ -28,11 +26,7 @@ import 'app_typography.dart';
 /// AppLoading(size: AppLoadingSize.large)
 /// ```
 class AppLoading extends StatefulWidget {
-  const AppLoading({
-    super.key,
-    this.size = AppLoadingSize.medium,
-    this.color,
-  });
+  const AppLoading({super.key, this.size = AppLoadingSize.medium, this.color});
 
   /// Loading 尺寸
   final AppLoadingSize size;
@@ -152,7 +146,9 @@ class _ElegantRingPainter extends CustomPainter {
   Color _computeBreathingColor(double baseProgress, double alpha) {
     // 使用多个正弦波叠加创建更自然的呼吸效果
     final breathe1 = math.sin(baseProgress * math.pi * 2); // 主呼吸周期
-    final breathe2 = math.sin(baseProgress * math.pi * 3 + math.pi / 4); // 次呼吸周期
+    final breathe2 = math.sin(
+      baseProgress * math.pi * 3 + math.pi / 4,
+    ); // 次呼吸周期
     final breathe3 = math.sin(baseProgress * math.pi * 5 + math.pi / 2); // 快速变化
 
     // 混合呼吸值，创造随机感
@@ -243,19 +239,20 @@ class _ElegantRingPainter extends CustomPainter {
 
     // 使用连续的弧度值计算颜色，避免跳跃
     final continuousSecondaryCycle = secondaryAngle.abs() / (2 * math.pi);
-    final secondaryColor = _computeBreathingColor(continuousSecondaryCycle, 0.7);
+    final secondaryColor = _computeBreathingColor(
+      continuousSecondaryCycle,
+      0.7,
+    );
 
-    final secondaryRect =
-        Rect.fromCircle(center: center, radius: secondaryRadius);
+    final secondaryRect = Rect.fromCircle(
+      center: center,
+      radius: secondaryRadius,
+    );
     final secondaryPaint = Paint()
       ..shader = SweepGradient(
         startAngle: 0,
         endAngle: 2 * math.pi, // 固定全圆无缝色环，避免 clamp 跳变（弧扫过固定色环）
-        colors: [
-          secondaryColor,
-          secondaryColor.withAlpha(40),
-          secondaryColor,
-        ],
+        colors: [secondaryColor, secondaryColor.withAlpha(40), secondaryColor],
         stops: const [0.0, 0.5, 1.0], // 亮→暗→亮 无缝环
       ).createShader(secondaryRect)
       ..strokeWidth = strokeWidth * 0.75
@@ -263,7 +260,12 @@ class _ElegantRingPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
 
     canvas.drawArc(
-        secondaryRect, secondaryStart, secondarySweep, false, secondaryPaint);
+      secondaryRect,
+      secondaryStart,
+      secondarySweep,
+      false,
+      secondaryPaint,
+    );
 
     // 小弧线（最小，正向旋转）
     final smallAngle = mainArcAngle * 2.0;
@@ -280,11 +282,7 @@ class _ElegantRingPainter extends CustomPainter {
       ..shader = SweepGradient(
         startAngle: 0,
         endAngle: 2 * math.pi, // 固定全圆无缝色环，避免 clamp 跳变（弧扫过固定色环）
-        colors: [
-          smallColor,
-          smallColor.withAlpha(30),
-          smallColor,
-        ],
+        colors: [smallColor, smallColor.withAlpha(30), smallColor],
         stops: const [0.0, 0.5, 1.0], // 亮→暗→亮 无缝环
       ).createShader(smallRect)
       ..strokeWidth = strokeWidth * 0.5
@@ -296,8 +294,10 @@ class _ElegantRingPainter extends CustomPainter {
     // 中心点（装饰，带呼吸效果）
     // 使用 mainArcAngle 而不是 progress 来保持呼吸效果的连续性
     // 将弧度归一化到一个连续的周期，避免循环时的跳跃
-    final continuousCycle = mainArcAngle / (2 * math.pi); // 连续的周期值（0, 1, 2, 3...）
-    final dotBreathe = (math.sin(continuousCycle * math.pi * 2) + 1) / 2; // 0-1，连续无跳跃
+    final continuousCycle =
+        mainArcAngle / (2 * math.pi); // 连续的周期值（0, 1, 2, 3...）
+    final dotBreathe =
+        (math.sin(continuousCycle * math.pi * 2) + 1) / 2; // 0-1，连续无跳跃
     final dotAlpha = 0.25 + 0.45 * dotBreathe; // 0.25-0.7
     final dotPaint = Paint()
       ..color = _computeBreathingColor(continuousCycle % 1.0, dotAlpha)
@@ -326,15 +326,14 @@ class _ElegantRingPainter extends CustomPainter {
 
 /// Unified loading state component（使用新的 AppLoading）
 class LoadingState extends StatelessWidget {
-  const LoadingState({
-    super.key,
-    this.message,
-  });
+  const LoadingState({super.key, this.message});
 
   final String? message;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -344,8 +343,8 @@ class LoadingState extends StatelessWidget {
             const SizedBox(height: AppSpacing.lg),
             Text(
               message!,
-              style: AppTypography.bodyMedium.copyWith(
-                color: AppColors.textSecondary,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
             ),
           ],

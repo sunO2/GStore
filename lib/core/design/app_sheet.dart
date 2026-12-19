@@ -287,10 +287,8 @@ class AppSheetScaffold extends StatelessWidget {
   /// Footer 的左右 XL（20px）对齐。
   static const EdgeInsets defaultContentPadding = AppSpacing.allMD;
 
-  /// 统一内容卡片默认圆角（外层 24 - 外边距 8 = 内层 16 同心圆角）。
-  static const BorderRadius defaultContentBorderRadius = BorderRadius.all(
-    Radius.circular(AppRadius.lg),
-  );
+  /// 统一内容卡片默认圆角（浮层内卡片 xl=24，与外层 sheet 圆角呼应）。
+  static const BorderRadius defaultContentBorderRadius = AppRadius.allXL;
 
   /// 统一 Header 默认 padding。
   static const EdgeInsets defaultHeaderPadding = EdgeInsets.fromLTRB(
@@ -383,7 +381,7 @@ class AppSheetScaffold extends StatelessWidget {
     }
 
     const sheetRadius = BorderRadius.vertical(
-      top: Radius.circular(AppRadius.xxl),
+      top: Radius.circular(AppRadius.radiusSheet),
     );
     final Widget? headerWidget =
         header ??

@@ -18,7 +18,9 @@ class AppCardWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
     final icon = app.appInfo.icon;
     final description = app.appInfo.des;
 
@@ -41,7 +43,7 @@ class AppCardWidget extends StatelessWidget {
             app.appInfo.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppTypography.labelMedium.copyWith(
+            style: textTheme.labelMedium?.copyWith(
               fontWeight: AppTypography.weightSemiBold,
               color: scheme.onSurface,
             ),
@@ -59,9 +61,8 @@ class AppCardWidget extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: AppTypography.labelSmall.copyWith(
+                style: textTheme.labelSmall?.copyWith(
                   color: scheme.onSurfaceVariant,
-                  fontSize: 11,
                 ),
               ),
             ),
@@ -107,7 +108,7 @@ class AppCardWidget extends StatelessWidget {
               decoration: BoxDecoration(
                 color: scheme.error,
                 shape: BoxShape.circle,
-                border: AppBorders.all(context, color: scheme.surface),
+                border: AppBorders.all(context, color: scheme.surfaceCard),
               ),
             ),
           ),
@@ -137,7 +138,7 @@ class _CardPressScaleState extends State<_CardPressScale>
     if (_controller != null) return;
     final controller = AnimationController(
       vsync: this,
-      duration: AppAnimation.fast,
+      duration: AppMotion.fast,
     );
     controller.addListener(_onTick);
     _controller = controller;
@@ -168,7 +169,7 @@ class _CardPressScaleState extends State<_CardPressScale>
   Widget build(BuildContext context) {
     final t = _controller == null
         ? 0.0
-        : AppAnimation.curve.transform(_controller!.value);
+        : AppMotion.standard.transform(_controller!.value);
     final scale = 1.0 - 0.03 * t;
     return Listener(
       behavior: HitTestBehavior.opaque,

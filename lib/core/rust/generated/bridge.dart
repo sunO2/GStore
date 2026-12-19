@@ -1925,6 +1925,18 @@ class DownloadStartRequest {
   /// Extra request headers forwarded to the module (UA/Accept-Language/...).
   final Map<String, String> headers;
 
+  /// Scheduler priority (higher runs first).
+  final int priority;
+
+  /// Optional per-task connection override (1..=16).
+  final int? connections;
+
+  /// Dedup conflict policy: `keep` / `replace` / `append`.
+  final String conflict;
+
+  /// Reject duplicate active dedup keys instead of reusing the existing task.
+  final bool strictDedup;
+
   const DownloadStartRequest({
     required this.appId,
     required this.appName,
@@ -1939,6 +1951,10 @@ class DownloadStartRequest {
     this.expectedSha256,
     required this.installAfterDownload,
     required this.headers,
+    required this.priority,
+    this.connections,
+    required this.conflict,
+    required this.strictDedup,
   });
 
   @override
@@ -1955,7 +1971,11 @@ class DownloadStartRequest {
       dedupKey.hashCode ^
       expectedSha256.hashCode ^
       installAfterDownload.hashCode ^
-      headers.hashCode;
+      headers.hashCode ^
+      priority.hashCode ^
+      connections.hashCode ^
+      conflict.hashCode ^
+      strictDedup.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1974,7 +1994,11 @@ class DownloadStartRequest {
           dedupKey == other.dedupKey &&
           expectedSha256 == other.expectedSha256 &&
           installAfterDownload == other.installAfterDownload &&
-          headers == other.headers;
+          headers == other.headers &&
+          priority == other.priority &&
+          connections == other.connections &&
+          conflict == other.conflict &&
+          strictDedup == other.strictDedup;
 }
 
 /// One `download_task` row crossing the FRB boundary (FRB data class).

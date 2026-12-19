@@ -1180,6 +1180,7 @@ class _ImportSheetState extends State<_ImportSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SegmentedButton<ProxyImportMode>(
+            showSelectedIcon: false,
             segments: const <ButtonSegment<ProxyImportMode>>[
               ButtonSegment<ProxyImportMode>(
                 value: ProxyImportMode.url,
@@ -1210,7 +1211,6 @@ class _ImportSheetState extends State<_ImportSheet> {
             decoration: InputDecoration(
               labelText: _label,
               hintText: _hint,
-              border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
@@ -1487,7 +1487,6 @@ class _RenameSheetState extends State<_RenameSheet> {
         onSubmitted: (_) => _submit(),
         decoration: const InputDecoration(
           labelText: '名称',
-          border: OutlineInputBorder(),
         ),
       ),
       actions: [

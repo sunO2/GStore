@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gstore/core/design/app_components.dart';
+import 'package:gstore/core/download/download_share_intent.dart';
 import 'package:gstore/core/download/model/download_task.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/page/download/download_page_providers.dart';
 import 'package:gstore/page/download/download_status_utils.dart';
 import 'package:gstore/page/download/view.dart';
+import 'package:gstore/page/download/widgets/download_add_sheet.dart';
+import 'package:gstore/page/download/widgets/download_app_icon.dart';
+import 'package:gstore/page/download/widgets/download_file_type_icon.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // ---------------------------------------------------------------------------
 // 测试替身
@@ -75,6 +82,7 @@ DownloadTask _item(
   int speedBps = 0,
   int? etaSec,
   List<SegmentInfo>? segments,
+  String kind = '',
 }) {
   return DownloadTask(
     id: id ?? appId.hashCode,
@@ -93,6 +101,7 @@ DownloadTask _item(
     segments: segments,
     createdAt: DateTime.now(),
     updatedAt: DateTime.now(),
+    kind: kind,
   );
 }
 
@@ -108,6 +117,16 @@ void main() {
 
   setUp(() {
     notifier = _TestDownloadNotifier();
+    SharedPreferences.setMockInitialValues({});
+    DownloadAddSheet.resetTestOverrides();
+    DownloadShareIntent.resetForTesting();
+    DownloadShareIntent.streamOverride = const Stream<String>.empty();
+  });
+
+  tearDown(() {
+    DownloadAddSheet.resetTestOverrides();
+    DownloadShareIntent.resetForTesting();
+    DownloadShareIntent.streamOverride = null;
   });
 
   /// 渲染下载管理页。用固定时长 pump 而非 pumpAndSettle：
@@ -668,6 +687,106 @@ void main() {
 
     expect(find.text('下载设置'), findsOneWidget);
     expect(find.text('多段下载'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // -------------------------------------------------------------------------
+  // 添加下载入口 / 分享 Intent / 通用文件图标
+  // -------------------------------------------------------------------------
+
+  testWidgets('AppBar「添加下载」按钮打开添加下载表单弹层', (tester) async {
+    notifier.seed([]);
+    await pumpPage(tester);
+
+    final addButton = find.byKey(const Key('download_add_button'));
+    expect(addButton, findsOneWidget);
+    expect(find.byTooltip('添加下载'), findsOneWidget);
+
+    await tester.tap(addButton);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key('download_url_field')), findsOneWidget);
+    expect(find.text('开始下载'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('空态「添加下载」按钮打开添加下载表单弹层', (tester) async {
+    notifier.seed([]);
+    await pumpPage(tester);
+
+    final emptyButton = find.byKey(const Key('download_add_empty_button'));
+    expect(emptyButton, findsOneWidget);
+    expect(find.text('暂无下载记录'), findsOneWidget);
+
+    await tester.tap(emptyButton);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key('download_url_field')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('监听分享 Intent：收到 URL 打开添加下载并预填链接', (tester) async {
+    notifier.seed([]);
+    final controller = StreamController<String>.broadcast();
+    addTearDown(controller.close);
+    DownloadShareIntent.streamOverride = controller.stream;
+
+    await pumpPage(tester);
+
+    controller.add('https://example.com/shared/archive.zip');
+    // 广播事件经微任务送达，post-frame 回调在下一帧打开弹层。
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key('download_url_field')), findsOneWidget);
+    final urlField = tester.widget<TextField>(
+      find.byKey(const Key('download_url_field')),
+    );
+    expect(
+      urlField.controller?.text,
+      'https://example.com/shared/archive.zip',
+    );
+    final nameField = tester.widget<TextField>(
+      find.byKey(const Key('download_file_name_field')),
+    );
+    expect(nameField.controller?.text, 'archive.zip');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('通用文件组头使用 DownloadFileTypeIcon，应用组保持 DownloadAppIcon',
+      (tester) async {
+    _useTallView(tester);
+    notifier.seed([
+      [
+        _item(
+          DownloadStatusEnum.completed,
+          appId: '',
+          appName: '',
+          version: '',
+          fileName: 'archive.zip',
+          kind: 'file',
+          downloadUrl: 'https://example.com/archive.zip',
+        ),
+      ],
+      [
+        _item(
+          DownloadStatusEnum.downloading,
+          appId: 'com.example.app',
+          appName: '应用组',
+          fileName: 'app.apk',
+        ),
+      ],
+    ]);
+
+    await pumpPage(tester);
+
+    expect(find.byType(DownloadFileTypeIcon), findsOneWidget);
+    expect(find.byType(DownloadAppIcon), findsOneWidget);
+    expect(find.text('archive.zip'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

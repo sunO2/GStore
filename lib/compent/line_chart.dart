@@ -14,6 +14,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:gstore/core/design/app_colors.dart';
 
 import 'package:gstore/core/design/app_spacing.dart';
 
@@ -79,7 +80,7 @@ class LineChart extends StatelessWidget {
             minY: minY,
             maxY: maxY,
             color: color ?? scheme.primary,
-            gridColor: scheme.surfaceContainerHighest,
+            gridColor: scheme.surfaceRaised,
             fill: fill,
             strokeWidth: strokeWidth,
             gridLines: gridLines,
@@ -361,7 +362,7 @@ class LineChartPainter extends CustomPainter {
 
 /// 自绘弧形仪表盘（百分比指标）。
 ///
-/// [value] 取 `0..100`（越界钳制）。轨道色来自 `scheme.surfaceContainerHighest`，
+/// [value] 取 `0..100`（越界钳制）。轨道色来自 `scheme.surfaceRaised`，
 /// 进度色由 [color] 指定（缺省 `scheme.primary`）。指示弧从 210° 起、扫过 240°。
 class GaugeChart extends StatelessWidget {
   const GaugeChart({
@@ -395,7 +396,7 @@ class GaugeChart extends StatelessWidget {
           painter: GaugeChartPainter(
             value: value,
             color: color ?? scheme.primary,
-            trackColor: scheme.surfaceContainerHighest,
+            trackColor: scheme.surfaceRaised,
             strokeWidth: strokeWidth,
           ),
         ),

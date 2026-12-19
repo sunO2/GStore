@@ -35,9 +35,13 @@ class _AgentPageState extends ConsumerState<AgentPage>
   @override
   bool get wantKeepAlive => true;
 
-  /// 键盘避让动画时长/曲线（消息区、输入栏、列表内边距共用同一套值）
-  static const Duration _keyboardDuration = Duration(milliseconds: 200);
-  static const Curve _keyboardCurve = Curves.easeOut;
+  /// 键盘避让动画时长/曲线（消息区、输入栏、列表内边距共用同一套值）。
+  ///
+  /// 键盘升降属于内容/布局过渡，使用 medium（240ms）而非 fast（160ms）：
+  /// 160ms 下收起 100ms 时进度已 >94%，输入胶囊会提前落到安全区终点，
+  /// 观感上像「瞬移」；240ms 保持全程平滑回落。
+  static const Duration _keyboardDuration = AppMotion.medium;
+  static const Curve _keyboardCurve = AppMotion.standard;
 
   /// 键盘高度动画：唯一驱动源。
   ///
@@ -262,7 +266,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
                 vertical: 1,
               ),
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                color: scheme.surfaceRaised.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(
                   color: scheme.outlineVariant.withValues(alpha: 0.35),
@@ -629,7 +633,7 @@ class _AgentPageState extends ConsumerState<AgentPage>
         margin: AppSpacing.onlyHorizontalMD,
         padding: AppSpacing.allMD,
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
+          color: scheme.surfaceRaised,
           borderRadius: AppRadius.allMD,
         ),
         child: Row(

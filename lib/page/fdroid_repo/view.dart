@@ -361,25 +361,10 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
           subtitle: '仅同步已启用的源；默认关闭，避免后台自动消耗流量',
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final hours in FdroidRepoAutoSyncScheduler.intervalOptions)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    hours == current
-                        ? TablerIcons.circle_check
-                        : TablerIcons.circle,
-                    color: hours == current
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.onSurfaceVariant,
-                  ),
-                  title: Text(hours == 0 ? '关闭' : '每 $hours 小时'),
-                  subtitle: Text(
-                    hours == 0 ? '不自动同步（默认）' : '定时更新全部已启用的源',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  onTap: () => Navigator.of(sheetContext).pop(hours),
-                ),
+                _buildAutoSyncTile(sheetContext, theme, hours, current),
             ],
           ),
         );
@@ -389,8 +374,48 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
     await notifier.setAutoSyncInterval(result);
   }
 
+  Widget _buildAutoSyncTile(
+    BuildContext sheetContext,
+    ThemeData theme,
+    int hours,
+    int current,
+  ) {
+    final selected = hours == current;
+    return AppSelectionStyle.wrapRow(
+      context: sheetContext,
+      selected: selected,
+      child: Material(
+        // 材质透明：露出下方 AppSelectionStyle 的整行选中底色。
+        color: Colors.transparent,
+        child: ListTile(
+          selected: selected,
+          contentPadding: const EdgeInsetsDirectional.only(
+            start: AppSpacing.md,
+            end: AppSpacing.md,
+          ),
+          title: Text(
+            hours == 0 ? '关闭' : '每 $hours 小时',
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: AppSelectionStyle.foregroundColor(
+                sheetContext,
+                selected: selected,
+              ),
+              fontWeight: selected ? AppTypography.weightMedium : null,
+            ),
+          ),
+          subtitle: Text(
+            hours == 0 ? '不自动同步（默认）' : '定时更新全部已启用的源',
+            style: theme.textTheme.bodySmall,
+          ),
+          onTap: () => Navigator.of(sheetContext).pop(hours),
+        ),
+      ),
+    );
+  }
+
   /// 构建源列表
   Widget _buildSourcesList(BuildContext context, FdroidRepoState state) {
+    final theme = Theme.of(context);
     return Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -400,12 +425,9 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
+                Text(
                   '可用源',
-                  style: TextStyle(
-                    fontSize: AppTypography.sizeLG,
-                    fontWeight: AppTypography.weightBold,
-                  ),
+                  style: theme.textTheme.titleLarge,
                 ),
                 IconButton(
                   icon: const Icon(TablerIcons.plus),
@@ -485,6 +507,8 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
 
   /// 构建搜索结果
   Widget _buildSearchResults(BuildContext context, FdroidRepoState state) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -493,7 +517,7 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
             padding: AppSpacing.allLG,
             child: Text(
               '搜索结果 (${state.searchResults.length})',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              style: theme.textTheme.titleLarge,
             ),
           ),
           if (notifier.availableCategories.isNotEmpty ||
@@ -513,11 +537,13 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
                     label: const Text('仅兼容本机'),
                     selected: notifier.onlyCompatible,
                     onSelected: notifier.setOnlyCompatible,
+                    selectedColor: scheme.secondaryContainer,
                   ),
                   FilterChip(
                     label: const Text('隐藏含抗特性'),
                     selected: notifier.hideAntiFeature,
                     onSelected: notifier.setHideAntiFeature,
+                    selectedColor: scheme.secondaryContainer,
                   ),
                   for (final c in notifier.availableCategories)
                     FilterChip(
@@ -525,6 +551,7 @@ class _FdroidRepoPageState extends ConsumerState<FdroidRepoPage>
                       selected: notifier.categoryFilter == c,
                       onSelected: (on) =>
                           notifier.setCategoryFilter(on ? c : null),
+                      selectedColor: scheme.secondaryContainer,
                     ),
                 ],
               ),
@@ -639,7 +666,6 @@ class _PriorityEditorSheetState extends State<_PriorityEditorSheet> {
               labelText: '优先级',
               helperText: '数字越小越优先（0 最高）',
               errorText: _errorText,
-              border: const OutlineInputBorder(),
             ),
             onSubmitted: (_) => _submit(),
           ),

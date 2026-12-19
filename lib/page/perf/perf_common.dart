@@ -16,6 +16,7 @@ Widget perfPercentBar(
     child: LinearProgressIndicator(
       value: enabled ? (percent / 100).clamp(0.0, 1.0) : 0.0,
       color: color,
+      // 进度条轨道使用最新容器色（非表面层级）。
       backgroundColor: scheme.surfaceContainerHighest,
     ),
   );
@@ -154,7 +155,7 @@ Widget perfCoreChip(
   return Container(
     padding: AppSpacing.horizontalSM_verticalXS,
     decoration: BoxDecoration(
-      color: theme.colorScheme.surfaceContainerHighest,
+      color: theme.colorScheme.surfaceRaised,
       borderRadius: AppRadius.allSM,
     ),
     child: Text(parts.join('  '), style: theme.textTheme.bodySmall),

@@ -48,10 +48,11 @@ class AgentMoreAction extends StatelessWidget {
   }
 
   Widget _buildButton(BuildContext context, AgentSessionTokenStats stats) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final ratio = stats.ratio();
     final percent = _formatPercent(ratio);
-    final usedColor = _usageColor(scheme, ratio);
+    final usedColor = _usageColor(theme, ratio);
     return PopupMenuButton<_MoreAction>(
       key: buttonKey,
       tooltip: '更多 · 上下文 $percent',
@@ -449,10 +450,10 @@ class _TokenPill extends StatelessWidget {
 /// 超过该比例进入黄色警告色
 const double _warningThreshold = 0.8;
 
-/// 已用进度颜色：未超阈值时灰白偏白，≥80% 警告黄。
-Color _usageColor(ColorScheme scheme, double ratio) {
-  if (ratio >= _warningThreshold) return AppColors.warning;
-  return scheme.onSurface.withValues(alpha: 0.9);
+/// 已用进度颜色：未超阈值时灰白偏白，≥80% 警告色。
+Color _usageColor(ThemeData theme, double ratio) {
+  if (ratio >= _warningThreshold) return theme.statusColors.warning;
+  return theme.colorScheme.onSurface.withValues(alpha: 0.9);
 }
 
 String _formatTokens(int value) {

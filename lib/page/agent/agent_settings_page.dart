@@ -239,8 +239,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
     setState(() => _tab = tab);
     _pageController.animateToPage(
       tab.index,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.medium,
+      curve: AppMotion.standard,
     );
   }
 
@@ -259,6 +259,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
   }
 
   Widget _buildModelsBody(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     // Agent 模块未启用：模型选择区显示未启用文案（禁用编辑）
     if (ModuleManager.instance.get<AgentService>() == null) {
       return Center(
@@ -268,15 +270,15 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
             Icon(
               TablerIcons.robot,
               size: AppTypography.iconXXXL,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              color: scheme.onSurfaceVariant,
             ),
             const SizedBox(height: AppSpacing.lg),
-            Text('Agent 模块未启用', style: Theme.of(context).textTheme.titleMedium),
+            Text('Agent 模块未启用', style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
             Text(
               '请在模块管理中启用 Agent 助手后配置模型',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
             ),
           ],
@@ -291,18 +293,19 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(
+            Icon(
               TablerIcons.brain,
               size: AppTypography.iconXXXL,
-              color: AppColors.grey400,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
             ),
             const SizedBox(height: AppSpacing.lg),
-            Text('还没有配置模型', style: Theme.of(context).textTheme.titleMedium),
+            Text('还没有配置模型', style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
             Text(
               '点击右下角"添加模型"按钮开始配置',
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: AppColors.textSecondary),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -317,8 +320,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           padding: AppSpacing.onlyBottomMD,
           child: Text(
             '选择要使用的模型，当前共 ${store.models.length} 个',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColors.textSecondary),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ),
 
@@ -465,13 +469,17 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           },
           icon: const Icon(TablerIcons.trash_x),
           label: const Text('清除所有模型'),
-          style: TextButton.styleFrom(foregroundColor: AppColors.error),
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
         ),
       ],
     );
   }
 
   Widget _buildToolsBody(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return ListView(
       padding: AppSpacing.allLG,
       children: [
@@ -479,8 +487,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
           padding: AppSpacing.onlyBottomMD,
           child: Text(
             '管理 AI 可用的外部能力与调试入口。',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColors.textSecondary),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ),
         // 联网检索（P3-7）
@@ -558,8 +567,8 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 secondary: Icon(
                   TablerIcons.shield_lock,
                   color: _fileAccessEnabled
-                      ? AppColors.warning
-                      : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ? theme.statusColors.warning
+                      : scheme.onSurfaceVariant,
                 ),
                 title: const Text('允许 AI 读写文件'),
                 subtitle: Text(
@@ -691,7 +700,7 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                   leading: CircleAvatar(
                     backgroundColor: _cookieMode != AgentCookieMode.off
                         ? Theme.of(context).colorScheme.primaryContainer
-                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                        : Theme.of(context).colorScheme.surfaceRaised,
                     child: Icon(
                       _cookieMode != AgentCookieMode.off
                           ? TablerIcons.cookie
@@ -876,8 +885,9 @@ class _AgentSettingsPageState extends State<AgentSettingsPage> {
                 model.baseUrl,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: AppColors.textSecondary),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
           ],
         ),
@@ -1050,6 +1060,7 @@ class ModelEditSheetState extends State<ModelEditSheet> {
           Text('服务商', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: AppSpacing.sm),
           SegmentedButton<AgentLlmProvider>(
+            showSelectedIcon: false,
             segments: const [
               ButtonSegment(
                 value: AgentLlmProvider.google,
@@ -1075,7 +1086,6 @@ class ModelEditSheetState extends State<ModelEditSheet> {
             decoration: const InputDecoration(
               labelText: '显示名称（可选）',
               hintText: '例如：Gemini Flash / DeepSeek',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.id_badge),
             ),
           ),
@@ -1087,7 +1097,6 @@ class ModelEditSheetState extends State<ModelEditSheet> {
             obscureText: true,
             decoration: const InputDecoration(
               labelText: 'API Key',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.key),
             ),
           ),
@@ -1102,7 +1111,6 @@ class ModelEditSheetState extends State<ModelEditSheet> {
               helperText: _provider == AgentLlmProvider.openai
                   ? '填写 OpenAI 兼容服务的接口地址'
                   : null,
-              border: const OutlineInputBorder(),
               prefixIcon: const Icon(TablerIcons.link),
             ),
           ),
@@ -1114,7 +1122,6 @@ class ModelEditSheetState extends State<ModelEditSheet> {
             decoration: InputDecoration(
               labelText: '模型名称',
               hintText: _modelHint,
-              border: const OutlineInputBorder(),
               prefixIcon: const Icon(TablerIcons.brain),
               suffixIcon: _provider == AgentLlmProvider.openai
                   ? IconButton(
@@ -1165,7 +1172,6 @@ class ModelEditSheetState extends State<ModelEditSheet> {
               labelText: '上下文窗口（tokens）',
               hintText: '例如 128000，留空 = 自动',
               helperText: '只用于估算提示预算；按 60% 作为提示上限，其余留给输出',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.window_maximize),
             ),
           ),
@@ -1323,7 +1329,6 @@ class _CookieDomainSheetState extends State<_CookieDomainSheet> {
           labelText: '域名',
           hintText: 'api.example.com',
           errorText: _error,
-          border: const OutlineInputBorder(),
           prefixIcon: const Icon(TablerIcons.world),
         ),
       ),

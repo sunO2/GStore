@@ -5,19 +5,20 @@ import 'package:flutter/material.dart';
 class AppRadius {
   AppRadius._();
 
-  static const double xs = 4.0;
-  static const double sm = 8.0;
-  static const double md = 12.0;
-  static const double lg = 16.0;
-  static const double xl = 20.0;
-  static const double xxl = 24.0;
+  static const double xs = 6.0;
+  static const double sm = 10.0;
+  static const double md = 14.0;
+  static const double lg = 18.0;
+  static const double xl = 24.0;
+  static const double xxl = 28.0;
   static const double circle = 999.0;
 
-  // Common radius values for specific components
-  static const double radiusButton = sm;
+  // Common radius roles for specific components
+  static const double radiusButton = md;
   static const double radiusCard = lg;
   static const double radiusDialog = xl;
   static const double radiusSheet = xxl;
+  static const double radiusInput = md;
 
   // BorderRadius helpers
   static const BorderRadius allXS = BorderRadius.all(Radius.circular(xs));

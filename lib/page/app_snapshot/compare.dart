@@ -151,7 +151,6 @@ class _AppSnapshotComparePageState extends State<AppSnapshotComparePage> {
                     setState(() => _query = '');
                   },
                 ),
-          border: const OutlineInputBorder(),
         ),
       ),
     );
@@ -336,7 +335,10 @@ class _AppSnapshotComparePageState extends State<AppSnapshotComparePage> {
                 width: 14,
                 child: Text(
                   entry.uncertain ? '?' : marker,
-                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: color,
+                    fontWeight: AppTypography.weightBold,
+                  ),
                 ),
               ),
               Expanded(

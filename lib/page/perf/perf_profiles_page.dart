@@ -391,7 +391,6 @@ class _PerfProfilesPageState extends State<PerfProfilesPage> {
               decoration: InputDecoration(
                 labelText: '场景模式',
                 isDense: true,
-                border: const OutlineInputBorder(),
                 enabled: enabled,
               ),
               child: DropdownButton<PerfMode>(

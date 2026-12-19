@@ -350,13 +350,12 @@ void main() {
       })).toList();
       expect(swatches, isNotEmpty);
 
-      final expected = Theme.of(tester.element(find.byType(ColorPicker)))
-          .colorScheme
-          .outlineVariant
-          .withValues(alpha: 0.3);
+      final scheme = Theme.of(tester.element(find.byType(ColorPicker)))
+          .colorScheme;
+      final expected = scheme.outlineVariant.withValues(alpha: 0.3);
       for (final c in swatches) {
         final border = (c.decoration! as BoxDecoration).border! as Border;
-        if (border.top.color == Colors.white) continue; // 选中态白色对比边框
+        if (border.top.color == scheme.primary) continue; // 选中态主色外环
         expect(border.top.color, expected,
             reason: '色块边框应使用 outlineVariant 系（非 Colors.grey）');
       }

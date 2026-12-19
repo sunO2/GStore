@@ -149,7 +149,7 @@ class UpdateManager extends ConsumerWidget {
                     value: percent,
                     minHeight: AppSpacing.sm,
                     backgroundColor:
-                        Theme.of(context).colorScheme.surfaceContainerHighest,
+                        Theme.of(context).colorScheme.surfaceRaised,
                     color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
@@ -421,7 +421,7 @@ class _UpdateTile extends StatelessWidget {
             value: progress,
             minHeight: AppSpacing.sm,
             backgroundColor:
-                Theme.of(context).colorScheme.surfaceContainerHighest,
+                Theme.of(context).colorScheme.surfaceRaised,
             color: Theme.of(context).colorScheme.primary,
           ),
         ),
@@ -479,8 +479,8 @@ class _ApkSelectorState extends State<_ApkSelector> {
               children: [
                 AnimatedRotation(
                   turns: _expanded ? 0.5 : 0.0,
-                  duration: AppAnimation.fast,
-                  curve: AppAnimation.curve,
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
                   child: Icon(
                     _expanded
                         ? TablerIcons.chevron_up
@@ -514,8 +514,8 @@ class _ApkSelectorState extends State<_ApkSelector> {
         // 候选展开区：AnimatedSize 平滑展开 + 每行 _StaggeredReveal 依次滑入
         // （收起时子级整体移除，重开后交错动画可重放）
         AnimatedSize(
-          duration: AppAnimation.medium,
-          curve: AppAnimation.curve,
+          duration: AppMotion.medium,
+          curve: AppMotion.standard,
           alignment: Alignment.topCenter,
           child: _expanded
               ? Column(
@@ -547,7 +547,7 @@ class _ApkSelectorState extends State<_ApkSelector> {
   }
 }
 
-/// 交错入场：展开时候选行依次滑入（delay = index * AppAnimation.stagger）
+/// 交错入场：展开时候选行依次滑入（delay = index * AppMotion.stagger）
 /// 自持 AnimationController，仅在本 widget 挂载（= 展开态）时启动一次，
 /// 收起后随子树销毁，重开可重放。
 class _StaggeredReveal extends StatefulWidget {
@@ -569,7 +569,7 @@ class _StaggeredRevealState extends State<_StaggeredReveal>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: AppAnimation.medium,
+      duration: AppMotion.medium,
     )..forward();
   }
 
@@ -581,12 +581,12 @@ class _StaggeredRevealState extends State<_StaggeredReveal>
 
   @override
   Widget build(BuildContext context) {
-    final totalMs = AppAnimation.medium.inMilliseconds;
+    final totalMs = AppMotion.medium.inMilliseconds;
     final start =
-        (widget.index * AppAnimation.stagger.inMilliseconds) / totalMs;
+        (widget.index * AppMotion.stagger.inMilliseconds) / totalMs;
     final animation = CurvedAnimation(
       parent: _controller,
-      curve: Interval(start.clamp(0.0, 1.0), 1.0, curve: AppAnimation.curve),
+      curve: Interval(start.clamp(0.0, 1.0), 1.0, curve: AppMotion.standard),
     );
     return FadeTransition(
       opacity: animation,
@@ -601,7 +601,7 @@ class _StaggeredRevealState extends State<_StaggeredReveal>
   }
 }
 
-/// 单个 APK 候选行：勾选图标 + 文件名
+/// 单个 APK 候选行：背景高亮 + 主色边框/文字
 class _ApkOption extends StatelessWidget {
   final DownloadInfo download;
   final bool selected;
@@ -616,51 +616,63 @@ class _ApkOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      key: ValueKey('apk_option_${download.name}'),
-      onTap: onTap,
-      borderRadius: AppRadius.allSM,
-      child: Padding(
-        padding: AppSpacing.horizontalSM_verticalXS,
-        child: Row(
-          children: [
-            Icon(
-              selected ? TablerIcons.circle_check_filled : TablerIcons.circle,
-              size: AppTypography.iconSM,
-              color: selected ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                download.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color:
-                          selected ? scheme.onSurface : scheme.onSurfaceVariant,
-                    ),
-              ),
-            ),
-            // 架构/平台标识（如 arm64-v8a / universal / x86_64）
-            if (download.platform != null && download.platform!.isNotEmpty) ...[
-              const SizedBox(width: AppSpacing.xs),
-              Container(
-                padding: AppSpacing.horizontalXS_verticalXS,
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
-                  borderRadius: AppRadius.allSM,
-                ),
-                child: Text(
-                  download.platform!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: AppSelectionStyle.wrapRow(
+          context: context,
+          selected: selected,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: ValueKey('apk_option_${download.name}'),
+              onTap: onTap,
+              borderRadius: AppRadius.allSM,
+              child: Padding(
+                padding: AppSpacing.horizontalSM_verticalXS,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        download.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(
+                              color: selected
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
                       ),
+                    ),
+                    // 架构/平台标识（如 arm64-v8a / universal / x86_64）
+                    if (download.platform != null &&
+                        download.platform!.isNotEmpty) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      Container(
+                        padding: AppSpacing.horizontalXS_verticalXS,
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceRaised,
+                          borderRadius: AppRadius.allSM,
+                        ),
+                        child: Text(
+                          download.platform!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ],
-          ],
+            ),
+          ),
         ),
       ),
     );
@@ -682,7 +694,7 @@ class _AppIcon extends StatelessWidget {
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: Theme.of(context).colorScheme.surfaceRaised,
           borderRadius: AppRadius.allMD,
         ),
         child: Icon(
@@ -702,7 +714,7 @@ class _AppIcon extends StatelessWidget {
         errorWidget: (_, __, ___) => Container(
           width: size,
           height: size,
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: Theme.of(context).colorScheme.surfaceRaised,
           child: Icon(
             TablerIcons.brand_android,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -727,6 +739,8 @@ class _ChannelTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
@@ -735,7 +749,7 @@ class _ChannelTag extends StatelessWidget {
       ),
       child: Text(
         channelName,
-        style: AppTypography.labelSmall.copyWith(color: textColor),
+        style: textTheme.labelSmall?.copyWith(color: textColor),
       ),
     );
   }
@@ -781,7 +795,7 @@ class _CheckingAppIconLoading extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      color: Theme.of(context).colorScheme.surfaceRaised,
       child: Icon(
         TablerIcons.brand_android,
         size: 16,
@@ -830,8 +844,8 @@ class _CheckingWheelState extends State<_CheckingWheel> {
       if (c != null && c.hasClients) {
         c.animateToItem(
           idx,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
+          duration: AppMotion.medium,
+          curve: AppMotion.standard,
         );
       }
     }

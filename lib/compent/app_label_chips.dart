@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_spacing.dart';
 import 'package:gstore/core/model/AppDetailInfo.dart' show AppLabel;
@@ -73,7 +74,7 @@ class _LabelChip extends StatelessWidget {
         vertical: 2,
       ),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.inputFill,
         borderRadius: AppRadius.allSM,
       ),
       child: Text(

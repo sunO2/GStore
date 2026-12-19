@@ -40,6 +40,8 @@ void main() {
       expect(controller, isNotNull);
       expect(controller.themeMode, AppThemeMode.system,
           reason: 'theme 模块关闭时用默认控制器启动，不崩');
+      expect(controller.themeConfig.fontId, 'system',
+          reason: '默认字体为系统字体');
     });
 
     test('re-enable 后 ThemeModule.onInit 守卫复用同一实例（防主题分裂）', () {

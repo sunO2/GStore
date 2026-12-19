@@ -55,6 +55,9 @@ void main() {
       tester.widget<FilterChip>(find.widgetWithText(FilterChip, '游戏')).selected,
       isFalse,
     );
+    // 选中态只用高亮表达，不渲染对勾
+    expect(find.byIcon(Icons.check), findsNothing);
+    expect(find.byIcon(TablerIcons.check), findsNothing);
 
     // 动作宫格渲染
     expect(find.text('操作'), findsOneWidget);

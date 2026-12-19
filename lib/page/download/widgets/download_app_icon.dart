@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_typography.dart';
 import 'package:gstore/core/service/app_icon_service.dart';
@@ -164,7 +165,7 @@ class _NetworkIconPlaceholder extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return ColoredBox(
       key: const Key('download_app_icon_placeholder'),
-      color: scheme.surfaceContainerHighest,
+      color: scheme.surfaceRaised,
       child: const SizedBox.expand(),
     );
   }

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'app_borders.dart';
 import 'app_bottom_capsule.dart';
+import 'app_shadows.dart';
 
 /// 胶囊类悬浮层的「视觉近似磨砂」背景。
 ///
@@ -20,6 +21,7 @@ class AppFrostedCapsule extends StatelessWidget {
     this.borderRadius = AppBottomCapsule.radius,
     this.opacity = 0.92,
     this.showBorder = true,
+    this.showShadow = true,
   });
 
   final Widget child;
@@ -32,6 +34,9 @@ class AppFrostedCapsule extends StatelessWidget {
 
   /// 是否绘制主题描边（宽度随主题 borderStyle）。
   final bool showBorder;
+
+  /// 是否绘制胶囊投影（Paperlight 仅允许底部悬浮胶囊/FAB 使用柔和投影）。
+  final bool showShadow;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +58,13 @@ class AppFrostedCapsule extends StatelessWidget {
     );
 
     return Container(
+      // 胶囊投影先绘制在内容之下（仅底部悬浮胶囊/FAB 允许）。
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: showShadow
+            ? AppShadows.capsuleFor(Theme.of(context).brightness)
+            : null,
+      ),
       // 描边作为前景层绘制，避免被内部渐变/内容覆盖。
       foregroundDecoration: showBorder
           ? BoxDecoration(

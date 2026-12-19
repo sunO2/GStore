@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:gstore/compent/banner_merge.dart';
 import 'package:gstore/core/design/app_button.dart';
 import 'package:gstore/core/design/app_card.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_loading.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_spacing.dart';
@@ -344,7 +345,7 @@ class _ModuleProgressCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: ready
                       ? scheme.primaryContainer
-                      : scheme.surfaceContainerHighest,
+                      : scheme.surfaceRaised,
                   borderRadius: AppRadius.allMD,
                 ),
                 child: Icon(

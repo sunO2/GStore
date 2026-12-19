@@ -456,7 +456,7 @@ class _GStoreBrowsePageState extends State<GStoreBrowsePage> {
                   borderSide: BorderSide.none,
                 ),
                 filled: true,
-                fillColor: colorScheme.surfaceContainerHighest,
+                fillColor: colorScheme.inputFill,
                 contentPadding: AppSpacing.allMD,
               ),
             ),

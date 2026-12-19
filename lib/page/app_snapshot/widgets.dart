@@ -1,10 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
-import 'package:gstore/core/design/app_animation.dart';
-import 'package:gstore/core/design/app_components.dart';
-import 'package:gstore/core/design/app_radius.dart';
-import 'package:gstore/core/design/app_spacing.dart';
-import 'package:gstore/core/design/app_typography.dart';
+import 'package:gstore/core/design/design_tokens.dart';
 
 /// 快照页面共用的分节卡片（基于应用设计系统的 [AppCard]）
 ///
@@ -124,8 +120,8 @@ class _SnapshotSectionCardState extends State<SnapshotSectionCard> {
                           tooltip: _expanded ? '收起' : '展开',
                           icon: AnimatedRotation(
                             turns: _expanded ? 0.5 : 0.0,
-                            duration: AppAnimation.fast,
-                            curve: AppAnimation.curve,
+                            duration: AppMotion.fast,
+                            curve: AppMotion.standard,
                             child: Icon(
                               _expanded
                                   ? TablerIcons.chevron_up
@@ -293,7 +289,7 @@ class SnapshotTag extends StatelessWidget {
       decoration: BoxDecoration(
         color: emphasized
             ? theme.colorScheme.primaryContainer
-            : theme.colorScheme.surfaceContainerHighest,
+            : theme.colorScheme.surfaceRaised,
         borderRadius: BorderRadius.circular(AppRadius.xs),
       ),
       child: Text(

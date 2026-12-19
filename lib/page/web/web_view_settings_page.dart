@@ -175,17 +175,46 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
         child: Column(
           children: [
             for (final mode in WebHomeMode.values)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(kWebHomeModeLabels[mode] ?? mode.name),
-                subtitle: Text(_homeModeHint(mode)),
-                trailing: mode == _homeConfig.mode
-                    ? Icon(
-                        TablerIcons.check,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () => Navigator.of(context).pop(mode),
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Builder(
+                  builder: (context) {
+                    final selected = mode == _homeConfig.mode;
+                    final scheme = Theme.of(context).colorScheme;
+                    return Semantics(
+                      selected: selected,
+                      child: AppSelectionStyle.wrapRow(
+                        context: context,
+                        selected: selected,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            selected: selected,
+                            selectedColor: scheme.primary,
+                            title: Text(
+                              kWebHomeModeLabels[mode] ?? mode.name,
+                              style: TextStyle(
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurface,
+                              ),
+                            ),
+                            subtitle: Text(
+                              _homeModeHint(mode),
+                              style: TextStyle(
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            onTap: () => Navigator.of(context).pop(mode),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
           ],
         ),
@@ -261,23 +290,52 @@ class _WebViewSettingsPageState extends State<WebViewSettingsPage> {
         child: Column(
           children: [
             for (final target in WebDownloadTarget.values)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(kWebDownloadTargetLabels[target] ?? target.name),
-                subtitle: Text(
-                  target == WebDownloadTarget.appDownloads
-                      ? '应用私有目录，下载中心可直接打开'
-                      : (_downloadLocation.label.isEmpty
-                            ? '选择一个文件夹，下载后复制一份过去'
-                            : _downloadLocation.label),
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Builder(
+                  builder: (context) {
+                    final selected = target == _downloadLocation.target;
+                    final scheme = Theme.of(context).colorScheme;
+                    final subtitle =
+                        target == WebDownloadTarget.appDownloads
+                        ? '应用私有目录，下载中心可直接打开'
+                        : (_downloadLocation.label.isEmpty
+                              ? '选择一个文件夹，下载后复制一份过去'
+                              : _downloadLocation.label);
+                    return Semantics(
+                      selected: selected,
+                      child: AppSelectionStyle.wrapRow(
+                        context: context,
+                        selected: selected,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            selected: selected,
+                            selectedColor: scheme.primary,
+                            title: Text(
+                              kWebDownloadTargetLabels[target] ?? target.name,
+                              style: TextStyle(
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurface,
+                              ),
+                            ),
+                            subtitle: Text(
+                              subtitle,
+                              style: TextStyle(
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            onTap: () => Navigator.of(context).pop(target),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-                trailing: target == _downloadLocation.target
-                    ? Icon(
-                        TablerIcons.check,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () => Navigator.of(context).pop(target),
               ),
           ],
         ),
@@ -885,28 +943,58 @@ class _UserAgentSheetState extends State<_UserAgentSheet> {
     bool removable = false,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text(entry.name),
-      subtitle: Text(
-        entry.value.isEmpty ? '跟随系统 WebView' : entry.value,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      onTap: () => _select(entry),
-      onLongPress: entry.value.trim().isEmpty ? null : () => _copy(entry.value),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (removable)
-            IconButton(
-              tooltip: '删除自定义 UA',
-              icon: Icon(TablerIcons.trash, size: 18, color: scheme.error),
-              onPressed: () => _deleteCustom(entry),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Semantics(
+        selected: selected,
+        child: AppSelectionStyle.wrapRow(
+          context: context,
+          selected: selected,
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              selected: selected,
+              selectedColor: scheme.primary,
+              title: Text(
+                entry.name,
+                style: TextStyle(
+                  color: selected ? scheme.primary : scheme.onSurface,
+                ),
+              ),
+              subtitle: Text(
+                entry.value.isEmpty ? '跟随系统 WebView' : entry.value,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
+                ),
+              ),
+              onTap: () => _select(entry),
+              onLongPress: entry.value.trim().isEmpty
+                  ? null
+                  : () => _copy(entry.value),
+              trailing: removable
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '删除自定义 UA',
+                          icon: Icon(
+                            TablerIcons.trash,
+                            size: 18,
+                            color: scheme.error,
+                          ),
+                          onPressed: () => _deleteCustom(entry),
+                        ),
+                      ],
+                    )
+                  : null,
             ),
-          if (selected)
-            Icon(TablerIcons.check, size: 18, color: scheme.primary),
-        ],
+          ),
+        ),
       ),
     );
   }

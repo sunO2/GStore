@@ -83,7 +83,6 @@ class _GenkitShadowComparePageState extends State<GenkitShadowComparePage> {
             decoration: const InputDecoration(
               labelText: '测试问题',
               hintText: '例如：帮我找一个开源截图工具',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -137,7 +136,6 @@ class _GenkitShadowComparePageState extends State<GenkitShadowComparePage> {
     final scheme = Theme.of(context).colorScheme;
     return Card(
       elevation: 0,
-      color: scheme.surfaceContainerHighest,
       child: Padding(
         padding: AppSpacing.allMD,
         child: Row(

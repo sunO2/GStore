@@ -6,10 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/core/download/download_file_opener.dart';
+import 'package:gstore/core/download/download_link_utils.dart';
+import 'package:gstore/core/download/manual_download_copy_service.dart';
 import 'package:gstore/core/download/model/download_task.dart';
 import 'package:gstore/page/download/download_page_providers.dart';
 import 'package:gstore/page/download/download_status_utils.dart';
 import 'package:gstore/page/download/widgets/download_app_icon.dart';
+import 'package:gstore/page/download/widgets/download_file_type_icon.dart';
 
 /// 打开「下载详情」弹层（FluxDown 风格：进度环 + 统计网格 + 分段条 + 存储信息）。
 ///
@@ -37,6 +40,7 @@ class _DownloadDetailSheet extends ConsumerStatefulWidget {
 
 class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
   bool _busy = false;
+  bool _copyRetrying = false;
 
   @override
   Widget build(BuildContext context) {
@@ -77,9 +81,8 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
               Text(
                 '该下载记录已不存在，无法继续查看或操作。',
                 textAlign: TextAlign.center,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
           ),
@@ -137,6 +140,7 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
           ],
           const SizedBox(height: AppSpacing.lg),
           _buildActions(context, notifier, task, missing),
+          _buildCopySection(context, task),
           const SizedBox(height: AppSpacing.xl),
           _sectionTitle(context, '基本信息'),
           _StatsGrid(items: stats),
@@ -188,6 +192,9 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
     final version = task.version.trim();
     final sizeText = task.total > 0 ? formatBytes(task.total) : '大小未知';
     final subtitle = [if (version.isNotEmpty) version, sizeText].join(' · ');
+    final isGenericFile =
+        task.kind.trim() == 'file' || task.appId.trim().isEmpty;
+    const iconSize = AppSpacing.massive + AppSpacing.sm;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -195,12 +202,20 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            DownloadAppIcon(
-              appId: task.appId,
-              appName: displayName,
-              iconUrl: info?.icon,
-              size: AppSpacing.massive + AppSpacing.sm,
-            ),
+            if (isGenericFile)
+              DownloadFileTypeIcon(
+                fileName: task.fileName,
+                filePath: task.filePath,
+                size: iconSize,
+                completed: task.status == DownloadStatusEnum.completed,
+              )
+            else
+              DownloadAppIcon(
+                appId: task.appId,
+                appName: displayName,
+                iconUrl: info?.icon,
+                size: iconSize,
+              ),
             const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Column(
@@ -366,6 +381,9 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
         if (appId.isNotEmpty) add('应用标识', appId);
         break;
     }
+    add('文件类型', downloadFileKindLabel(classifyDownloadFile(task.fileName)));
+    final resourceId = task.resourceId.trim();
+    if (resourceId.isNotEmpty) add('资源标识', resourceId);
     return items;
   }
 
@@ -375,11 +393,15 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
     if (!hasExpected && !hasActual) return null;
     if (hasExpected && hasActual) {
       final matched = expected.toLowerCase() == actual.toLowerCase();
-      final digest = expected.isNotEmpty ? expected : actual;
-      return '${matched ? '校验通过' : '校验不匹配'} · ${_shortDigest(digest)}';
+      if (matched) {
+        return '校验通过（期望 SHA-256 与已校验一致） · '
+            '${_shortDigest(expected)}';
+      }
+      return '校验不一致（期望 SHA-256 与已校验不同） · '
+          '${_shortDigest(expected)}';
     }
-    if (hasExpected) return '待校验 · ${_shortDigest(expected)}';
-    return '实际 ${_shortDigest(actual!)}';
+    if (hasExpected) return '待校验 · 期望 SHA-256 ${_shortDigest(expected)}';
+    return '已校验 · 实际 ${_shortDigest(actual!)}';
   }
 
   static String _shortDigest(String digest) {
@@ -456,7 +478,7 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
           ),
           label: Text(
             '取消',
-            style: TextStyle(
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
               color: disabled ? scheme.onSurfaceVariant : scheme.error,
             ),
           ),
@@ -475,6 +497,16 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
         ),
       );
     }
+    if (!missing && task.status == DownloadStatusEnum.completed) {
+      secondary.add(
+        TextButton.icon(
+          key: const Key('download_detail_share'),
+          onPressed: disabled ? null : () => unawaited(_shareFile(task)),
+          icon: const Icon(TablerIcons.share, size: AppTypography.iconSM),
+          label: const Text('分享'),
+        ),
+      );
+    }
     secondary.add(
       TextButton.icon(
         onPressed: disabled ? null : () => unawaited(_confirmDelete(task)),
@@ -485,7 +517,7 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
         ),
         label: Text(
           '删除',
-          style: TextStyle(
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
             color: disabled ? scheme.onSurfaceVariant : scheme.error,
           ),
         ),
@@ -638,6 +670,72 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
     }
   }
 
+  Future<void> _shareFile(DownloadTask task) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final shared = await DownloadFileOpener.shareFile(
+        task.filePath,
+        title: _displayName(task),
+      );
+      if (!shared && mounted) {
+        AppDialogs.showError('分享文件失败：${task.fileName}', context: context);
+      }
+    } catch (e) {
+      if (mounted) {
+        AppDialogs.showError('分享文件失败：$e', context: context);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  /// 自定义文件夹副本状态区：监听复制服务，仅在当前任务存在副本记录时展示。
+  Widget _buildCopySection(BuildContext context, DownloadTask task) {
+    final taskId = task.id;
+    if (taskId == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: ManualDownloadCopyService.instance,
+      builder: (context, _) {
+        final service = ManualDownloadCopyService.instance;
+        final record = service.recordFor(taskId) ?? service.records[taskId];
+        if (record == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.lg),
+          child: _CopyStatusSection(
+            record: record,
+            busy: _copyRetrying,
+            onRetry: () => unawaited(_retryCopy(taskId)),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _retryCopy(int taskId) async {
+    if (_copyRetrying) return;
+    setState(() => _copyRetrying = true);
+    try {
+      final ok = await ManualDownloadCopyService.instance.retryCopy(taskId);
+      if (!mounted) return;
+      if (ok) {
+        AppDialogs.showSuccess('已复制到自定义文件夹', context: context);
+      } else {
+        AppDialogs.showError('重试复制失败，请稍后再试', context: context);
+      }
+    } catch (e) {
+      if (mounted) {
+        AppDialogs.showError('重试复制失败：$e', context: context);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _copyRetrying = false);
+      }
+    }
+  }
+
   Future<void> _confirmDelete(DownloadTask task) async {
     if (_busy) return;
     final choice = await AppSheet.show<String>(
@@ -662,6 +760,13 @@ class _DownloadDetailSheetState extends ConsumerState<_DownloadDetailSheet> {
             icon: TablerIcons.trash,
             dangerous: true,
             onTap: () => Navigator.of(context).pop('files'),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            '提示：自定义文件夹中的副本不会被删除。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           TextButton(
@@ -761,8 +866,8 @@ class _ProgressRing extends StatelessWidget {
       height: AppSpacing.massive * 3,
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(begin: 0, end: progress),
-        duration: AppAnimation.medium,
-        curve: AppAnimation.curve,
+        duration: AppMotion.medium,
+        curve: AppMotion.standard,
         builder: (context, value, _) {
           return CustomPaint(
             painter: _RingPainter(progress: value, color: color),
@@ -842,7 +947,7 @@ class _InfoPill extends StatelessWidget {
         vertical: AppSpacing.xs,
       ),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allCircle,
       ),
       child: Row(
@@ -987,6 +1092,158 @@ class _NoticeBanner extends StatelessWidget {
   }
 }
 
+/// 自定义文件夹副本状态区：目标文件夹 + 复制状态 + 失败重试。
+class _CopyStatusSection extends StatelessWidget {
+  const _CopyStatusSection({
+    required this.record,
+    required this.busy,
+    required this.onRetry,
+  });
+
+  final ManualCopyRecord record;
+  final bool busy;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    final (
+      String statusLabel,
+      IconData statusIcon,
+      Color statusColor,
+    ) = switch (record.status) {
+      ManualCopyStatus.pending => (
+        '等待复制',
+        TablerIcons.hourglass,
+        scheme.onSurfaceVariant,
+      ),
+      ManualCopyStatus.copying => ('复制中', TablerIcons.refresh, scheme.primary),
+      ManualCopyStatus.completed => (
+        '已复制',
+        TablerIcons.circle_check,
+        scheme.tertiary,
+      ),
+      ManualCopyStatus.failed => (
+        '复制失败',
+        TablerIcons.alert_triangle,
+        scheme.error,
+      ),
+    };
+
+    final copiedName = record.copiedName?.trim() ?? '';
+    final error = record.error?.trim() ?? '';
+    final note = switch (record.status) {
+      ManualCopyStatus.pending ||
+      ManualCopyStatus.copying => '下载完成后会自动复制到所选文件夹，应用内副本继续保留用于管理与安装。',
+      ManualCopyStatus.completed => '应用内副本继续保留；删除应用内文件或下载记录不会删除自定义文件夹中的副本。',
+      ManualCopyStatus.failed => '重试将重新复制到所选文件夹；删除应用内文件不会删除自定义文件夹中的副本。',
+    };
+
+    return Container(
+      padding: AppSpacing.allMD,
+      decoration: BoxDecoration(
+        color: scheme.surfaceRaised,
+        borderRadius: AppRadius.allMD,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                TablerIcons.folder_symlink,
+                size: AppTypography.iconMD,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  '自定义文件夹副本',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: scheme.onSurface,
+                    fontWeight: AppTypography.weightSemiBold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _StatusPill(
+                label: statusLabel,
+                color: statusColor,
+                icon: statusIcon,
+              ),
+              if (record.status == ManualCopyStatus.completed &&
+                  copiedName.isNotEmpty)
+                Text(
+                  copiedName,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            '目标文件夹',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: AppTypography.heightTight,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            record.destination.displayLabel,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: scheme.onSurface,
+              fontWeight: AppTypography.weightMedium,
+            ),
+          ),
+          if (record.status == ManualCopyStatus.failed && error.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              error,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            note,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: AppTypography.heightRelaxed,
+            ),
+          ),
+          if (record.status == ManualCopyStatus.failed) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('download_detail_copy_retry'),
+                onPressed: busy ? null : onRetry,
+                icon: busy
+                    ? const AppLoading(size: AppLoadingSize.small)
+                    : const Icon(
+                        TablerIcons.refresh,
+                        size: AppTypography.iconSM,
+                      ),
+                label: const Text('重试复制'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _DeleteOptionTile extends StatelessWidget {
   const _DeleteOptionTile({
     required this.label,
@@ -1010,7 +1267,7 @@ class _DeleteOptionTile extends StatelessWidget {
     return Material(
       color: dangerous
           ? scheme.errorContainer.withValues(alpha: 0.45)
-          : scheme.surfaceContainerLow,
+          : scheme.surfaceRaised,
       borderRadius: AppRadius.allMD,
       child: InkWell(
         onTap: onTap,
@@ -1098,7 +1355,7 @@ class _StatTile extends StatelessWidget {
         vertical: AppSpacing.sm,
       ),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
       ),
       child: Column(
@@ -1260,8 +1517,8 @@ class _ProgressSectionState extends State<_ProgressSection>
 
     final body = showTabs
         ? AnimatedSize(
-            duration: AppAnimation.fast,
-            curve: AppAnimation.curve,
+            duration: AppMotion.fast,
+            curve: AppMotion.standard,
             alignment: Alignment.topCenter,
             child: _selectedIndex == 0
                 ? _buildRingTab(context)
@@ -1460,7 +1717,7 @@ class _SegmentCell extends StatelessWidget {
     final received = segment.received.clamp(0, safeLength);
     final fill = safeLength > 0 ? (received / safeLength).clamp(0.0, 1.0) : 0.0;
     final percent = (fill * 100).round();
-    final light = Color.lerp(scheme.surfaceContainerHighest, tint, 0.18)!;
+    final light = Color.lerp(scheme.surfaceRaised, tint, 0.18)!;
     final color = Color.lerp(light, tint, fill)!;
     final number = segment.index + 1;
     final description =
@@ -1745,7 +2002,7 @@ class _RequestHeadersSectionState extends State<_RequestHeadersSection> {
           Container(
             padding: AppSpacing.allMD,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
+              color: scheme.surfaceRaised,
               borderRadius: AppRadius.allMD,
             ),
             child: Column(

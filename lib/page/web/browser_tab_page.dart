@@ -697,9 +697,9 @@ class BrowserTabPageState extends State<BrowserTabPage> {
     String css(Color color) =>
         '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     return {
-      '--bg': css(scheme.surface),
-      '--surface': css(scheme.surfaceContainer),
-      '--surface-2': css(scheme.surfaceContainerHigh),
+      '--bg': css(scheme.surfaceCanvas),
+      '--surface': css(scheme.surfaceCard),
+      '--surface-2': css(scheme.surfaceRaised),
       '--fg': css(scheme.onSurface),
       '--muted': css(scheme.onSurfaceVariant),
       '--primary': css(scheme.primary),
@@ -2221,7 +2221,7 @@ class BrowserTabPageState extends State<BrowserTabPage> {
           child: Column(
             children: [
               const LinearProgressIndicator(minHeight: 2),
-              Expanded(child: ColoredBox(color: scheme.surface)),
+              Expanded(child: ColoredBox(color: scheme.surfaceCanvas)),
             ],
           ),
         ),
@@ -2253,6 +2253,7 @@ class BrowserTabPageState extends State<BrowserTabPage> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       // 状态栏透明（edge-to-edge），只切换图标明暗；底色由 Flutter 自己画。
       value: SystemUiOverlayStyle(
+        // 平台透明系统栏（edge-to-edge）纯常量例外，不随主题语义色变化。
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: barIconBrightness,
         statusBarBrightness: barIconBrightness,
@@ -2260,7 +2261,7 @@ class BrowserTabPageState extends State<BrowserTabPage> {
         systemNavigationBarIconBrightness: barIconBrightness,
       ),
       child: Scaffold(
-        backgroundColor: scheme.surface,
+        backgroundColor: scheme.surfaceCanvas,
         // 键盘不要压缩整个 body：否则 InAppWebView 平台视图会逐帧 resize，
         // 地址栏弹出/键盘上推时会出现几百毫秒的卡顿。地址栏改为手动跟随
         // viewInsets.bottom 上移。
@@ -2276,8 +2277,8 @@ class BrowserTabPageState extends State<BrowserTabPage> {
               height: MediaQuery.paddingOf(context).top,
               child: IgnorePointer(
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
+                  duration: AppMotion.medium,
+                  curve: AppMotion.standard,
                   color: barColor,
                   child: _addressVisible
                       ? ColoredBox(
@@ -2507,8 +2508,8 @@ class BrowserTabPageState extends State<BrowserTabPage> {
                     bottom: 0,
                     child: AnimatedSlide(
                       offset: Offset(0, _bottomBarHidden ? 1 : 0),
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOutCubic,
+                      duration: AppMotion.fast,
+                      curve: AppMotion.standard,
                       child: IgnorePointer(
                         ignoring: _bottomBarHidden,
                         child: RepaintBoundary(
@@ -2577,8 +2578,8 @@ class BrowserTabPageState extends State<BrowserTabPage> {
         : scheme;
 
     final bar = AnimatedContainer(
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.medium,
+      curve: AppMotion.standard,
       color: barColor,
       // 透明 Material 撑起 InkWell 的水波纹（底色在下面一层）。
       child: Material(
@@ -2624,7 +2625,8 @@ class BrowserTabPageState extends State<BrowserTabPage> {
     return Container(
       height: 44,
       decoration: BoxDecoration(
-        // 无边框小圆角胶囊。
+        // 无边框小圆角胶囊；站点头 tinted 场景通过覆盖 surfaceContainerHighest
+        // 派生站点色，故此处保留 Input/胶囊容器令牌而不改用表面阶梯。
         color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(12),
       ),
@@ -2867,8 +2869,8 @@ class _AddressBarOverlay extends StatelessWidget {
         offset: Offset(0, lift > 0 ? -lift : 0),
         child: TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
           // 保持不透明，地址栏一出现就直接盖住底部操作区，
           // 避免滑入过程中还透出后面的标题胶囊。
           builder: (context, value, child) => Transform.translate(

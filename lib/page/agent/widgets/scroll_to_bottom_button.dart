@@ -33,8 +33,8 @@ class ScrollToBottomButton extends StatelessWidget {
     'agent-scroll-to-bottom-ignore-pointer',
   );
 
-  static const Duration animationDuration = Duration(milliseconds: 180);
-  static const Curve animationCurve = Curves.easeOutCubic;
+  static const Duration animationDuration = AppMotion.fast;
+  static const Curve animationCurve = AppMotion.standard;
 
   String? get _statusLabel => switch (status) {
     AgentScrollStatus.generating => 'AI 正在回复…',
@@ -68,7 +68,7 @@ class ScrollToBottomButton extends StatelessWidget {
           alignment: Alignment.bottomRight,
           child: Material(
             key: buttonKey,
-            color: scheme.surfaceContainerHighest,
+            color: scheme.surfaceRaised,
             elevation: 3,
             clipBehavior: Clip.antiAlias,
             shape: StadiumBorder(

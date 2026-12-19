@@ -153,7 +153,7 @@ class _HomePageState extends ConsumerState<HomePage>
   /// 交叉淡入淡出驱动：0→0.5 源页淡出（中点瞬移切换），0.5→1 目标页淡入
   late final AnimationController _fadeController = AnimationController(
     vsync: this,
-    duration: AppAnimation.medium,
+    duration: AppMotion.medium,
   );
 
   /// 两段式交叉淡入的源页/目标页；均为 null 表示无切换动画。
@@ -333,8 +333,8 @@ class _HomePageState extends ConsumerState<HomePage>
         // 悬浮磨砂导航胶囊：视觉近似磨砂（主题色渐变 + 静态噪点，无实时背景模糊）
         // AI 助手页激活时下沉滑出（聚焦模式，由输入栏左侧"返回"按钮接管导航）
         bottomNavigationBar: AnimatedSlide(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
           offset: isAiTab ? const Offset(0, 1.2) : Offset.zero,
           child: ExcludeSemantics(
             excluding: isAiTab,
@@ -386,8 +386,8 @@ class _HomePageState extends ConsumerState<HomePage>
                                   child: Center(
                                     child: AnimatedScale(
                                       scale: (index == 0) ? 1.15 : 1.0,
-                                      duration: AppAnimation.fast,
-                                      curve: AppAnimation.curve,
+                                      duration: AppMotion.fast,
+                                      curve: AppMotion.standard,
                                       // 选中态用 home_2：TablerIcons.home_filled 的码位 U+FE2B 落在
                                       // U+FE20–FE2F（Combining Diacritical Marks for Symbols），会被文字排版
                                       // 当作组合符号，导致图标渲染在选中胶囊的左边缘。home_2 在私用区，安全。
@@ -408,8 +408,8 @@ class _HomePageState extends ConsumerState<HomePage>
                                   child: Center(
                                     child: AnimatedScale(
                                       scale: (index == 1) ? 1.15 : 1.0,
-                                      duration: AppAnimation.fast,
-                                      curve: AppAnimation.curve,
+                                      duration: AppMotion.fast,
+                                      curve: AppMotion.standard,
                                       child: (index == 1)
                                           ? const Icon(
                                               TablerIcons.compass_filled,
@@ -429,8 +429,8 @@ class _HomePageState extends ConsumerState<HomePage>
                                     child: Center(
                                       child: AnimatedScale(
                                         scale: (index == 2) ? 1.15 : 1.0,
-                                        duration: AppAnimation.fast,
-                                        curve: AppAnimation.curve,
+                                        duration: AppMotion.fast,
+                                        curve: AppMotion.standard,
                                         child: (index == 2)
                                             ? const Icon(
                                                 TablerIcons
@@ -451,8 +451,8 @@ class _HomePageState extends ConsumerState<HomePage>
                                   child: Center(
                                     child: AnimatedScale(
                                       scale: (index == 3) ? 1.15 : 1.0,
-                                      duration: AppAnimation.fast,
-                                      curve: AppAnimation.curve,
+                                      duration: AppMotion.fast,
+                                      curve: AppMotion.standard,
                                       child: (index == 3)
                                           ? const Icon(TablerIcons.user_filled)
                                           : const Icon(TablerIcons.user),

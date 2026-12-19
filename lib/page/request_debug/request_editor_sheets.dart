@@ -9,6 +9,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
@@ -250,7 +251,6 @@ class _RequestEditorNetworkOptionsSheetState
                       size: AppTypography.iconMD,
                     ),
                     suffixText: 'ms',
-                    border: const OutlineInputBorder(),
                     errorText: _timeoutError,
                   ),
                   onChanged: (_) {
@@ -443,7 +443,7 @@ class _RequestEditorNetworkOptionsSheetState
     final scheme = theme.colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
+        color: scheme.surfaceCard,
         borderRadius: AppRadius.allMD,
         border: Border.all(color: scheme.outlineVariant),
       ),
@@ -499,7 +499,7 @@ class _RequestEditorNetworkOptionsSheetState
     return Container(
       padding: AppSpacing.allSM,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allSM,
       ),
       child: Row(
@@ -536,7 +536,6 @@ class _RequestEditorNetworkOptionsSheetState
         isDense: true,
         labelText: 'IPv4（可选）',
         hintText: '1.2.3.4',
-        border: OutlineInputBorder(),
       ),
       onChanged: (_) => _clearHttpDnsError(),
     );
@@ -548,7 +547,6 @@ class _RequestEditorNetworkOptionsSheetState
         isDense: true,
         labelText: 'IPv6（可选）',
         hintText: '2001:db8::1',
-        border: OutlineInputBorder(),
       ),
       onChanged: (_) => _clearHttpDnsError(),
     );
@@ -556,7 +554,7 @@ class _RequestEditorNetworkOptionsSheetState
       key: Key('request-editor-httpdns-row-$index'),
       padding: AppSpacing.allSM,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allSM,
         border: Border.all(color: scheme.outlineVariant),
       ),
@@ -603,7 +601,6 @@ class _RequestEditorNetworkOptionsSheetState
               isDense: true,
               labelText: '域名',
               hintText: 'api.example.com 或 *.example.com',
-              border: OutlineInputBorder(),
             ),
             onChanged: (_) => _clearHttpDnsError(),
           ),
@@ -714,7 +711,6 @@ class _RequestEditorKvRowEditorSheetState
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
               labelText: '键',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -726,7 +722,6 @@ class _RequestEditorKvRowEditorSheetState
             keyboardType: TextInputType.multiline,
             decoration: const InputDecoration(
               labelText: '值',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -824,7 +819,6 @@ class _RequestEditorKvBulkEditSheetState
             autofocus: true,
             decoration: const InputDecoration(
               hintText: 'key: value\nkey2=value2',
-              border: OutlineInputBorder(),
             ),
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
@@ -915,7 +909,6 @@ class _RequestEditorCodeGenSheetState extends State<RequestEditorCodeGenSheet> {
             initialValue: _language,
             decoration: const InputDecoration(
               labelText: '语言',
-              border: OutlineInputBorder(),
             ),
             items: CodeGenLanguage.values
                 .map(
@@ -975,7 +968,7 @@ class RequestEditorSegmentSwitchHeaderDelegate
     return SizedBox(
       height: extent,
       child: ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: Theme.of(context).colorScheme.surfaceCanvas,
         child: child,
       ),
     );

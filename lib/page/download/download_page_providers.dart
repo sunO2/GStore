@@ -7,7 +7,9 @@ import 'package:gstore/core/core.dart';
 import 'package:gstore/core/catalog/catalog_facade.dart';
 import 'package:gstore/core/download/download_module_unavailable_exception.dart';
 import 'package:gstore/core/download/download_task_watcher.dart';
+import 'package:gstore/core/download/manual_download_copy_service.dart';
 import 'package:gstore/core/download/model/download_task.dart';
+import 'package:gstore/core/download/model/manual_download_request.dart';
 import 'package:gstore/core/download/rust/rust_download_service.dart';
 import 'package:gstore/core/install/install_facade.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
@@ -236,6 +238,19 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     // 打开下载页也是「该把全局 watcher 拉起来」的触发点：它会经 watchAll()
     // 装配通知与自动安装，而不必在冷启动的模块注册阶段就加载下载内核。
     DownloadTaskWatcher.instance.start(RustDownloadService.instance);
+    // 启动「完成后复制到自定义文件夹」服务：幂等；测试/无平台通道环境下
+    // 失败只记录日志，不影响下载页初始化。
+    try {
+      unawaited(
+        ManualDownloadCopyService.instance
+            .start(RustDownloadService.instance)
+            .catchError((Object error, StackTrace stackTrace) {
+          debugPrint('下载面板: 启动自定义文件夹复制服务失败 - $error');
+        }),
+      );
+    } catch (error) {
+      debugPrint('下载面板: 启动自定义文件夹复制服务失败 - $error');
+    }
     _disposed = false;
     ref.onDispose(() {
       _disposed = true;
@@ -1098,6 +1113,42 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     );
   }
 
+  /// 手动添加下载（通用文件链接）。
+  ///
+  /// [replaceExisting] 为 true 时强制以 `conflict='replace'` 提交，用于“已有
+  /// 同链接非活动记录，确认覆盖重下”的场景。成功后会切回「全部」筛选并强制
+  /// 刷新列表；失败交给上层保持表单并提示。
+  Future<DownloadTask?> addManualDownload(
+    ManualDownloadRequest request, {
+    bool replaceExisting = false,
+  }) async {
+    final service = _service ?? ModuleManager.instance.get<IDownloadService>();
+    if (service == null) {
+      AppDialogs.showWarning('下载模块未启用');
+      return null;
+    }
+    _service ??= service;
+    final effective = replaceExisting
+        ? request.copyWith(conflict: 'replace')
+        : request;
+    try {
+      final task = await service.startManualDownload(effective);
+      if (!_disposed) {
+        _publish(_composeDataState(state, filter: DownloadFilter.all));
+        await loadTasks(force: true);
+      }
+      return task;
+    } on DownloadModuleUnavailableException catch (e) {
+      appLog.error('下载面板: 添加下载失败 - ${e.userMessage}');
+      AppDialogs.showError('添加下载失败：${e.userMessage}');
+      return null;
+    } catch (e, st) {
+      appLog.error('下载面板: 添加下载失败 - $e', data: {'stack': '$st'});
+      AppDialogs.showError('添加下载失败：$e');
+      return null;
+    }
+  }
+
   /// 暂停所有下载中任务
   Future<void> pauseAll() async {
     if (_disposed || state.batchBusy) return;
@@ -1478,7 +1529,7 @@ class DownloadManagerNotifier extends Notifier<DownloadPageState> {
     // 显示确认弹层（统一底部弹层，文案明确会取消活动任务并删除文件与记录）
     final confirmed = await AppDialogs.showConfirmSheet(
       title: '确认清空',
-      message: '确定要清空所有下载记录吗？此操作将取消所有活动下载任务，并删除已下载的文件与记录，不可恢复。',
+      message: '确定要清空所有下载记录吗？此操作将取消所有活动下载任务，并删除已下载的文件与记录（自定义文件夹中的副本不会被删除），不可恢复。',
       confirmText: '确认清空',
       cancelText: '取消',
       isDangerous: true,

@@ -59,6 +59,10 @@ rust.DownloadStartRequest _request() => const rust.DownloadStartRequest(
       expectedSha256: null,
       installAfterDownload: true,
       headers: const <String, String>{},
+      priority: 4,
+      connections: 8,
+      conflict: 'replace',
+      strictDedup: true,
     );
 
 class _FakeDownloadBackend implements DownloadBackend {
@@ -68,7 +72,9 @@ class _FakeDownloadBackend implements DownloadBackend {
   @override
   Future<int> start(rust.DownloadStartRequest request) async {
     calls.add('start:${request.appId}:${request.dedupKey}:'
-        '${request.expectedSha256}:${request.installAfterDownload}');
+        '${request.expectedSha256}:${request.installAfterDownload}:'
+        '${request.priority}:${request.connections}:'
+        '${request.conflict}:${request.strictDedup}');
     return 77;
   }
 
@@ -132,7 +138,7 @@ void main() {
 
     expect(streamed.single.id, 11);
     expect(backend.calls, <String>[
-      'start:com.example.app:dedup:example:null:true',
+      'start:com.example.app:dedup:example:null:true:4:8:replace:true',
       'list',
       'get:9',
       'pause:1',

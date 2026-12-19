@@ -39,6 +39,7 @@ class _HorizontalAppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -46,7 +47,7 @@ class _HorizontalAppCard extends StatelessWidget {
         margin: const EdgeInsets.only(right: AppSpacing.sm),
         padding: AppSpacing.allMD,
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
+          color: scheme.surfaceCard,
           borderRadius: AppRadius.allLG,
           border: AppBorders.all(context, color: scheme.outlineVariant),
         ),
@@ -82,7 +83,7 @@ class _HorizontalAppCard extends StatelessWidget {
               app.appInfo.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelLarge
+              style: textTheme.labelLarge
                   ?.copyWith(fontWeight: AppTypography.weightSemiBold),
             ),
             const SizedBox(height: 2),
@@ -90,7 +91,7 @@ class _HorizontalAppCard extends StatelessWidget {
               app.appInfo.des,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall
+              style: textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
@@ -124,13 +125,15 @@ class _ChannelBadge extends StatelessWidget {
         vertical: 2,
       ),
       decoration: BoxDecoration(
+        // 渠道品牌色为合理硬编码例外（GitHub/F-Droid/vivo/HTTP 等品牌识别色）
         color: AppColors.withOpacity(color, 0.9),
         borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
       child: Text(
         label,
+        // 品牌色块上使用固定白色前景以保证对比度
         style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: AppColors.white, fontSize: 10),
+            ?.copyWith(color: AppColors.white),
       ),
     );
   }

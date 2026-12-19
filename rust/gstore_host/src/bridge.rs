@@ -5679,6 +5679,14 @@ pub struct DownloadStartRequest {
     pub install_after_download: bool,
     /// Extra request headers forwarded to the module (UA/Accept-Language/...).
     pub headers: std::collections::HashMap<String, String>,
+    /// Scheduler priority (higher runs first).
+    pub priority: i32,
+    /// Optional per-task connection override (1..=16).
+    pub connections: Option<u32>,
+    /// Dedup conflict policy: `keep` / `replace` / `append`.
+    pub conflict: String,
+    /// Reject duplicate active dedup keys instead of reusing the existing task.
+    pub strict_dedup: bool,
 }
 
 impl From<DownloadStartRequest> for DownloadRequest {
@@ -5697,6 +5705,10 @@ impl From<DownloadStartRequest> for DownloadRequest {
             expected_sha256: request.expected_sha256,
             install_after_download: request.install_after_download,
             headers: request.headers,
+            priority: request.priority,
+            connections: request.connections,
+            conflict: request.conflict,
+            strict_dedup: request.strict_dedup,
         }
     }
 }
@@ -5895,7 +5907,6 @@ fn validate_task_id(module_task_id: &str) -> Result<(), String> {
 
 fn validate_start_request(request: &DownloadStartRequest) -> Result<(), String> {
     for (field, value) in [
-        ("app_id", request.app_id.as_str()),
         ("file_name", request.file_name.as_str()),
         ("url", request.url.as_str()),
         ("dest_path", request.dest_path.as_str()),
@@ -5906,6 +5917,45 @@ fn validate_start_request(request: &DownloadStartRequest) -> Result<(), String> 
             ));
         }
     }
+
+    // Generic file downloads (`kind == "file"`) have no app identity; every
+    // other kind (including legacy empty kind, treated as app) still requires
+    // a non-empty app_id.
+    let kind = request.kind.trim();
+    if kind != "file" && request.app_id.trim().is_empty() {
+        return Err(format!(
+            "{CORE_E_DOWNLOAD_INVALID_ARG}: app_id must not be empty for kind {:?}",
+            if kind.is_empty() { "app" } else { kind }
+        ));
+    }
+
+    let url = request.url.trim();
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"));
+    if rest.is_none_or(|rest| rest.trim().is_empty()) {
+        return Err(format!(
+            "{CORE_E_DOWNLOAD_INVALID_ARG}: url must start with http:// or https://"
+        ));
+    }
+
+    match request.conflict.trim() {
+        "keep" | "replace" | "append" => {}
+        other => {
+            return Err(format!(
+                "{CORE_E_DOWNLOAD_INVALID_ARG}: conflict must be keep, replace, or append, got {other:?}"
+            ));
+        }
+    }
+
+    if let Some(connections) = request.connections {
+        if !(1..=16).contains(&connections) {
+            return Err(format!(
+                "{CORE_E_DOWNLOAD_INVALID_ARG}: connections must be between 1 and 16, got {connections}"
+            ));
+        }
+    }
+
     Ok(())
 }
 

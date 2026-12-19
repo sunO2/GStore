@@ -295,7 +295,6 @@ class _ChannelVersionPickerSheetState
                             selected: _selectedEnv == env,
                             onSelected: (_) => _selectEnv(env),
                             selectedColor: colorScheme.secondaryContainer,
-                            checkmarkColor: colorScheme.onSecondaryContainer,
                             labelStyle: textTheme.labelSmall,
                             visualDensity: VisualDensity.compact,
                             materialTapTargetSize:

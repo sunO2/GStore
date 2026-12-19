@@ -7,6 +7,7 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
+import 'package:gstore/core/design/app_motion.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_sheet.dart';
 import 'package:gstore/core/design/app_spacing.dart';
@@ -418,7 +419,8 @@ class _ProxySettingsPageState extends State<ProxySettingsPage> {
     if (anchor != null) {
       Scrollable.ensureVisible(
         anchor,
-        duration: const Duration(milliseconds: 300),
+        duration: AppMotion.medium,
+        curve: AppMotion.standard,
         alignment: 0.1,
       );
       return;
@@ -2292,32 +2294,34 @@ class _ShaperPresetRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        // 左右内边距由弹层骨架 contentPadding 统一提供，此处只给舒适的行高。
-        padding: AppSpacing.onlyVerticalMD,
-        child: Row(
-          children: [
-            Expanded(
+    return Semantics(
+      selected: selected,
+      child: AppSelectionStyle.wrapRow(
+        context: context,
+        selected: selected,
+        child: SizedBox(
+          width: double.infinity,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: AppRadius.allSM,
+            child: Padding(
+              // 左右内边距由弹层骨架 contentPadding 统一提供，此处只给舒适的行高，
+              // 并给左侧 3px 选中指示条留出间距避免压住文字。
+              padding: AppSpacing.horizontalSM_verticalMD,
               child: Text(
                 label,
                 style: theme.textTheme.bodyLarge?.copyWith(
-                  color: selected ? scheme.primary : scheme.onSurface,
+                  color: AppSelectionStyle.foregroundColor(
+                    context,
+                    selected: selected,
+                  ),
                   fontWeight: selected
                       ? AppTypography.weightMedium
                       : AppTypography.weightRegular,
                 ),
               ),
             ),
-            if (selected)
-              Icon(
-                TablerIcons.check,
-                color: scheme.primary,
-                size: AppTypography.iconLG,
-              ),
-          ],
+          ),
         ),
       ),
     );

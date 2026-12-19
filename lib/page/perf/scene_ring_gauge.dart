@@ -84,6 +84,7 @@ class SceneRingGauge extends StatelessWidget {
                 painter: SceneRingPainter(
                   fraction: fraction,
                   color: tierColor,
+                  // 环形仪表轨道：沿用输入/进度轨道的最新容器色以保证可辨识度。
                   trackColor: scheme.surfaceContainerHighest,
                   strokeWidth: strokeWidth,
                 ),

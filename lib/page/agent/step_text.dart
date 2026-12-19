@@ -54,7 +54,7 @@ class _AgentReasoningBlockState extends State<AgentReasoningBlock> {
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.xs),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        color: scheme.surfaceRaised.withValues(alpha: 0.5),
         borderRadius: BorderRadius.circular(AppRadius.md),
         border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
       ),

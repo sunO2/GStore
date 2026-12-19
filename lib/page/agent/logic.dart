@@ -790,8 +790,8 @@ const Duration kLongPressHoldDuration = Duration(milliseconds: 1200);
 const double kScrollToLatestAnimateThreshold = 200;
 
 /// 回底平滑动画时长/曲线
-const Duration kScrollToLatestDuration = Duration(milliseconds: 200);
-const Curve kScrollToLatestCurve = Curves.easeOutCubic;
+const Duration kScrollToLatestDuration = AppMotion.fast;
+const Curve kScrollToLatestCurve = AppMotion.standard;
 
 /// 下翻时"已经回到最底部"的判定容差（px）。
 ///

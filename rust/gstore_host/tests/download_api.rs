@@ -104,6 +104,10 @@ fn start_request() -> DownloadStartRequest {
         expected_sha256: None,
         install_after_download: false,
         headers: std::collections::HashMap::new(),
+        priority: 0,
+        connections: None,
+        conflict: "keep".to_string(),
+        strict_dedup: false,
     }
 }
 
@@ -111,6 +115,7 @@ fn start_request() -> DownloadStartRequest {
 #[derive(Clone, Default)]
 struct FakeBridge {
     tasks: Arc<Mutex<HashMap<u64, Value>>>,
+    starts: Arc<Mutex<Vec<Value>>>,
 }
 
 impl FakeBridge {
@@ -138,6 +143,10 @@ impl ModuleBridge for FakeBridge {
             serde_json::from_slice(payload).map_err(|e| format!("bad payload: {e}"))?;
         match method {
             "download.start" => {
+                self.starts
+                    .lock()
+                    .expect("fake bridge lock")
+                    .push(body.clone());
                 let value = task_json(42, 2, 10, "dedup:example");
                 self.tasks
                     .lock()
@@ -395,6 +404,114 @@ fn download_api_error_codes() {
         error.starts_with("CORE_E_DOWNLOAD_MODULE"),
         "unmounted module error prefix: {error}"
     );
+}
+
+#[test]
+fn download_api_file_kind_allows_empty_app_id_and_forwards_options() {
+    let (conn, core_db) = core_conn();
+    let bridge = FakeBridge::default();
+    let port = HostDownloadPort::with_bridge_for_test(
+        bridge.clone(),
+        conn.clone(),
+        core_db,
+        None,
+    );
+    let api = DownloadApi::from_port_for_test(port);
+
+    let mut request = start_request();
+    request.app_id.clear();
+    request.app_name = "report.pdf".to_string();
+    request.kind = "file".to_string();
+    request.file_name = "report.pdf".to_string();
+    request.url = "https://example.test/report.pdf".to_string();
+    request.dest_path = "/tmp/report.pdf".to_string();
+    request.resource_id.clear();
+    request.resource_version.clear();
+    request.priority = 9;
+    request.connections = Some(8);
+    request.conflict = "append".to_string();
+    request.strict_dedup = true;
+
+    let id = api
+        .start(request)
+        .expect("kind=file must allow an empty app_id");
+    assert_eq!(id, 42);
+
+    let starts = bridge.starts.lock().expect("fake bridge lock");
+    assert_eq!(starts.len(), 1);
+    let payload = &starts[0];
+    assert_eq!(payload["appId"], "");
+    assert_eq!(payload["kind"], "file");
+    assert_eq!(payload["priority"], 9);
+    assert_eq!(payload["connections"], 8);
+    assert_eq!(payload["conflict"], "append");
+    assert_eq!(payload["strict_dedup"], true);
+    assert_eq!(payload["strictDedup"], true);
+}
+
+#[test]
+fn download_api_start_validation_covers_extended_options() {
+    let (conn, core_db) = core_conn();
+    let api = DownloadApi::from_port_for_test(HostDownloadPort::with_bridge_for_test(
+        FakeBridge::default(),
+        conn,
+        core_db,
+        None,
+    ));
+
+    let assert_invalid = |request: DownloadStartRequest, label: &str| {
+        let error = api
+            .start(request)
+            .expect_err("invalid start request must fail");
+        println!("download_api invalid {label}: {error}");
+        assert!(
+            error.starts_with("CORE_E_DOWNLOAD_INVALID_ARG"),
+            "{label} must use CORE_E_DOWNLOAD_INVALID_ARG: {error}"
+        );
+    };
+
+    // Blank app_id is still required for app, empty (legacy app) and unknown kinds.
+    for kind in ["app", "", "model"] {
+        let mut request = start_request();
+        request.kind = kind.to_string();
+        request.app_id = "   ".to_string();
+        assert_invalid(request, &format!("blank app_id for kind {kind:?}"));
+    }
+
+    // Only http/https URLs are accepted.
+    for url in [
+        "ftp://example.test/file.bin",
+        "file:///tmp/file.bin",
+        "content://media/external/file",
+        "example.test/file.bin",
+        "https://   ",
+    ] {
+        let mut request = start_request();
+        request.url = url.to_string();
+        assert_invalid(request, &format!("url {url:?}"));
+    }
+
+    // Empty/unknown conflict policies are rejected.
+    for conflict in ["", "overwrite", "KEEP"] {
+        let mut request = start_request();
+        request.conflict = conflict.to_string();
+        assert_invalid(request, &format!("conflict {conflict:?}"));
+    }
+
+    // Connections override must be within 1..=16.
+    for connections in [0, 17, u32::MAX] {
+        let mut request = start_request();
+        request.connections = Some(connections);
+        assert_invalid(request, &format!("connections {connections}"));
+    }
+
+    // Boundary values are accepted.
+    for connections in [1, 16] {
+        let mut request = start_request();
+        request.connections = Some(connections);
+        api.start(request)
+            .unwrap_or_else(|e| panic!("connections {connections} must be valid: {e}"));
+    }
 }
 
 #[test]

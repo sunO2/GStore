@@ -12,6 +12,7 @@ import 'package:gstore/core/channel/model/ChannelInfo.dart';
 import 'package:gstore/core/channel/model/ChannelResult.dart';
 import 'package:gstore/core/channel/model/ChannelType.dart';
 import 'package:gstore/core/channel/model/AppUpdateCheckResult.dart';
+import 'package:gstore/core/design/app_borders.dart';
 import 'package:gstore/core/design/design_tokens.dart';
 import 'package:gstore/core/fdroid/FdroidRepoManager.dart';
 import 'package:gstore/core/agent/platform_arch.dart';
@@ -1579,7 +1580,8 @@ class _FdroidSearchWidgetState extends State<_FdroidSearchWidget> {
                       },
                     )
                   : null,
-              border: OutlineInputBorder(
+              border: AppBorders.inputBorder(
+                context,
                 borderRadius: BorderRadius.circular(12),
               ),
             ),

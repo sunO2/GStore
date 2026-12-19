@@ -21,6 +21,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import 'package:gstore/core/design/app_borders.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
@@ -1236,7 +1238,10 @@ class _ResponseBodyPaneState extends State<ResponseBodyPane> {
                         ),
                         onPressed: () => setState(_clearSearch),
                       ),
-                border: const OutlineInputBorder(borderRadius: AppRadius.allSM),
+                border: AppBorders.inputBorder(
+                  context,
+                  borderRadius: AppRadius.allSM,
+                ),
               ),
               onChanged: _onSearchChanged,
               onSubmitted: _onSearchChanged,
@@ -1528,7 +1533,7 @@ class _ResponseBodyPaneState extends State<ResponseBodyPane> {
       children: [
         Material(
           key: Key('${widget.keyPrefix}-binary'),
-          color: scheme.surfaceContainerHighest,
+          color: scheme.surfaceRaised,
           borderRadius: AppRadius.allMD,
           clipBehavior: Clip.antiAlias,
           child: onCopy == null

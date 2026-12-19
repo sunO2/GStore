@@ -158,7 +158,9 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(
                   _mirrors[i].url,
-                  style: AppTypography.code.copyWith(fontSize: 11),
+                  style: AppTypography.code.copyWith(
+                    fontSize: AppTypography.sizeXXS,
+                  ),
                 ),
                 subtitle: Text(
                   _mirrors[i].fromIndex ? '来自索引声明' : '手动添加',
@@ -188,7 +190,6 @@ class _MirrorConfigDialogState extends State<MirrorConfigDialog> {
                   decoration: const InputDecoration(
                     isDense: true,
                     hintText: 'https://mirror.example.com/fdroid/repo',
-                    border: OutlineInputBorder(),
                   ),
                   onSubmitted: (_) => _add(),
                 ),

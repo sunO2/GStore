@@ -76,6 +76,19 @@ class AppColors {
   /// Error border color
   static const Color borderError = Color(0xFFF44336);
 
+  /// 输入框默认边框（浅色主题）：低对比度冷灰，仅用于输入框，
+  /// 不替换卡片/容器边框（卡片边框仍由主题 `cardTheme` / `outlineVariant` 驱动）。
+  static const Color inputBorderLight = Color(0xFFCBD2DA);
+
+  /// 输入框默认边框（深色主题）：低对比度冷灰，仅用于输入框，
+  /// 不替换卡片/容器边框（卡片边框仍由主题 `cardTheme` / `outlineVariant` 驱动）。
+  static const Color inputBorderDark = Color(0xFF4A525D);
+
+  /// Paperlight 纸面色：浅色冷中性纸白 / 深色墨纸（参考 FluxDown PaperRamp，
+  /// 冷中性避免暖黄与主题强调色互相打架）。
+  static const Color paperTintLight = Color(0xFFF4F5F7);
+  static const Color paperTintDark = Color(0xFF0B0C0F);
+
   /// Divider color
   static const Color divider = Color(0xFFE0E0E0);
 
@@ -370,6 +383,142 @@ class AppColors {
   }
 }
 
+/// GStore 状态语义色 ThemeExtension（成功 / 警告 / 信息）。
+///
+/// 亮暗两套值来自 Paperlight 规范；`success/warning/info` 用于图标、标签、
+/// 横幅前景等，`*Container` 用于对应的柔和容器背景。
+@immutable
+class GStoreStatusColors extends ThemeExtension<GStoreStatusColors> {
+  const GStoreStatusColors({
+    required this.success,
+    required this.onSuccess,
+    required this.successContainer,
+    required this.onSuccessContainer,
+    required this.warning,
+    required this.onWarning,
+    required this.warningContainer,
+    required this.onWarningContainer,
+    required this.info,
+    required this.onInfo,
+    required this.infoContainer,
+    required this.onInfoContainer,
+  });
+
+  final Color success;
+  final Color onSuccess;
+  final Color successContainer;
+  final Color onSuccessContainer;
+
+  final Color warning;
+  final Color onWarning;
+  final Color warningContainer;
+  final Color onWarningContainer;
+
+  final Color info;
+  final Color onInfo;
+  final Color infoContainer;
+  final Color onInfoContainer;
+
+  static const GStoreStatusColors light = GStoreStatusColors(
+    success: Color(0xFF1E8E5A),
+    onSuccess: Color(0xFFFFFFFF),
+    successContainer: Color(0xFFE3F5EC),
+    onSuccessContainer: Color(0xFF0B3B26),
+    warning: Color(0xFFB26A00),
+    onWarning: Color(0xFFFFFFFF),
+    warningContainer: Color(0xFFFFF1DC),
+    onWarningContainer: Color(0xFF4A2B00),
+    info: Color(0xFF2563EB),
+    onInfo: Color(0xFFFFFFFF),
+    infoContainer: Color(0xFFE8F0FF),
+    onInfoContainer: Color(0xFF0B2A66),
+  );
+
+  static const GStoreStatusColors dark = GStoreStatusColors(
+    success: Color(0xFF6EDB9E),
+    onSuccess: Color(0xFF0B2E1D),
+    successContainer: Color(0xFF123B29),
+    onSuccessContainer: Color(0xFFB8F5D0),
+    warning: Color(0xFFFFB868),
+    onWarning: Color(0xFF3D2200),
+    warningContainer: Color(0xFF3F2A0B),
+    onWarningContainer: Color(0xFFFFDDB5),
+    info: Color(0xFF8AB4FF),
+    onInfo: Color(0xFF0A1F44),
+    infoContainer: Color(0xFF14294F),
+    onInfoContainer: Color(0xFFCFE0FF),
+  );
+
+  @override
+  GStoreStatusColors copyWith({
+    Color? success,
+    Color? onSuccess,
+    Color? successContainer,
+    Color? onSuccessContainer,
+    Color? warning,
+    Color? onWarning,
+    Color? warningContainer,
+    Color? onWarningContainer,
+    Color? info,
+    Color? onInfo,
+    Color? infoContainer,
+    Color? onInfoContainer,
+  }) {
+    return GStoreStatusColors(
+      success: success ?? this.success,
+      onSuccess: onSuccess ?? this.onSuccess,
+      successContainer: successContainer ?? this.successContainer,
+      onSuccessContainer: onSuccessContainer ?? this.onSuccessContainer,
+      warning: warning ?? this.warning,
+      onWarning: onWarning ?? this.onWarning,
+      warningContainer: warningContainer ?? this.warningContainer,
+      onWarningContainer: onWarningContainer ?? this.onWarningContainer,
+      info: info ?? this.info,
+      onInfo: onInfo ?? this.onInfo,
+      infoContainer: infoContainer ?? this.infoContainer,
+      onInfoContainer: onInfoContainer ?? this.onInfoContainer,
+    );
+  }
+
+  @override
+  GStoreStatusColors lerp(
+    covariant ThemeExtension<GStoreStatusColors>? other,
+    double t,
+  ) {
+    if (other is! GStoreStatusColors) return this;
+    return GStoreStatusColors(
+      success: Color.lerp(success, other.success, t)!,
+      onSuccess: Color.lerp(onSuccess, other.onSuccess, t)!,
+      successContainer: Color.lerp(successContainer, other.successContainer, t)!,
+      onSuccessContainer:
+          Color.lerp(onSuccessContainer, other.onSuccessContainer, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
+      onWarning: Color.lerp(onWarning, other.onWarning, t)!,
+      warningContainer: Color.lerp(warningContainer, other.warningContainer, t)!,
+      onWarningContainer:
+          Color.lerp(onWarningContainer, other.onWarningContainer, t)!,
+      info: Color.lerp(info, other.info, t)!,
+      onInfo: Color.lerp(onInfo, other.onInfo, t)!,
+      infoContainer: Color.lerp(infoContainer, other.infoContainer, t)!,
+      onInfoContainer: Color.lerp(onInfoContainer, other.onInfoContainer, t)!,
+    );
+  }
+}
+
+/// ThemeData 状态色扩展访问器。
+///
+/// 优先读取主题注册的 [GStoreStatusColors] 扩展；未注册时按亮度回退到
+/// 内置的亮/暗状态色板。
+extension GStoreThemeX on ThemeData {
+  GStoreStatusColors get statusColors {
+    final registered = extension<GStoreStatusColors>();
+    if (registered != null) return registered;
+    return brightness == Brightness.dark
+        ? GStoreStatusColors.dark
+        : GStoreStatusColors.light;
+  }
+}
+
 /// ColorScheme extensions for dynamic color utilities
 ///
 /// 提供便捷方法从 ColorScheme 获取常用颜色组合
@@ -391,6 +540,19 @@ class AppColors {
 extension ColorSchemeExtensions on ColorScheme {
   // ========== Background Colors ==========
 
+  /// 画布纸面色（Paperlight L0）：在动态色画布上混入冷中性纸色，
+  /// 削弱整屏主题色染色，给纸纹颗粒留出干净的承载面。
+  /// 亮色：55% 冷纸白 + 45% surfaceContainerLowest；暗色：45% 墨纸 + 55% surface。
+  Color get surfaceCanvas => brightness == Brightness.light
+      ? Color.alphaBlend(
+          AppColors.paperTintLight.withValues(alpha: 0.55),
+          surfaceContainerLowest,
+        )
+      : Color.alphaBlend(
+          AppColors.paperTintDark.withValues(alpha: 0.45),
+          surface,
+        );
+
   /// 背景色 - 自动适配亮暗模式
   /// 亮色：surfaceContainerLowest，暗色：surface
   Color get background =>
@@ -400,6 +562,21 @@ extension ColorSchemeExtensions on ColorScheme {
   /// 亮色：surface，暗色：surfaceContainerLow
   Color get card =>
       brightness == Brightness.light ? surface : surfaceContainerLow;
+
+  // ========== Surface Ladder（L0-L3）==========
+
+  /// L1 卡片底色：亮=surface，暗=surfaceContainerLow。
+  Color get surfaceCard => card;
+
+  /// L2 嵌套/浮起底色：亮=surfaceContainerLow，暗=surfaceContainerHigh。
+  Color get surfaceRaised => brightness == Brightness.light
+      ? surfaceContainerLow
+      : surfaceContainerHigh;
+
+  /// L3 弹层外层底色：亮=surfaceContainerLow，暗=surfaceContainerHigh。
+  Color get surfaceOverlay => brightness == Brightness.light
+      ? surfaceContainerLow
+      : surfaceContainerHigh;
 
   /// 弹层 / 对话框外层底色（亮色接近纸白，暗色略高于页面底）。
   ///

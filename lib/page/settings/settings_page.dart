@@ -109,6 +109,8 @@ class _SettingsPageState extends State<SettingsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
+        // 页面统一左右 16；卡片 margin 归零，由列表 padding 控制。
+        padding: AppSpacing.pagePadding,
         children: [
           // Appearance section
           _buildSectionHeader('外观'),
@@ -149,14 +151,13 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildSectionHeader(String title) {
+    final theme = Theme.of(context);
     return Padding(
-      padding: AppSpacing.onlyHorizontalLG,
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Text(
         title,
-        style: TextStyle(
-          fontSize: AppTypography.sizeSM,
-          fontWeight: AppTypography.weightMedium,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -164,7 +165,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildAppearanceSection(BuildContext context) {
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           ListTile(
@@ -182,10 +183,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     final modeName = ref.watch(
                       themeProvider.select((t) => t.mode.displayName),
                     );
+                    final trailingTheme = Theme.of(context);
                     return Text(
                       modeName,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
+                      style: trailingTheme.textTheme.labelLarge?.copyWith(
+                        color: trailingTheme.colorScheme.primary,
                         fontWeight: AppTypography.weightMedium,
                       ),
                     );
@@ -206,7 +208,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 启动页：冷启动进入首页还是浏览器（热启动保持当前分支）。
   Widget _buildStartupSection(BuildContext context) {
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: SwitchListTile(
         key: const Key('settings-startup-browser-switch'),
         secondary: const Icon(TablerIcons.browser, size: AppTypography.iconMD),
@@ -224,7 +226,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 数据与同步：**本机数据**的维护（备份 / 缓存 / 数据库）
   Widget _buildDataSyncSection(BuildContext context) {
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           ListTile(
@@ -264,7 +266,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 与「数据与同步」分开：那边是本机数据的维护，这边是**数据来源**的配置。
   Widget _buildDataSourceSection(BuildContext context) {
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           // 多源仓库：源 + 镜像配置
@@ -325,7 +327,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildModuleSection(BuildContext context) {
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           ListTile(
@@ -770,7 +772,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildInstallSection(BuildContext context) {
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           // Shizuku 授权状态
@@ -794,7 +796,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 下载设置入口（唯一可编辑控件在统一弹层内，此处只做跳转）。
   Widget _buildDownloadSection(BuildContext context) {
     return Card(
-      margin: AppSpacing.allLG,
+      margin: EdgeInsets.zero,
       child: ListTile(
         key: const Key('settings_download_entry'),
         leading: const Icon(TablerIcons.download, size: AppTypography.iconMD),
@@ -906,7 +908,6 @@ class _ScriptChannelEnvEditorState extends State<_ScriptChannelEnvEditor> {
                   decoration: InputDecoration(
                     labelText: '键',
                     hintText: '如 PINGAN_USER',
-                    border: const OutlineInputBorder(),
                     isDense: true,
                     filled: widget.readOnlyKeys.contains(_rows[i].key.text),
                     fillColor: widget.readOnlyKeys.contains(_rows[i].key.text)
@@ -923,7 +924,6 @@ class _ScriptChannelEnvEditorState extends State<_ScriptChannelEnvEditor> {
                   controller: _rows[i].value,
                   decoration: const InputDecoration(
                     labelText: '值',
-                    border: OutlineInputBorder(),
                     isDense: true,
                   ),
                   onChanged: (_) => _notify(),
@@ -1043,8 +1043,11 @@ class _ShizukuTileState extends State<_ShizukuTile> {
       });
     }
     if (mounted && granted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Shizuku 授权成功，可静默安装应用')));
+      AppDialogs.showSuccess(
+        'Shizuku 授权成功，可静默安装应用',
+        context: context,
+        duration: AppMotion.snackBar,
+      );
     }
   }
 
@@ -1101,14 +1104,14 @@ class _ShizukuTileState extends State<_ShizukuTile> {
       );
     }
 
-    return const ListTile(
+    return ListTile(
       leading: Icon(
         TablerIcons.shield_filled,
         size: AppTypography.iconMD,
-        color: Colors.green,
+        color: Theme.of(context).statusColors.success,
       ),
-      title: Text('Shizuku 状态'),
-      subtitle: Text('已授权，可静默安装'),
+      title: const Text('Shizuku 状态'),
+      subtitle: const Text('已授权，可静默安装'),
     );
   }
 }

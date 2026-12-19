@@ -123,15 +123,20 @@ class _VersionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final TextTheme textTheme = theme.textTheme;
+    final TextStyle style = (accent
+            ? textTheme.labelSmall
+            : textTheme.labelMedium) ??
+        const TextStyle();
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm + 2,
         vertical: AppSpacing.xs - 1,
       ),
       decoration: BoxDecoration(
-        color:
-            accent ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+        color: accent ? scheme.primaryContainer : scheme.surfaceRaised,
         borderRadius: AppRadius.allCircle,
         border: Border.all(
           color: accent
@@ -142,13 +147,13 @@ class _VersionPill extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: TextStyle(
-          // 内核版本文案更长，字号收小一档，避免比应用版本更抢眼。
-          fontSize: accent ? AppTypography.sizeXXS : AppTypography.sizeXS,
-          fontWeight: AppTypography.weightMedium,
-          letterSpacing: 0.2,
-          color: accent ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
-          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+        style: AppTypography.tabular(
+          style.copyWith(
+            // 内核版本文案更长，字号收小一档，避免比应用版本更抢眼。
+            color: accent ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+            fontWeight: AppTypography.weightMedium,
+            letterSpacing: 0.2,
+          ),
         ),
       ),
     );
@@ -169,8 +174,8 @@ class _FlowIn extends StatelessWidget {
 
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 420),
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.slow,
+      curve: AppMotion.standard,
       child: child,
       builder: (BuildContext context, double value, Widget? child) {
         return Opacity(

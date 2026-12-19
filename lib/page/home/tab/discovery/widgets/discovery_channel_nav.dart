@@ -220,7 +220,7 @@ class _ChannelChip extends StatelessWidget {
         child: Material(
           color: entry.selected
               ? scheme.primaryContainer
-              : scheme.surfaceContainerHighest,
+              : scheme.inputFill,
           borderRadius: AppRadius.allXL,
           clipBehavior: Clip.antiAlias,
           child: InkWell(

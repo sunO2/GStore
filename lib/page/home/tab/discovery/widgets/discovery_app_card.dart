@@ -46,7 +46,7 @@ class DiscoveryAppCard extends StatelessWidget {
         ? scheme.primaryContainer.withValues(alpha: 0.35)
         : isAdded
         ? scheme.primaryContainer.withValues(alpha: 0.25)
-        : scheme.surface;
+        : scheme.surfaceCard;
     final nameColor = isAdded || isSelected
         ? scheme.onPrimaryContainer
         : scheme.onSurface;
@@ -163,7 +163,7 @@ class DiscoveryAppCard extends StatelessWidget {
                       Positioned.fill(
                         child: AbsorbPointer(
                           child: ColoredBox(
-                            color: scheme.surface.withValues(alpha: 0.55),
+                            color: scheme.surfaceCard.withValues(alpha: 0.55),
                             child: const Center(
                               child: AppLoading(size: AppLoadingSize.small),
                             ),

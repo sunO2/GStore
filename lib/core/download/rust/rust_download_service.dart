@@ -7,12 +7,16 @@ import 'package:gstore/core/download/apk_integrity.dart';
 import 'package:gstore/core/download/core/download_request.dart';
 import 'package:gstore/core/download/core_download_builder.dart';
 import 'package:gstore/core/download/download_facade.dart';
+import 'package:gstore/core/download/download_link_utils.dart';
 import 'package:gstore/core/download/download_module_unavailable_exception.dart';
+import 'package:gstore/core/download/download_paths.dart';
 import 'package:gstore/core/download/download_task_watcher.dart';
 import 'package:gstore/core/download/download_url_resolver.dart';
 import 'package:gstore/core/config/config_registry.dart';
 import 'package:gstore/core/config/config_service.dart';
+import 'package:gstore/core/download/manual_download_copy_service.dart';
 import 'package:gstore/core/download/model/download_task.dart';
+import 'package:gstore/core/download/model/manual_download_request.dart';
 import 'package:gstore/core/download/rust/download_push_stream.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/module/module_manager.dart';
@@ -281,6 +285,10 @@ class RustDownloadService implements IDownloadService {
         expectedSha256: core.expectedSha256,
         installAfterDownload: core.installAfterDownload,
         headers: core.headers,
+        priority: 0,
+        connections: null,
+        conflict: 'keep',
+        strictDedup: false,
       ),
     );
     final dto = await DownloadFacade.instance.get(id.toString());
@@ -289,6 +297,86 @@ class RustDownloadService implements IDownloadService {
           'RustDownloadService: core task $id not found after start');
     }
     return toDownloadTask(dto);
+  }
+
+  /// 手动添加下载（通用文件任务，`kind='file'`、空 `appId`）。
+  ///
+  /// - 校验 http(s) URL，非法直接抛 [ArgumentError]；
+  /// - 清洗文件名并解析应用私有落盘路径；
+  /// - 按 [ManualDownloadRequest.applyAutoProxy] 决定是否套 GitHub 自动代理；
+  /// - 用规范化 URL + destPath 生成稳定 `manual:` 去重键；
+  /// - SAF 目标在启动后登记复制服务，完成后自动复制到自选文件夹。
+  Future<DownloadTask> startManualDownload(ManualDownloadRequest request) async {
+    final rawUrl = DownloadLinkUtils.validateHttpUrl(request.url);
+    if (rawUrl == null) {
+      throw ArgumentError.value(request.url, 'url', '仅支持有效的 http/https 链接');
+    }
+    final fileName = DownloadLinkUtils.sanitizeFileName(request.fileName);
+    final destPath = await DownloadPaths.resolveSavePath(fileName: fileName);
+    final url = request.applyAutoProxy
+        ? resolveDownloadUrl(rawUrl, autoProxy: await _readAutoProxyEnabled())
+        : rawUrl;
+    final dedupKey =
+        DownloadLinkUtils.manualDedupKey(url: rawUrl, destPath: destPath);
+    final expectedSha256 =
+        DownloadLinkUtils.normalizeSha256(request.expectedSha256);
+    if ((request.expectedSha256?.trim().isNotEmpty ?? false) &&
+        expectedSha256 == null) {
+      debugPrint(
+        'RustDownloadService: 忽略非法 expectedSha256（不阻断手动下载） - '
+        '${request.expectedSha256}',
+      );
+    }
+    final installAfterDownload =
+        request.installAfterDownload && DownloadLinkUtils.isApkFileName(fileName);
+    final headers = DownloadLinkUtils.sanitizeHeaders(request.headers);
+    final displayName = request.displayName?.trim();
+    final appName = (displayName != null && displayName.isNotEmpty)
+        ? displayName
+        : fileName;
+
+    await _ensureCoreReady();
+
+    if (ModuleManager.instance.get<IDownloadService>() != null) {
+      DownloadTaskWatcher.instance.start(this);
+    }
+
+    final id = await DownloadFacade.instance.start(
+      rust.DownloadStartRequest(
+        appId: '',
+        appName: appName,
+        version: '',
+        fileName: fileName,
+        url: url,
+        destPath: destPath,
+        kind: 'file',
+        resourceId: '',
+        resourceVersion: '',
+        dedupKey: dedupKey,
+        expectedSha256: expectedSha256,
+        installAfterDownload: installAfterDownload,
+        headers: headers,
+        priority: request.priority,
+        connections: request.connections,
+        conflict: request.conflict,
+        strictDedup: request.strictDedup,
+      ),
+    );
+    final dto = await DownloadFacade.instance.get(id.toString());
+    if (dto == null) {
+      throw StateError(
+          'RustDownloadService: core task $id not found after manual start');
+    }
+    final task = toDownloadTask(dto);
+    if (request.destination.isSaf && task.id != null) {
+      await ManualDownloadCopyService.instance.track(
+        taskId: task.id!,
+        destination: request.destination,
+        fileName: task.fileName.isEmpty ? fileName : task.fileName,
+        sourcePath: task.filePath,
+      );
+    }
+    return task;
   }
 
   /// Returns the restarted task when a core row already occupies [destPath].

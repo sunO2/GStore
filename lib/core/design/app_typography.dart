@@ -5,6 +5,23 @@ import 'package:flutter/material.dart';
 class AppTypography {
   AppTypography._();
 
+  // ========== Tabular Figures ==========
+  /// 等宽数字特征，用于大小/进度/金额等动态数字避免宽度跳动。
+  static const List<FontFeature> tabularFigures = [
+    FontFeature.tabularFigures(),
+  ];
+
+  /// 为给定样式启用等宽数字，并保留原有 fontFeatures。
+  static TextStyle tabular(TextStyle style) {
+    final existing = style.fontFeatures ?? const <FontFeature>[];
+    if (existing.any((feature) => feature.feature == 'tnum')) {
+      return style;
+    }
+    return style.copyWith(
+      fontFeatures: <FontFeature>[...existing, ...tabularFigures],
+    );
+  }
+
   // ========== Font Sizes ==========
   static const double sizeXXXS = 10.0;
   static const double sizeXXS = 11.0;

@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
 import 'package:gstore/core/design/app_code_view.dart';
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
@@ -1209,13 +1210,15 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
                       elevation: 0,
                       scrolledUnderElevation: 0,
                       backgroundColor: Theme.of(context)
-                          .scaffoldBackgroundColor,
+                          .colorScheme
+                          .surfaceCanvas,
+                      // 关闭 Material 3 surfaceTint（纯常量例外）。
                       surfaceTintColor: Colors.transparent,
                       expandedHeight: _topBarExtent,
                       flexibleSpace: FlexibleSpaceBar(
                         collapseMode: CollapseMode.pin,
                         background: ColoredBox(
-                          color: Theme.of(context).scaffoldBackgroundColor,
+                          color: Theme.of(context).colorScheme.surfaceCanvas,
                           child: OverflowBox(
                             alignment: Alignment.topCenter,
                             maxHeight: double.infinity,
@@ -1285,7 +1288,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
               labelText: '请求名称 / 描述（可选）',
               hintText: '留空则列表中显示请求地址',
               isDense: true,
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.tag),
             ),
           ),
@@ -1799,7 +1801,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
                   initialValue: _bodyKind,
                   decoration: const InputDecoration(
                     labelText: '类型',
-                    border: OutlineInputBorder(),
                   ),
                   items: DebugBodyKind.values
                       .map(
@@ -1844,7 +1845,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
               initialValue: _binarySource,
               decoration: const InputDecoration(
                 labelText: '二进制来源',
-                border: OutlineInputBorder(),
               ),
               items: DebugBinarySource.values
                   .map(
@@ -1922,7 +1922,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
           initialValue: _authType,
           decoration: const InputDecoration(
             labelText: '认证类型',
-            border: OutlineInputBorder(),
           ),
           items: DebugAuthType.values
               .map(
@@ -1981,7 +1980,6 @@ class _RequestEditorPageState extends State<RequestEditorPage> {
             initialValue: _apiKeyIn,
             decoration: const InputDecoration(
               labelText: '注入位置',
-              border: OutlineInputBorder(),
             ),
             items: const [
               DropdownMenuItem<String>(value: 'header', child: Text('Header')),

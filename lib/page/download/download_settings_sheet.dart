@@ -253,7 +253,7 @@ class _GitHubProxySectionState extends State<_GitHubProxySection> {
         // 不再被 4px 的 filled 内缩偏移，严格与标题左对齐）。
         Container(
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest,
+            color: scheme.inputFill,
             borderRadius: BorderRadius.circular(AppRadius.circle),
           ),
           child: TextField(
@@ -263,7 +263,9 @@ class _GitHubProxySectionState extends State<_GitHubProxySection> {
             onSubmitted: (_) => _applyProxy(),
             decoration: InputDecoration(
               hintText: 'https://gh-proxy.org/',
-              hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+              hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
               filled: false,
               // 主题默认给 enabled/focused 配了 OutlineInputBorder，这里必须
               // 逐个置 none，否则仍会画出边框。
@@ -294,9 +296,9 @@ class _GitHubProxySectionState extends State<_GitHubProxySection> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (_controller.text == host)
-                            const Text(
+                            Text(
                               '✅ ',
-                              style: TextStyle(fontSize: AppTypography.sizeSM),
+                              style: theme.textTheme.bodyMedium,
                             ),
                           Flexible(
                             child: Text(host, overflow: TextOverflow.ellipsis),

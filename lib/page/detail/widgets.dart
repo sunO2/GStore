@@ -50,7 +50,7 @@ class SectionCard extends StatelessWidget {
       margin: AppSpacing.onlyBottomSM,
       padding: AppSpacing.allLG,
       decoration: BoxDecoration(
-        color: colorScheme.surface,
+        color: colorScheme.surfaceCard,
         border: AppBorders.all(context, color: colorScheme.outlineVariant),
         borderRadius: AppRadius.allLG,
       ),
@@ -171,7 +171,7 @@ class _InfoTagChip extends StatelessWidget {
             constraints: BoxConstraints(maxWidth: constraints.maxWidth),
             padding: AppSpacing.horizontalMD_verticalXS,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
+              color: scheme.surfaceRaised,
               borderRadius: AppRadius.allMD,
               border: AppBorders.all(context, color: scheme.outlineVariant),
             ),
@@ -223,7 +223,7 @@ class DetailSkeletonBar extends StatelessWidget {
       height: height,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
+          color: scheme.surfaceRaised,
           borderRadius: BorderRadius.circular(radius),
         ),
       ),
@@ -527,8 +527,8 @@ class _AppInfoSectionState extends State<AppInfoSection> {
               tooltip: _expanded ? '收起' : '展开',
               icon: AnimatedRotation(
                 turns: _expanded ? 0.5 : 0.0,
-                duration: AppAnimation.fast,
-                curve: AppAnimation.curve,
+                duration: AppMotion.fast,
+                curve: AppMotion.standard,
                 child: Icon(
                   _expanded ? TablerIcons.chevron_up : TablerIcons.chevron_down,
                   color: primary,
@@ -550,8 +550,8 @@ class _AppInfoSectionState extends State<AppInfoSection> {
           ),
         // 展开区：超出占位容量的行/标签 + 项目主页/官网链接。
         AnimatedSize(
-          duration: AppAnimation.medium,
-          curve: AppAnimation.curve,
+          duration: AppMotion.medium,
+          curve: AppMotion.standard,
           alignment: Alignment.topCenter,
           child: _expanded
               ? Column(
@@ -775,7 +775,6 @@ class VersionBadge extends StatelessWidget {
                 'v$latest',
                 style: textTheme.labelSmall?.copyWith(
                   color: colorScheme.onPrimaryContainer,
-                  fontSize: 9,
                   fontWeight: AppTypography.weightSemiBold,
                 ),
               ),
@@ -828,7 +827,7 @@ class DownloadsSection extends StatelessWidget {
   /// 内容区渲染 3 行轻量骨架（AppLoading 圆环 + 主题色灰条），与 _DownloadItem 行结构对齐
   Widget _buildLoadingSkeleton(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final skeletonColor = colorScheme.surfaceContainerHighest;
+    final skeletonColor = colorScheme.surfaceRaised;
 
     Widget bar({required double height, double? width}) {
       return Container(
@@ -912,7 +911,7 @@ class DownloadsSection extends StatelessWidget {
               Expanded(
                 child: Text(
                   info.downloads.isEmpty ? '该应用暂无可下载文件' : '该应用暂无适配当前平台的文件',
-                  style: TextStyle(
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                     fontStyle: FontStyle.italic,
                   ),
@@ -937,17 +936,15 @@ class DownloadsSection extends StatelessWidget {
         ),
         child: Text(
           '${filteredDownloads.length} 个文件',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: colorScheme.primary,
-                fontSize: AppTypography.sizeXXS,
               ),
         ),
       ),
       trailing: updatedAt != null
           ? Text(
               '更新于 ${_formatDate(updatedAt)}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontSize: AppTypography.sizeXXS,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),
             )
@@ -1007,10 +1004,10 @@ class _DownloadItem extends StatelessWidget {
           decoration: BoxDecoration(
             gradient: LinearGradient(
               colors: [
-                Theme.of(context).colorScheme.surfaceContainerHighest,
+                Theme.of(context).colorScheme.surfaceRaised,
                 Theme.of(context)
                     .colorScheme
-                    .surfaceContainerHighest
+                    .surfaceRaised
                     .withAlpha(AppColors.alphaMedium),
               ],
               begin: Alignment.topLeft,
@@ -1065,12 +1062,11 @@ class _DownloadItem extends StatelessWidget {
                                 download.version!,
                                 style: Theme.of(context)
                                     .textTheme
-                                    .bodySmall
+                                    .labelSmall
                                     ?.copyWith(
                                       color: Theme.of(context)
                                           .colorScheme
                                           .onSurfaceVariant,
-                                      fontSize: AppTypography.sizeXXS,
                                     ),
                               ),
                             ],
@@ -1095,11 +1091,10 @@ class _DownloadItem extends StatelessWidget {
                                   download.note!,
                                   style: Theme.of(context)
                                       .textTheme
-                                      .bodySmall
+                                      .labelSmall
                                       ?.copyWith(
                                         color:
                                             Theme.of(context).colorScheme.error,
-                                        fontSize: AppTypography.sizeXXS,
                                       ),
                                 ),
                               ),
@@ -1224,9 +1219,8 @@ class _DownloadItem extends StatelessWidget {
           SizedBox(width: AppSpacing.xs),
           Text(
             label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: color,
-                  fontSize: AppTypography.sizeXXS,
                   fontWeight: AppTypography.weightMedium,
                 ),
           ),
@@ -1423,7 +1417,7 @@ class PermissionsSection extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Icon(TablerIcons.shield_lock,
-                      size: AppTypography.sizeSM),
+                      size: AppTypography.iconSM),
                   SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
@@ -1563,11 +1557,11 @@ class _QrDialogContentState extends State<_QrDialogContent> {
                 Flexible(
                   child: Text(
                     detail.appName,
-                    // 白板为强制白色（保证夜间可扫码），文字用固定深色保证可读
+                    // 白板为强制白色（保证夜间可扫码），文字用固定深色保证可读（合理例外）
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
-                        ?.copyWith(color: AppColors.textPrimary),
+                        ?.copyWith(color: AppColors.grey900),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

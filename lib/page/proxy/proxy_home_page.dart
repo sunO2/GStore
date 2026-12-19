@@ -1170,42 +1170,62 @@ class _ProxyHomePageState extends State<ProxyHomePage>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final selected = _targetMode == mode;
-    return InkWell(
-      key: key,
-      onTap: () => Navigator.of(context).pop(mode),
-      child: Padding(
-        padding: AppSpacing.onlyVerticalSM,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              icon,
-              size: AppTypography.iconMD,
-              color: selected ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: Column(
+    return Semantics(
+      selected: selected,
+      child: AppSelectionStyle.wrapRow(
+        context: context,
+        selected: selected,
+        child: SizedBox(
+          width: double.infinity,
+          child: InkWell(
+            key: key,
+            onTap: () => Navigator.of(context).pop(mode),
+            borderRadius: AppRadius.allSM,
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: theme.textTheme.bodyLarge),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    subtitle,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                  Icon(
+                    icon,
+                    size: AppTypography.iconMD,
+                    color: AppSelectionStyle.foregroundColor(
+                      context,
+                      selected: selected,
+                      fallback: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            color: AppSelectionStyle.foregroundColor(
+                              context,
+                              selected: selected,
+                            ),
+                            fontWeight: selected
+                                ? AppTypography.weightMedium
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          subtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-            if (selected)
-              Icon(
-                TablerIcons.check,
-                size: AppTypography.iconMD,
-                color: scheme.primary,
-              ),
-          ],
+          ),
         ),
       ),
     );
@@ -1783,7 +1803,7 @@ class _ProxyHomePageState extends State<ProxyHomePage>
                       decoration: BoxDecoration(
                         color: enabled
                             ? scheme.primaryContainer
-                            : scheme.surfaceContainerHighest,
+                            : scheme.surfaceRaised,
                         borderRadius: AppRadius.allMD,
                       ),
                       child: Icon(

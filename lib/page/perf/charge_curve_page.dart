@@ -212,7 +212,6 @@ class _ChargeCurvePageState extends State<ChargeCurvePage> {
       decoration: const InputDecoration(
         labelText: '充电会话',
         isDense: true,
-        border: OutlineInputBorder(),
       ),
       child: DropdownButton<int>(
         key: const Key('charge_curve_session_picker'),

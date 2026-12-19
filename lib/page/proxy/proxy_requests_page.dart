@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
-import 'package:gstore/core/design/app_animation.dart';
+import 'package:gstore/core/design/app_motion.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
@@ -1596,8 +1596,8 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
                     ),
                     AnimatedRotation(
                       turns: _analysisExpanded ? 0.5 : 0.0,
-                      duration: AppAnimation.fast,
-                      curve: AppAnimation.curve,
+                      duration: AppMotion.fast,
+                      curve: AppMotion.standard,
                       child: Icon(
                         _analysisExpanded
                             ? TablerIcons.chevron_up
@@ -1611,8 +1611,8 @@ class _ProxyRequestsPageState extends State<ProxyRequestsPage>
               ),
             ),
             AnimatedSize(
-              duration: AppAnimation.medium,
-              curve: AppAnimation.curve,
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
               alignment: Alignment.topCenter,
               child: _analysisExpanded
                   ? Padding(

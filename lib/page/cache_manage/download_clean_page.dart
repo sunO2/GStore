@@ -172,7 +172,7 @@ class _DownloadCleanPageState extends ConsumerState<DownloadCleanPage> {
               child: Container(
                 padding: AppSpacing.onlyHorizontalLG,
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.surface,
+                  color: theme.colorScheme.surfaceCanvas,
                   border: Border(
                     top: BorderSide(
                       color: theme.colorScheme.outlineVariant,

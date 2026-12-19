@@ -59,8 +59,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
-        title: const Text("GitHub 登录",
-            style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('GitHub 登录'),
         leading: IconButton(
           icon: const Icon(TablerIcons.x),
           onPressed: () {
@@ -88,7 +87,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
             width: double.infinity,
             padding: const EdgeInsets.only(top: 12),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              color: Theme.of(context).colorScheme.surfaceOverlay,
               borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(AppRadius.radiusSheet)),
               // 只画上/左/右三边，底部与屏幕边缘衔接
@@ -267,7 +266,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
             Container(
               height: 160,
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
+                color: scheme.surfaceRaised,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: scheme.outlineVariant),
               ),

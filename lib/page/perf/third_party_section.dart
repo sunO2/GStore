@@ -596,7 +596,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
     return Container(
       padding: AppSpacing.allMD,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
       ),
       child: Row(
@@ -1052,7 +1052,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
       width: double.infinity,
       padding: AppSpacing.allMD,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
+        color: theme.colorScheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
       ),
       child: Column(
@@ -1793,7 +1793,7 @@ class _ThirdPartyAppSectionState extends State<ThirdPartyAppSection> {
       child: Container(
         padding: AppSpacing.allMD,
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest,
+          color: theme.colorScheme.surfaceRaised,
           borderRadius: AppRadius.allMD,
         ),
         child: Column(

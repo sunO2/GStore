@@ -3,9 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
-import 'package:gstore/core/design/app_sheet.dart';
-import 'package:gstore/core/design/app_spacing.dart';
-import 'package:gstore/core/design/app_typography.dart';
+import 'package:gstore/core/design/design_tokens.dart';
 
 /// 工具清单条目（由页面通过 `itToolsTools` handler 推来，名称已按当前语言本地化）。
 class ItToolItem {
@@ -216,32 +214,49 @@ class _ItToolListSheetState extends State<ItToolListSheet> {
               ),
               const SizedBox(height: AppSpacing.xs),
               for (final tool in group.tools)
-                // AppSheetScaffold 的容器是「带底色的 DecoratedBox」，直接放
-                // ListTile 会把水波纹画在它自己的 Material 上而被遮住
-                // （debug 下还会直接断言）。包一层透明 Material，点击反馈才可见。
-                Material(
-                  color: Colors.transparent,
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    key: tool.path == widget.currentPath
-                        ? _currentItemKey
-                        : null,
-                    title: Text(tool.name),
-                    subtitle: tool.description.isEmpty
-                        ? null
-                        : Text(tool.description, maxLines: 2),
-                    trailing: tool.path == widget.currentPath
-                        ? Icon(
-                            TablerIcons.check,
-                            size: AppTypography.iconSM,
-                            color: theme.colorScheme.primary,
-                          )
-                        : null,
-                    onTap: () => Navigator.of(context).pop(tool.path),
-                  ),
-                ),
+                _buildToolTile(context, theme, tool),
             ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildToolTile(
+    BuildContext context,
+    ThemeData theme,
+    ItToolItem tool,
+  ) {
+    final selected = tool.path == widget.currentPath;
+    return AppSelectionStyle.wrapRow(
+      context: context,
+      selected: selected,
+      // AppSheetScaffold 的容器是「带底色的 DecoratedBox」，直接放
+      // ListTile 会把水波纹画在它自己的 Material 上而被遮住
+      // （debug 下还会直接断言）。包一层透明 Material，点击反馈才可见。
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          selected: selected,
+          contentPadding: const EdgeInsetsDirectional.only(
+            start: AppSpacing.sm,
+            end: AppSpacing.sm,
+          ),
+          key: selected ? _currentItemKey : null,
+          title: Text(
+            tool.name,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: AppSelectionStyle.foregroundColor(
+                context,
+                selected: selected,
+              ),
+              fontWeight: selected ? AppTypography.weightMedium : null,
+            ),
+          ),
+          subtitle: tool.description.isEmpty
+              ? null
+              : Text(tool.description, maxLines: 2),
+          onTap: () => Navigator.of(context).pop(tool.path),
+        ),
       ),
     );
   }

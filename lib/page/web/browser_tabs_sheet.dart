@@ -246,7 +246,7 @@ class _TabCard extends StatelessWidget {
     final onTint = tint == null ? null : siteBarForeground(tint);
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
+        color: scheme.surfaceRaised,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: data.active ? scheme.primary : scheme.outlineVariant,
@@ -308,7 +308,7 @@ class _TabCard extends StatelessWidget {
               Expanded(
                 child: !showThumbnail || data.thumbnail == null
                     ? ColoredBox(
-                        color: scheme.surfaceContainerHighest,
+                        color: scheme.surfaceRaised,
                         child: Center(child: _Favicon(host: host, size: 30)),
                       )
                     : ClipRRect(

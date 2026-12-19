@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_radius.dart';
 import 'package:gstore/core/design/app_spacing.dart';
@@ -1019,9 +1020,8 @@ class _QrScannerViewState extends State<QrScannerView>
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
                                   color: scheme.onSurface,
-                                  backgroundColor: scheme.surface.withValues(
-                                    alpha: 0.7,
-                                  ),
+                                  backgroundColor: scheme.surfaceOverlay
+                                      .withValues(alpha: 0.7),
                                 ),
                           ),
                         ],
@@ -1055,7 +1055,7 @@ class _QrScannerViewState extends State<QrScannerView>
 
   Widget _buildPlaceholder(BuildContext context, ColorScheme scheme) {
     return Container(
-      color: scheme.surfaceContainerHighest,
+      color: scheme.surfaceCanvas,
       child: _initializing
           ? const Center(child: AppLoading(size: AppLoadingSize.medium))
           : Column(

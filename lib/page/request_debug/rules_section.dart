@@ -25,6 +25,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import 'package:gstore/core/design/app_colors.dart';
 import 'package:gstore/core/design/app_components.dart';
 import 'package:gstore/core/design/app_dialogs.dart';
 import 'package:gstore/core/design/app_radius.dart';
@@ -425,7 +426,7 @@ class _RequestDebugRulesSectionState extends State<RequestDebugRulesSection> {
           Container(
             padding: AppSpacing.horizontalSM_verticalXS,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
+              color: scheme.surfaceRaised,
               borderRadius: AppRadius.allSM,
             ),
             child: Column(
@@ -815,7 +816,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
                 DebugRewriteMatch.glob => 'https://api.example/*/end',
                 DebugRewriteMatch.regex => r'^https://api\.example/\d+$',
               },
-              border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -826,7 +826,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
             decoration: const InputDecoration(
               labelText: '方法（可选，留空 = 不限）',
               hintText: 'GET / POST …',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -871,7 +870,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
               decoration: const InputDecoration(
                 labelText: '状态码（可选）',
                 hintText: '200',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: AppSpacing.md),
@@ -883,7 +881,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
               decoration: const InputDecoration(
                 labelText: '响应头（可选，每行 name: value）',
                 hintText: 'content-type: application/json',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: AppSpacing.md),
@@ -894,7 +891,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
               maxLines: 5,
               decoration: const InputDecoration(
                 labelText: '响应 Body（可选）',
-                border: OutlineInputBorder(),
               ),
             ),
           ],
@@ -906,7 +902,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
             decoration: const InputDecoration(
               labelText: '延迟毫秒（可选，0 = 不延迟）',
               hintText: '0',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -915,7 +910,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
             controller: _remark,
             decoration: const InputDecoration(
               labelText: '备注（可选）',
-              border: OutlineInputBorder(),
             ),
           ),
         ],

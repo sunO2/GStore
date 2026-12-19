@@ -88,6 +88,10 @@ fn request() -> DownloadRequest {
         expected_sha256: None,
         install_after_download: false,
         headers: std::collections::HashMap::new(),
+        priority: 0,
+        connections: None,
+        conflict: "keep".to_string(),
+        strict_dedup: false,
     }
 }
 

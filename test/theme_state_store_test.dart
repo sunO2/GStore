@@ -40,6 +40,26 @@ void main() {
 
       expect(store.state.value.mode, AppThemeMode.system);
       expect(store.state.value.config, AppThemeConfig.default_);
+      expect(store.state.value.config.fontId, 'system');
+    });
+
+    test('setFontId 持久化并归一化未知 id，setCustomColorTheme 保留字体', () async {
+      store.initialize();
+      await _settle();
+
+      await store.setFontId('ubuntu');
+      expect(store.state.value.config.fontId, 'ubuntu');
+      final raw =
+          await ConfigService.instance.getRaw(ConfigKeys.themeConfig) as Map;
+      expect(raw['fontId'], 'ubuntu');
+
+      await store.setCustomColorTheme(
+        primaryColor: const Color(0xFF1976D2),
+      );
+      expect(store.state.value.config.fontId, 'ubuntu');
+
+      await store.setFontId('unknown_font');
+      expect(store.state.value.config.fontId, 'system');
     });
 
     test('setThemeMode(dark) → 状态立即更新且持久化为 2', () async {

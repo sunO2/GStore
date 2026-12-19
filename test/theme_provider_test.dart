@@ -8,6 +8,7 @@ import 'package:gstore/core/config/config_store.dart';
 import 'package:gstore/core/config/config_storage.dart';
 import 'package:gstore/core/theme/app_theme_config.dart';
 import 'package:gstore/core/theme/theme_provider.dart';
+import 'package:gstore/core/theme/theme_controller.dart';
 import 'package:gstore/core/theme/theme_state_store.dart';
 
 void main() {
@@ -35,6 +36,7 @@ void main() {
       final state = container.read(themeProvider);
       expect(state.mode, AppThemeMode.system);
       expect(state.config, AppThemeConfig.default_);
+      expect(state.config.fontId, 'system');
     });
 
     test('setThemeMode → 状态立即更新 + ConfigService 持久化', () async {
@@ -106,6 +108,30 @@ void main() {
         container.read(themeProvider).config.useCustomColors,
         false,
       );
+    });
+
+    test('setFontId → 状态同步并持久化，其他配置变更保留 fontId', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(themeProvider.notifier);
+
+      await notifier.setFontId('roboto');
+      expect(container.read(themeProvider).config.fontId, 'roboto');
+
+      await notifier.setFontStyle(AppFontStyle.large);
+      expect(container.read(themeProvider).config.fontId, 'roboto');
+      expect(
+        await ConfigService.instance.getRaw(ConfigKeys.themeConfig),
+        containsPair('fontId', 'roboto'),
+      );
+
+      // ThemeController 门面与 Riverpod 共享同一权威状态。
+      final controller = ThemeController();
+      await controller.setFontId('inter');
+      expect(container.read(themeProvider).config.fontId, 'inter');
+
+      await notifier.setFontId('unknown_font');
+      expect(container.read(themeProvider).config.fontId, 'system');
     });
 
     test('resetToDefault → 回到跟随系统 + 默认配置', () async {

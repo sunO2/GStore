@@ -307,9 +307,7 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
             child: LinearProgressIndicator(
               minHeight: 2,
               color: Theme.of(context).colorScheme.primary,
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.surfaceContainerHighest,
+              backgroundColor: Theme.of(context).colorScheme.inputFill,
             ),
           ),
         Expanded(
@@ -359,7 +357,7 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
           itemBuilder: (context, index) {
             return Container(
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                color: scheme.inputFill.withValues(alpha: 0.6),
                 borderRadius: AppRadius.allMD,
               ),
             );
@@ -469,7 +467,7 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
 
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
+        color: scheme.surfaceOverlay,
         border: Border(
           top: AppBorders.sideOf(context, color: scheme.outlineVariant),
         ),

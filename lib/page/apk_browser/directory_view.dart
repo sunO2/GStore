@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
-import 'package:gstore/core/design/app_components.dart';
-import 'package:gstore/core/design/app_radius.dart';
-import 'package:gstore/core/design/app_spacing.dart';
-import 'package:gstore/core/design/app_typography.dart';
+import 'package:gstore/core/design/design_tokens.dart';
 import 'package:gstore/core/rust/contract/ModuleTypes.dart';
 import 'package:gstore/core/service/apk_browser_service.dart';
 import 'package:gstore/core/utils/unit.dart';
@@ -178,8 +175,8 @@ class _ApkDirectoryViewState extends State<ApkDirectoryView> {
         // 顶部信息卡片：随列表上滑折叠收起、回顶展开（AnimatedSize 平滑高度过渡）。
         // 折叠后整张卡片移出树（高度归零），因此不占位、不可交互。
         AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeInOut,
+          duration: AppMotion.medium,
+          curve: AppMotion.standard,
           alignment: Alignment.topCenter,
           child: _headerCollapsed ? const SizedBox.shrink() : widget.header,
         ),
@@ -307,7 +304,6 @@ class _ApkDirectoryViewState extends State<ApkDirectoryView> {
                     setState(() => _query = '');
                   },
                 ),
-          border: const OutlineInputBorder(),
         ),
       ),
     );

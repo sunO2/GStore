@@ -166,8 +166,8 @@ class _MoreActionsSheetState extends State<_MoreActionsSheet> {
                     label: Text(tag),
                     selected: _selectedTags.contains(tag),
                     onSelected: (_) => _togglePreset(tag),
+                    showCheckmark: false,
                     selectedColor: colorScheme.secondaryContainer,
-                    checkmarkColor: colorScheme.onSecondaryContainer,
                     // 紧凑小巧：缩小高度/内边距/字号，视觉更精致
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,

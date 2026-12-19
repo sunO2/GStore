@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:gstore/core/design/paper_background.dart';
+
 /// 仅平移的页面转场（无缩放、无透明度渐变）。
 ///
 /// 为什么不用默认的 Zoom：整页缩放会让新页文字在每一帧以不同字号重新光栅化，
@@ -32,12 +34,20 @@ class SlidePageTransitionsBuilder extends PageTransitionsBuilder {
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
+    // paperTexture=canvas 时根层把 Scaffold/AppBar 主题置为透明以透出纸纹；
+    // 路由转场期间新页必须自带不透明纸面（纸基色 + 颗粒），否则会透出旧页面。
+    // overlay/off 模式下 Scaffold 本身不透明，不需要额外包装。
+    final isTransparentCanvas =
+        Theme.of(context).scaffoldBackgroundColor == Colors.transparent;
+    final surfaceChild = isTransparentCanvas
+        ? PaperPageSurface(child: child)
+        : child;
     return SlideTransition(
       position: Tween<Offset>(
         begin: const Offset(1, 0),
         end: Offset.zero,
       ).animate(curved),
-      child: child,
+      child: surfaceChild,
     );
   }
 }

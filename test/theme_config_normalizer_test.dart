@@ -62,6 +62,31 @@ void main() {
 
       expect(config!.primaryColor, expectedBlue);
     });
+
+    test('保留合法 fontId，未知/缺省/非法类型回落 system', () {
+      expect(
+        ThemeConfigNormalizer.parse(
+          <String, dynamic>{'fontId': 'roboto'},
+        )!
+            .fontId,
+        'roboto',
+      );
+      expect(
+        ThemeConfigNormalizer.parse(<String, dynamic>{})!.fontId,
+        'system',
+      );
+      expect(
+        ThemeConfigNormalizer.parse(
+          <String, dynamic>{'fontId': 'unknown_font'},
+        )!
+            .fontId,
+        'system',
+      );
+      expect(
+        ThemeConfigNormalizer.parse(<String, dynamic>{'fontId': 123})!.fontId,
+        'system',
+      );
+    });
   });
 
   group('ThemeConfigNormalizer.parse 非法输入', () {
@@ -86,6 +111,35 @@ void main() {
   });
 
   group('ThemeConfigNormalizer.normalizeJson', () {
+    test('fontId 归一化：缺省/未知/非法类型输出 system，合法 id 保留', () {
+      expect(
+        ThemeConfigNormalizer.normalizeJson(<String, dynamic>{})['fontId'],
+        'system',
+      );
+      expect(
+        ThemeConfigNormalizer.normalizeJson(
+          <String, dynamic>{'fontId': 'inter'},
+        )['fontId'],
+        'inter',
+      );
+      expect(
+        ThemeConfigNormalizer.normalizeJson(
+          <String, dynamic>{'fontId': 'unknown_font'},
+        )['fontId'],
+        'system',
+      );
+      expect(
+        ThemeConfigNormalizer.normalizeJson(
+          <String, dynamic>{'fontId': 42},
+        )['fontId'],
+        'system',
+      );
+
+      final input = <String, dynamic>{'fontId': 'unknown_font'};
+      ThemeConfigNormalizer.normalizeJson(input);
+      expect(input['fontId'], 'unknown_font');
+    });
+
     test('显式 useCustomColors:false 保持不变', () {
       final normalized = ThemeConfigNormalizer.normalizeJson(
         <String, dynamic>{

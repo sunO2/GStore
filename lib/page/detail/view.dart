@@ -73,7 +73,7 @@ class _DetailPageState extends ConsumerState<DetailPage>
     super.initState();
     _sectionRevealController = AnimationController(
       vsync: this,
-      duration: AppAnimation.medium,
+      duration: AppMotion.medium,
     );
     // 与状态 provider（autoDispose ChangeNotifier 状态）绑定同一实例；
     // 页面自身持有逻辑实例，start 顺延到首帧后（等价原 GetX onReady post-frame）。
@@ -201,7 +201,7 @@ class _DetailPageState extends ConsumerState<DetailPage>
 
         return Text(
           title,
-          style: AppTypography.headlineSmall.copyWith(
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
             color: Theme.of(context).colorScheme.onSurface,
           ),
         );
@@ -290,8 +290,8 @@ class _DetailPageState extends ConsumerState<DetailPage>
         // 固定时长：运行期在 0→fast 间切换会触发 RenderAnimatedSize 在
         // performLayout 中修改自身的问题；转场期间正文尚未构建，Header 的
         // 少量尺寸变化本身就很轻。
-        duration: AppAnimation.fast,
-        curve: AppAnimation.curve,
+        duration: AppMotion.fast,
+        curve: AppMotion.standard,
         alignment: Alignment.topCenter,
         child: _buildHeader(
           context,
@@ -497,7 +497,7 @@ class _DetailPageState extends ConsumerState<DetailPage>
         : Container(
             width: AppSpacing.xxxl * 2,
             height: AppSpacing.xxxl * 2,
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            color: Theme.of(context).colorScheme.surfaceRaised,
             child: Icon(
               TablerIcons.apps_filled,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -670,8 +670,8 @@ class _DetailPageState extends ConsumerState<DetailPage>
     sections.add(
       reveal(
         AnimatedSize(
-          duration: AppAnimation.fast,
-          curve: AppAnimation.curve,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
           alignment: Alignment.topCenter,
           child: AppInfoSection(
             info: detail,
@@ -809,10 +809,10 @@ class _HeaderDescriptionState extends State<_HeaderDescription> {
     final plain = html_parser.parseFragment(widget.data).text ?? widget.data;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final bodyStyle = theme.textTheme.bodyMedium?.copyWith(
-          fontSize: AppTypography.sizeMD,
-          height: 1.5,
-        );
+        final bodyStyle = theme.textTheme.bodyLarge?.copyWith(height: 1.5);
+        final bodyFontSize = bodyStyle?.fontSize ?? AppTypography.sizeMD;
+        final codeFontSize =
+            theme.textTheme.bodySmall?.fontSize ?? AppTypography.sizeXS;
         final collapsible = _exceedsCollapsedLines(
           context,
           plain,
@@ -830,7 +830,7 @@ class _HeaderDescriptionState extends State<_HeaderDescription> {
                   margin: Margins.zero,
                   padding: HtmlPaddings.zero,
                   color: scheme.onSurface,
-                  fontSize: FontSize(AppTypography.sizeMD),
+                  fontSize: FontSize(bodyFontSize),
                   lineHeight: const LineHeight(1.5),
                   maxLines: collapsed ? _collapsedLines : null,
                   textOverflow:
@@ -857,7 +857,7 @@ class _HeaderDescriptionState extends State<_HeaderDescription> {
                   color: scheme.primary,
                   padding: HtmlPaddings.symmetric(horizontal: 4, vertical: 2),
                   fontFamily: 'monospace',
-                  fontSize: FontSize(AppTypography.sizeSM - 1),
+                  fontSize: FontSize(codeFontSize),
                 ),
               },
               shrinkWrap: true,
@@ -917,7 +917,7 @@ class _SectionReveal extends StatelessWidget {
         final double progress =
             ((animation.value - delay) / (1.0 - delay)).clamp(0.0, 1.0);
         if (progress >= 1.0) return child!;
-        final double t = AppAnimation.curve.transform(progress);
+        final double t = AppMotion.standard.transform(progress);
         return Opacity(
           opacity: t,
           child: Transform.translate(

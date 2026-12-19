@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:gstore/core/design/app_animation.dart';
+import 'package:gstore/core/design/app_motion.dart';
 
 /// 按压缩放反馈：按下缩至 [pressedScale]（默认 0.97），抬起/取消回弹 1.0。
 ///
-/// - [AnimatedScale]（[AppAnimation.fast] + [AppAnimation.curve]）。
+/// - [AnimatedScale]（[AppMotion.fast] + [AppMotion.standard]）。
 /// - 按压状态用裸 [Listener]（onPointerDown/Up/Cancel）维护——不参与手势竞技场，
 ///   因此与 child 内层 GestureDetector/InkWell 嵌套共存时反馈照常触发
 ///   （TapGestureRecognizer.onTapDown 需赢下竞技场才触发，会被内层手势饿死）。
@@ -72,8 +72,8 @@ class _PressableScaleState extends State<PressableScale> {
         onTap: widget.enabled ? widget.onTap : null,
         child: AnimatedScale(
           scale: scale,
-          duration: AppAnimation.fast,
-          curve: AppAnimation.curve,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
           child: widget.child,
         ),
       ),

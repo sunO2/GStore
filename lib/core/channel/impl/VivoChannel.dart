@@ -978,7 +978,6 @@ class _VivoAddAppState extends State<_VivoAddAppWidget> {
                       },
                     )
                   : null,
-              border: const OutlineInputBorder(),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
                 vertical: 8,

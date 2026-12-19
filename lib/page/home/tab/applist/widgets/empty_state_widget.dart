@@ -12,29 +12,32 @@ class EmptyStateWidget extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
     return Center(
       child: Padding(
         padding: AppSpacing.allXXL,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(
+            Icon(
               TablerIcons.apps,
               size: AppTypography.iconXXXL,
-              color: AppColors.grey400,
+              color: scheme.onSurfaceVariant,
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(
               '还没有添加任何应用',
-              style: AppTypography.titleMedium.copyWith(
-                color: AppColors.textSecondary,
+              style: textTheme.titleMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
             Text(
               '3种方式快速添加应用：',
-              style: AppTypography.bodyMedium.copyWith(
-                color: AppColors.textSecondary,
+              style: textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
                 fontWeight: AppTypography.weightMedium,
               ),
             ),
@@ -88,15 +91,14 @@ class EmptyStateWidget extends ConsumerWidget {
     required String description,
     required VoidCallback onTap,
   }) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     return InkWell(
       onTap: onTap,
       borderRadius: AppRadius.allMD,
       child: AppCard(
         padding: AppSpacing.horizontalLG_verticalMD,
-        border: AppBorders.all(
-          context,
-          color: Theme.of(context).colorScheme.outlineVariant,
-        ),
+        border: AppBorders.all(context, color: scheme.outlineVariant),
         borderRadius: AppRadius.allMD,
         onTap: onTap,
         child: Row(
@@ -105,12 +107,12 @@ class EmptyStateWidget extends ConsumerWidget {
               width: AppSpacing.xl + AppSpacing.xxl,
               height: AppSpacing.xl + AppSpacing.xxl,
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primaryContainer,
+                color: scheme.primaryContainer,
                 borderRadius: AppRadius.allSM,
               ),
               child: Icon(
                 icon,
-                color: Theme.of(context).colorScheme.primary,
+                color: scheme.primary,
                 size: AppTypography.iconLG,
               ),
             ),
@@ -121,22 +123,22 @@ class EmptyStateWidget extends ConsumerWidget {
                 children: [
                   Text(
                     title,
-                    style: AppTypography.titleSmall.copyWith(
+                    style: textTheme.titleSmall?.copyWith(
                       fontWeight: AppTypography.weightSemiBold,
-                      color: Theme.of(context).colorScheme.onSurface,
+                      color: scheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   Text(
                     description,
-                    style: AppTypography.bodySmall.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ],
               ),
             ),
-            const Icon(TablerIcons.chevron_right, color: AppColors.grey400),
+            Icon(TablerIcons.chevron_right, color: scheme.onSurfaceVariant),
           ],
         ),
       ),
@@ -144,6 +146,8 @@ class EmptyStateWidget extends ConsumerWidget {
   }
 
   void _showQuickSearchGuide(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     AppSheet.show<void>(
       context: context,
       title: '快速搜索应用',
@@ -152,7 +156,7 @@ class EmptyStateWidget extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('点击上方的"快速搜索"按钮，然后：', style: AppTypography.bodyMedium),
+          Text('点击上方的"快速搜索"按钮，然后：', style: textTheme.bodyMedium),
           const SizedBox(height: AppSpacing.md),
           _buildGuideStep(context, '1', '选择要搜索的渠道'),
           _buildGuideStep(context, '2', '输入应用名称关键词'),
@@ -160,8 +164,8 @@ class EmptyStateWidget extends ConsumerWidget {
           const SizedBox(height: AppSpacing.md),
           Text(
             '💡 提示：也可以切换到"发现"页面浏览更多应用',
-            style: AppTypography.bodySmall.copyWith(
-              color: AppColors.textSecondary,
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -176,6 +180,8 @@ class EmptyStateWidget extends ConsumerWidget {
   }
 
   Widget _buildGuideStep(BuildContext context, String number, String text) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     return Padding(
       padding: AppSpacing.onlyVerticalSM,
       child: Row(
@@ -185,21 +191,21 @@ class EmptyStateWidget extends ConsumerWidget {
             width: AppSpacing.lg + AppSpacing.sm,
             height: AppSpacing.lg + AppSpacing.sm,
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primary,
+              color: scheme.primary,
               shape: BoxShape.circle,
             ),
             child: Center(
               child: Text(
                 number,
-                style: AppTypography.labelMedium.copyWith(
-                  color: Theme.of(context).colorScheme.onPrimary,
+                style: textTheme.labelMedium?.copyWith(
+                  color: scheme.onPrimary,
                   fontWeight: AppTypography.weightBold,
                 ),
               ),
             ),
           ),
           const SizedBox(width: AppSpacing.md),
-          Expanded(child: Text(text, style: AppTypography.bodyMedium)),
+          Expanded(child: Text(text, style: textTheme.bodyMedium)),
         ],
       ),
     );

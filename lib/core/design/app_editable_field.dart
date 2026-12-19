@@ -1,6 +1,7 @@
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'app_borders.dart';
 import 'app_colors.dart';
 import 'app_dialogs.dart';
 import 'app_radius.dart';
@@ -30,10 +31,8 @@ enum AppEditableFieldMode {
 ///
 /// 传入当前编辑面的 controller（sheet 打开时为本地草稿），
 /// 方便工具栏把「插入变量 / 粘贴 / 清空」落到正在编辑的值上。
-typedef AppEditableFieldToolbarBuilder = Widget Function(
-  BuildContext context,
-  TextEditingController controller,
-);
+typedef AppEditableFieldToolbarBuilder =
+    Widget Function(BuildContext context, TextEditingController controller);
 
 /// 自适应可编辑字段（设计系统原语）
 ///
@@ -147,8 +146,7 @@ class AppEditableFieldState extends State<AppEditableField> {
   /// 行内文本变化：仅当聚焦中且与本次聚焦快照不同，标记为「已变化」。
   void _onControllerChanged() {
     if (!_commitOnBlurActive) return;
-    if (_inlineFocus.hasFocus &&
-        widget.controller.text != _focusStartText) {
+    if (_inlineFocus.hasFocus && widget.controller.text != _focusStartText) {
       _textChangedSinceFocus = true;
     }
   }
@@ -194,8 +192,7 @@ class AppEditableFieldState extends State<AppEditableField> {
     final target = activeController;
     final value = target.value;
     final selection = value.selection;
-    final start =
-        selection.isValid ? selection.start : value.text.length;
+    final start = selection.isValid ? selection.start : value.text.length;
     final end = selection.isValid ? selection.end : value.text.length;
     final newText = value.text.replaceRange(start, end, text);
     target.value = value.copyWith(
@@ -247,9 +244,19 @@ class AppEditableFieldState extends State<AppEditableField> {
             minLines: 6,
             maxLines: null,
             textInputAction: widget.textInputAction,
+            style: theme.textTheme.bodyMedium,
             decoration: InputDecoration(
               hintText: widget.hintText,
-              border: const OutlineInputBorder(),
+              hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+              labelStyle: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+              border: AppBorders.inputBorder(
+                sheetContext,
+                borderRadius: BorderRadius.circular(AppRadius.radiusInput),
+              ),
               filled: true,
               fillColor: scheme.inputFill,
             ),
@@ -285,43 +292,51 @@ class AppEditableFieldState extends State<AppEditableField> {
   /// 使用弹层自身的 navigator（`rootNavigator: false`），全屏 route 叠在弹层之上，
   /// 返回后弹层与草稿都存活。
   Future<void> _openFullScreen(BuildContext sheetContext) async {
-    final result =
-        await Navigator.of(sheetContext, rootNavigator: false).push<String>(
-      MaterialPageRoute<String>(
-        fullscreenDialog: true,
-        builder: (_) => _AppEditableFullScreen(
-          initialText: _draft.text,
-          title: widget.label,
-          hintText: widget.hintText,
-          textInputAction: widget.textInputAction,
-        ),
-      ),
-    );
+    final result = await Navigator.of(sheetContext, rootNavigator: false)
+        .push<String>(
+          MaterialPageRoute<String>(
+            fullscreenDialog: true,
+            builder: (_) => _AppEditableFullScreen(
+              initialText: _draft.text,
+              title: widget.label,
+              hintText: widget.hintText,
+              textInputAction: widget.textInputAction,
+            ),
+          ),
+        );
     if (result != null) {
       _draft.text = result;
     }
   }
 
   Widget _buildInline(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final borderRadius = BorderRadius.circular(AppRadius.radiusInput);
     return TextField(
       controller: widget.controller,
       focusNode: _inlineFocus,
       minLines: 1,
       maxLines: null,
-      style: widget.style,
+      style: widget.style ?? theme.textTheme.bodyMedium,
       textInputAction: widget.textInputAction,
       onSubmitted: widget.onSubmitted,
       decoration: InputDecoration(
         hintText: widget.hintText,
+        hintStyle: theme.textTheme.bodyMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
         labelText: widget.label,
+        labelStyle: theme.textTheme.bodyMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
         isDense: widget.dense,
         contentPadding: (widget.dense || widget.borderless)
             ? AppSpacing.inputFieldPadding
             : null,
         border: widget.borderless
             ? InputBorder.none
-            : const OutlineInputBorder(),
+            : AppBorders.inputBorder(context, borderRadius: borderRadius),
         filled: !widget.borderless,
         fillColor: widget.borderless ? null : scheme.inputFill,
       ),
@@ -330,7 +345,9 @@ class AppEditableFieldState extends State<AppEditableField> {
 
   /// 行内编辑 + 尾部展开按钮：点按展开进入既有底部弹层（`_openSheet`）。
   Widget _buildInlineExpandable(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final borderRadius = BorderRadius.circular(AppRadius.radiusInput);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -340,17 +357,23 @@ class AppEditableFieldState extends State<AppEditableField> {
             focusNode: _inlineFocus,
             minLines: 1,
             maxLines: null,
-            style: widget.style,
+            style: widget.style ?? theme.textTheme.bodyMedium,
             textInputAction: widget.textInputAction,
             onSubmitted: widget.onSubmitted,
             decoration: InputDecoration(
               hintText: widget.hintText,
+              hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
               labelText: widget.label,
+              labelStyle: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
               isDense: widget.dense,
               contentPadding: AppSpacing.inputFieldPadding,
               border: widget.borderless
                   ? InputBorder.none
-                  : const OutlineInputBorder(),
+                  : AppBorders.inputBorder(context, borderRadius: borderRadius),
               filled: !widget.borderless,
               fillColor: widget.borderless ? null : scheme.inputFill,
             ),
@@ -391,7 +414,7 @@ class AppEditableFieldState extends State<AppEditableField> {
           label: display,
           child: InkWell(
             key: const Key('request-editor-field-display'),
-            borderRadius: AppRadius.allSM,
+            borderRadius: BorderRadius.circular(AppRadius.radiusInput),
             onTap: onTap,
             child: Padding(
               padding: AppSpacing.allSM,
@@ -443,8 +466,7 @@ class _AppEditableFullScreen extends StatefulWidget {
   final TextInputAction textInputAction;
 
   @override
-  State<_AppEditableFullScreen> createState() =>
-      _AppEditableFullScreenState();
+  State<_AppEditableFullScreen> createState() => _AppEditableFullScreenState();
 }
 
 class _AppEditableFullScreenState extends State<_AppEditableFullScreen> {
@@ -518,9 +540,19 @@ class _AppEditableFullScreenState extends State<_AppEditableFullScreen> {
               minLines: 6,
               maxLines: null,
               textInputAction: widget.textInputAction,
+              style: theme.textTheme.bodyMedium,
               decoration: InputDecoration(
                 hintText: widget.hintText,
-                border: const OutlineInputBorder(),
+                hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+                labelStyle: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+                border: AppBorders.inputBorder(
+                  context,
+                  borderRadius: BorderRadius.circular(AppRadius.radiusInput),
+                ),
                 filled: true,
                 fillColor: scheme.inputFill,
               ),

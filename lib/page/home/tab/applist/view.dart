@@ -69,6 +69,9 @@ class AppListState extends ConsumerState<ApplistPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
     return Scaffold(
       appBar: AppBar(
         title: Container(
@@ -81,10 +84,8 @@ class AppListState extends ConsumerState<ApplistPage>
             focusNode: logic.searchFocusNode,
             decoration: InputDecoration(
               hintText: '搜索应用...',
-              hintStyle: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface
-                    .withValues(alpha: 0.5),
-                fontSize: 16,
+              hintStyle: textTheme.bodyLarge?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
               prefixIcon: const Icon(TablerIcons.search, size: 20),
               suffixIcon: const _SearchClearSuffix(),
@@ -107,18 +108,14 @@ class AppListState extends ConsumerState<ApplistPage>
               ),
               filled: true,
               // 半透明填充（透出磨砂质感，随主题变化）
-              fillColor: Theme.of(context).colorScheme.surface
-                  .withValues(alpha: 0.65),
+              fillColor: scheme.inputFill.withValues(alpha: 0.75),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
                 vertical: 8,
               ),
               isDense: true,
             ),
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurface,
-              fontSize: 16,
-            ),
+            style: textTheme.bodyLarge?.copyWith(color: scheme.onSurface),
             onChanged: (value) => logic.searchApps(value),
           ),
         ),
@@ -312,29 +309,32 @@ class _ApplistBody extends ConsumerWidget {
     if (filteredApps.isEmpty) {
       // 搜索无结果
       if (searchKeyword.isNotEmpty) {
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        final textTheme = theme.textTheme;
         return Center(
           child: Padding(
             padding: AppSpacing.allXXL,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(
+                Icon(
                   TablerIcons.search_off,
                   size: AppTypography.iconXXXL,
-                  color: AppColors.grey400,
+                  color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 Text(
                   '未找到相关应用',
-                  style: AppTypography.titleMedium.copyWith(
-                    color: AppColors.textSecondary,
+                  style: textTheme.titleMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   '尝试使用其他关键词搜索',
-                  style: AppTypography.bodyMedium.copyWith(
-                    color: AppColors.textSecondary,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -708,13 +708,13 @@ class _CategoryChip extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: AnimatedContainer(
-          duration: AppAnimations.fast,
+          duration: AppMotion.fast,
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
             vertical: 6,
           ),
           decoration: BoxDecoration(
-            color: selected ? scheme.primary : scheme.surfaceContainerHigh,
+            color: selected ? scheme.primary : scheme.inputFill,
             borderRadius: AppRadius.allCircle,
           ),
           child: Text(

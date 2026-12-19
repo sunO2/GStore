@@ -128,7 +128,7 @@ class _DeferredReadmeCodeBlockState extends State<_DeferredReadmeCodeBlock> {
       margin: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
         border: AppBorders.all(context, color: scheme.outlineVariant),
       ),
@@ -151,7 +151,6 @@ class _DeferredReadmeCodeBlockState extends State<_DeferredReadmeCodeBlock> {
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
               fontFamily: 'monospace',
-              fontSize: AppTypography.sizeXS,
               height: 1.4,
               color: scheme.onSurfaceVariant,
             ),
@@ -305,8 +304,8 @@ class _ReadmeImage extends StatelessWidget {
                 ),
                 errorWidget: Icon(
                   TablerIcons.photo_off,
-                  // 深色预览遮罩上的高对比前景色（语义常量，固定白色系）
-                  color: AppColors.textOnDark.withValues(alpha: 0.7),
+                  // 深色预览遮罩上的高对比前景色（固定白色系，合理例外）
+                  color: AppColors.white.withValues(alpha: 0.7),
                   size: 48,
                 ),
                 // 全屏预览保留加载转圈与失败反馈
@@ -330,7 +329,7 @@ class _ReadmeImage extends StatelessWidget {
         child: _buildImage(
           placeholder: Container(
             height: 100,
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            color: Theme.of(context).colorScheme.surfaceRaised,
             child: const Center(child: AppLoading(size: AppLoadingSize.small)),
           ),
           errorWidget: Container(
@@ -338,7 +337,7 @@ class _ReadmeImage extends StatelessWidget {
               horizontal: AppSpacing.sm,
               vertical: AppSpacing.xs,
             ),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            color: Theme.of(context).colorScheme.surfaceRaised,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -400,13 +399,13 @@ class _ScreenshotGallery extends StatelessWidget {
                   // （容器 120×200 与竖屏截图比例接近，裁剪量极小）
                   fit: BoxFit.cover,
                   placeholder: (context, url) => Container(
-                    color: scheme.surfaceContainerHighest,
+                    color: scheme.surfaceRaised,
                     child: const Center(
                       child: AppLoading(size: AppLoadingSize.small),
                     ),
                   ),
                   errorWidget: (context, url, error) => Container(
-                    color: scheme.surfaceContainerHighest,
+                    color: scheme.surfaceRaised,
                     child: Icon(
                       TablerIcons.photo_off,
                       color: scheme.onSurfaceVariant,
@@ -565,23 +564,20 @@ MarkdownStyleSheet _buildReadmeStyleSheet(
     // 块间基础间距（原各块 margin 的近似）
     blockSpacing: AppSpacing.xs,
 
-    // 正文基础样式
-    p: TextStyle(
-      fontSize: AppTypography.sizeMD,
+    // 正文基础样式（主题 textTheme + 明暗语义色）
+    p: theme.textTheme.bodyLarge?.copyWith(
       height: 1.5,
       color: colorScheme.onSurface,
     ),
     pPadding: EdgeInsets.zero,
 
     // 标题样式
-    h1: TextStyle(
-      fontSize: AppTypography.sizeXXL,
+    h1: theme.textTheme.headlineLarge?.copyWith(
       fontWeight: AppTypography.weightSemiBold,
       color: colorScheme.onSurface,
     ),
     h1Padding: const EdgeInsets.only(bottom: AppSpacing.xs * 2),
-    h2: TextStyle(
-      fontSize: AppTypography.sizeXL,
+    h2: theme.textTheme.headlineMedium?.copyWith(
       fontWeight: AppTypography.weightSemiBold,
       color: colorScheme.onSurface,
     ),
@@ -589,14 +585,12 @@ MarkdownStyleSheet _buildReadmeStyleSheet(
       bottom: AppSpacing.xs,
       left: AppSpacing.sm,
     ),
-    h3: TextStyle(
-      fontSize: AppTypography.sizeLG,
+    h3: theme.textTheme.titleLarge?.copyWith(
       fontWeight: AppTypography.weightSemiBold,
       color: colorScheme.onSurface,
     ),
     h3Padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-    h4: TextStyle(
-      fontSize: AppTypography.sizeMD,
+    h4: theme.textTheme.titleMedium?.copyWith(
       fontWeight: AppTypography.weightSemiBold,
       color: colorScheme.onSurface,
     ),
@@ -611,11 +605,10 @@ MarkdownStyleSheet _buildReadmeStyleSheet(
     ),
 
     // 行内代码样式
-    code: TextStyle(
-      backgroundColor: colorScheme.surfaceContainerHighest,
+    code: theme.textTheme.bodyMedium?.copyWith(
+      backgroundColor: colorScheme.surfaceRaised,
       color: colorScheme.primary,
       fontFamily: 'monospace',
-      fontSize: AppTypography.sizeSM - 1,
     ),
 
     // 代码块：样式由 AppMarkdownCodeBlock 自带（复制按钮 + 深色工具栏），
@@ -634,7 +627,7 @@ MarkdownStyleSheet _buildReadmeStyleSheet(
       AppSpacing.xs,
     ),
     blockquoteDecoration: BoxDecoration(
-      color: colorScheme.surfaceContainerHighest.withAlpha(
+      color: colorScheme.surfaceRaised.withAlpha(
         AppColors.alphaLowest,
       ),
       border: Border(
@@ -648,8 +641,7 @@ MarkdownStyleSheet _buildReadmeStyleSheet(
 
     // 列表样式
     listIndent: AppSpacing.md,
-    listBullet: TextStyle(
-      fontSize: AppTypography.sizeMD,
+    listBullet: theme.textTheme.bodyLarge?.copyWith(
       height: 1.5,
       color: colorScheme.onSurface,
     ),
@@ -660,12 +652,11 @@ MarkdownStyleSheet _buildReadmeStyleSheet(
       width: AppBorders.sideOf(context).width,
     ),
     tablePadding: const EdgeInsets.only(bottom: AppSpacing.xs),
-    tableBody: TextStyle(
-      fontSize: AppTypography.sizeMD,
+    tableBody: theme.textTheme.bodyLarge?.copyWith(
       height: 1.5,
       color: colorScheme.onSurface,
     ),
-    tableHead: TextStyle(
+    tableHead: theme.textTheme.titleSmall?.copyWith(
       color: colorScheme.onSurface,
       fontWeight: AppTypography.weightSemiBold,
     ),
@@ -679,7 +670,7 @@ MarkdownStyleSheet _buildReadmeStyleSheet(
       vertical: AppSpacing.sm,
     ),
     tableHeadCellsDecoration: BoxDecoration(
-      color: colorScheme.surfaceContainerHighest,
+      color: colorScheme.surfaceRaised,
     ),
 
     // 分隔线样式（宽度随主题 borderStyle）
@@ -1080,7 +1071,7 @@ class _ReadmeSliverSectionState extends State<ReadmeSliverSection>
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       sliver: DecoratedSliver(
         decoration: BoxDecoration(
-          color: scheme.surface,
+          color: scheme.surfaceCard,
           border: AppBorders.all(context, color: scheme.outlineVariant),
           borderRadius: AppRadius.allLG,
         ),

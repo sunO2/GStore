@@ -8307,6 +8307,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
   BigInt dco_decode_box_autoadd_u_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_u_64(raw);
@@ -8861,8 +8867,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DownloadStartRequest dco_decode_download_start_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return DownloadStartRequest(
       appId: dco_decode_String(arr[0]),
       appName: dco_decode_String(arr[1]),
@@ -8877,6 +8883,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       expectedSha256: dco_decode_opt_String(arr[10]),
       installAfterDownload: dco_decode_bool(arr[11]),
       headers: dco_decode_Map_String_String_None(arr[12]),
+      priority: dco_decode_i_32(arr[13]),
+      connections: dco_decode_opt_box_autoadd_u_32(arr[14]),
+      conflict: dco_decode_String(arr[15]),
+      strictDedup: dco_decode_bool(arr[16]),
     );
   }
 
@@ -9508,6 +9518,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return raw == null
         ? null
         : dco_decode_box_autoadd_script_version_options(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
   }
 
   @protected
@@ -10528,6 +10544,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_64(deserializer));
@@ -11142,6 +11164,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_expectedSha256 = sse_decode_opt_String(deserializer);
     var var_installAfterDownload = sse_decode_bool(deserializer);
     var var_headers = sse_decode_Map_String_String_None(deserializer);
+    var var_priority = sse_decode_i_32(deserializer);
+    var var_connections = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_conflict = sse_decode_String(deserializer);
+    var var_strictDedup = sse_decode_bool(deserializer);
     return DownloadStartRequest(
         appId: var_appId,
         appName: var_appName,
@@ -11155,7 +11181,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         dedupKey: var_dedupKey,
         expectedSha256: var_expectedSha256,
         installAfterDownload: var_installAfterDownload,
-        headers: var_headers);
+        headers: var_headers,
+        priority: var_priority,
+        connections: var_connections,
+        conflict: var_conflict,
+        strictDedup: var_strictDedup);
   }
 
   @protected
@@ -12056,6 +12086,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_script_version_options(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
     } else {
       return null;
     }
@@ -13153,6 +13194,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_64(self, serializer);
@@ -13577,6 +13624,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.expectedSha256, serializer);
     sse_encode_bool(self.installAfterDownload, serializer);
     sse_encode_Map_String_String_None(self.headers, serializer);
+    sse_encode_i_32(self.priority, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.connections, serializer);
+    sse_encode_String(self.conflict, serializer);
+    sse_encode_bool(self.strictDedup, serializer);
   }
 
   @protected
@@ -14264,6 +14315,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_script_version_options(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
     }
   }
 

@@ -89,7 +89,6 @@ class _NamePromptSheetState extends State<_NamePromptSheet> {
         textInputAction: TextInputAction.done,
         decoration: InputDecoration(
           labelText: widget.hint,
-          border: const OutlineInputBorder(),
         ),
         onSubmitted: (_) => _confirm(),
       ),
@@ -142,7 +141,6 @@ class _CurlImportSheetState extends State<_CurlImportSheet> {
         autofocus: true,
         decoration: const InputDecoration(
           hintText: "curl -X POST https://api.example/x -d '{\"a\":1}'",
-          border: OutlineInputBorder(),
         ),
       ),
       actions: [

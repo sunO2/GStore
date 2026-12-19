@@ -125,31 +125,31 @@ class _MinePageState extends ConsumerState<MinePage>
     // 初始化外观卡片动画
     _appearanceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
+      duration: AppMotion.medium,
     );
     _appearanceAnimation = CurvedAnimation(
       parent: _appearanceController,
-      curve: Curves.easeInOut,
+      curve: AppMotion.standard,
     );
 
     // 初始化备份卡片动画
     _backupController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
+      duration: AppMotion.medium,
     );
     _backupAnimation = CurvedAnimation(
       parent: _backupController,
-      curve: Curves.easeInOut,
+      curve: AppMotion.standard,
     );
 
     // 初始化工具卡片动画（默认展开 → 初始 forward）
     _toolsController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
+      duration: AppMotion.medium,
     )..forward();
     _toolsAnimation = CurvedAnimation(
       parent: _toolsController,
-      curve: Curves.easeInOut,
+      curve: AppMotion.standard,
     );
   }
 
@@ -210,8 +210,8 @@ class _MinePageState extends ConsumerState<MinePage>
       // 使用 ensureVisible 确保元素可见
       Scrollable.ensureVisible(
         context,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
+        duration: AppMotion.medium,
+        curve: AppMotion.standard,
         alignment: 0.0, // 0.0 表示滚动到顶部
       );
     } catch (e) {
@@ -357,6 +357,7 @@ class _MinePageState extends ConsumerState<MinePage>
           ),
           child: const Icon(
             TablerIcons.brand_github,
+            // GitHub 品牌色为合理硬编码例外
             color: AppColors.githubBrand,
             size: AppTypography.iconLG,
           ),
@@ -438,8 +439,8 @@ class _MinePageState extends ConsumerState<MinePage>
         ),
         subtitle: Text(
           '@${user.login ?? ""}',
-          style: AppTypography.labelSmall.copyWith(
-            color: AppColors.textSecondary,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
         trailing: Row(
@@ -541,16 +542,16 @@ class _MinePageState extends ConsumerState<MinePage>
                 InkWell(
                   onTap: _toggleToolsExpanded,
                   borderRadius: BorderRadius.circular(20),
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 32,
                     height: 32,
                     child: Center(
                       child: Padding(
-                        padding: EdgeInsets.all(6),
+                        padding: const EdgeInsets.all(6),
                         child: Icon(
                           TablerIcons.chevron_down,
                           size: 18,
-                          color: AppColors.textSecondary,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -688,22 +689,22 @@ class _MinePageState extends ConsumerState<MinePage>
                     _toggleAppearanceExpanded();
                     // 展开后滚动到可见区域
                     if (_appearanceExpanded) {
-                      Future.delayed(const Duration(milliseconds: 100), () {
+                      Future.delayed(AppMotion.instant, () {
                         _scrollToKey(_appearanceCardKey);
                       });
                     }
                   },
                   borderRadius: BorderRadius.circular(20),
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 32,
                     height: 32,
                     child: Center(
                       child: Padding(
-                        padding: EdgeInsets.all(6),
+                        padding: const EdgeInsets.all(6),
                         child: Icon(
                           TablerIcons.chevron_down,
                           size: 18,
-                          color: AppColors.textSecondary,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -720,7 +721,7 @@ class _MinePageState extends ConsumerState<MinePage>
                 Text(
                   '主题模式',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppColors.textSecondary,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -822,7 +823,7 @@ class _MinePageState extends ConsumerState<MinePage>
             Text(
               '颜色设置',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
             ),
             const Spacer(),
@@ -842,42 +843,12 @@ class _MinePageState extends ConsumerState<MinePage>
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.sm,
             children: [
-              _ColorPresetButton(
-                color: const Color(0xFF1976D2),
-                isSelected: currentPrimaryColor == const Color(0xFF1976D2),
-                onTap: () => _setPrimaryColor(
-                    context, notifier, const Color(0xFF1976D2)),
-              ),
-              _ColorPresetButton(
-                color: const Color(0xFF388E3C),
-                isSelected: currentPrimaryColor == const Color(0xFF388E3C),
-                onTap: () => _setPrimaryColor(
-                    context, notifier, const Color(0xFF388E3C)),
-              ),
-              _ColorPresetButton(
-                color: const Color(0xFFD32F2F),
-                isSelected: currentPrimaryColor == const Color(0xFFD32F2F),
-                onTap: () => _setPrimaryColor(
-                    context, notifier, const Color(0xFFD32F2F)),
-              ),
-              _ColorPresetButton(
-                color: const Color(0xFFF57C00),
-                isSelected: currentPrimaryColor == const Color(0xFFF57C00),
-                onTap: () => _setPrimaryColor(
-                    context, notifier, const Color(0xFFF57C00)),
-              ),
-              _ColorPresetButton(
-                color: const Color(0xFF7B1FA2),
-                isSelected: currentPrimaryColor == const Color(0xFF7B1FA2),
-                onTap: () => _setPrimaryColor(
-                    context, notifier, const Color(0xFF7B1FA2)),
-              ),
-              _ColorPresetButton(
-                color: const Color(0xFF0097A7),
-                isSelected: currentPrimaryColor == const Color(0xFF0097A7),
-                onTap: () => _setPrimaryColor(
-                    context, notifier, const Color(0xFF0097A7)),
-              ),
+              for (final preset in AppColorPresets.values)
+                _ColorPresetButton(
+                  color: preset.color,
+                  isSelected: currentPrimaryColor == preset.color,
+                  onTap: () => _setPrimaryColor(context, notifier, preset.color),
+                ),
             ],
           ),
         ],
@@ -899,7 +870,7 @@ class _MinePageState extends ConsumerState<MinePage>
         Text(
           '字体风格',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -907,6 +878,7 @@ class _MinePageState extends ConsumerState<MinePage>
           spacing: AppSpacing.sm,
           children: AppFontStyle.values.map((style) {
             final isSelected = currentStyle == style;
+            final scheme = Theme.of(context).colorScheme;
             return FilterChip(
               label: Text(_getFontStyleName(style)),
               selected: isSelected,
@@ -915,10 +887,14 @@ class _MinePageState extends ConsumerState<MinePage>
                   notifier.setFontStyle(style);
                 }
               },
-              backgroundColor:
-                  Theme.of(context).colorScheme.surfaceContainerHighest,
-              selectedColor: Theme.of(context).colorScheme.primaryContainer,
-              checkmarkColor: Theme.of(context).colorScheme.onPrimaryContainer,
+              backgroundColor: scheme.inputFill,
+              selectedColor: scheme.primaryContainer,
+              labelStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: isSelected ? scheme.primary : scheme.onSurface,
+                    fontWeight: isSelected
+                        ? AppTypography.weightSemiBold
+                        : AppTypography.weightRegular,
+                  ),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(_smallRadius),
                 side: _borderSide,
@@ -944,7 +920,7 @@ class _MinePageState extends ConsumerState<MinePage>
         Text(
           '圆角风格',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -952,6 +928,7 @@ class _MinePageState extends ConsumerState<MinePage>
           spacing: AppSpacing.sm,
           children: AppRadiusStyle.values.map((style) {
             final isSelected = currentStyle == style;
+            final scheme = Theme.of(context).colorScheme;
             return FilterChip(
               label: Text(_getRadiusStyleName(style)),
               selected: isSelected,
@@ -960,15 +937,19 @@ class _MinePageState extends ConsumerState<MinePage>
                   notifier.setRadiusStyle(style);
                 }
               },
-              backgroundColor:
-                  Theme.of(context).colorScheme.surfaceContainerHighest,
-              selectedColor: Theme.of(context).colorScheme.primaryContainer,
-              checkmarkColor: Theme.of(context).colorScheme.onPrimaryContainer,
+              backgroundColor: scheme.inputFill,
+              selectedColor: scheme.primaryContainer,
+              labelStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: isSelected ? scheme.primary : scheme.onSurface,
+                    fontWeight: isSelected
+                        ? AppTypography.weightSemiBold
+                        : AppTypography.weightRegular,
+                  ),
               avatar: Container(
                 width: 16,
                 height: 16,
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primary,
+                  color: scheme.primary,
                   borderRadius: BorderRadius.circular(_getRadiusPreview(style)),
                 ),
               ),
@@ -997,7 +978,7 @@ class _MinePageState extends ConsumerState<MinePage>
         Text(
           '边框风格',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -1005,6 +986,7 @@ class _MinePageState extends ConsumerState<MinePage>
           spacing: AppSpacing.sm,
           children: AppBorderStyle.values.map((style) {
             final isSelected = currentStyle == style;
+            final scheme = Theme.of(context).colorScheme;
             return FilterChip(
               label: Text(_getBorderStyleName(style)),
               selected: isSelected,
@@ -1013,18 +995,21 @@ class _MinePageState extends ConsumerState<MinePage>
                   notifier.setBorderStyle(style);
                 }
               },
-              backgroundColor:
-                  Theme.of(context).colorScheme.surfaceContainerHighest,
-              selectedColor: Theme.of(context).colorScheme.primaryContainer,
-              checkmarkColor: Theme.of(context).colorScheme.onPrimaryContainer,
+              backgroundColor: scheme.inputFill,
+              selectedColor: scheme.primaryContainer,
+              labelStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: isSelected ? scheme.primary : scheme.onSurface,
+                    fontWeight: isSelected
+                        ? AppTypography.weightSemiBold
+                        : AppTypography.weightRegular,
+                  ),
               avatar: Container(
                 width: 16,
                 height: 16,
                 decoration: BoxDecoration(
-                  color: Colors.transparent,
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(
-                    color: Theme.of(context).colorScheme.outline,
+                    color: scheme.outline,
                     width: AppBorders.sideOf(context).width,
                   ),
                 ),
@@ -1047,7 +1032,7 @@ class _MinePageState extends ConsumerState<MinePage>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('已设置主题颜色'),
-        duration: AppAnimations.snackBar,
+        duration: AppMotion.snackBar,
       ),
     );
   }
@@ -1160,20 +1145,22 @@ class _MinePageState extends ConsumerState<MinePage>
                             _toggleBackupExpanded();
                             // 展开后滚动到可见区域
                             if (_backupExpanded) {
-                              Future.delayed(const Duration(milliseconds: 100),
+                              Future.delayed(AppMotion.instant,
                                   () {
                                 _scrollToKey(_backupCardKey);
                               });
                             }
                           },
                           borderRadius: BorderRadius.circular(20),
-                          child: const Center(
+                          child: Center(
                             child: Padding(
-                              padding: EdgeInsets.all(6),
+                              padding: const EdgeInsets.all(6),
                               child: Icon(
                                 TablerIcons.chevron_down,
                                 size: 18,
-                                color: AppColors.textSecondary,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                             ),
                           ),
@@ -1219,7 +1206,7 @@ class _MinePageState extends ConsumerState<MinePage>
                   Text(
                     _getRestoreModeDescription(state.restoreMode),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: AppColors.textSecondary,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                   ),
                   SizedBox(height: AppSpacing.cardControlSpacing),
@@ -1311,7 +1298,7 @@ class _MinePageState extends ConsumerState<MinePage>
                                 .textTheme
                                 .bodyMedium
                                 ?.copyWith(
-                                  color: AppColors.textSecondary,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                                 ),
                           ),
                           const SizedBox(height: AppSpacing.md),
@@ -1417,37 +1404,46 @@ class _ColorPresetButton extends StatelessWidget {
       themeBorder = shape.side;
     }
 
+    final scheme = Theme.of(context).colorScheme;
     final borderSide = themeBorder ??
         AppBorders.sideOf(
           context,
-          color: Theme.of(context).colorScheme.outlineVariant,
+          color: scheme.outlineVariant,
         );
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(smallRadius),
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(smallRadius),
-          border: Border.all(
-            color: isSelected
-                ? color.withValues(alpha: 0.3) // 使用选中颜色的淡化版本
-                : borderSide.color,
-            width: isSelected ? 3 : borderSide.width,
-          ),
-        ),
-        child: isSelected
-            ? Icon(
-                TablerIcons.check,
-                color: color.computeLuminance() > 0.5
-                    ? Colors.black
-                    : Colors.white,
-                size: 20,
-              )
-            : null,
+    final body = isSelected
+        ? Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: scheme.surfaceCard,
+              borderRadius: BorderRadius.circular(smallRadius + 2),
+              border: Border.all(color: scheme.primary, width: 2.5),
+            ),
+            child: Container(
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(smallRadius),
+              ),
+            ),
+          )
+        : Container(
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(smallRadius),
+              border: Border.all(
+                color: borderSide.color,
+                width: borderSide.width,
+              ),
+            ),
+          );
+
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(smallRadius),
+        child: SizedBox(width: 36, height: 36, child: body),
       ),
     );
   }

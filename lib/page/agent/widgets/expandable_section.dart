@@ -9,7 +9,7 @@ library;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
-import 'package:gstore/core/design/app_typography.dart';
+import 'package:gstore/core/design/design_tokens.dart';
 
 /// 高度平滑展开 / 收起的区域。
 ///
@@ -30,10 +30,10 @@ class ExpandableSection extends StatelessWidget {
   });
 
   /// 默认动画时长。
-  static const Duration defaultDuration = Duration(milliseconds: 180);
+  static const Duration defaultDuration = AppMotion.fast;
 
   /// 默认动画曲线。
-  static const Curve defaultCurve = Curves.easeOutCubic;
+  static const Curve defaultCurve = AppMotion.standard;
 
   /// 是否展开。
   final bool expanded;

@@ -356,7 +356,7 @@ class _DbBottomBar extends ConsumerWidget {
       child: Container(
         padding: AppSpacing.onlyHorizontalLG,
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
+          color: Theme.of(context).colorScheme.surfaceCanvas,
           border: Border(
             top: BorderSide(
               color: Theme.of(context).colorScheme.outlineVariant,

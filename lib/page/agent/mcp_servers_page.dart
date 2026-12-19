@@ -290,7 +290,8 @@ class _McpServerTileState extends State<_McpServerTile> {
                     onPressed: _toggleExpanded,
                     icon: AnimatedRotation(
                       turns: _expanded ? 0.5 : 0,
-                      duration: const Duration(milliseconds: 180),
+                      duration: AppMotion.fast,
+                      curve: AppMotion.standard,
                       child: const Icon(TablerIcons.chevron_down),
                     ),
                   ),
@@ -580,7 +581,7 @@ class _McpServerDetailSheetState extends State<_McpServerDetailSheet> {
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        color: scheme.surfaceRaised,
         borderRadius: AppRadius.allMD,
         border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
       ),
@@ -803,7 +804,6 @@ class _McpServerEditSheetState extends State<McpServerEditSheet> {
             decoration: const InputDecoration(
               labelText: '名称',
               hintText: '例如：Weather / Search',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.tag),
             ),
           ),
@@ -814,7 +814,6 @@ class _McpServerEditSheetState extends State<McpServerEditSheet> {
             decoration: const InputDecoration(
               labelText: 'MCP 端点 URL',
               hintText: 'https://example.com/mcp',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.link),
             ),
           ),
@@ -826,7 +825,6 @@ class _McpServerEditSheetState extends State<McpServerEditSheet> {
             decoration: const InputDecoration(
               labelText: '请求头 JSON（可选）',
               hintText: '{"Authorization": "Bearer ..."}',
-              border: OutlineInputBorder(),
               prefixIcon: Icon(TablerIcons.key),
             ),
           ),
