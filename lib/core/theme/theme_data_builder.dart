@@ -29,10 +29,7 @@ class ThemeDataBuilder {
   ///
   /// 只负责字号/字重/行高/字距（字号乘以 `fontScale`），颜色统一取自
   /// [ColorScheme]（onSurface / onSurfaceVariant）。
-  static TextTheme _buildTextTheme(
-    ColorScheme colorScheme,
-    double fontScale,
-  ) {
+  static TextTheme _buildTextTheme(ColorScheme colorScheme, double fontScale) {
     final textPrimary = colorScheme.onSurface;
     final textSecondary = colorScheme.onSurfaceVariant;
 
@@ -60,11 +57,7 @@ class ThemeDataBuilder {
         height: 1.2,
         letterSpacing: -0.5,
       ),
-      displayMedium: style(
-        size: 32,
-        weight: FontWeight.w700,
-        height: 1.2,
-      ),
+      displayMedium: style(size: 32, weight: FontWeight.w700, height: 1.2),
       displaySmall: style(
         size: 28,
         weight: FontWeight.w700,
@@ -79,40 +72,16 @@ class ThemeDataBuilder {
         height: 1.3,
         letterSpacing: -0.2,
       ),
-      headlineMedium: style(
-        size: 18,
-        weight: FontWeight.w600,
-        height: 1.35,
-      ),
-      headlineSmall: style(
-        size: 16,
-        weight: FontWeight.w500,
-        height: 1.5,
-      ),
+      headlineMedium: style(size: 18, weight: FontWeight.w600, height: 1.35),
+      headlineSmall: style(size: 16, weight: FontWeight.w500, height: 1.5),
 
       // ========== Title 系列 ==========
-      titleLarge: style(
-        size: 16,
-        weight: FontWeight.w600,
-        height: 1.4,
-      ),
-      titleMedium: style(
-        size: 15,
-        weight: FontWeight.w500,
-        height: 1.4,
-      ),
-      titleSmall: style(
-        size: 14,
-        weight: FontWeight.w600,
-        height: 1.4,
-      ),
+      titleLarge: style(size: 16, weight: FontWeight.w600, height: 1.4),
+      titleMedium: style(size: 15, weight: FontWeight.w500, height: 1.4),
+      titleSmall: style(size: 14, weight: FontWeight.w600, height: 1.4),
 
       // ========== Body 系列 ==========
-      bodyLarge: style(
-        size: 15,
-        weight: FontWeight.w400,
-        height: 1.55,
-      ),
+      bodyLarge: style(size: 15, weight: FontWeight.w400, height: 1.55),
       bodyMedium: style(
         size: 14,
         weight: FontWeight.w400,
@@ -172,13 +141,10 @@ class ThemeDataBuilder {
     final radius = BorderRadius.circular(
       _getRadiusValue(AppRadius.radiusInput, radiusScale),
     );
-    BorderSide side(Color color, double width) => borderNone
-        ? BorderSide.none
-        : BorderSide(color: color, width: width);
-    OutlineInputBorder border(BorderSide borderSide) => OutlineInputBorder(
-          borderRadius: radius,
-          borderSide: borderSide,
-        );
+    BorderSide side(Color color, double width) =>
+        borderNone ? BorderSide.none : BorderSide(color: color, width: width);
+    OutlineInputBorder border(BorderSide borderSide) =>
+        OutlineInputBorder(borderRadius: radius, borderSide: borderSide);
 
     return InputDecorationTheme(
       contentPadding: AppSpacing.allMD,
@@ -186,9 +152,7 @@ class ThemeDataBuilder {
       enabledBorder: border(side(enabledBorderColor, borderWidth)),
       focusedBorder: border(side(colorScheme.primary, borderWidth * 2)),
       errorBorder: border(side(colorScheme.error, borderWidth)),
-      focusedErrorBorder: border(
-        side(colorScheme.error, borderWidth * 2),
-      ),
+      focusedErrorBorder: border(side(colorScheme.error, borderWidth * 2)),
       disabledBorder: border(
         side(enabledBorderColor.withValues(alpha: 0.5), borderWidth),
       ),
@@ -231,8 +195,9 @@ class ThemeDataBuilder {
     ).apply(fontFamily: fontFamily);
 
     final surfaceCanvas = colorScheme.surfaceCanvas;
-    final borderColor =
-        colorScheme.outlineVariant.withValues(alpha: borderOpacity);
+    final borderColor = colorScheme.outlineVariant.withValues(
+      alpha: borderOpacity,
+    );
 
     return ThemeData(
       colorScheme: colorScheme,
@@ -241,12 +206,15 @@ class ThemeDataBuilder {
       fontFamily: fontFamily,
       textTheme: textTheme, // 完整的文字主题
       pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.android: SlidePageTransitionsBuilder(),
-        },
+        builders: {TargetPlatform.android: SlidePageTransitionsBuilder()},
       ),
       extensions: <ThemeExtension<dynamic>>[
         isDark ? GStoreStatusColors.dark : GStoreStatusColors.light,
+        PaperTextureThemeData(
+          intensity: AppThemeConfig.normalizePaperTextureIntensity(
+            config.paperTextureIntensity,
+          ),
+        ),
       ],
 
       // 页面底 = L0 Canvas（亮=surfaceContainerLowest，暗=surface）
@@ -281,10 +249,7 @@ class ThemeDataBuilder {
           ),
           side: borderNone
               ? BorderSide.none
-              : BorderSide(
-                  color: borderColor,
-                  width: borderWidth,
-                ),
+              : BorderSide(color: borderColor, width: borderWidth),
         ),
         clipBehavior: Clip.antiAlias,
         margin: const EdgeInsets.all(0),
@@ -356,10 +321,7 @@ class ThemeDataBuilder {
           foregroundColor: colorScheme.primary,
           side: borderNone
               ? BorderSide.none
-              : BorderSide(
-                  color: colorScheme.outline,
-                  width: borderWidth,
-                ),
+              : BorderSide(color: colorScheme.outline, width: borderWidth),
         ),
       ),
 
@@ -514,10 +476,7 @@ class ThemeDataBuilder {
           return Colors.transparent;
         }),
         checkColor: WidgetStateProperty.all(colorScheme.onPrimary),
-        side: BorderSide(
-          color: colorScheme.outline,
-          width: borderWidth,
-        ),
+        side: BorderSide(color: colorScheme.outline, width: borderWidth),
       ),
 
       // Radio theme - 扁平化

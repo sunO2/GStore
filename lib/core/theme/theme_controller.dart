@@ -93,6 +93,11 @@ class ThemeController implements IThemeService {
     return ThemeStateStore.instance.setPaperTexture(texture);
   }
 
+  /// 设置纸张纹理强度倍率
+  Future<void> setPaperTextureIntensity(double intensity) {
+    return ThemeStateStore.instance.setPaperTextureIntensity(intensity);
+  }
+
   /// 切换是否使用自定义颜色
   Future<void> toggleCustomColors() {
     return ThemeStateStore.instance.toggleCustomColors();

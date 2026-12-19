@@ -26,10 +26,7 @@ class ThemeState {
 
   /// 复制并修改部分字段。
   ThemeState copyWith({AppThemeMode? mode, AppThemeConfig? config}) {
-    return ThemeState(
-      mode: mode ?? this.mode,
-      config: config ?? this.config,
-    );
+    return ThemeState(mode: mode ?? this.mode, config: config ?? this.config);
   }
 
   @override
@@ -237,8 +234,9 @@ class ThemeStateStore {
     );
 
     final modeValue = await ConfigService.instance.getRaw(ConfigKeys.themeMode);
-    final configValue =
-        await ConfigService.instance.getRaw(ConfigKeys.themeConfig);
+    final configValue = await ConfigService.instance.getRaw(
+      ConfigKeys.themeConfig,
+    );
     _applyMode(_modeFromValue(modeValue));
     _applyConfig(ThemeConfigNormalizer.parse(configValue));
   }
@@ -261,6 +259,7 @@ class ThemeStateStore {
         radiusStyle: current.radiusStyle,
         borderStyle: current.borderStyle,
         paperTexture: current.paperTexture,
+        paperTextureIntensity: current.paperTextureIntensity,
       ),
     );
   }
@@ -291,6 +290,17 @@ class ThemeStateStore {
     await setThemeConfig(state.value.config.copyWith(paperTexture: texture));
   }
 
+  /// 设置纸张纹理强度倍率（夹到 0~2，默认 1）。
+  Future<void> setPaperTextureIntensity(double intensity) async {
+    await setThemeConfig(
+      state.value.config.copyWith(
+        paperTextureIntensity: AppThemeConfig.normalizePaperTextureIntensity(
+          intensity,
+        ),
+      ),
+    );
+  }
+
   /// 切换是否使用自定义颜色。
   Future<void> toggleCustomColors() async {
     final config = state.value.config;
@@ -301,10 +311,7 @@ class ThemeStateStore {
 
   /// 将部分 JSON 补丁与当前配置合并、规范化后设置。
   Future<bool> applyThemeConfigJson(Map<String, dynamic> patch) async {
-    final merged = <String, dynamic>{
-      ...state.value.config.toJson(),
-      ...patch,
-    };
+    final merged = <String, dynamic>{...state.value.config.toJson(), ...patch};
 
     // 补丁显式给出颜色但未声明 useCustomColors 时，视为开启自定义颜色
     // （当前配置里的 false 不应掩盖补丁意图）。

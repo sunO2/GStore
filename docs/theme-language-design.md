@@ -225,7 +225,8 @@ class GStoreStatusColors extends ThemeExtension<GStoreStatusColors> {
 参考 FluxDown Android（`FluxGrain` / `FluxCanvas`）的极简纸感方案：
 
 - **颗粒**：180×180 ARGB 确定性高斯噪声瓦片（固定种子 `0x5EED`；两个均匀随机数求平均近似高斯），浅色黑噪点 / 深色白噪点；以 `ImageShader` 平铺（1 纹素 = 1dp），按明暗各缓存一次，绝不逐帧计算噪声。
-- **混合**：浅色 `Multiply` + 强度约 3%；深色 `SoftLight` + 强度约 3.5%。颗粒最高 alpha 直接烘焙进瓦片，避免运行时绝缘/叠加开销。
+- **混合**：浅色 `Multiply` + 标准强度约 3%；深色 `SoftLight` + 标准强度约 3.5%。瓦片保存 0.9 归一化噪声，实际强度由 `PaperGrainPainter` 的 Paint alpha 调制。
+- **强度调节**：`AppThemeConfig.paperTextureIntensity`（0~2，默认 1.0）经 `PaperTextureThemeData` ThemeExtension 传入纸纹图层与路由纸面；主题设置「纸张纹理」提供 0~200% 强度滑块、实时预览色块与「恢复标准强度」按钮，拖动即时预览、松手保存。
 - **纸基色**：冷中性纸色混合动态色，避免暖黄与主题强调色冲突——亮色 55% `#F4F5F7` + 45% `surfaceContainerLowest`，暗色 45% `#0B0C0F` + 55% `surface`。
 - **层级模式**（`AppPaperTexture`，主题设置可切换）：
   - `canvas`（默认）：纸纹在内容之下（FluxDown 风格）；根层渲染纸基色 + 颗粒，并对子树注入透明 Scaffold/AppBar 主题；卡片/文字保持干净锐利。每个路由通过 `SlidePageTransitionsBuilder` 自动包一层不透明 `PaperPageSurface`（纸基色 + 颗粒），避免转场期间新页透明而透出旧页；新增自定义路由转场时需同样包裹（或不用透明页面）。

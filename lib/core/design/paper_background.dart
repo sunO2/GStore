@@ -7,7 +7,47 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+
 import 'package:gstore/core/theme/app_theme_config.dart';
+
+/// Paperlight 纸纹主题参数（随 ThemeData 提供给纸纹图层与页面转场）。
+///
+/// 强度倍率由主题设置页「纸张纹理」调节，0 = 关闭颗粒、1 = 标准、2 = 最强。
+@immutable
+class PaperTextureThemeData extends ThemeExtension<PaperTextureThemeData> {
+  const PaperTextureThemeData({
+    this.intensity = AppThemeConfig.paperTextureIntensityDefault,
+  });
+
+  final double intensity;
+
+  double get clampedIntensity =>
+      AppThemeConfig.normalizePaperTextureIntensity(intensity);
+
+  @override
+  PaperTextureThemeData copyWith({double? intensity}) =>
+      PaperTextureThemeData(intensity: intensity ?? this.intensity);
+
+  @override
+  PaperTextureThemeData lerp(
+    covariant ThemeExtension<PaperTextureThemeData>? other,
+    double t,
+  ) {
+    if (other is! PaperTextureThemeData) return this;
+    return PaperTextureThemeData(
+      intensity:
+          ui.lerpDouble(clampedIntensity, other.clampedIntensity, t) ??
+          clampedIntensity,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PaperTextureThemeData && other.intensity == intensity;
+
+  @override
+  int get hashCode => intensity.hashCode;
+}
 
 /// Paperlight 纸纹实现（参考 FluxDown Android `FluxGrain` / `FluxCanvas` 思路）：
 ///
@@ -32,12 +72,7 @@ class PaperGrainTile {
   static final List<ui.Image?> _tiles = <ui.Image?>[null, null];
   static final List<ui.ImageShader?> _shaders = <ui.ImageShader?>[null, null];
   static final Float64List _identityMatrix = Float64List.fromList(
-    const <double>[
-      1, 0, 0, 0,
-      0, 1, 0, 0,
-      0, 0, 1, 0,
-      0, 0, 0, 1,
-    ],
+    const <double>[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
   );
 
   /// 获取（并缓存）指定明暗的颗粒图片。
@@ -71,14 +106,14 @@ class PaperGrainTile {
   /// `drawRawPoints` 一次性写入，避免逐像素 drawRect；只在首次切到该明暗时执行。
   static ui.Image _generate({required bool dark}) {
     final random = math.Random(seed);
-    final strength = dark ? darkStrength : lightStrength;
-    // alpha 字节范围很小（约 0..8），按整数字节分桶即可精确还原。
+    // 瓦片保存归一化噪声（最大 0.9）；实际强度由 PaperGrainPainter 的
+    // Paint alpha 调制，这样调节强度无需重新生成/缓存瓦片。
     final buckets = <List<double>>[];
     for (var y = 0; y < tileSize; y++) {
       for (var x = 0; x < tileSize; x++) {
         // 两个均匀分布取平均 → 近似高斯（均值 0.5）。
         final noise = (random.nextDouble() + random.nextDouble()) * 0.5;
-        final alpha = (noise * 0.9 * strength * 255).round().clamp(0, 255);
+        final alpha = (noise * 0.9 * 255).round().clamp(0, 255);
         if (alpha == 0) continue;
         while (buckets.length <= alpha) {
           buckets.add(<double>[]);
@@ -90,10 +125,7 @@ class PaperGrainTile {
     }
 
     final recorder = ui.PictureRecorder();
-    final canvas = Canvas(
-      recorder,
-      const Rect.fromLTWH(0, 0, 180.0, 180.0),
-    );
+    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, 180.0, 180.0));
     final rgb = dark ? const Color(0xFFFFFFFF) : const Color(0xFF000000);
     for (var alpha = 1; alpha < buckets.length; alpha++) {
       final points = buckets[alpha];
@@ -133,43 +165,80 @@ class PaperGrainTile {
   }
 }
 
-/// 纸纹绘制器：平铺颗粒瓦片 + 明暗对应混合模式。
+/// 纸纹绘制器：平铺颗粒瓦片 + 明暗对应混合模式 + 可调强度。
 class PaperGrainPainter extends CustomPainter {
-  const PaperGrainPainter({required this.brightness});
+  const PaperGrainPainter({
+    required this.brightness,
+    this.intensity = AppThemeConfig.paperTextureIntensityDefault,
+  });
 
   final Brightness brightness;
 
+  /// 强度倍率（0~2）；瓦片为归一化噪声，绘制时用 Paint alpha 调制。
+  final double intensity;
+
   bool get isDark => brightness == Brightness.dark;
 
+  double get clampedIntensity =>
+      AppThemeConfig.normalizePaperTextureIntensity(intensity);
+
+  /// 实际叠加到瓦片上的 alpha（基准强度 × 倍率）。
+  double get effectiveStrength {
+    final base = isDark
+        ? PaperGrainTile.darkStrength
+        : PaperGrainTile.lightStrength;
+    return (base * clampedIntensity).clamp(0.0, 1.0).toDouble();
+  }
+
   /// 浅色 Multiply（黑噪点压暗），深色 SoftLight（白噪点提亮）。
-  BlendMode get blendMode =>
-      isDark ? BlendMode.softLight : BlendMode.multiply;
+  BlendMode get blendMode => isDark ? BlendMode.softLight : BlendMode.multiply;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    final alpha = effectiveStrength;
+    if (alpha <= 0) return;
     final paint = Paint()
       ..shader = PaperGrainTile.shader(dark: isDark)
-      ..blendMode = blendMode;
+      ..blendMode = blendMode
+      // shader 存在时仅 alpha 参与调制；颜色与瓦片同色以兼容各后端。
+      ..color = (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000))
+          .withValues(alpha: alpha);
     canvas.drawRect(Offset.zero & size, paint);
   }
 
   @override
   bool shouldRepaint(covariant PaperGrainPainter oldDelegate) =>
-      oldDelegate.brightness != brightness;
+      oldDelegate.brightness != brightness ||
+      oldDelegate.intensity != intensity;
 }
 
 /// 纸纹叠层：`IgnorePointer + RepaintBoundary`，静态层，不拦截触摸、不随内容重绘。
+///
+/// [intensity] 为空时读取 [PaperTextureThemeData]（由 ThemeDataBuilder 写入
+/// 当前 AppThemeConfig.paperTextureIntensity）；设置页实时预览可显式传入草稿值。
 class PaperGrainOverlay extends StatelessWidget {
-  const PaperGrainOverlay({super.key});
+  const PaperGrainOverlay({super.key, this.intensity});
+
+  final double? intensity;
 
   @override
   Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final effectiveIntensity =
+        intensity ??
+        theme.extension<PaperTextureThemeData>()?.clampedIntensity ??
+        AppThemeConfig.paperTextureIntensityDefault;
     return IgnorePointer(
       child: RepaintBoundary(
         child: SizedBox.expand(
-          child: CustomPaint(painter: PaperGrainPainter(brightness: brightness)),
+          child: CustomPaint(
+            painter: PaperGrainPainter(
+              brightness: brightness,
+              intensity: effectiveIntensity,
+            ),
+          ),
         ),
       ),
     );
@@ -211,11 +280,7 @@ class PaperPageSurface extends StatelessWidget {
 ///   颗粒，同时给子树注入透明 Scaffold/AppBar 主题，让页面画布透出纸纹；
 /// - [AppPaperTexture.overlay]：纸纹在所有内容之上极淡叠加（卡片/弹层也带纸感）。
 class PaperBackdrop extends StatelessWidget {
-  const PaperBackdrop({
-    super.key,
-    required this.mode,
-    required this.child,
-  });
+  const PaperBackdrop({super.key, required this.mode, required this.child});
 
   final AppPaperTexture mode;
   final Widget child;
@@ -227,10 +292,7 @@ class PaperBackdrop extends StatelessWidget {
     if (mode == AppPaperTexture.overlay) {
       return Stack(
         fit: StackFit.expand,
-        children: [
-          child,
-          const PaperGrainOverlay(),
-        ],
+        children: [child, const PaperGrainOverlay()],
       );
     }
 

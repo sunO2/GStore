@@ -33,8 +33,10 @@ class AppColorPresets {
 enum AppThemeMode {
   /// 跟随系统
   system,
+
   /// 浅色模式
   light,
+
   /// 深色模式
   dark;
 
@@ -107,6 +109,25 @@ class AppThemeConfig {
   /// 纸张纹理模式（Paperlight：冷纸底 + 静态高斯噪声颗粒）
   final AppPaperTexture paperTexture;
 
+  /// 纸张纹理强度倍率：0 = 无颗粒，1 = 标准，2 = 最强（调节范围 0~2）。
+  final double paperTextureIntensity;
+
+  /// 纸张纹理强度范围与默认值。
+  static const double paperTextureIntensityMin = 0.0;
+  static const double paperTextureIntensityMax = 2.0;
+  static const double paperTextureIntensityDefault = 1.0;
+
+  /// 规范化纸张纹理强度（NaN/Infinity 回落默认值，越界夹到范围）。
+  static double normalizePaperTextureIntensity(Object? raw) {
+    final value = raw is num ? raw.toDouble() : null;
+    if (value == null || !value.isFinite) {
+      return paperTextureIntensityDefault;
+    }
+    return value
+        .clamp(paperTextureIntensityMin, paperTextureIntensityMax)
+        .toDouble();
+  }
+
   const AppThemeConfig({
     this.useCustomColors = false,
     this.seedColor,
@@ -118,6 +139,7 @@ class AppThemeConfig {
     this.radiusStyle = AppRadiusStyle.default_,
     this.borderStyle = AppBorderStyle.light,
     this.paperTexture = AppPaperTexture.canvas,
+    this.paperTextureIntensity = paperTextureIntensityDefault,
   });
 
   /// 默认配置（使用动态色）
@@ -139,15 +161,19 @@ class AppThemeConfig {
       tertiaryColor: json['tertiaryColor'] != null
           ? Color(int.parse(json['tertiaryColor'], radix: 16))
           : null,
-      fontStyle: AppFontStyle.values[
-          json['fontStyle'] ?? AppFontStyle.standard.index],
+      fontStyle:
+          AppFontStyle.values[json['fontStyle'] ?? AppFontStyle.standard.index],
       fontId: AppFontCatalog.byId(
         json['fontId'] is String ? json['fontId'] as String : null,
       ).id,
       radiusStyle: AppRadiusStyle.values[json['radiusStyle'] ?? 0],
-      borderStyle: AppBorderStyle.values[json['borderStyle'] ?? AppBorderStyle.light.index],
-      paperTexture: AppPaperTexture.values[
-          json['paperTexture'] ?? AppPaperTexture.canvas.index],
+      borderStyle: AppBorderStyle
+          .values[json['borderStyle'] ?? AppBorderStyle.light.index],
+      paperTexture: AppPaperTexture
+          .values[json['paperTexture'] ?? AppPaperTexture.canvas.index],
+      paperTextureIntensity: normalizePaperTextureIntensity(
+        json['paperTextureIntensity'],
+      ),
     );
   }
 
@@ -156,14 +182,24 @@ class AppThemeConfig {
     return {
       'useCustomColors': useCustomColors,
       'seedColor': seedColor?.toARGB32().toRadixString(16).padLeft(8, '0'),
-      'primaryColor': primaryColor?.toARGB32().toRadixString(16).padLeft(8, '0'),
-      'secondaryColor': secondaryColor?.toARGB32().toRadixString(16).padLeft(8, '0'),
-      'tertiaryColor': tertiaryColor?.toARGB32().toRadixString(16).padLeft(8, '0'),
+      'primaryColor': primaryColor
+          ?.toARGB32()
+          .toRadixString(16)
+          .padLeft(8, '0'),
+      'secondaryColor': secondaryColor
+          ?.toARGB32()
+          .toRadixString(16)
+          .padLeft(8, '0'),
+      'tertiaryColor': tertiaryColor
+          ?.toARGB32()
+          .toRadixString(16)
+          .padLeft(8, '0'),
       'fontStyle': fontStyle.index,
       'fontId': fontId,
       'radiusStyle': radiusStyle.index,
       'borderStyle': borderStyle.index,
       'paperTexture': paperTexture.index,
+      'paperTextureIntensity': paperTextureIntensity,
     };
   }
 
@@ -179,6 +215,7 @@ class AppThemeConfig {
     AppRadiusStyle? radiusStyle,
     AppBorderStyle? borderStyle,
     AppPaperTexture? paperTexture,
+    double? paperTextureIntensity,
   }) {
     return AppThemeConfig(
       useCustomColors: useCustomColors ?? this.useCustomColors,
@@ -191,6 +228,8 @@ class AppThemeConfig {
       radiusStyle: radiusStyle ?? this.radiusStyle,
       borderStyle: borderStyle ?? this.borderStyle,
       paperTexture: paperTexture ?? this.paperTexture,
+      paperTextureIntensity:
+          paperTextureIntensity ?? this.paperTextureIntensity,
     );
   }
 
@@ -207,7 +246,8 @@ class AppThemeConfig {
         other.fontId == fontId &&
         other.radiusStyle == radiusStyle &&
         other.borderStyle == borderStyle &&
-        other.paperTexture == paperTexture;
+        other.paperTexture == paperTexture &&
+        other.paperTextureIntensity == paperTextureIntensity;
   }
 
   @override
@@ -223,6 +263,7 @@ class AppThemeConfig {
       radiusStyle,
       borderStyle,
       paperTexture,
+      paperTextureIntensity,
     );
   }
 }
@@ -242,7 +283,7 @@ enum AppFontStyle {
   spacious,
 
   /// 大号（无障碍）
-  large;
+  large,
 }
 
 /// 圆角风格枚举
@@ -263,7 +304,7 @@ enum AppRadiusStyle {
   rounded,
 
   /// 圆形（最大圆角）
-  circular;
+  circular,
 }
 
 /// 纸张纹理模式（Paperlight 轻纸背景）
@@ -304,7 +345,7 @@ enum AppBorderStyle {
   standard,
 
   /// 粗犷（粗边框，高透明度）
-  bold;
+  bold,
 }
 
 /// 主题配置扩展

@@ -92,6 +92,7 @@ scheme.sheetSurface / sheetContentSurface
   - `PaperGrainPainter`：浅色 `BlendMode.multiply`（强度 0.03）、深色 `BlendMode.softLight`（0.035）；`shouldRepaint` 只比较 brightness。
   - `PaperGrainOverlay`：`IgnorePointer + RepaintBoundary` 静态叠层，禁止逐帧生成噪声。
   - `PaperBackdrop`：放在 `MaterialApp.builder` 的 `RepaintBoundary` 捕获边界内（`main.dart` 已接入）。
+- 纸张纹理强度由 `AppThemeConfig.paperTextureIntensity` 控制（0~2，默认 1.0；0=关闭颗粒、1=标准、2=最强），经 `PaperTextureThemeData`（ThemeExtension）传递给 `PaperGrainOverlay`/`PaperPageSurface`；主题设置「纸张纹理」提供强度滑块（拖动实时预览，松手持久化）。`PaperGrainTile` 保存 0.9 归一化噪声，强度仅在绘制时通过 `PaperGrainPainter` 的 Paint alpha 调制，调节强度无需重建瓦片缓存。
 - 模式由 `AppThemeConfig.paperTexture`（`AppPaperTexture`）控制，可在主题设置「纸张纹理」切换：
   - `off`：无纸纹；
   - `canvas`（默认）：纸基色 + 颗粒在内容之下（FluxDown 风格）；会向子树注入透明 Scaffold/AppBar 主题，页面透出纸纹；**新页面不要用 `Theme.of(context).scaffoldBackgroundColor` 作为固定头部底色，改用 `colorScheme.surfaceCanvas`**（否则透明后滚动内容会透出）；路由转场由 `SlidePageTransitionsBuilder` 自动用 `PaperPageSurface` 给每个页面包不透明纸面（防止转场透视旧页）；若新增自定义转场（不走 `pageTransitionsTheme`）且页面为孩子，需自行包 `PaperPageSurface`；

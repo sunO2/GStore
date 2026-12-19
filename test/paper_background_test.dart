@@ -13,40 +13,79 @@ void main() {
   tearDown(PaperGrainTile.resetForTest);
 
   group('AppThemeConfig 纸张纹理', () {
-    test('默认 canvas，JSON 往返，copyWith 保留，非法索引返回 null', () {
+    test('默认 canvas + 1.0 强度，JSON 往返，copyWith 保留，非法索引返回 null', () {
       const defaults = AppThemeConfig.default_;
       expect(defaults.paperTexture, AppPaperTexture.canvas);
+      expect(defaults.paperTextureIntensity, 1.0);
       expect(
         AppThemeConfig.fromJson(<String, dynamic>{}).paperTexture,
         AppPaperTexture.canvas,
       );
+      expect(
+        AppThemeConfig.fromJson(<String, dynamic>{}).paperTextureIntensity,
+        1.0,
+      );
 
       final overlay = defaults.copyWith(
         paperTexture: AppPaperTexture.overlay,
+        paperTextureIntensity: 1.65,
       );
       expect(overlay.paperTexture, AppPaperTexture.overlay);
-      expect(
-        AppThemeConfig.fromJson(overlay.toJson()).paperTexture,
-        AppPaperTexture.overlay,
-      );
-      expect(AppThemeConfig.fromJson(overlay.toJson()), overlay);
+      expect(overlay.paperTextureIntensity, 1.65);
+      final restored = AppThemeConfig.fromJson(overlay.toJson());
+      expect(restored.paperTexture, AppPaperTexture.overlay);
+      expect(restored.paperTextureIntensity, closeTo(1.65, 1e-9));
+      expect(restored, overlay);
 
       // 切换其它配置项不会丢失纸张纹理设置。
+      final copied = overlay.copyWith(fontStyle: AppFontStyle.large);
+      expect(copied.paperTexture, AppPaperTexture.overlay);
+      expect(copied.paperTextureIntensity, 1.65);
+
+      // 强度越界/非法值规范化到 0~2 或回落默认值。
+      expect(AppThemeConfig.normalizePaperTextureIntensity(-1), 0.0);
+      expect(AppThemeConfig.normalizePaperTextureIntensity(3.5), 2.0);
       expect(
-        overlay.copyWith(fontStyle: AppFontStyle.large).paperTexture,
-        AppPaperTexture.overlay,
+        AppThemeConfig.normalizePaperTextureIntensity('bad'),
+        AppThemeConfig.paperTextureIntensityDefault,
+      );
+      expect(
+        AppThemeConfig.normalizePaperTextureIntensity(double.nan),
+        AppThemeConfig.paperTextureIntensityDefault,
+      );
+      expect(
+        AppThemeConfig.fromJson(<String, dynamic>{'paperTextureIntensity': 9})
+            .paperTextureIntensity,
+        2.0,
       );
 
       expect(
-        ThemeConfigNormalizer.parse(
-          <String, dynamic>{'paperTexture': AppPaperTexture.off.index},
-        )!.paperTexture,
+        ThemeConfigNormalizer.parse(<String, dynamic>{
+          'paperTexture': AppPaperTexture.off.index,
+        })!.paperTexture,
         AppPaperTexture.off,
       );
       expect(
         ThemeConfigNormalizer.parse(<String, dynamic>{'paperTexture': 99}),
         isNull,
       );
+    });
+
+    test('ThemeDataBuilder 写入 PaperTextureThemeData 强度扩展', () {
+      final theme = ThemeDataBuilder.buildLightTheme(
+        null,
+        config: const AppThemeConfig(paperTextureIntensity: 1.5),
+      );
+      final paper = theme.extension<PaperTextureThemeData>();
+      expect(paper, isNotNull);
+      expect(paper!.intensity, 1.5);
+      expect(paper.clampedIntensity, 1.5);
+
+      final clamped = ThemeDataBuilder.buildDarkTheme(
+        null,
+        config: const AppThemeConfig(paperTextureIntensity: 99),
+      );
+      expect(clamped.extension<PaperTextureThemeData>()!.clampedIntensity, 2.0);
     });
   });
 
@@ -69,7 +108,10 @@ void main() {
           darkScheme.surface,
         ),
       );
-      expect(lightScheme.surfaceCanvas, isNot(lightScheme.surfaceContainerLowest));
+      expect(
+        lightScheme.surfaceCanvas,
+        isNot(lightScheme.surfaceContainerLowest),
+      );
       expect(darkScheme.surfaceCanvas, isNot(darkScheme.surface));
     });
   });
@@ -98,13 +140,14 @@ void main() {
         if (alpha > maxAlpha) maxAlpha = alpha;
       }
       expect(nonZero, greaterThan(0));
-      // 0.03 * 0.9 * 255 ≈ 6.9，量化后 alpha 不应超过 8。
-      expect(maxAlpha, lessThanOrEqualTo(8));
+      // 瓦片保存 0.9 归一化噪声（0.9 * 255 ≈ 230），强度在绘制时调制。
+      expect(maxAlpha, greaterThan(200));
+      expect(maxAlpha, lessThanOrEqualTo(230));
     });
   });
 
   group('PaperGrainPainter', () {
-    test('浅色 Multiply、深色 SoftLight，亮度变化才重绘', () {
+    test('浅色 Multiply、深色 SoftLight，亮度/强度变化才重绘', () {
       const light = PaperGrainPainter(brightness: Brightness.light);
       const dark = PaperGrainPainter(brightness: Brightness.dark);
       expect(light.blendMode, BlendMode.multiply);
@@ -116,6 +159,38 @@ void main() {
         ),
         isFalse,
       );
+      expect(
+        light.shouldRepaint(
+          const PaperGrainPainter(brightness: Brightness.light, intensity: 1.5),
+        ),
+        isTrue,
+      );
+    });
+
+    test('强度倍率调制有效 alpha 并夹到 0~2', () {
+      const light = PaperGrainPainter(brightness: Brightness.light);
+      const dark = PaperGrainPainter(brightness: Brightness.dark);
+      expect(light.effectiveStrength, closeTo(0.03, 1e-9));
+      expect(dark.effectiveStrength, closeTo(0.035, 1e-9));
+
+      const lightStrong = PaperGrainPainter(
+        brightness: Brightness.light,
+        intensity: 2,
+      );
+      expect(lightStrong.effectiveStrength, closeTo(0.06, 1e-9));
+
+      const lightOff = PaperGrainPainter(
+        brightness: Brightness.light,
+        intensity: 0,
+      );
+      expect(lightOff.effectiveStrength, 0.0);
+
+      const lightClamped = PaperGrainPainter(
+        brightness: Brightness.light,
+        intensity: 99,
+      );
+      expect(lightClamped.clampedIntensity, 2.0);
+      expect(lightClamped.effectiveStrength, closeTo(0.06, 1e-9));
     });
   });
 
@@ -190,9 +265,8 @@ void main() {
                     onPressed: () {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => const Scaffold(
-                            body: Center(child: Text('第二页')),
-                          ),
+                          builder: (_) =>
+                              const Scaffold(body: Center(child: Text('第二页'))),
                         ),
                       );
                     },
@@ -221,9 +295,7 @@ void main() {
       );
       final backdrop = surfaceStack.children.first;
       expect(backdrop, isA<RepaintBoundary>());
-      final scheme = Theme.of(
-        tester.element(find.text('第二页')),
-      ).colorScheme;
+      final scheme = Theme.of(tester.element(find.text('第二页'))).colorScheme;
       expect(
         find.descendant(
           of: paperSurface,

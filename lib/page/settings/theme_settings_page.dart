@@ -26,6 +26,9 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
   /// 最近一次按下的全局坐标：主题揭示动画以它为圆心。
   Offset? _lastPointerDown;
 
+  /// 纸张纹理强度拖动草稿（拖动时仅本地预览，松手后持久化）。
+  double? _paperIntensityDraft;
+
   @override
   void initState() {
     super.initState();
@@ -150,12 +153,18 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
       ),
       child: Row(
         children: [
-          Icon(TablerIcons.info_circle, color: scheme.primary, size: AppTypography.iconLG),
+          Icon(
+            TablerIcons.info_circle,
+            color: scheme.primary,
+            size: AppTypography.iconLG,
+          ),
           const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Text(
               '点击下方选项即可立即切换主题，可在预览区域查看效果',
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurface),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurface,
+              ),
             ),
           ),
         ],
@@ -209,10 +218,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
                     type: MaterialType.transparency,
                     child: ListTile(
                       selected: isSelected,
-                      leading: Icon(
-                        _getIconForMode(mode),
-                        color: foreground,
-                      ),
+                      leading: Icon(_getIconForMode(mode), color: foreground),
                       title: Text(
                         mode.displayName,
                         style: textTheme.bodyLarge?.copyWith(
@@ -516,9 +522,7 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.circular(AppRadius.xs),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.3)),
       ),
     );
   }
@@ -689,76 +693,239 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
     final scheme = themeData.colorScheme;
     final textTheme = themeData.textTheme;
     final current = theme.config.paperTexture;
+    final savedIntensity = theme.config.paperTextureIntensity;
+    final intensity = AppThemeConfig.normalizePaperTextureIntensity(
+      _paperIntensityDraft ?? savedIntensity,
+    );
+    final intensityPercent = (intensity * 100).round();
 
     return Card(
       margin: EdgeInsets.zero,
       child: Column(
-        children: AppPaperTexture.values.map((mode) {
-          final isSelected = current == mode;
-          final foreground = AppSelectionStyle.foregroundColor(
-            context,
-            selected: isSelected,
-            fallback: scheme.onSurface,
-          );
-          return Column(
-            children: [
-              if (mode != AppPaperTexture.off) const Divider(height: 1),
-              AppSelectionStyle.wrapRow(
-                context: context,
-                selected: isSelected,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: ListTile(
-                    key: ValueKey('theme_paper_item_${mode.name}'),
-                    selected: isSelected,
-                    leading: ClipRRect(
-                      borderRadius: AppRadius.allSM,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...AppPaperTexture.values.map((mode) {
+            final isSelected = current == mode;
+            final foreground = AppSelectionStyle.foregroundColor(
+              context,
+              selected: isSelected,
+              fallback: scheme.onSurface,
+            );
+            return Column(
+              children: [
+                if (mode != AppPaperTexture.off) const Divider(height: 1),
+                AppSelectionStyle.wrapRow(
+                  context: context,
+                  selected: isSelected,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ListTile(
+                      key: ValueKey('theme_paper_item_${mode.name}'),
+                      selected: isSelected,
+                      leading: ClipRRect(
+                        borderRadius: AppRadius.allSM,
+                        child: SizedBox(
+                          width: AppSpacing.huge,
+                          height: AppSpacing.huge,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ColoredBox(color: scheme.surfaceCanvas),
+                              if (mode != AppPaperTexture.off)
+                                PaperGrainOverlay(intensity: intensity),
+                            ],
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        mode.displayName,
+                        style: textTheme.bodyLarge?.copyWith(
+                          color: foreground,
+                          fontWeight: isSelected
+                              ? AppTypography.weightSemiBold
+                              : AppTypography.weightRegular,
+                        ),
+                      ),
+                      subtitle: Text(
+                        _getPaperTextureDescription(mode),
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: isSelected
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      onTap: () async {
+                        if (mode == current) return;
+                        await notifier.setPaperTexture(mode);
+                        if (!context.mounted) return;
+                        AppDialogs.showSuccess(
+                          '已设置纸张纹理：${mode.displayName}',
+                          context: context,
+                          duration: AppMotion.snackBar,
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.md,
+              AppSpacing.lg,
+              AppSpacing.md,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '纹理强度',
+                            style: textTheme.titleSmall?.copyWith(
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            '拖动即时预览，松手后保存；100% 为 Paperlight 标准强度',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer.withValues(alpha: 0.6),
+                        borderRadius: AppRadius.allCircle,
+                      ),
+                      child: Text(
+                        '$intensityPercent%',
+                        key: const ValueKey('theme_paper_intensity_value'),
+                        style: AppTypography.tabular(
+                          (textTheme.labelMedium ?? const TextStyle()).copyWith(
+                            color: scheme.primary,
+                            fontWeight: AppTypography.weightSemiBold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: [
+                    // 纸感预览色块：随强度实时变化
+                    ClipRRect(
+                      borderRadius: AppRadius.allMD,
                       child: SizedBox(
-                        width: AppSpacing.huge,
-                        height: AppSpacing.huge,
+                        width: AppSpacing.huge + AppSpacing.xxl,
+                        height: AppSpacing.huge + AppSpacing.xs,
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
                             ColoredBox(color: scheme.surfaceCanvas),
-                            if (mode != AppPaperTexture.off)
-                              const PaperGrainOverlay(),
+                            if (current != AppPaperTexture.off)
+                              PaperGrainOverlay(intensity: intensity),
                           ],
                         ),
                       ),
                     ),
-                    title: Text(
-                      mode.displayName,
-                      style: textTheme.bodyLarge?.copyWith(
-                        color: foreground,
-                        fontWeight: isSelected
-                            ? AppTypography.weightSemiBold
-                            : AppTypography.weightRegular,
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Slider(
+                        key: const ValueKey('theme_paper_intensity_slider'),
+                        value: intensity,
+                        min: AppThemeConfig.paperTextureIntensityMin,
+                        max: AppThemeConfig.paperTextureIntensityMax,
+                        divisions: 40,
+                        label: '$intensityPercent%',
+                        onChanged: (value) {
+                          setState(() => _paperIntensityDraft = value);
+                        },
+                        onChangeEnd: (value) async {
+                          await notifier.setPaperTextureIntensity(value);
+                          if (!mounted) return;
+                          setState(() => _paperIntensityDraft = null);
+                          if (!context.mounted) return;
+                          AppDialogs.showSuccess(
+                            '纸张纹理强度：${(value * 100).round()}%',
+                            context: context,
+                            duration: AppMotion.snackBar,
+                          );
+                        },
                       ),
                     ),
-                    subtitle: Text(
-                      _getPaperTextureDescription(mode),
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: isSelected
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    onTap: () async {
-                      if (mode == current) return;
-                      await notifier.setPaperTexture(mode);
-                      if (!context.mounted) return;
-                      AppDialogs.showSuccess(
-                        '已设置纸张纹理：${mode.displayName}',
-                        context: context,
-                        duration: AppMotion.snackBar,
-                      );
-                    },
-                  ),
+                  ],
                 ),
-              ),
-            ],
-          );
-        }).toList(),
+                Row(
+                  children: [
+                    Text(
+                      '关闭',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '标准 100%',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '增强',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                if ((intensity - AppThemeConfig.paperTextureIntensityDefault)
+                        .abs() >
+                    1e-9) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      key: const ValueKey('theme_paper_intensity_reset'),
+                      onPressed: () async {
+                        await notifier.setPaperTextureIntensity(
+                          AppThemeConfig.paperTextureIntensityDefault,
+                        );
+                        if (!mounted) return;
+                        setState(() => _paperIntensityDraft = null);
+                        if (!context.mounted) return;
+                        AppDialogs.showSuccess(
+                          '已恢复标准纸张强度',
+                          context: context,
+                          duration: AppMotion.snackBar,
+                        );
+                      },
+                      child: const Text('恢复标准强度'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1075,14 +1242,8 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
               spacing: AppSpacing.sm,
               runSpacing: AppSpacing.sm,
               children: [
-                FilledButton(
-                  onPressed: () {},
-                  child: const Text('主要按钮'),
-                ),
-                OutlinedButton(
-                  onPressed: () {},
-                  child: const Text('次要按钮'),
-                ),
+                FilledButton(onPressed: () {}, child: const Text('主要按钮')),
+                OutlinedButton(onPressed: () {}, child: const Text('次要按钮')),
                 FilledButton(
                   style: FilledButton.styleFrom(
                     backgroundColor: scheme.error,
@@ -1226,15 +1387,13 @@ class _ThemeSettingsPageState extends ConsumerState<ThemeSettingsPage> {
   }) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final color = isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant;
+    final color = isSelected
+        ? colorScheme.primary
+        : colorScheme.onSurfaceVariant;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          icon,
-          size: AppTypography.iconLG,
-          color: color,
-        ),
+        Icon(icon, size: AppTypography.iconLG, color: color),
         const SizedBox(height: AppSpacing.xs),
         Text(
           label,
