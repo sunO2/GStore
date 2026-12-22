@@ -238,6 +238,10 @@ class PaperGrainOverlay extends StatelessWidget {
               brightness: brightness,
               intensity: effectiveIntensity,
             ),
+            // 静态全屏纹理层：显式提示合成器缓存，避免滚动时每帧重放
+            // ImageShader + BlendMode 的全屏绘制。
+            isComplex: true,
+            willChange: false,
           ),
         ),
       ),
@@ -251,25 +255,68 @@ class PaperGrainOverlay extends StatelessWidget {
 /// 完全透明，会看到下面正在离场的旧页面。给每个路由子页包一层不透明纸面
 /// （纸基色 + 颗粒），既保留纸纹，又保证转场期间新页是不透明的。
 class PaperPageSurface extends StatelessWidget {
-  const PaperPageSurface({super.key, required this.child});
+  const PaperPageSurface({
+    super.key,
+    required this.child,
+    this.showBackground = true,
+  });
 
   final Widget child;
 
+  /// 是否需要绘制独立的不透明纸面背景。
+  ///
+  /// 路由转场进行中必须为 true（新页滑入时不能透出旧页）；转场完成后的
+  /// 常态路由由根层 [PaperBackdrop] 统一提供纸面，置 false 可避免叠加第二层
+  /// 全屏不透明底 + 颗粒纹理，减少滚动时的合成/光栅开销。
+  final bool showBackground;
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        RepaintBoundary(
-          child: ColoredBox(
-            color: scheme.surfaceCanvas,
-            child: const PaperGrainOverlay(),
-          ),
-        ),
-        child,
-      ],
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final intensity =
+        theme.extension<PaperTextureThemeData>()?.clampedIntensity ??
+        AppThemeConfig.paperTextureIntensityDefault;
+    // 单个 CustomPaint 取代 Stack + RepaintBoundary + ColoredBox +
+    // PaperGrainOverlay：常态 painter 为 null（直接画 child，无额外节点），
+    // 仅路由转场进行中才绘制一层不透明纸面，避免额外全屏层常驻。
+    return CustomPaint(
+      key: const ValueKey('paper_page_surface_paint'),
+      painter: showBackground
+          ? _PaperPageSurfacePainter(
+              canvasColor: scheme.surfaceCanvas,
+              grain: PaperGrainPainter(
+                brightness: theme.brightness,
+                intensity: intensity,
+              ),
+            )
+          : null,
+      child: child,
     );
+  }
+}
+
+class _PaperPageSurfacePainter extends CustomPainter {
+  const _PaperPageSurfacePainter({
+    required this.canvasColor,
+    required this.grain,
+  });
+
+  final Color canvasColor;
+  final PaperGrainPainter grain;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    canvas.drawRect(Offset.zero & size, Paint()..color = canvasColor);
+    grain.paint(canvas, size);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PaperPageSurfacePainter oldDelegate) {
+    return oldDelegate.canvasColor != canvasColor ||
+        oldDelegate.grain.brightness != grain.brightness ||
+        oldDelegate.grain.intensity != grain.intensity;
   }
 }
 

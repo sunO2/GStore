@@ -170,13 +170,17 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
   }
 
   /// 计算可更新状态映射（供红点/分区/排序）。
+  ///
+  /// 一次构建 appId 集合，避免逐应用调用 `hasUpdate` 时反复线性扫描
+  /// `updateList`（分页追加 20 条时是 O(20 × 可更新数)）。
   Map<String, bool> _computeUpdateStates(List<AggregatedAppInfo> apps) {
-    final manager = UpdateFacade.instance;
-    final states = <String, bool>{};
-    for (final app in apps) {
-      states[app.appInfo.appId] = manager.cachedHasUpdate(app.appInfo.appId);
-    }
-    return states;
+    final updateIds = UpdateFacade.instance.updateList
+        .map((entry) => entry.appId)
+        .toSet();
+    return <String, bool>{
+      for (final app in apps)
+        app.appInfo.appId: updateIds.contains(app.appInfo.appId),
+    };
   }
 
   /// 同步可更新状态到本地（供红点/分区/排序）
@@ -210,9 +214,8 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
         identical(_updatableCacheStates, state.updateStates)) {
       return cached;
     }
-    final manager = UpdateFacade.instance;
     final result = state.apps
-        .where((app) => manager.cachedHasUpdate(app.appInfo.appId))
+        .where((app) => state.updateStates[app.appInfo.appId] ?? false)
         .toList();
     result.sort(
       (a, b) => b.addedAppInfo.addTime.compareTo(a.addedAppInfo.addTime),
@@ -231,7 +234,7 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
   Future<void> loadAggregatedApps() => _loadAggregatedPage(silent: false);
 
   /// 静默刷新（下拉刷新 / LiveRefresh 用）：绝不置 [ApplistState.isLoading]，
-  /// 屏幕上的旧列表保持不动，只在顶部显示细进度。
+  /// 屏幕上的旧列表保持不动。
   Future<void> refreshSilently() => _loadAggregatedPage(silent: true);
 
   /// 首屏加载的实现（重入受守卫，成功分支才推进分页游标）。
@@ -360,26 +363,57 @@ class ApplistNotifier extends AutoDisposeNotifier<ApplistState> {
       for (final app in state.apps) {
         updateStates.putIfAbsent(app.appInfo.appId, () => false);
       }
-      final updateManager = UpdateFacade.instance;
+      final updateIds = UpdateFacade.instance.updateList
+          .map((entry) => entry.appId)
+          .toSet();
       for (final app in moreApps) {
-        updateStates[app.appInfo.appId] = updateManager.cachedHasUpdate(
-          app.appInfo.appId,
-        );
+        updateStates[app.appInfo.appId] = updateIds.contains(app.appInfo.appId);
       }
       // 追加、分区、筛选、排序与复位 isLoadingMore 一次提交，避免同帧内
       // 先发一次 isLoadingMore=true 的追加态、再单独发一次 false 的两次通知。
+      //
+      // recent 模式且无搜索/分类筛选时，后端分页本就有序（新页更旧），
+      // 直接增量拼接 filteredApps，避免每次追加都全量过滤 + 排序。
+      final canFastAppendFiltered =
+          state.searchKeyword.isEmpty &&
+          state.selectedCategory.isEmpty &&
+          state.sortMode == AppSortMode.recent &&
+          state.filteredApps.length == state.apps.length &&
+          moreApps.isNotEmpty &&
+          (state.filteredApps.isEmpty ||
+              state.filteredApps.last.addedAppInfo.addTime >=
+                  moreApps.first.addedAppInfo.addTime);
+      final filteredApps = canFastAppendFiltered
+          ? <AggregatedAppInfo>[...state.filteredApps, ...moreApps]
+          : _filterAndSort(
+              nextApps,
+              keyword: state.searchKeyword,
+              category: state.selectedCategory,
+              mode: state.sortMode,
+              updateStates: updateStates,
+            );
+      // 纯追加且新页都更旧时，"最近添加"前 N 个不变：复用旧缓存列表，
+      // 仅把缓存源指向新的 apps 实例，避免每页重新排序全量列表。
+      final cachedRecent = _recentCache;
+      final cachedCount = _recentCacheCount;
+      if (cachedRecent != null &&
+          cachedCount != null &&
+          cachedRecent.length == cachedCount &&
+          cachedRecent.isNotEmpty &&
+          _recentCacheSource != null &&
+          moreApps.every(
+            (app) =>
+                app.addedAppInfo.addTime <=
+                cachedRecent.last.addedAppInfo.addTime,
+          )) {
+        _recentCacheSource = nextApps;
+      }
       state = state.copyWith(
         apps: nextApps,
         totalCount: total,
         updateStates: updateStates,
         categories: _computeCategories(nextApps),
-        filteredApps: _filterAndSort(
-          nextApps,
-          keyword: state.searchKeyword,
-          category: state.selectedCategory,
-          mode: state.sortMode,
-          updateStates: updateStates,
-        ),
+        filteredApps: filteredApps,
         isLoadingMore: false,
       );
       committed = true;

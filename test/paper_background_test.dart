@@ -284,31 +284,52 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // 转场进行中：新页已被不透明纸面层包裹，旧页不会从其背后透出。
+      // 转场进行中：新页的 CustomPaint 绘制不透明纸面，旧页不会从其背后透出。
       final paperSurface = find.ancestor(
         of: find.text('第二页'),
         matching: find.byType(PaperPageSurface),
       );
       expect(paperSurface, findsOneWidget);
-      final surfaceStack = tester.widget<Stack>(
-        find.descendant(of: paperSurface, matching: find.byType(Stack)).first,
+      final surfacePaintFinder = find.descendant(
+        of: paperSurface,
+        matching: find.byKey(const ValueKey('paper_page_surface_paint')),
       );
-      final backdrop = surfaceStack.children.first;
-      expect(backdrop, isA<RepaintBoundary>());
-      final scheme = Theme.of(tester.element(find.text('第二页'))).colorScheme;
+      expect(surfacePaintFinder, findsOneWidget);
+      expect(tester.widget<CustomPaint>(surfacePaintFinder).painter, isNotNull);
       expect(
         find.descendant(
           of: paperSurface,
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is ColoredBox && widget.color == scheme.surfaceCanvas,
-          ),
+          matching: find.byType(PaperGrainOverlay),
         ),
-        findsOneWidget,
+        findsNothing,
+        reason: '单 CustomPaint 绘制纸面，不再嵌套 RepaintBoundary/纸纹组件',
       );
 
       await tester.pumpAndSettle();
       expect(find.text('第二页'), findsOneWidget);
+
+      // 转场完成后：painter 为 null，常态由根层 PaperBackdrop 提供纸面。
+      final settledSurface = find.ancestor(
+        of: find.text('第二页'),
+        matching: find.byType(PaperPageSurface),
+      );
+      expect(settledSurface, findsOneWidget);
+      final settledPaintFinder = find.descendant(
+        of: settledSurface,
+        matching: find.byKey(const ValueKey('paper_page_surface_paint')),
+      );
+      expect(tester.widget<CustomPaint>(settledPaintFinder).painter, isNull);
+
+      // 返回转场进行中：再次恢复独立纸面，避免透出旧页。
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final poppingPaintFinder = find.descendant(
+        of: settledSurface,
+        matching: find.byKey(const ValueKey('paper_page_surface_paint')),
+      );
+      expect(tester.widget<CustomPaint>(poppingPaintFinder).painter, isNotNull);
+      await tester.pumpAndSettle();
     });
 
     testWidgets('off 模式路由转场不额外包裹纸面层', (tester) async {

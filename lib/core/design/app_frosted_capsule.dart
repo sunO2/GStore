@@ -57,43 +57,37 @@ class AppFrostedCapsule extends StatelessWidget {
       alpha: isDark ? 0.055 : 0.03,
     );
 
-    return Container(
-      // 胶囊投影先绘制在内容之下（仅底部悬浮胶囊/FAB 允许）。
+    return DecoratedBox(
+      // 投影、渐变与描边合并在同一个 DecoratedBox；描边由前景层移到背景装饰，
+      // 配合 ClipRRect 只保留 1 个背景节点（原为 Container + ClipRRect + 内层
+      // DecoratedBox 多层嵌套）。
       decoration: BoxDecoration(
         borderRadius: radius,
         boxShadow: showShadow
             ? AppShadows.capsuleFor(Theme.of(context).brightness)
             : null,
-      ),
-      // 描边作为前景层绘制，避免被内部渐变/内容覆盖。
-      foregroundDecoration: showBorder
-          ? BoxDecoration(
-              borderRadius: radius,
-              border: AppBorders.all(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(topTint, base),
+            base,
+            Color.alphaBlend(bottomTint, base),
+          ],
+          stops: const [0.0, 0.46, 1.0],
+        ),
+        border: showBorder
+            ? AppBorders.all(
                 context,
                 color: scheme.outlineVariant.withValues(alpha: 0.6),
-              ),
-            )
-          : null,
+              )
+            : null,
+      ),
       child: ClipRRect(
         borderRadius: radius,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Color.alphaBlend(topTint, base),
-                base,
-                Color.alphaBlend(bottomTint, base),
-              ],
-              stops: const [0.0, 0.46, 1.0],
-            ),
-          ),
-          child: CustomPaint(
-            painter: _FrostNoisePainter(color: noiseColor),
-            child: child,
-          ),
+        child: CustomPaint(
+          painter: _FrostNoisePainter(color: noiseColor),
+          child: child,
         ),
       ),
     );

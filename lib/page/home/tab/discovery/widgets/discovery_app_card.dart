@@ -7,8 +7,13 @@ import 'package:gstore/core/design/app_borders.dart';
 
 /// 发现页应用卡片。
 ///
-/// 结构：RepaintBoundary → Semantics/Tooltip → 根 Container（主题边框）。
-/// 边框宽度严格复用 [AppBorders.sideOf]，未选中/未添加颜色为 outlineVariant。
+/// 结构：RepaintBoundary → Semantics → GestureDetector → DecoratedBox →
+/// ClipRRect → Stack。边框宽度严格复用 [AppBorders.sideOf]，未选中/未添加颜色为
+/// outlineVariant。
+///
+/// 性能考虑：移除了每张卡片常驻的手动 Tooltip（manual 模式不会自动弹出，
+/// 语义标签已由外层 Semantics 提供）以及 Material + InkWell 水波纹状态；
+/// 网格长列表滚动时每项少一层 State/墨水监听与多层渲染节点。
 class DiscoveryAppCard extends StatelessWidget {
   final AppSummary app;
   final bool isAdded;
@@ -59,7 +64,6 @@ class DiscoveryAppCard extends StatelessWidget {
         ? '，已添加'
         : '';
     final semanticsLabel = '${app.name}$statusSuffix';
-    final tooltipMessage = isPending ? '${app.name}（处理中）' : app.name;
 
     return RepaintBoundary(
       child: Semantics(
@@ -67,11 +71,11 @@ class DiscoveryAppCard extends StatelessWidget {
         selected: isSelected,
         enabled: !isPending,
         label: semanticsLabel,
-        child: Tooltip(
-          message: tooltipMessage,
-          triggerMode: TooltipTriggerMode.manual,
-          child: Container(
-            clipBehavior: Clip.antiAlias,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: isPending ? null : onTap,
+          onLongPress: isPending ? null : onLongPress,
+          child: DecoratedBox(
             decoration: BoxDecoration(
               color: cardColor,
               borderRadius: AppRadius.allMD,
@@ -81,97 +85,90 @@ class DiscoveryAppCard extends StatelessWidget {
                 style: borderSide.style,
               ),
             ),
-            child: Material(
-              color: cardColor,
-              child: InkWell(
-                onTap: isPending ? null : onTap,
-                onLongPress: isPending ? null : onLongPress,
-                borderRadius: AppRadius.allMD,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Padding(
-                      padding: AppSpacing.allSM,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Semantics(
-                            image: true,
-                            label: '${app.name} 图标',
-                            child: AppIcon(
-                              url: app.icon,
-                              width: AppTypography.iconXXL,
-                              height: AppTypography.iconXXL,
-                              borderRadius: AppRadius.sm,
+            child: ClipRRect(
+              borderRadius: AppRadius.allMD,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Padding(
+                    padding: AppSpacing.allSM,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Semantics(
+                          image: true,
+                          label: '${app.name} 图标',
+                          child: AppIcon(
+                            url: app.icon,
+                            width: AppTypography.iconXXL,
+                            height: AppTypography.iconXXL,
+                            borderRadius: AppRadius.sm,
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Flexible(
+                          child: Text(
+                            app.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: AppTypography.weightMedium,
+                              color: nameColor,
                             ),
                           ),
+                        ),
+                        if (app.labels.isNotEmpty) ...[
                           const SizedBox(height: AppSpacing.xs),
-                          Flexible(
-                            child: Text(
-                              app.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: AppTypography.weightMedium,
-                                color: nameColor,
-                              ),
-                            ),
-                          ),
-                          if (app.labels.isNotEmpty) ...[
-                            const SizedBox(height: AppSpacing.xs),
-                            AppLabelChips(labels: app.labels),
-                          ],
+                          AppLabelChips(labels: app.labels),
                         ],
+                      ],
+                    ),
+                  ),
+                  if (isMultiSelect)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      child: SizedBox(
+                        width: AppSpacing.massive,
+                        height: AppSpacing.massive,
+                        child: Checkbox(
+                          value: isSelected,
+                          onChanged: isPending
+                              ? null
+                              : (_) => onToggleSelection(),
+                          materialTapTargetSize: MaterialTapTargetSize.padded,
+                        ),
                       ),
                     ),
-                    if (isMultiSelect)
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        child: Tooltip(
-                          message: isSelected ? '取消选择' : '选择应用',
-                          triggerMode: TooltipTriggerMode.manual,
-                          child: SizedBox(
-                            width: AppSpacing.massive,
-                            height: AppSpacing.massive,
-                            child: Checkbox(
-                              value: isSelected,
-                              onChanged: isPending
-                                  ? null
-                                  : (_) => onToggleSelection(),
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.padded,
+                  if (!isMultiSelect && isAdded)
+                    Positioned(
+                      right: AppSpacing.xs,
+                      top: AppSpacing.xs,
+                      child: ExcludeSemantics(
+                        child: Icon(
+                          TablerIcons.circle_check_filled,
+                          size: AppTypography.iconMD,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                  if (isPending)
+                    Positioned.fill(
+                      child: AbsorbPointer(
+                        child: ColoredBox(
+                          color: scheme.surfaceCard.withValues(alpha: 0.55),
+                          child: const Center(
+                            child: AppLoading(
+                              size: AppLoadingSize.small,
+                              lightweight: true,
                             ),
                           ),
                         ),
                       ),
-                    if (!isMultiSelect && isAdded)
-                      Positioned(
-                        right: AppSpacing.xs,
-                        top: AppSpacing.xs,
-                        child: ExcludeSemantics(
-                          child: Icon(
-                            TablerIcons.circle_check_filled,
-                            size: AppTypography.iconMD,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    if (isPending)
-                      Positioned.fill(
-                        child: AbsorbPointer(
-                          child: ColoredBox(
-                            color: scheme.surfaceCard.withValues(alpha: 0.55),
-                            child: const Center(
-                              child: AppLoading(size: AppLoadingSize.small),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
           ),

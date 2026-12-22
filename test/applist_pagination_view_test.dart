@@ -18,6 +18,7 @@ import 'package:gstore/core/aggregate/added_apps_facade.dart';
 import 'package:gstore/core/core.dart';
 import 'package:gstore/page/home/tab/applist/logic.dart';
 import 'package:gstore/page/home/tab/applist/view.dart';
+import 'package:gstore/page/home/tab/applist/widgets/app_card_widget.dart';
 
 /// One fake home row. `addTime` decreases with `i`, so later pages sort after
 /// the first page (`AppSortMode.recent` is descending): existing card indices
@@ -173,6 +174,7 @@ void main() {
     final oldCardFinder = find.byKey(oldCardKey);
     expect(oldCardFinder, findsOneWidget);
     final oldCardElement = tester.element(oldCardFinder);
+    final oldCardWidget = tester.widget<AppCardWidget>(oldCardFinder);
 
     // Park the second page request, showing the loading footer state.
     final gate = Completer<void>();
@@ -206,6 +208,12 @@ void main() {
     expect(find.byKey(oldCardKey), findsOneWidget);
     expect(tester.element(find.byKey(oldCardKey)), same(oldCardElement),
         reason: 'stable card keys must preserve existing card elements');
+    expect(
+      identical(tester.widget<AppCardWidget>(oldCardFinder), oldCardWidget),
+      isTrue,
+      reason: 'pure append must reuse existing card widgets without rebuilding '
+          'the whole mounted grid on the page-load frame',
+    );
 
     // Section title reflects the appended count.
     expect(find.text('已加载 40/41 个应用 · 添加时间排序'), findsOneWidget);

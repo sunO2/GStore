@@ -39,15 +39,81 @@ class SlidePageTransitionsBuilder extends PageTransitionsBuilder {
     // overlay/off 模式下 Scaffold 本身不透明，不需要额外包装。
     final isTransparentCanvas =
         Theme.of(context).scaffoldBackgroundColor == Colors.transparent;
-    final surfaceChild = isTransparentCanvas
-        ? PaperPageSurface(child: child)
-        : child;
-    return SlideTransition(
+    return _PaperAwareSlideTransition(
+      animation: animation,
       position: Tween<Offset>(
         begin: const Offset(1, 0),
         end: Offset.zero,
       ).animate(curved),
-      child: surfaceChild,
+      isTransparentCanvas: isTransparentCanvas,
+      child: child,
+    );
+  }
+}
+
+/// 仅平移动画包装：路由转场期间为新页提供不透明纸面，转场完成后交给根层
+/// [PaperBackdrop]，避免常态页面长期叠加第二层全屏纸纹（滚动掉帧来源之一）。
+///
+/// 监听 animation 的 status 而非每帧 value：SlideTransition 自己逐帧驱动位置，
+/// 这里只在「进行中 ↔ completed」切换时重建一次纸面显隐。
+class _PaperAwareSlideTransition extends StatefulWidget {
+  const _PaperAwareSlideTransition({
+    required this.animation,
+    required this.position,
+    required this.isTransparentCanvas,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Animation<Offset> position;
+  final bool isTransparentCanvas;
+  final Widget child;
+
+  @override
+  State<_PaperAwareSlideTransition> createState() =>
+      _PaperAwareSlideTransitionState();
+}
+
+class _PaperAwareSlideTransitionState
+    extends State<_PaperAwareSlideTransition> {
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addStatusListener(_onStatusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PaperAwareSlideTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      oldWidget.animation.removeStatusListener(_onStatusChanged);
+      widget.animation.addStatusListener(_onStatusChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_onStatusChanged);
+    super.dispose();
+  }
+
+  void _onStatusChanged(AnimationStatus _) {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showSurface =
+        widget.isTransparentCanvas &&
+        widget.animation.status != AnimationStatus.completed;
+    return SlideTransition(
+      position: widget.position,
+      child: widget.isTransparentCanvas
+          ? PaperPageSurface(
+              showBackground: showSurface,
+              child: widget.child,
+            )
+          : widget.child,
     );
   }
 }

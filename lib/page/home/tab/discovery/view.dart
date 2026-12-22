@@ -25,9 +25,35 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
   static const double _narrowLayoutBreakpoint = 600;
   static const double _bottomDockClearance = 80;
 
+  /// 图标预热：每批数量 / 批次间隔 / 批内并发（与首页一致，避免长列表滚动
+  /// 时集中解码上传纹理）。
+  static const int _warmBatchSize = 6;
+  static const Duration _warmBatchGap = Duration(milliseconds: 80);
+  static const int _warmMaxConcurrent = 2;
+  static const int _maxWarmUrlsPerBatch = 24;
+  static const double _iconWarmSize = AppTypography.iconXXL;
+
+  /// 卡片缓存上限（LRU 简单淘汰，避免长列表滚动后长期持有旧 widget 引用）。
+  static const int _maxCardCacheEntries = 512;
+
   late final DiscoveryNotifier logic;
 
   final ScrollController _gridScrollController = ScrollController();
+
+  /// 卡片 widget 缓存：仅当应用对象/选中/已添加/多选/处理中状态变化时重建，
+  /// 其余状态变化（例如别的卡片 pending 切换）复用同一 widget 实例，跳过
+  /// Flutter Element.updateChild 的子树重建。
+  final Map<String, _CachedDiscoveryCard> _cardCache =
+      <String, _CachedDiscoveryCard>{};
+  List<(AppSummary, String)>? _cardIndexSource;
+  Map<String, int> _cardIndexByKey = const <String, int>{};
+
+  /// 图标预热队列与基线。
+  List<(AppSummary, String)>? _observedDisplayApps;
+  int _observedLength = 0;
+  final Set<String> _knownIconKeys = <String>{};
+  final Set<String> _pendingWarmUrls = <String>{};
+  bool _warmPumpRunning = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -54,6 +80,7 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
     final channelCodes = logic.sortedChannelCodes;
     final displayApps = logic.getDisplayApps();
     final totalAppCount = logic.getTotalAppCount();
+    _observeDiscoveryIcons(displayApps);
 
     final channelEntries = <DiscoveryChannelEntry>[
       DiscoveryChannelEntry(
@@ -289,7 +316,6 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
       (apps) => apps.isNotEmpty,
     );
     final isInitialLoading = state.isLoading && !hasExistingApps;
-    final isRefreshing = state.isLoading && hasExistingApps;
 
     if (isInitialLoading) {
       return _buildSkeletonGrid(context);
@@ -299,24 +325,10 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
       return _buildErrorState(context, state);
     }
 
-    return Column(
-      children: [
-        if (isRefreshing)
-          SizedBox(
-            height: 2,
-            child: LinearProgressIndicator(
-              minHeight: 2,
-              color: Theme.of(context).colorScheme.primary,
-              backgroundColor: Theme.of(context).colorScheme.inputFill,
-            ),
-          ),
-        Expanded(
-          child: displayApps.isEmpty
-              ? _buildEmptyState(context, state)
-              : _buildAppGrid(context, state, displayApps),
-        ),
-      ],
-    );
+    // 与首页保持一致：不再渲染顶部水平刷新进度条，刷新期间保留旧列表。
+    return displayApps.isEmpty
+        ? _buildEmptyState(context, state)
+        : _buildAppGrid(context, state, displayApps);
   }
 
   SliverGridDelegate _buildGridDelegate(BuildContext context) {
@@ -529,20 +541,39 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
     DiscoveryState state,
     List<(AppSummary, String)> displayApps,
   ) {
+    _ensureCardIndex(displayApps);
     return GridView.builder(
       controller: _gridScrollController,
       padding: _gridPadding(context),
       gridDelegate: _buildGridDelegate(context),
+      // 按稳定 key 查找 item 的新下标：渠道加载/筛选/搜索插入或重排时
+      // 已有 Element 可复用，不按位置错配重建。
+      findChildIndexCallback: _findDiscoveryChildIndex,
       itemCount: displayApps.length,
+      // 卡片纯 Stateless，无 KeepAlive 需求；关闭 AutomaticKeepAlive 包装。
+      addAutomaticKeepAlives: false,
+      addRepaintBoundaries: true,
+      addSemanticIndexes: true,
       itemBuilder: (context, index) {
         final (app, code) = displayApps[index];
-        final appKey = '$code:${app.appId}';
-        final isSelected = state.selectedApps.contains(appKey);
+        final appKey = _discoveryCardKey(code, app.appId);
+        final isSelected = state.selectedApps.contains('$code:${app.appId}');
         final isMultiSelect = state.isMultiSelectMode;
         final isAdded = logic.isAppAdded(code, app.appId);
         final isPending = logic.isAppPending(code, app.appId);
 
-        return DiscoveryAppCard(
+        final signature =
+            '${identityHashCode(app)}|$isAdded|$isSelected|'
+            '$isMultiSelect|$isPending';
+        final cached = _cardCache.remove(appKey);
+        if (cached != null && cached.signature == signature) {
+          // LRU：命中后移到末尾。
+          _cardCache[appKey] = cached;
+          return cached.widget;
+        }
+
+        final widget = DiscoveryAppCard(
+          key: ValueKey<String>(appKey),
           app: app,
           isAdded: isAdded,
           isSelected: isSelected,
@@ -567,8 +598,120 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
             logic.toggleAppSelection(code, app.appId);
           },
         );
+        if (_cardCache.length >= _maxCardCacheEntries) {
+          _cardCache.remove(_cardCache.keys.first);
+        }
+        _cardCache[appKey] = _CachedDiscoveryCard(signature, widget);
+        return widget;
       },
     );
+  }
+
+  static String _discoveryCardKey(String code, String appId) =>
+      'discovery\u0000$code\u0000$appId';
+
+  void _ensureCardIndex(List<(AppSummary, String)> displayApps) {
+    if (identical(_cardIndexSource, displayApps)) return;
+    final index = <String, int>{};
+    for (var i = 0; i < displayApps.length; i++) {
+      final (app, code) = displayApps[i];
+      index[_discoveryCardKey(code, app.appId)] = i;
+    }
+    _cardIndexSource = displayApps;
+    _cardIndexByKey = index;
+  }
+
+  int? _findDiscoveryChildIndex(Key key) {
+    if (key is! ValueKey<String>) return null;
+    return _cardIndexByKey[key.value];
+  }
+
+  /// 记录显示列表，为首次加载/筛选切换/渠道增量加载的新图标安排分批预热。
+  void _observeDiscoveryIcons(List<(AppSummary, String)> list) {
+    final previous = _observedDisplayApps;
+    if (identical(previous, list)) return;
+    final shouldReset = previous == null || list.length <= _observedLength;
+    _observedDisplayApps = list;
+    _observedLength = list.length;
+
+    final urls = <String>[];
+    final seen = <String>{};
+
+    if (shouldReset) {
+      _knownIconKeys.clear();
+      for (final (app, code) in list) {
+        _knownIconKeys.add(_discoveryCardKey(code, app.appId));
+        if (urls.length >= _maxWarmUrlsPerBatch) continue;
+        final icon = app.icon;
+        if (icon.isNotEmpty && seen.add(icon)) urls.add(icon);
+      }
+    } else {
+      for (final (app, code) in list) {
+        if (!_knownIconKeys.add(_discoveryCardKey(code, app.appId))) continue;
+        if (urls.length >= _maxWarmUrlsPerBatch) continue;
+        final icon = app.icon;
+        if (icon.isNotEmpty && seen.add(icon)) urls.add(icon);
+      }
+    }
+    if (urls.isEmpty) return;
+    _pendingWarmUrls.addAll(urls);
+    _scheduleWarmup();
+  }
+
+  void _scheduleWarmup() {
+    if (_warmPumpRunning || _pendingWarmUrls.isEmpty) return;
+    _warmPumpRunning = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        _warmPumpRunning = false;
+        _pendingWarmUrls.clear();
+        return;
+      }
+      unawaited(_pumpWarmup());
+    });
+  }
+
+  Future<void> _pumpWarmup() async {
+    if (!mounted) {
+      _warmPumpRunning = false;
+      _pendingWarmUrls.clear();
+      return;
+    }
+    if (_pendingWarmUrls.isEmpty) {
+      _warmPumpRunning = false;
+      return;
+    }
+    final batch = _pendingWarmUrls.take(_warmBatchSize).toList(growable: false);
+    for (final url in batch) {
+      _pendingWarmUrls.remove(url);
+    }
+    try {
+      await AppIcon.warmUpIcons(
+        context,
+        batch,
+        size: _iconWarmSize,
+        maxConcurrent: _warmMaxConcurrent,
+      );
+    } catch (error) {
+      debugPrint('DiscoveryPage: 图标预热失败（忽略） - $error');
+    }
+    if (!mounted) {
+      _warmPumpRunning = false;
+      _pendingWarmUrls.clear();
+      return;
+    }
+    if (_pendingWarmUrls.isEmpty) {
+      _warmPumpRunning = false;
+      return;
+    }
+    await Future<void>.delayed(_warmBatchGap);
+    if (!mounted) {
+      _warmPumpRunning = false;
+      _pendingWarmUrls.clear();
+      return;
+    }
+    _warmPumpRunning = false;
+    _scheduleWarmup();
   }
 
   /// 获取显示模式图标
@@ -631,3 +774,10 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage>
   }
 }
 
+/// 发现页卡片缓存项：签名不变时复用同一 Widget 实例，跳过子树 rebuild。
+class _CachedDiscoveryCard {
+  const _CachedDiscoveryCard(this.signature, this.widget);
+
+  final String signature;
+  final DiscoveryAppCard widget;
+}

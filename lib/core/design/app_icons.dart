@@ -239,9 +239,10 @@ class AppIcon extends StatelessWidget {
 
   /// 空闲时以低并发把一批图标预热进 [ImageCache]。
   ///
-  /// 第二页数据追加后调用，避免图标进入视口时集中读取/解码造成掉帧。
-  /// 会去重并忽略空地址；本地/网络判定与解码尺寸规则与 [build] 一致。
-  /// 预热失败全部吞掉，不向业务抛异常；context 已卸载时安全返回。
+  /// 首屏/筛选切换/分页追加后的调用点用它预热尚未进入视口的图标，避免
+  /// 用户滑动时集中读取/解码造成掉帧。会去重并忽略空地址；本地/网络判定与
+  /// 解码尺寸规则与 [build] 一致。预热失败全部吞掉，不向业务抛异常；
+  /// context 已卸载时安全返回。
   static Future<void> warmUpIcons(
     BuildContext context,
     Iterable<String?> urls, {

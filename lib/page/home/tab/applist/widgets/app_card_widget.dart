@@ -24,11 +24,12 @@ class AppCardWidget extends StatelessWidget {
     final icon = app.appInfo.icon;
     final description = app.appInfo.des;
 
-    // 按压反馈使用卡片专用的懒加载动画：未按压前不创建 AnimationController /
-    // Ticker（首页同时可见/预取几十张卡片，旧 PressableScale 的 AnimatedScale
-    // 会为每张卡片常驻控制器与多层 State）。视觉与 PressableScale 一致。
+    // 首页网格卡片不再做按压缩放动画：避免每张卡常驻 State/TickerProvider
+    // 以及 Listener + GestureDetector + Transform 多层手势/变换节点，只保留
+    // 单一 GestureDetector，降低滚动时的 build/layout 与内存开销。
     // 另：首页卡片没有匹配的详情页 Hero tag，不再包 Hero 减少每项构建开销。
-    return _CardPressScale(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -113,73 +114,6 @@ class AppCardWidget extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// 首页卡片专用按压缩放：首次按压才创建 AnimationController，未按压卡片
-/// 零 Ticker / 零额外 State 重建；动画期间仅触发自身 setState。
-class _CardPressScale extends StatefulWidget {
-  const _CardPressScale({required this.child, required this.onTap});
-
-  final Widget child;
-  final VoidCallback onTap;
-
-  @override
-  State<_CardPressScale> createState() => _CardPressScaleState();
-}
-
-class _CardPressScaleState extends State<_CardPressScale>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
-
-  void _ensureController() {
-    if (_controller != null) return;
-    final controller = AnimationController(
-      vsync: this,
-      duration: AppMotion.fast,
-    );
-    controller.addListener(_onTick);
-    _controller = controller;
-  }
-
-  void _onTick() {
-    if (mounted) setState(() {});
-  }
-
-  void _press(bool pressed) {
-    _ensureController();
-    final controller = _controller!;
-    if (pressed) {
-      controller.forward();
-    } else {
-      controller.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.removeListener(_onTick);
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = _controller == null
-        ? 0.0
-        : AppMotion.standard.transform(_controller!.value);
-    final scale = 1.0 - 0.03 * t;
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) => _press(true),
-      onPointerUp: (_) => _press(false),
-      onPointerCancel: (_) => _press(false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Transform.scale(scale: scale, child: widget.child),
       ),
     );
   }

@@ -26,13 +26,22 @@ import 'app_spacing.dart';
 /// AppLoading(size: AppLoadingSize.large)
 /// ```
 class AppLoading extends StatefulWidget {
-  const AppLoading({super.key, this.size = AppLoadingSize.medium, this.color});
+  const AppLoading({
+    super.key,
+    this.size = AppLoadingSize.medium,
+    this.color,
+    this.lightweight = false,
+  });
 
   /// Loading 尺寸
   final AppLoadingSize size;
 
   /// Loading 颜色（默认使用主题色）
   final Color? color;
+
+  /// 轻量绘制：跳过全圆渐变/呼吸色相/光晕模糊，仅保留两段旋转弧线。
+  /// 用于列表 footer 等短时、频繁出现的加载指示，降低每帧光栅开销。
+  final bool lightweight;
 
   @override
   State<AppLoading> createState() => _AppLoadingState();
@@ -92,6 +101,7 @@ class _AppLoadingState extends State<AppLoading>
               color: widget.color ?? defaultColor,
               strokeWidth: strokeWidth,
               progress: progress,
+              lightweight: widget.lightweight,
             ),
           ),
         );
@@ -134,11 +144,13 @@ class _ElegantRingPainter extends CustomPainter {
     required this.color,
     required this.strokeWidth,
     required this.progress,
+    this.lightweight = false,
   });
 
   final Color color;
   final double strokeWidth;
   final double progress;
+  final bool lightweight;
 
   /// 计算呼吸颜色
   ///
@@ -184,6 +196,32 @@ class _ElegantRingPainter extends CustomPainter {
     const mainArcSweep = math.pi * 1.5; // 270度
 
     final mainRect = Rect.fromCircle(center: center, radius: radius);
+
+    if (lightweight) {
+      final mainPaint = Paint()
+        ..color = color
+        ..strokeWidth = strokeWidth
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(mainRect, mainArcStart, mainArcSweep, false, mainPaint);
+      final secondaryRect = Rect.fromCircle(
+        center: center,
+        radius: radius * 0.72,
+      );
+      final secondaryPaint = Paint()
+        ..color = color.withAlpha(110)
+        ..strokeWidth = strokeWidth * 0.7
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(
+        secondaryRect,
+        -mainArcAngle * 1.5,
+        math.pi * 0.8,
+        false,
+        secondaryPaint,
+      );
+      return;
+    }
 
     // 呼吸基色
     final breatheColor = _computeBreathingColor(progress, 1.0);
@@ -318,7 +356,8 @@ class _ElegantRingPainter extends CustomPainter {
   bool shouldRepaint(_ElegantRingPainter oldDelegate) {
     return oldDelegate.color != color ||
         oldDelegate.strokeWidth != strokeWidth ||
-        oldDelegate.progress != progress;
+        oldDelegate.progress != progress ||
+        oldDelegate.lightweight != lightweight;
   }
 }
 

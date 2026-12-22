@@ -530,10 +530,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
   ///
   /// 通过后仅对新增前置消息分组、反转后追加到 reverse 列表尾部（视觉顶部），
   /// 已有 item 的下标/缓存/签名/锚点全部保持不动。
-  bool _trySyncPrependOnly(
-    List<AgentMessage> msgs, {
-    required bool notify,
-  }) {
+  bool _trySyncPrependOnly(List<AgentMessage> msgs, {required bool notify}) {
     final old = _lastSyncedMessages;
     if (old == null || old.isEmpty) return false;
     if (_keys.isEmpty) return false;
@@ -782,7 +779,7 @@ class AgentChatListViewState extends State<AgentChatListView> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AppLoading(size: AppLoadingSize.small),
+            AppLoading(size: AppLoadingSize.small, lightweight: true),
             SizedBox(width: 8),
             Text('思考中…', style: TextStyle(fontSize: 13)),
           ],
@@ -811,7 +808,10 @@ class AgentChatListViewState extends State<AgentChatListView> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const RepaintBoundary(
-                  child: AppLoading(size: AppLoadingSize.small),
+                  child: AppLoading(
+                    size: AppLoadingSize.small,
+                    lightweight: true,
+                  ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Flexible(
@@ -819,8 +819,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
                     '正在加载更早消息…',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ],
@@ -848,8 +849,9 @@ class AgentChatListViewState extends State<AgentChatListView> {
               '加载更早消息',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ),
         ),
@@ -1302,6 +1304,7 @@ class _TurnTimelineState extends State<_TurnTimeline> {
                 child: AppLoading(
                   size: AppLoadingSize.small,
                   color: summaryColor,
+                  lightweight: true,
                 ),
               )
             else
@@ -1693,7 +1696,11 @@ class _TurnTimelineState extends State<_TurnTimeline> {
               SizedBox(
                 width: 10,
                 height: 10,
-                child: AppLoading(size: AppLoadingSize.small, color: color),
+                child: AppLoading(
+                  size: AppLoadingSize.small,
+                  color: color,
+                  lightweight: true,
+                ),
               ),
             ],
           ],
@@ -1777,7 +1784,10 @@ class _ToolBubble extends StatelessWidget {
               child: Row(
                 children: [
                   isRunning
-                      ? const AppLoading(size: AppLoadingSize.small)
+                      ? const AppLoading(
+                          size: AppLoadingSize.small,
+                          lightweight: true,
+                        )
                       : Icon(
                           msg.toolStatus == AgentToolStatus.error
                               ? TablerIcons.alert_circle

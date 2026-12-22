@@ -84,18 +84,15 @@ class AppListState extends ConsumerState<ApplistPage>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final textTheme = theme.textTheme;
-    // 提前触发分页：阈值随视口高度自适应（约 0.9 屏，限制在 600~1000dp），
-    // 小屏/大字体下也不会早到首帧就触发，或晚到滚动到底才请求。
-    _loadMoreThreshold = (MediaQuery.sizeOf(context).height * 0.9)
-        .clamp(600.0, 1000.0)
+    // 提前一屏多触发分页：给第二页数据返回、布局和图标预热留出提前量，
+    // 避免用户滑到新页时才集中处理；限制上下界防止小屏首帧就触发或大屏过晚。
+    _loadMoreThreshold = (MediaQuery.sizeOf(context).height * 1.35)
+        .clamp(900.0, 1500.0)
         .toDouble();
     return Scaffold(
       appBar: AppBar(
-        title: Container(
+        title: SizedBox(
           height: 40,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.circle),
-          ),
           child: TextField(
             controller: logic.searchController,
             focusNode: logic.searchFocusNode,
@@ -370,7 +367,7 @@ class _ApplistBody extends ConsumerWidget {
     final isSearching = searchKeyword.isNotEmpty;
 
     return RefreshIndicator(
-      // 下拉刷新走静默刷新：不置 isLoading，保留旧列表
+      // 下拉刷新走静默刷新：不置 isLoading，保留旧列表。
       onRefresh: logic.refreshSilently,
       child: CustomScrollView(
         controller: logic.scrollController,
@@ -441,8 +438,18 @@ class _ApplistGrid extends ConsumerStatefulWidget {
 }
 
 class _ApplistGridState extends ConsumerState<_ApplistGrid> {
-  /// 单次追加最多预热的图标数（避免搜索/分类切换时一次性解码过多）。
+  /// 单次重置/追加最多登记的预热图标数（避免一次性登记过多）。
   static const int _maxWarmUrlsPerBatch = 24;
+
+  /// 预热队列每批处理的图标数：分小批 + 间隔，避免第二页 20 个图标一次性
+  /// 解码/上传纹理与滚动帧撞车。
+  static const int _warmBatchSize = 6;
+
+  /// 预热批次之间的让出间隔。
+  static const Duration _warmBatchGap = Duration(milliseconds: 80);
+
+  /// 预热单批内的最大并发数（低于全局页面预热，减少 raster 峰值）。
+  static const int _warmMaxConcurrent = 2;
 
   /// 与 AppCardWidget 中图标槽位一致。
   static const double _iconWarmSize = 64;
@@ -452,7 +459,7 @@ class _ApplistGridState extends ConsumerState<_ApplistGrid> {
   bool _resetBaseline = false;
   final Set<String> _knownAppKeys = <String>{};
   final Set<String> _pendingWarmUrls = <String>{};
-  bool _warmupScheduled = false;
+  bool _warmPumpRunning = false;
 
   static String _appKey(AggregatedAppInfo app) =>
       '${app.channelCode}\u0000${app.appInfo.appId}';
@@ -485,16 +492,22 @@ class _ApplistGridState extends ConsumerState<_ApplistGrid> {
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       sliver: SliverGrid(
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        // gridDelegate 携带 childCount：纯追加时虽然跳过旧子项 rebuild，
+        // 仍通过 shouldRelayout 触发重新布局，让新页在滚动到附近时按需创建，
+        // 而不是重建所有已挂载卡片。
+        gridDelegate: _ApplistGridLayoutDelegate(
           crossAxisCount: gridCrossAxisCount,
           mainAxisSpacing: AppSpacing.sm,
           crossAxisSpacing: AppSpacing.sm,
           childAspectRatio: 0.75,
+          childCount: filteredApps.length,
         ),
+        // 增量委托：刷新/筛选/排序/更新状态变化时正常 rebuild；纯追加时
+        // 保留已挂载卡片 widget 实例，只让后续布局懒构建新增索引。
         // 卡片是纯 Stateless、无需 KeepAlive：关掉 AutomaticKeepAlive /
         // _SelectionKeepAlive 包装，减少每个可见网格项的 State/监听开销。
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
+        delegate: _IncrementalAppGridDelegate(
+          builder: (context, index) {
             final app = filteredApps[index];
             return AppCardWidget(
               key: ValueKey('applist_${app.channelCode}_${app.appInfo.appId}'),
@@ -503,9 +516,8 @@ class _ApplistGridState extends ConsumerState<_ApplistGrid> {
               onTap: () => logic.appDetail(app),
             );
           },
-          childCount: filteredApps.length,
-          addAutomaticKeepAlives: false,
-          addRepaintBoundaries: true,
+          apps: filteredApps,
+          updateStates: updateStates,
           addSemanticIndexes: true,
         ),
       ),
@@ -517,9 +529,8 @@ class _ApplistGridState extends ConsumerState<_ApplistGrid> {
     final previous = _observedList;
     if (identical(previous, list) && !_resetBaseline) return;
 
-    final shouldReset = _resetBaseline ||
-        previous == null ||
-        list.length <= _observedLength;
+    final shouldReset =
+        _resetBaseline || previous == null || list.length <= _observedLength;
     _observedList = list;
     _resetBaseline = false;
     _observedLength = list.length;
@@ -530,49 +541,170 @@ class _ApplistGridState extends ConsumerState<_ApplistGrid> {
         ..clear()
         ..addAll(list.map(_appKey));
       _pendingWarmUrls.clear();
+      // 首屏与筛选切换同样需要预热：否则首屏可见区之外的图标会在
+      // 用户第一次滑动进入视口时集中读取/解码，造成首滑掉帧。
+      final resetUrls = _collectWarmUrls(list);
+      if (resetUrls.isNotEmpty) {
+        _pendingWarmUrls.addAll(resetUrls);
+        _scheduleWarmup();
+      }
       return;
     }
 
     // 列表增长：只取未见过的新增应用图标，单次最多 24 个。
     final urls = <String>[];
+    final seen = <String>{};
     for (final app in list) {
       if (!_knownAppKeys.add(_appKey(app))) continue;
       if (urls.length >= _maxWarmUrlsPerBatch) continue;
       final icon = app.appInfo.icon;
-      if (icon.isNotEmpty) urls.add(icon);
+      if (icon.isNotEmpty && seen.add(icon)) urls.add(icon);
     }
     if (urls.isEmpty) return;
     _pendingWarmUrls.addAll(urls);
     _scheduleWarmup();
   }
 
+  List<String> _collectWarmUrls(List<AggregatedAppInfo> list) {
+    final urls = <String>[];
+    final seen = <String>{};
+    for (final app in list) {
+      if (urls.length >= _maxWarmUrlsPerBatch) break;
+      final icon = app.appInfo.icon;
+      if (icon.isNotEmpty && seen.add(icon)) urls.add(icon);
+    }
+    return urls;
+  }
+
   void _scheduleWarmup() {
-    if (_warmupScheduled || _pendingWarmUrls.isEmpty) return;
-    _warmupScheduled = true;
+    if (_warmPumpRunning || _pendingWarmUrls.isEmpty) return;
+    _warmPumpRunning = true;
     // 不在 build 中同步预热：等当前帧布局完成后再用同一 provider 缓存解码。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _warmupScheduled = false;
       if (!mounted) {
+        _warmPumpRunning = false;
         _pendingWarmUrls.clear();
         return;
       }
-      if (_pendingWarmUrls.isEmpty) return;
-      final urls = List<String>.of(_pendingWarmUrls);
-      _pendingWarmUrls.clear();
-      unawaited(
-        AppIcon.warmUpIcons(
-          context,
-          urls,
-          size: _iconWarmSize,
-          maxConcurrent: 3,
-        ),
-      );
-      if (_pendingWarmUrls.isNotEmpty) _scheduleWarmup();
+      unawaited(_pumpWarmup());
     });
+  }
+
+  Future<void> _pumpWarmup() async {
+    if (!mounted) {
+      _warmPumpRunning = false;
+      _pendingWarmUrls.clear();
+      return;
+    }
+    if (_pendingWarmUrls.isEmpty) {
+      _warmPumpRunning = false;
+      return;
+    }
+    final batch = _pendingWarmUrls.take(_warmBatchSize).toList(growable: false);
+    for (final url in batch) {
+      _pendingWarmUrls.remove(url);
+    }
+    try {
+      await AppIcon.warmUpIcons(
+        context,
+        batch,
+        size: _iconWarmSize,
+        maxConcurrent: _warmMaxConcurrent,
+      );
+    } catch (error) {
+      debugPrint('ApplistGrid: 图标预热失败（忽略） - $error');
+    }
+    if (!mounted) {
+      _warmPumpRunning = false;
+      _pendingWarmUrls.clear();
+      return;
+    }
+    if (_pendingWarmUrls.isEmpty) {
+      _warmPumpRunning = false;
+      return;
+    }
+    // 批间让出：避免新页图标连续解码/上传纹理与用户滚动抢帧。
+    await Future<void>.delayed(_warmBatchGap);
+    if (!mounted) {
+      _warmPumpRunning = false;
+      _pendingWarmUrls.clear();
+      return;
+    }
+    _warmPumpRunning = false;
+    _scheduleWarmup();
   }
 }
 
-/// 分类筛选栏 + 细进度条。
+/// 首页网格布局委托：仅通过 childCount 变化触发 relayout，配合
+/// [_IncrementalAppGridDelegate] 实现纯追加时不 rebuild 旧卡片、仍扩展可滚动范围。
+class _ApplistGridLayoutDelegate
+    extends SliverGridDelegateWithFixedCrossAxisCount {
+  const _ApplistGridLayoutDelegate({
+    required super.crossAxisCount,
+    required super.mainAxisSpacing,
+    required super.crossAxisSpacing,
+    required super.childAspectRatio,
+    required this.childCount,
+  });
+
+  final int childCount;
+
+  @override
+  bool shouldRelayout(covariant _ApplistGridLayoutDelegate oldDelegate) {
+    return oldDelegate.childCount != childCount ||
+        super.shouldRelayout(oldDelegate);
+  }
+}
+
+/// 增量分页网格委托：纯追加（旧前缀元素与更新状态均不变）时跳过
+/// [SliverMultiBoxAdaptorElement.performRebuild]，避免分页追加那一帧把当前
+/// 视口与缓存区内所有已挂载卡片重新 build；新增索引用新 delegate 在进入
+/// 布局/缓存区时懒创建。刷新、筛选、排序、更新状态变化仍走完整重建。
+class _IncrementalAppGridDelegate extends SliverChildBuilderDelegate {
+  _IncrementalAppGridDelegate({
+    required NullableIndexedWidgetBuilder builder,
+    required this.apps,
+    required this.updateStates,
+    bool addSemanticIndexes = true,
+  }) : super(
+         builder,
+         childCount: apps.length,
+         addAutomaticKeepAlives: false,
+         addRepaintBoundaries: true,
+         addSemanticIndexes: addSemanticIndexes,
+       );
+
+  final List<AggregatedAppInfo> apps;
+  final Map<String, bool> updateStates;
+
+  bool _isPureAppend(_IncrementalAppGridDelegate oldDelegate) {
+    if (apps.length <= oldDelegate.apps.length) return false;
+    final oldCount = oldDelegate.apps.length;
+    for (var i = 0; i < oldCount; i++) {
+      final app = apps[i];
+      if (!identical(app, oldDelegate.apps[i])) return false;
+      final id = app.appInfo.appId;
+      if ((updateStates[id] ?? false) !=
+          (oldDelegate.updateStates[id] ?? false)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  bool shouldRebuild(covariant SliverChildBuilderDelegate oldDelegate) {
+    if (oldDelegate is! _IncrementalAppGridDelegate) return true;
+    if (apps.length == oldDelegate.apps.length) {
+      // 内容/状态引用都没变的重复 build（如上层无关重建）直接复用。
+      return !(identical(apps, oldDelegate.apps) &&
+          identical(updateStates, oldDelegate.updateStates));
+    }
+    return !_isPureAppend(oldDelegate);
+  }
+}
+
+/// 分类筛选栏。
 class _CategoryFilterSection extends ConsumerWidget {
   const _CategoryFilterSection();
 
@@ -580,29 +712,19 @@ class _CategoryFilterSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(
       applistProvider.select(
-        (s) => (s.isRefreshing, s.categories, s.selectedCategory, s.sortMode),
+        (s) => (s.categories, s.selectedCategory, s.sortMode),
       ),
     );
     final logic = ref.read(applistProvider.notifier);
-    final isRefreshing = data.$1;
-    final categories = data.$2;
-    final selectedCategory = data.$3;
-    final sortMode = data.$4;
+    final categories = data.$1;
+    final selectedCategory = data.$2;
+    final sortMode = data.$3;
 
-    return Column(
-      children: [
-        if (isRefreshing)
-          LinearProgressIndicator(
-            minHeight: 3,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        _CategoryFilterBar(
-          categories: categories,
-          selectedCategory: selectedCategory,
-          sortMode: sortMode,
-          logic: logic,
-        ),
-      ],
+    return _CategoryFilterBar(
+      categories: categories,
+      selectedCategory: selectedCategory,
+      sortMode: sortMode,
+      logic: logic,
     );
   }
 }
@@ -728,9 +850,8 @@ class _LoadMoreFooter extends ConsumerWidget {
     }
 
     final scheme = Theme.of(context).colorScheme;
-    final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
-      color: scheme.onSurfaceVariant,
-    );
+    final textStyle = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(color: scheme.onSurfaceVariant);
 
     Widget content;
     if (isLoadingMore) {
@@ -740,7 +861,7 @@ class _LoadMoreFooter extends ConsumerWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           const RepaintBoundary(
-            child: AppLoading(size: AppLoadingSize.small),
+            child: AppLoading(size: AppLoadingSize.small, lightweight: true),
           ),
           const SizedBox(width: AppSpacing.sm),
           Text('加载更多...', style: textStyle),
@@ -859,9 +980,9 @@ class _CategoryChip extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(right: AppSpacing.sm),
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: AppMotion.fast,
+        child: Container(
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
             vertical: 6,
