@@ -84,6 +84,10 @@ void main() {
     expect(ConfigKeys.downloadAutoProxyEnabled,
         'download.auto_proxy.enabled');
     expect(ConfigKeys.downloadMaxRetries, 'download.max_retries');
+    expect(ConfigKeys.downloadDirectoryExternalPath,
+        'download.directory.external_path');
+    expect(ConfigKeys.downloadDirectoryMode, 'download.directory.mode');
+    expect(ConfigKeys.downloadDirectorySubdir, 'download.directory.subdir');
     expect(ConfigKeys.updateAutoUpdatePolicy, 'update.auto_update_policy');
     expect(ConfigKeys.webdavPassword, 'webdav.password');
     expect(ConfigKeys.agentModels, 'agent.models');
@@ -111,9 +115,9 @@ void main() {
   });
 
   test('runtime keys match the committed Rust registry exactly', () {
-    expect(ConfigKeys.all.length, 55,
-        reason: 'Rust 注册表应恰好有 55 个条目');
-    expect(rust.length, 55, reason: 'fixture 与 Rust 注册表条目数不一致');
+    expect(ConfigKeys.all.length, 58,
+        reason: 'Rust 注册表应恰好有 58 个条目');
+    expect(rust.length, 58, reason: 'fixture 与 Rust 注册表条目数不一致');
     expect(ConfigKeys.all.toSet(), rustByKey.keys.toSet(),
         reason: 'ConfigKeys 与 Rust 注册表 key 集合不一致');
     for (final key in ConfigKeys.all) {

@@ -1,4 +1,3 @@
-
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -20,8 +19,15 @@ class DownloadNotificationService {
       DownloadNotificationService._();
 
   /// 下载进度通知渠道
-  static const String _channelId = 'download_progress';
+  ///
+  /// 使用新 id 避免 Android 8+ 已创建的旧 `download_progress` 渠道配置不可变：
+  /// 旧渠道创建时默认带声音/振动，只有全新 id 才能让静默配置对存量用户生效。
+  static const String _channelId = 'download_progress_v2';
   static const String _channelName = '下载任务';
+
+  /// 下载结果通知渠道（失败提醒，独立于静默的进度渠道）
+  static const String _resultChannelId = 'download_result';
+  static const String _resultChannelName = '下载结果';
 
   /// 前台服务 ID
   static const int _foregroundServiceId = 997;
@@ -64,10 +70,14 @@ class DownloadNotificationService {
     _initialized = false;
     _activeDownloads = 0;
     _lastNotify.clear();
+    _lastProgressContent.clear();
   }
 
   /// 进度通知节流（避免高频刷新）
   final Map<int, DateTime> _lastNotify = {};
+
+  /// 每个任务上次展示的进度内容签名，内容未变化时不重复发布通知
+  final Map<int, String> _lastProgressContent = {};
 
   /// 初始化（应用启动时调用）
   Future<void> init() async {
@@ -78,8 +88,9 @@ class DownloadNotificationService {
       // flutter_local_notifications
       await _local.initialize(
         settings: const InitializationSettings(
-          android:
-              AndroidInitializationSettings('@mipmap/ic_launcher_foreground'),
+          android: AndroidInitializationSettings(
+            '@mipmap/ic_launcher_foreground',
+          ),
         ),
         onDidReceiveNotificationResponse: (response) {
           // 点击进度通知跳转下载中心
@@ -94,17 +105,31 @@ class DownloadNotificationService {
       );
 
       // 创建通知渠道
-      await _local
+      final androidPlugin = _local
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(
-            const AndroidNotificationChannel(
-              _channelId,
-              _channelName,
-              description: '下载任务进度通知',
-              importance: Importance.low,
-            ),
-          );
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _channelId,
+          _channelName,
+          description: '下载任务进度通知',
+          importance: Importance.low,
+          playSound: false,
+          enableVibration: false,
+          showBadge: false,
+        ),
+      );
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _resultChannelId,
+          _resultChannelName,
+          description: '下载结果通知',
+          importance: Importance.defaultImportance,
+          playSound: true,
+          enableVibration: true,
+        ),
+      );
 
       // flutter_foreground_task 配置
       FlutterForegroundTask.init(
@@ -114,6 +139,8 @@ class DownloadNotificationService {
           channelDescription: '保持后台下载运行',
           channelImportance: NotificationChannelImportance.LOW,
           priority: NotificationPriority.LOW,
+          enableVibration: false,
+          playSound: false,
           onlyAlertOnce: true,
         ),
         iosNotificationOptions: const IOSNotificationOptions(),
@@ -133,7 +160,8 @@ class DownloadNotificationService {
     try {
       await _local
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
+            AndroidFlutterLocalNotificationsPlugin
+          >()
           ?.requestNotificationsPermission();
     } catch (e) {
       appLog.error('DownloadNotificationService: 请求通知权限失败 - $e');
@@ -144,9 +172,11 @@ class DownloadNotificationService {
   /// （单元测试等无 Flutter binding 环境下，插件 Future 会以异步错误抛出）
   void _safeNotify(Future<void> Function() action) {
     try {
-      unawaited(action().catchError((Object e) {
-        appLog.error('DownloadNotificationService: 通知操作失败 - $e');
-      }));
+      unawaited(
+        action().catchError((Object e) {
+          appLog.error('DownloadNotificationService: 通知操作失败 - $e');
+        }),
+      );
     } catch (e) {
       appLog.error('DownloadNotificationService: 通知操作失败 - $e');
     }
@@ -161,6 +191,8 @@ class DownloadNotificationService {
       return; // 未初始化（如单测/仅用内核不走通知）时静默跳过，不抛 LateInitializationError
     }
     _activeDownloads++;
+    _lastNotify[id] = DateTime.now();
+    _lastProgressContent.remove(id);
     _showProgress(id, title, fileName, 0, 0);
     startForegroundService();
   }
@@ -180,8 +212,9 @@ class DownloadNotificationService {
     final now = DateTime.now();
     final last = _lastNotify[id];
     if (last != null && now.difference(last).inMilliseconds < 500) return;
-    _lastNotify[id] = now;
-    _showProgress(id, title, fileName, count, total);
+    if (_showProgress(id, title, fileName, count, total)) {
+      _lastNotify[id] = now;
+    }
   }
 
   /// 下载完成（移除进度通知）
@@ -191,6 +224,7 @@ class DownloadNotificationService {
       return; // 未初始化（如单测/仅用内核不走通知）时静默跳过，不抛 LateInitializationError
     }
     _lastNotify.remove(id);
+    _lastProgressContent.remove(id);
     _activeDownloads = (_activeDownloads - 1) < 0 ? 0 : _activeDownloads - 1;
     debugPostCount++;
     _safeNotify(() => _local.cancel(id: id));
@@ -204,22 +238,27 @@ class DownloadNotificationService {
       return; // 未初始化（如单测/仅用内核不走通知）时静默跳过，不抛 LateInitializationError
     }
     _lastNotify.remove(id);
+    _lastProgressContent.remove(id);
     _activeDownloads = (_activeDownloads - 1) < 0 ? 0 : _activeDownloads - 1;
     debugPostCount++;
-    _safeNotify(() => _local.show(
-          id: id,
-          title: '下载失败',
-          body: title,
-          notificationDetails: const NotificationDetails(
-            android: AndroidNotificationDetails(
-              _channelId,
-              _channelName,
-              importance: Importance.high,
-              priority: Priority.high,
-              autoCancel: true,
-            ),
+    _safeNotify(
+      () => _local.show(
+        id: id,
+        title: '下载失败',
+        body: title,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _resultChannelId,
+            _resultChannelName,
+            importance: Importance.high,
+            priority: Priority.high,
+            playSound: true,
+            enableVibration: true,
+            autoCancel: true,
           ),
-        ));
+        ),
+      ),
+    );
     _stopIfIdle();
   }
 
@@ -230,14 +269,18 @@ class DownloadNotificationService {
       return; // 未初始化（如单测/仅用内核不走通知）时静默跳过，不抛 LateInitializationError
     }
     _lastNotify.remove(id);
+    _lastProgressContent.remove(id);
     _activeDownloads = (_activeDownloads - 1) < 0 ? 0 : _activeDownloads - 1;
     debugPostCount++;
     _safeNotify(() => _local.cancel(id: id));
     _stopIfIdle();
   }
 
-  /// 显示/更新进度通知
-  void _showProgress(
+  /// 显示/更新进度通知。
+  ///
+  /// 返回是否真正发布了通知：内容与上次展示完全一致时跳过，避免无意义的
+  /// 通知更新触发 ROM/系统震动或声音。
+  bool _showProgress(
     int id,
     String title,
     String fileName,
@@ -245,27 +288,43 @@ class DownloadNotificationService {
     int total,
   ) {
     final percent = total > 0 ? (count / total * 100).round() : 0;
+    final body = '下载中 $percent% · $fileName';
+    final progress = total > 0 ? count : 0;
+    final maxProgress = total > 0 ? total : 0;
+    final indeterminate = total <= 0;
+    final contentKey = '$title|$body|$progress|$maxProgress|$indeterminate';
+    if (_lastProgressContent[id] == contentKey) {
+      return false;
+    }
+    _lastProgressContent[id] = contentKey;
     debugPostCount++;
-    _safeNotify(() => _local.show(
-          id: id,
-          title: title,
-          body: '下载中 $percent% · $fileName',
-          notificationDetails: NotificationDetails(
-            android: AndroidNotificationDetails(
-              _channelId,
-              _channelName,
-              importance: Importance.low,
-              priority: Priority.low,
-              onlyAlertOnce: true,
-              showProgress: true,
-              progress: total > 0 ? count : 0,
-              maxProgress: total > 0 ? total : 0,
-              indeterminate: total <= 0,
-              autoCancel: false,
-            ),
+    _safeNotify(
+      () => _local.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            _channelId,
+            _channelName,
+            importance: Importance.low,
+            priority: Priority.low,
+            playSound: false,
+            enableVibration: false,
+            silent: true,
+            onlyAlertOnce: true,
+            showProgress: true,
+            progress: progress,
+            maxProgress: maxProgress,
+            indeterminate: indeterminate,
+            autoCancel: false,
+            channelShowBadge: false,
           ),
-          payload: 'download_center',
-        ));
+        ),
+        payload: 'download_center',
+      ),
+    );
+    return true;
   }
 
   // ==================== 前台服务（后台保活）====================

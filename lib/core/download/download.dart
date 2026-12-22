@@ -10,3 +10,7 @@ export 'DownloadStrategyManager.dart';
 
 // 异常定义
 export 'exception/DownloadException.dart';
+
+// 下载目录解析
+export 'download_directory_resolver.dart';
+export 'download_storage_platform.dart';

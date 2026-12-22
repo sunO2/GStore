@@ -85,7 +85,7 @@ class ConfigModules {
 /// 内置配置 key 常量（分组 wire key `module.key`）
 ///
 /// 常量名保持历史命名，仅**值**切换为分组形式，调用方无需改代码。
-/// 完整清单与 Rust `schema.rs` 的 53 个条目一一对应。
+/// 完整清单与 Rust `schema.rs` 的 58 个条目一一对应。
 class ConfigKeys {
   ConfigKeys._();
 
@@ -122,6 +122,16 @@ class ConfigKeys {
 
   /// 全局限速（字节/秒，0 = 不限速）
   static const String downloadSpeedLimitBps = 'download.speed_limit_bps';
+
+  /// 自定义外部下载目录绝对路径（仅 external_path 模式生效）
+  static const String downloadDirectoryExternalPath =
+      'download.directory.external_path';
+
+  /// 下载目录模式：app_default / app_subdir / external_app / external_path
+  static const String downloadDirectoryMode = 'download.directory.mode';
+
+  /// 自定义下载子目录（仅 app_subdir 模式生效）
+  static const String downloadDirectorySubdir = 'download.directory.subdir';
 
   // ---- update ----
 
@@ -278,7 +288,7 @@ class ConfigKeys {
   /// 代理日志保留级别：debug / info / warn / error
   static const String proxyLogLevel = 'proxy.log_level';
 
-  /// 全部运行时 wire key（与 Rust 注册表 54 个条目一一对应）。
+  /// 全部运行时 wire key（与 Rust 注册表 58 个条目一一对应）。
   ///
   /// 静态守卫（`test/config_keys_grouped_test.dart`）用它检查：都有 `.`、
   /// 无重复、模块前缀都在 [ConfigModules.all] 内、且每个 key 都存在于 Rust
@@ -293,6 +303,9 @@ class ConfigKeys {
     downloadDefaultConnections,
     downloadMaxRetries,
     downloadSpeedLimitBps,
+    downloadDirectoryExternalPath,
+    downloadDirectoryMode,
+    downloadDirectorySubdir,
     updateChannel,
     updateAutoUpdatePolicy,
     updateIgnorePrerelease,
@@ -534,6 +547,35 @@ const List<ConfigEntry> _appCoreConfigEntries = <ConfigEntry>[
     category: 'download',
     description: '全局限速（字节/秒，0 表示不限速）',
     descriptionEn: 'Global speed limit in bytes/second (0 = unlimited)',
+  ),
+  ConfigEntry(
+    key: ConfigKeys.downloadDirectoryExternalPath,
+    type: ConfigValueType.string,
+    defaultValue: '',
+    category: 'download',
+    description: '自定义外部下载目录绝对路径（仅 external_path 模式生效；Android 11+ 需要所有文件访问权限）',
+    descriptionEn:
+        'Absolute path of the custom external download directory (used when mode=external_path; requires All files access on Android 11+)',
+  ),
+  ConfigEntry(
+    key: ConfigKeys.downloadDirectoryMode,
+    type: ConfigValueType.string,
+    defaultValue: 'app_default',
+    enumValues: ['app_default', 'app_subdir', 'external_app', 'external_path'],
+    category: 'download',
+    description:
+        '下载目录模式：app_default=应用私有目录 app_subdir=应用私有目录下的自定义子目录 external_app=应用专属外部目录 external_path=自定义外部目录',
+    descriptionEn:
+        'Download directory mode: app_default (app private directory) / app_subdir (custom subdirectory under app private directory) / external_app (app-specific external directory) / external_path (custom external directory)',
+  ),
+  ConfigEntry(
+    key: ConfigKeys.downloadDirectorySubdir,
+    type: ConfigValueType.string,
+    defaultValue: '',
+    category: 'download',
+    description: '自定义下载子目录（仅 app_subdir 模式生效，位于应用私有目录内）',
+    descriptionEn:
+        'Custom download subdirectory under the app private directory (used when mode=app_subdir)',
   ),
   // ---- update ----
   ConfigEntry(

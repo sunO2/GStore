@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
@@ -47,11 +46,7 @@ object AppInstallerChannel {
                             result.success(false)
                             return@setMethodCallHandler
                         }
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileProvider",
-                            file,
-                        )
+                        val uri = GStoreFileProvider.getUriForFile(context, file)
                         val intent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(uri, "application/vnd.android.package-archive")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

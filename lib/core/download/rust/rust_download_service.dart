@@ -1,11 +1,12 @@
-import 'package:flutter/foundation.dart';
+import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/foundation.dart';
 
 import 'package:gstore/core/download/apk_expected_signer_registry.dart';
 import 'package:gstore/core/download/apk_integrity.dart';
 import 'package:gstore/core/download/core/download_request.dart';
 import 'package:gstore/core/download/core_download_builder.dart';
+import 'package:gstore/core/download/download_directory_resolver.dart';
 import 'package:gstore/core/download/download_facade.dart';
 import 'package:gstore/core/download/download_link_utils.dart';
 import 'package:gstore/core/download/download_module_unavailable_exception.dart';
@@ -221,14 +222,16 @@ class RustDownloadService implements IDownloadService {
     }
 
     // An absolute save path short-circuits directory resolution; otherwise the
-    // directory MUST live inside the FileProvider `<files-path>` root, because
-    // the system install intent is built with FileProvider.getUriForFile and a
-    // path outside that root throws, so no installer UI ever appears. App
-    // support (/data/user/0/<pkg>/files) is covered; app documents
-    // (app_flutter) is NOT.
+    // directory is resolved uniformly by DownloadDirectoryResolver (default:
+    // app support `/data/user/0/<pkg>/files`, or a validated external directory
+    // when configured). Install/share URIs are built by GStoreFileProvider with
+    // dynamic roots that cover both the private default and synced external
+    // roots; a path outside those roots throws in getUriForFile and the
+    // installer UI never appears. The resolver falls back to the default
+    // directory when the configured directory is invalid/unusable.
     final docsDir = saveFileName != null && saveFileName.startsWith('/')
         ? ''
-        : (await getApplicationSupportDirectory()).path;
+        : (await DownloadDirectoryResolver.instance.resolve()).baseDir;
     final core = await CoreDownloadBuilder.build(
       appId: appid,
       appName: appName,
@@ -302,7 +305,7 @@ class RustDownloadService implements IDownloadService {
   /// 手动添加下载（通用文件任务，`kind='file'`、空 `appId`）。
   ///
   /// - 校验 http(s) URL，非法直接抛 [ArgumentError]；
-  /// - 清洗文件名并解析应用私有落盘路径；
+  /// - 清洗文件名并经 `DownloadDirectoryResolver` 解析落盘目录；
   /// - 按 [ManualDownloadRequest.applyAutoProxy] 决定是否套 GitHub 自动代理；
   /// - 用规范化 URL + destPath 生成稳定 `manual:` 去重键；
   /// - SAF 目标在启动后登记复制服务，完成后自动复制到自选文件夹。
@@ -312,7 +315,12 @@ class RustDownloadService implements IDownloadService {
       throw ArgumentError.value(request.url, 'url', '仅支持有效的 http/https 链接');
     }
     final fileName = DownloadLinkUtils.sanitizeFileName(request.fileName);
-    final destPath = await DownloadPaths.resolveSavePath(fileName: fileName);
+    final resolvedDirectory =
+        await DownloadDirectoryResolver.instance.resolve();
+    final destPath = await DownloadPaths.resolveSavePath(
+      fileName: fileName,
+      docsDirProvider: () async => Directory(resolvedDirectory.baseDir),
+    );
     final url = request.applyAutoProxy
         ? resolveDownloadUrl(rawUrl, autoProxy: await _readAutoProxyEnabled())
         : rawUrl;

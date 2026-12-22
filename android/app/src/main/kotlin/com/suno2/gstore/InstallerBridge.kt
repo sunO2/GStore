@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.core.content.FileProvider
 import io.flutter.plugin.common.EventChannel
 import org.json.JSONObject
 import java.io.File
@@ -545,7 +544,7 @@ object InstallerBridge {
         packageName: String?
     ): String {
         return try {
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileProvider", file)
+            val uri = GStoreFileProvider.getUriForFile(ctx, file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

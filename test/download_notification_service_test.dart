@@ -54,6 +54,15 @@ class _ChannelLog {
     }
     return null;
   }
+
+  List<MethodCall> callsOf(String method) =>
+      calls.where((call) => call.method == method).toList();
+
+  List<MethodCall> showCallsFor(int id) => calls.where((call) {
+    if (call.method != 'show') return false;
+    final args = call.arguments as Map<Object?, Object?>;
+    return args['id'] == id;
+  }).toList();
 }
 
 late _ChannelLog _notifications;
@@ -129,36 +138,80 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  // Declared first: `init()` is idempotent, so this test must observe the
-  // first (and only) channel-creation call of the process.
-  test('init creates the download channel even when CoreFlags.download is true',
-      () async {
-    expect(CoreFlags.download, isTrue,
+  // Declared first: observes the first (and only) channel-creation calls of the
+  // process for this reset instance.
+  test(
+    'init creates silent progress channel and separate result channel',
+    () async {
+      expect(
+        CoreFlags.download,
+        isTrue,
+        reason: 'the suppression flag is on, which used to disable the service',
+      );
+
+      final service = DownloadNotificationService.instance;
+      await service.init();
+
+      expect(_notifications.methods, contains('initialize'));
+      final channelCalls = _notifications.callsOf('createNotificationChannel');
+      expect(channelCalls, hasLength(2));
+      final channels = <String, Map<Object?, Object?>>{
+        for (final call in channelCalls)
+          (call.arguments as Map<Object?, Object?>)['id'] as String:
+              call.arguments as Map<Object?, Object?>,
+      };
+
+      final progress = channels['download_progress_v2'];
+      expect(
+        progress,
+        isNotNull,
         reason:
-            'the suppression flag is on, which used to disable the service');
+            'progress must use a fresh channel id so old immutable configs '
+            'cannot force vibration/sound',
+      );
+      expect(progress!['importance'], Importance.low.value);
+      expect(progress['playSound'], isFalse);
+      expect(progress['enableVibration'], isFalse);
+      expect(progress['showBadge'], isFalse);
 
-    final service = DownloadNotificationService.instance;
-    await service.init();
+      final result = channels['download_result'];
+      expect(
+        result,
+        isNotNull,
+        reason: 'failure notifications must not reuse the silent channel',
+      );
+      expect(result!['importance'], Importance.defaultImportance.value);
+      expect(result['playSound'], isTrue);
+      expect(result['enableVibration'], isTrue);
 
-    expect(_notifications.methods, contains('initialize'));
-    final channelCall = _notifications.callOf('createNotificationChannel');
-    expect(channelCall, isNotNull,
-        reason: 'init must always create the notification channel');
-    final args = channelCall!.arguments as Map<Object?, Object?>;
-    expect(args['id'], 'download_progress');
-  });
+      final fgOptions = FlutterForegroundTask.androidNotificationOptions;
+      expect(fgOptions, isNotNull);
+      expect(fgOptions!.channelId, 'foreground_service');
+      expect(fgOptions.channelImportance, NotificationChannelImportance.LOW);
+      expect(fgOptions.priority, NotificationPriority.LOW);
+      expect(fgOptions.enableVibration, isFalse);
+      expect(fgOptions.playSound, isFalse);
+      expect(fgOptions.onlyAlertOnce, isTrue);
+    },
+  );
 
   test('on* before init is dropped, on* after init posts', () async {
     final service = DownloadNotificationService.instance;
 
     service.onDownloadStart(101, 'Example', 'example.apk');
-    expect(DownloadNotificationService.debugPostCount, 0,
-        reason: 'posting before init must be dropped (init-before-on* order)');
+    expect(
+      DownloadNotificationService.debugPostCount,
+      0,
+      reason: 'posting before init must be dropped (init-before-on* order)',
+    );
 
     await service.init();
     service.onDownloadStart(101, 'Example', 'example.apk');
-    expect(DownloadNotificationService.debugPostCount, greaterThan(0),
-        reason: 'init() must unblock the posting path');
+    expect(
+      DownloadNotificationService.debugPostCount,
+      greaterThan(0),
+      reason: 'init() must unblock the posting path',
+    );
 
     service.onDownloadComplete(101);
   });
@@ -171,28 +224,47 @@ void main() {
     expect(posts, 0, reason: 'init itself posts nothing');
 
     service.onDownloadStart(201, 'Example', 'example.apk');
-    expect(DownloadNotificationService.debugPostCount, posts + 1,
-        reason: 'start posts a progress notification');
+    expect(
+      DownloadNotificationService.debugPostCount,
+      posts + 1,
+      reason: 'start posts a progress notification',
+    );
 
+    // onDownloadStart arms the 500ms throttle, so wait past it before a
+    // changed progress update should be published.
+    await Future<void>.delayed(const Duration(milliseconds: 510));
+    await pumpEventQueue();
     posts = DownloadNotificationService.debugPostCount;
     service.onDownloadProgress(201, 'Example', 'example.apk', 40, 100);
-    expect(DownloadNotificationService.debugPostCount, posts + 1,
-        reason: 'progress posts a progress notification');
+    expect(
+      DownloadNotificationService.debugPostCount,
+      posts + 1,
+      reason: 'progress posts a progress notification',
+    );
 
     posts = DownloadNotificationService.debugPostCount;
     service.onDownloadComplete(201);
-    expect(DownloadNotificationService.debugPostCount, posts + 1,
-        reason: 'complete cancels/posts');
+    expect(
+      DownloadNotificationService.debugPostCount,
+      posts + 1,
+      reason: 'complete cancels/posts',
+    );
 
     posts = DownloadNotificationService.debugPostCount;
     service.onDownloadError(202, 'Example');
-    expect(DownloadNotificationService.debugPostCount, posts + 1,
-        reason: 'error posts a failure notification');
+    expect(
+      DownloadNotificationService.debugPostCount,
+      posts + 1,
+      reason: 'error posts a failure notification',
+    );
 
     posts = DownloadNotificationService.debugPostCount;
     service.onDownloadCancel(203);
-    expect(DownloadNotificationService.debugPostCount, posts + 1,
-        reason: 'cancel posts a removal');
+    expect(
+      DownloadNotificationService.debugPostCount,
+      posts + 1,
+      reason: 'cancel posts a removal',
+    );
 
     expect(_notifications.methods, contains('show'));
     expect(_notifications.methods, contains('cancel'));
@@ -206,8 +278,11 @@ void main() {
         break;
       }
     }
-    expect(progressCall, isNotNull,
-        reason: 'the progress callback must publish 40%');
+    expect(
+      progressCall,
+      isNotNull,
+      reason: 'the progress callback must publish 40%',
+    );
   });
 
   test('foreground service starts on start and stops when idle', () async {
@@ -216,8 +291,11 @@ void main() {
 
     service.onDownloadStart(401, 'Example', 'example.apk');
     await pumpEventQueue();
-    expect(_foreground.methods, contains('startService'),
-        reason: 'a download must start the foreground service');
+    expect(
+      _foreground.methods,
+      contains('startService'),
+      reason: 'a download must start the foreground service',
+    );
     final startCall = _foreground.callOf('startService')!;
     final startArgs = startCall.arguments as Map<Object?, Object?>;
     expect(startArgs['serviceId'], 997);
@@ -225,8 +303,137 @@ void main() {
 
     service.onDownloadComplete(401);
     await pumpEventQueue();
-    expect(_foreground.methods, contains('stopService'),
-        reason: 'the last completed download must stop the foreground service');
+    expect(
+      _foreground.methods,
+      contains('stopService'),
+      reason: 'the last completed download must stop the foreground service',
+    );
+  });
+
+  test(
+    'immediate progress after start is throttled and does not re-post',
+    () async {
+      final service = DownloadNotificationService.instance;
+      await service.init();
+
+      service.onDownloadStart(301, 'Example', 'example.apk');
+      final afterStart = DownloadNotificationService.debugPostCount;
+      expect(afterStart, 1);
+
+      // Same content immediately after start must not publish again.
+      service.onDownloadProgress(301, 'Example', 'example.apk', 0, 0);
+      expect(DownloadNotificationService.debugPostCount, afterStart);
+
+      // Even changed content is held back by the start-armed throttle window.
+      service.onDownloadProgress(301, 'Example', 'example.apk', 40, 100);
+      expect(
+        DownloadNotificationService.debugPostCount,
+        afterStart,
+        reason: 'first progress immediately after start must not refresh',
+      );
+
+      service.onDownloadComplete(301);
+    },
+  );
+
+  test(
+    'progress content dedup: same content skips, changed content posts',
+    () async {
+      final service = DownloadNotificationService.instance;
+      await service.init();
+
+      service.onDownloadProgress(302, 'Example', 'example.apk', 40, 100);
+      final first = DownloadNotificationService.debugPostCount;
+      expect(first, 1);
+
+      await Future<void>.delayed(const Duration(milliseconds: 510));
+      service.onDownloadProgress(302, 'Example', 'example.apk', 40, 100);
+      expect(
+        DownloadNotificationService.debugPostCount,
+        first,
+        reason: 'identical progress content must not call show again',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 510));
+      service.onDownloadProgress(302, 'Example', 'example.apk', 50, 100);
+      expect(
+        DownloadNotificationService.debugPostCount,
+        first + 1,
+        reason: 'changed progress content must still publish',
+      );
+
+      await pumpEventQueue();
+      final shows = _notifications.showCallsFor(302);
+      expect(shows, hasLength(2));
+      final details =
+          (shows.last.arguments as Map<Object?, Object?>)['platformSpecifics']
+              as Map<Object?, Object?>;
+      expect(details['channelId'], 'download_progress_v2');
+      expect(details['importance'], Importance.low.value);
+      expect(details['priority'], Priority.low.value);
+      expect(details['playSound'], isFalse);
+      expect(details['enableVibration'], isFalse);
+      expect(details['silent'], isTrue);
+      expect(details['onlyAlertOnce'], isTrue);
+      expect(details['showProgress'], isTrue);
+      expect(details['progress'], 50);
+      expect(details['maxProgress'], 100);
+      expect(details['indeterminate'], isFalse);
+      expect(details['autoCancel'], isFalse);
+      expect(details['channelShowBadge'], isFalse);
+    },
+  );
+
+  test(
+    'download error uses independent result channel and normal post count',
+    () async {
+      final service = DownloadNotificationService.instance;
+      await service.init();
+
+      final before = DownloadNotificationService.debugPostCount;
+      service.onDownloadError(501, 'Example');
+      expect(
+        DownloadNotificationService.debugPostCount,
+        before + 1,
+        reason: 'failure must still publish exactly one result notification',
+      );
+
+      await pumpEventQueue();
+      final shows = _notifications.showCallsFor(501);
+      expect(shows, hasLength(1));
+      final args = shows.single.arguments as Map<Object?, Object?>;
+      expect(args['title'], '下载失败');
+      expect(args['body'], 'Example');
+      final details = args['platformSpecifics'] as Map<Object?, Object?>;
+      expect(
+        details['channelId'],
+        'download_result',
+        reason: 'failure must not reuse the low-importance progress channel',
+      );
+      expect(details['channelName'], '下载结果');
+      expect(details['importance'], Importance.high.value);
+      expect(details['priority'], Priority.high.value);
+      expect(details['playSound'], isTrue);
+      expect(details['enableVibration'], isTrue);
+      expect(details['autoCancel'], isTrue);
+    },
+  );
+
+  test('debugResetForTest clears progress dedup state', () async {
+    final service = DownloadNotificationService.instance;
+    await service.init();
+
+    service.onDownloadProgress(601, 'Example', 'example.apk', 40, 100);
+    expect(DownloadNotificationService.debugPostCount, 1);
+
+    service.debugResetForTest();
+    await service.init();
+    service.onDownloadProgress(601, 'Example', 'example.apk', 40, 100);
+    expect(
+      DownloadNotificationService.debugPostCount,
+      1,
+      reason: 'dedup state must not survive an explicit test reset',
+    );
   });
 
   test('requestPermission reaches the platform after init', () async {

@@ -21,7 +21,7 @@ Rust core 是用户配置的**唯一写入者**。Dart `ConfigService` 是 Rust 
 （例如 `download.multi_segment.enabled`）。模块名只允许 `[a-z0-9_-]`，key 允许
 `[a-z0-9_.-]` 但拒绝 `..`、首尾点与路径分隔符。
 
-下表由已提交的注册表 `rust/gstore_core/src/config/schema.rs` 派生：**12 个模块、53 个键**。
+下表由已提交的注册表 `rust/gstore_core/src/config/schema.rs` 派生：**12 个模块、58 个键**。
 `module.<name>.enabled` 是每个内置模块的开关。`Sensitive=yes` 的条目按秘密处理；
 `Visibility` 为 `Owner` / `PublicRead` / `Secret`。
 
@@ -43,19 +43,24 @@ Rust core 是用户配置的**唯一写入者**。Dart `ConfigService` 是 Rust 
 | --- | --- | --- | --- |
 | `discovery.selected_channels` | StringList | Owner | no |
 
-### `download` (6 keys)
+### `download` (10 keys)
 | Key | Type | Visibility | Sensitive |
 | --- | --- | --- | --- |
+| `download.auto_proxy.enabled` | Bool | Owner | no |
 | `download.default_connections` | Int | Owner | no |
+| `download.directory.external_path` | String | Owner | no |
+| `download.directory.mode` | String | Owner | no |
+| `download.directory.subdir` | String | Owner | no |
 | `download.max_concurrent` | Int | Owner | no |
 | `download.max_retries` | Int | Owner | no |
 | `download.multi_segment.enabled` | Bool | Owner | no |
 | `download.speed_limit_bps` | Int | Owner | no |
 | `download.wifi_only` | Bool | Owner | no |
 
-### `fdroid` (2 keys)
+### `fdroid` (3 keys)
 | Key | Type | Visibility | Sensitive |
 | --- | --- | --- | --- |
+| `fdroid.auto_sync_interval_hours` | Int | Owner | no |
 | `fdroid.last_source_id` | String | Owner | no |
 | `fdroid.sources` | Json | Owner | no |
 
@@ -342,7 +347,7 @@ upsert `config_entry` → 追加脱敏 `config_change_log` → 递增 `config_me
 
 `bash scripts/tests/config_docs_assert.sh` 会：
 
-- 从 `rust/gstore_core/src/config/schema.rs` 解析出全部注册键（当前 **53** 个），
+- 从 `rust/gstore_core/src/config/schema.rs` 解析出全部注册键（当前 **58** 个），
   逐一要求在本文 `<!-- BEGIN config-key-table -->` 表格中出现；
 - 要求两个事件流标题存在：
   `### 事件流 A：升级迁移（legacy → Rust）` 与 `### 事件流 B：备份导出 / 恢复`，

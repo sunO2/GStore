@@ -784,10 +784,15 @@ void main() {
       expect(afterStart, greaterThan(0),
           reason: 'start must post a notification even with the flag on');
 
+      // onDownloadStart arms the throttle window, so wait past it before a
+      // changed progress update should be published.
+      await Future<void>.delayed(const Duration(milliseconds: 510));
+      await pumpEventQueue();
+      final beforeProgress = DownloadNotificationService.debugPostCount;
       service.onDownloadProgress(1, 'Example', 'example.apk', 10, 100);
       expect(
         DownloadNotificationService.debugPostCount,
-        greaterThan(afterStart),
+        beforeProgress + 1,
         reason: 'progress must post a notification after init',
       );
 

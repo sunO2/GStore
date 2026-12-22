@@ -801,7 +801,7 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('settings_download_entry'),
         leading: const Icon(TablerIcons.download, size: AppTypography.iconMD),
         title: const Text('下载设置'),
-        subtitle: const Text('多段下载 · 并发数 · 仅 WiFi · 重试次数 · GitHub 代理'),
+        subtitle: const Text('下载目录 · 多段下载 · 并发数 · 仅 WiFi · 重试次数 · GitHub 代理'),
         trailing: const Icon(
           TablerIcons.chevron_right,
           size: AppTypography.iconSM,

@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- 二维码识别：相机预览与取帧 -->
@@ -8,7 +9,15 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"
+        tools:replace="android:maxSdkVersion" />
+    <!-- 自定义外部下载目录按需授权：Android 11+ 引导「所有文件访问」，
+         Android 10 及以下使用 WRITE_EXTERNAL_STORAGE 运行时权限 + requestLegacyExternalStorage -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- 通知栏下载进度 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -38,6 +47,7 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher_foreground"
         android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
         android:manageSpaceActivity=".ManageSpaceActivity">
         <!-- Android 14+ / Impeller + Vulkan：启用 HCPP 平台视图合成，
              让 WebView 与 Flutter 各自使用 Surface，避免 HC 线程合并。
@@ -215,14 +225,10 @@
 
 
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".GStoreFileProvider"
             android:authorities="com.suno2.gstore.fileProvider"
             android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
+            android:grantUriPermissions="true" />
 
         <!-- 安装结果接收器：PackageInstaller 通过显式 PendingIntent 直接投递
              （无需 intent-filter）；系统 Intent 回退路径依赖 PACKAGE_ADDED /

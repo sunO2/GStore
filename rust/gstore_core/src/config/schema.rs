@@ -263,6 +263,33 @@ fn build_registry() -> Vec<ConfigEntry> {
                 "Global speed limit in bytes/second (0 = unlimited)",
             )
             .build(),
+        EntrySpec::new("download", "directory.external_path", ConfigValueType::String)
+            .default_json(json!(""))
+            .docs(
+                "自定义外部下载目录绝对路径（仅 external_path 模式生效；Android 11+ 需要所有文件访问权限）",
+                "Absolute path of the custom external download directory (used when mode=external_path; requires All files access on Android 11+)",
+            )
+            .build(),
+        EntrySpec::new("download", "directory.mode", ConfigValueType::String)
+            .default_json(json!("app_default"))
+            .enums(&[
+                "app_default",
+                "app_subdir",
+                "external_app",
+                "external_path",
+            ])
+            .docs(
+                "下载目录模式：app_default=应用私有目录 app_subdir=应用私有目录下的自定义子目录 external_app=应用专属外部目录 external_path=自定义外部目录",
+                "Download directory mode: app_default (app private directory) / app_subdir (custom subdirectory under app private directory) / external_app (app-specific external directory) / external_path (custom external directory)",
+            )
+            .build(),
+        EntrySpec::new("download", "directory.subdir", ConfigValueType::String)
+            .default_json(json!(""))
+            .docs(
+                "自定义下载子目录（仅 app_subdir 模式生效，位于应用私有目录内）",
+                "Custom download subdirectory under the app private directory (used when mode=app_subdir)",
+            )
+            .build(),
         // ---- update ----
         EntrySpec::new("update", "channel", ConfigValueType::String)
             .default_json(json!("stable"))
@@ -397,12 +424,8 @@ fn build_registry() -> Vec<ConfigEntry> {
             .default_json(json!(""))
             .docs("F-Droid 当前源 ID", "F-Droid current source ID")
             .build(),
-        EntrySpec::new(
-            "fdroid",
-            "auto_sync_interval_hours",
-            ConfigValueType::Int,
-        )
-        .default_json(json!(0))
+        EntrySpec::new("fdroid", "auto_sync_interval_hours", ConfigValueType::Int)
+            .default_json(json!(0))
         .agent()
         .docs(
             "F-Droid 自动同步间隔（小时；0=关闭，支持 6/12/24）",

@@ -18,7 +18,6 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -359,6 +358,8 @@ class MainActivity : FlutterActivity() {
         PlatformChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         // SAF 外部工作区：目录选择 + content:// 文档操作。
         SafWorkspaceChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        // 本地存储（外部下载目录）：存储布局 / 权限引导 / 目录浏览 / 写探针。
+        DownloadStorageChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         // 高刷新率请求通道：Dart 启动时调用，读设备支持模式并应用最高 fps
         // （120Hz 等）。不新增依赖 / 权限，逻辑全在 DisplayRefreshChannel。
         DisplayRefreshChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
@@ -459,10 +460,10 @@ class MainActivity : FlutterActivity() {
                         result.error("SHARE_TEXT", "分享文本失败: ${e.message}", null)
                     }
                 }
-                // 分享文件（性能报告导出等）：ACTION_SEND + FileProvider Uri。
-                // 注意：FileProvider 的 file_paths 仅覆盖 external-files/downloads，
-                // 若目标路径未被覆盖会抛 IllegalArgumentException，此处转 result.error
-                // 由 Dart 侧降级为分享纯文本。
+                // 分享文件（性能报告导出等）：ACTION_SEND + GStoreFileProvider Uri。
+                // 注意：GStoreFileProvider 使用动态根（应用私有目录、应用专属外部目录、
+                // 公共 Download 及已配置外部下载目录）；若目标路径不在任何允许根内会抛
+                // IllegalArgumentException，此处转 result.error 由 Dart 侧降级为分享纯文本。
                 "shareFile" -> {
                     val path = call.argument<String>("path")
                     if (path.isNullOrEmpty()) {
@@ -475,7 +476,7 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     try {
-                        val uri = FileProvider.getUriForFile(this, "$packageName.fileProvider", file)
+                        val uri = GStoreFileProvider.getUriForFile(this, file)
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = call.argument<String>("mimeType") ?: "application/octet-stream"
                             putExtra(Intent.EXTRA_STREAM, uri)
@@ -489,7 +490,7 @@ class MainActivity : FlutterActivity() {
                         result.error("SHARE_FILE", "分享文件失败: ${e.message}", null)
                     }
                 }
-                // 打开已下载文件：ACTION_VIEW + FileProvider Uri。
+                // 打开已下载文件：ACTION_VIEW + GStoreFileProvider Uri。
                 "openFile" -> {
                     val path = call.argument<String>("path")
                     if (path.isNullOrBlank()) {
@@ -506,7 +507,7 @@ class MainActivity : FlutterActivity() {
                         ?.takeIf { it.isNotEmpty() }
                         ?: "application/octet-stream"
                     try {
-                        val uri = FileProvider.getUriForFile(this, "$packageName.fileProvider", file)
+                        val uri = GStoreFileProvider.getUriForFile(this, file)
                         val view = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(uri, mimeType)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

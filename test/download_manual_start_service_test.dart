@@ -3,8 +3,13 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gstore/core/config/config_registry.dart';
+import 'package:gstore/core/config/config_service.dart';
+import 'package:gstore/core/config/config_storage.dart';
+import 'package:gstore/core/config/config_store.dart';
 import 'package:gstore/core/download/core/download_request.dart';
 import 'package:gstore/core/download/download_facade.dart';
+import 'package:gstore/core/download/download_storage_platform.dart';
 import 'package:gstore/core/download/manual_download_copy_service.dart';
 import 'package:gstore/core/download/model/download_task.dart';
 import 'package:gstore/core/download/model/manual_download_request.dart';
@@ -31,6 +36,60 @@ class _FakePathProvider extends PathProviderPlatform {
 class _FakeModuleHandle extends Mock implements ModuleHandle {}
 
 class _FakeRustModuleInstance extends Mock implements RustModuleInstance {}
+
+class _FakeStoragePlatform implements DownloadStoragePlatform {
+  _FakeStoragePlatform({this.layout});
+
+  StorageLayout? layout;
+  final List<String> prepareCalls = <String>[];
+  final List<List<String>> setRootsCalls = <List<String>>[];
+
+  @override
+  Future<StorageLayout> getLayout() async {
+    return layout ??
+        const StorageLayout(
+          sdkInt: 34,
+          primaryRoot: '/storage/emulated/0',
+          publicDownloadsDir: '/storage/emulated/0/Download',
+          appExternalDownloadsDir: null,
+          volumes: <StorageVolume>[],
+          appRoots: <String>[],
+          hasSharedStorageAccess: true,
+          requiresAllFilesAccess: true,
+        );
+  }
+
+  @override
+  Future<String> prepareDirectory(String path) async {
+    prepareCalls.add(path);
+    final dir = Directory(path);
+    await dir.create(recursive: true);
+    return dir.resolveSymbolicLinksSync();
+  }
+
+  @override
+  Future<void> setAllowedExternalRoots(List<String> paths) async {
+    setRootsCalls.add(List<String>.from(paths));
+  }
+
+  @override
+  Future<bool> requestSharedStorageAccess() async => true;
+
+  @override
+  Future<StoragePathInspection> inspectPath(String path) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<StorageDirectoryEntry>> listDirectories(String path) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<String> createDirectory(String parent, String name) {
+    throw UnimplementedError();
+  }
+}
 
 rust.DownloadTaskDto _dtoFor(rust.DownloadStartRequest? start) =>
     rust.DownloadTaskDto(
@@ -188,13 +247,20 @@ void main() {
 
   late Directory tempDir;
   late PathProviderPlatform originalPathProvider;
+  late DownloadStoragePlatform originalStoragePlatform;
   late _FakeDownloadBackend backend;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+    ConfigStore.instance.resetForTest();
+    await ConfigStore.instance.initialize(
+      storages: [MemoryConfigStorage(), MemoryConfigStorage()],
+    );
+    ConfigRegistry.registerAll(ConfigService.instance);
     tempDir = await Directory.systemTemp.createTemp('manual_start_test_');
     originalPathProvider = PathProviderPlatform.instance;
     PathProviderPlatform.instance = _FakePathProvider(tempDir.path);
+    originalStoragePlatform = DownloadStoragePlatform.instance;
     backend = _FakeDownloadBackend();
     DownloadFacade.backendOverride = backend;
     RustDownloadService.instance.resetCoreReadyForTest();
@@ -219,6 +285,8 @@ void main() {
     RustDownloadService.instance.resetCoreReadyForTest();
     ModuleBootstrap.instance.debugReset();
     PathProviderPlatform.instance = originalPathProvider;
+    DownloadStoragePlatform.instance = originalStoragePlatform;
+    ConfigStore.instance.resetForTest();
     await ManualDownloadCopyService.instance.resetForTest();
     if (tempDir.existsSync()) {
       await tempDir.delete(recursive: true);
@@ -367,6 +435,142 @@ void main() {
     final raw = prefs.getString('manual_download_pending_copies_v1');
     expect(raw, isNotNull);
     expect(raw, contains('"taskId":42'));
+  });
+
+  test('startManualDownload writes into configured app_subdir', () async {
+    final modeResult = await ConfigService.instance.set(
+      ConfigKeys.downloadDirectoryMode,
+      'app_subdir',
+      source: ConfigChangeSource.user,
+    );
+    expect(modeResult.success, isTrue);
+    final subdirResult = await ConfigService.instance.set(
+      ConfigKeys.downloadDirectorySubdir,
+      'downloads/custom',
+      source: ConfigChangeSource.user,
+    );
+    expect(subdirResult.success, isTrue);
+
+    await RustDownloadService.instance.startManualDownload(
+      const ManualDownloadRequest(
+        url: 'https://example.com/files/a.zip',
+        fileName: 'a.zip',
+        applyAutoProxy: false,
+      ),
+    );
+
+    final expectedDir = '${tempDir.path}/downloads/custom';
+    expect(Directory(expectedDir).existsSync(), isTrue);
+    expect(backend.lastStart!.destPath, '$expectedDir/a.zip');
+  });
+
+  test('startManualDownload writes into configured external_path', () async {
+    final externalDir = Directory('${tempDir.path}/external_target');
+    final platform = _FakeStoragePlatform();
+    DownloadStoragePlatform.instance = platform;
+
+    expect(
+      (await ConfigService.instance.set(
+        ConfigKeys.downloadDirectoryMode,
+        'external_path',
+        source: ConfigChangeSource.user,
+      ))
+          .success,
+      isTrue,
+    );
+    expect(
+      (await ConfigService.instance.set(
+        ConfigKeys.downloadDirectoryExternalPath,
+        externalDir.path,
+        source: ConfigChangeSource.user,
+      ))
+          .success,
+      isTrue,
+    );
+
+    await RustDownloadService.instance.startManualDownload(
+      const ManualDownloadRequest(
+        url: 'https://example.com/files/a.zip',
+        fileName: 'a.zip',
+        applyAutoProxy: false,
+      ),
+    );
+
+    final canonicalDir = externalDir.resolveSymbolicLinksSync();
+    expect(Directory(canonicalDir).existsSync(), isTrue);
+    expect(platform.prepareCalls, <String>[externalDir.path]);
+    expect(platform.setRootsCalls, <List<String>>[
+      <String>[canonicalDir],
+    ]);
+    expect(backend.lastStart!.destPath, '$canonicalDir/a.zip');
+  });
+
+  test('startManualDownload writes into configured external_app', () async {
+    final appExternalDir = Directory('${tempDir.path}/app_external_downloads');
+    final platform = _FakeStoragePlatform(
+      layout: StorageLayout(
+        sdkInt: 34,
+        primaryRoot: '/storage/emulated/0',
+        publicDownloadsDir: '/storage/emulated/0/Download',
+        appExternalDownloadsDir: appExternalDir.path,
+        volumes: const <StorageVolume>[],
+        appRoots: <String>[appExternalDir.path],
+        hasSharedStorageAccess: true,
+        requiresAllFilesAccess: true,
+      ),
+    );
+    DownloadStoragePlatform.instance = platform;
+
+    expect(
+      (await ConfigService.instance.set(
+        ConfigKeys.downloadDirectoryMode,
+        'external_app',
+        source: ConfigChangeSource.user,
+      ))
+          .success,
+      isTrue,
+    );
+
+    await RustDownloadService.instance.startManualDownload(
+      const ManualDownloadRequest(
+        url: 'https://example.com/files/b.zip',
+        fileName: 'b.zip',
+        applyAutoProxy: false,
+      ),
+    );
+
+    final canonicalDir = appExternalDir.resolveSymbolicLinksSync();
+    expect(Directory(canonicalDir).existsSync(), isTrue);
+    expect(platform.prepareCalls, <String>[appExternalDir.path]);
+    expect(platform.setRootsCalls, isEmpty);
+    expect(backend.lastStart!.destPath, '$canonicalDir/b.zip');
+  });
+
+  test('_downloadViaCore non-absolute saveFileName uses configured app_subdir',
+      () async {
+    final modeResult = await ConfigService.instance.set(
+      ConfigKeys.downloadDirectoryMode,
+      'app_subdir',
+      source: ConfigChangeSource.user,
+    );
+    expect(modeResult.success, isTrue);
+    final subdirResult = await ConfigService.instance.set(
+      ConfigKeys.downloadDirectorySubdir,
+      'apps',
+      source: ConfigChangeSource.user,
+    );
+    expect(subdirResult.success, isTrue);
+
+    await RustDownloadService.instance.download(
+      'com.example.app',
+      '示例',
+      '1.0.0',
+      'https://example.com/app.apk',
+      'app.apk',
+      installAfterDownload: false,
+    );
+
+    expect(backend.lastStart!.destPath, '${tempDir.path}/apps/app.apk');
   });
 
   test('IDownloadServiceManualAdd dispatches instance method and rejects old fakes',

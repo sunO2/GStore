@@ -38,13 +38,23 @@ object NotificationBridge {
 
     private const val TAG = "NotificationBridge"
 
-    /** Progress notification channel (shared with the legacy Dart path). */
-    const val DOWNLOAD_CHANNEL_ID = "download_progress"
+    /**
+     * Progress notification channel. Must stay aligned with the Dart side
+     * (`DownloadNotificationService`); the `_v2` id lets existing installs pick
+     * up the silent channel config because Android channel settings are
+     * immutable once created. The legacy `download_progress` channel is left
+     * untouched and no longer used.
+     */
+    const val DOWNLOAD_CHANNEL_ID = "download_progress_v2"
     private const val DOWNLOAD_CHANNEL_NAME = "下载任务"
 
     /** Foreground-service notification channel. */
     const val FOREGROUND_CHANNEL_ID = "foreground_service"
     private const val FOREGROUND_CHANNEL_NAME = "后台下载"
+
+    /** Download result notification channel (normal alert, not silent). */
+    const val DOWNLOAD_RESULT_CHANNEL_ID = "download_result"
+    private const val DOWNLOAD_RESULT_CHANNEL_NAME = "下载结果"
 
     /** Stable foreground-service notification id. */
     const val FOREGROUND_NOTIFICATION_ID = 997
@@ -174,28 +184,65 @@ object NotificationBridge {
     /** Creates the download and foreground-service channels when missing. */
     @JvmStatic
     fun ensureChannels(context: Context) {
-        createChannel(context, DOWNLOAD_CHANNEL_ID, DOWNLOAD_CHANNEL_NAME, "下载任务进度通知")
-        createChannel(context, FOREGROUND_CHANNEL_ID, FOREGROUND_CHANNEL_NAME, "保持后台下载运行")
+        // Both channels stay low-importance and silent; existing channels are
+        // never modified (Android 8+ channel config is immutable).
+        createChannel(
+            context,
+            DOWNLOAD_CHANNEL_ID,
+            DOWNLOAD_CHANNEL_NAME,
+            "下载任务进度通知",
+            NotificationManager.IMPORTANCE_LOW,
+            silent = true,
+        )
+        createChannel(
+            context,
+            FOREGROUND_CHANNEL_ID,
+            FOREGROUND_CHANNEL_NAME,
+            "保持后台下载运行",
+            NotificationManager.IMPORTANCE_LOW,
+            silent = true,
+        )
     }
 
-    private fun createChannel(context: Context, id: String, name: String, description: String) {
+    private fun isSilentChannel(id: String): Boolean =
+        id == DOWNLOAD_CHANNEL_ID || id == FOREGROUND_CHANNEL_ID
+
+    private fun createChannel(
+        context: Context,
+        id: String,
+        name: String,
+        description: String,
+        importance: Int = NotificationManager.IMPORTANCE_LOW,
+        silent: Boolean = false,
+    ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return
         if (manager.getNotificationChannel(id) != null) return
-        val channel = NotificationChannel(id, name, NotificationManager.IMPORTANCE_LOW).apply {
+        val channel = NotificationChannel(id, name, importance).apply {
             this.description = description
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            if (silent) {
+                setSound(null, null)
+                enableVibration(false)
+            }
         }
         manager.createNotificationChannel(channel)
     }
 
     private fun ensureChannelFor(context: Context, id: String) {
-        if (id == DOWNLOAD_CHANNEL_ID || id == FOREGROUND_CHANNEL_ID) {
-            ensureChannels(context)
-        } else {
-            createChannel(context, id, "通知", "GStore 通知")
+        when (id) {
+            DOWNLOAD_CHANNEL_ID, FOREGROUND_CHANNEL_ID -> ensureChannels(context)
+            DOWNLOAD_RESULT_CHANNEL_ID -> createChannel(
+                context,
+                id,
+                DOWNLOAD_RESULT_CHANNEL_NAME,
+                "下载完成或失败提醒",
+                NotificationManager.IMPORTANCE_DEFAULT,
+                silent = false,
+            )
+            else -> createChannel(context, id, "通知", "GStore 通知")
         }
     }
 
@@ -241,7 +288,8 @@ object NotificationBridge {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(context, channelId)
+        val silent = isSilentChannel(channelId)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
@@ -250,8 +298,19 @@ object NotificationBridge {
             .setAutoCancel(!ongoing)
             .setProgress(100, progress ?: 0, progress == null)
             .setContentIntent(contentIntent)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+            .setPriority(
+                if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_DEFAULT
+            )
+        if (silent) {
+            // API 26+ uses the silent channel above; also force silence at the
+            // notification level for compatibility with older releases/ROMs.
+            builder
+                .setSilent(true)
+                .setSound(null as android.net.Uri?)
+                .setVibrate(null as LongArray?)
+                .setDefaults(0)
+        }
+        return builder.build()
     }
 
     /** Posts one notification. Never throws; failures are typed JSON. */

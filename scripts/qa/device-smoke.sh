@@ -49,7 +49,7 @@
 # Device-only probes (never part of --db / --self-test):
 #   notification    drive a download, then
 #                     adb shell dumpsys notification --noredact
-#                   must contain a $PKG record with channel=download_progress
+#                   must contain a $PKG record with channel=download_progress_v2
 #                   and a foreground-service entry (channel=foreground_service
 #                   or isForegroundService=true); then cancel
 #                   (`adb shell am force-stop $PKG` or the in-app cancel) and
@@ -100,11 +100,11 @@
 #   adb shell am start -W -n com.suno2.gstore/.MainActivity
 #   # start a download in the UI (search -> app -> download), then:
 #   adb shell dumpsys notification --noredact \
-#     | grep -E 'pkg=com.suno2.gstore|channel=download_progress|channel=foreground_service|isForegroundService'
+#     | grep -E 'pkg=com.suno2.gstore|channel=download_progress_v2|channel=foreground_service|isForegroundService'
 #   # cancel: in-app cancel, or the script's deterministic fallback:
 #   adb shell am force-stop com.suno2.gstore
 #   adb shell dumpsys notification --noredact \
-#     | grep -E 'channel=download_progress|channel=foreground_service' \
+#     | grep -E 'channel=download_progress_v2|channel=foreground_service' \
 #     || echo 'no download notification (removed)'
 #
 # Exit-code contract (a blocked/skipped check is never a pass):
@@ -211,7 +211,7 @@ blocked() { echo "BLOCKED: $*"; SKIPPED=$((SKIPPED + 1)); BLOCKED_COUNT=$((BLOCK
 blocked_no_device() { echo "BLOCKED (no adb device): $*"; SKIPPED=$((SKIPPED + 1)); BLOCKED_COUNT=$((BLOCKED_COUNT + 1)); }
 
 report_blocked_device_cases() {
-  echo "BLOCKED (no adb device): notification probe -> adb shell dumpsys notification --noredact (then grep pkg=$PKG + download_progress/foreground_service)"
+  echo "BLOCKED (no adb device): notification probe -> adb shell dumpsys notification --noredact (then grep pkg=$PKG + download_progress_v2/foreground_service)"
   echo "BLOCKED (no adb device): needs_restart -> adb shell run-as $PKG mv files/gstore_mods/download/download.db files/gstore_mods/download/download.db.smoke-bak && adb shell am start -W -n $PKG/.MainActivity"
   echo "BLOCKED (no adb device): statvfs -> adb shell df -k /data; adb logcat -d | grep CORE_E_SNAPSHOT_DISK"
   echo "BLOCKED (no adb device): install_events -> adb logcat -c; <install>; adb logcat -d | grep 'InstallManager: install_events 已上报'"
@@ -514,10 +514,10 @@ device_notification_probe() {
   local dump="" i=0
   echo
   echo "== probe (device-only): download notifications + foreground service =="
-  echo "operator: start a download in $PKG; waiting up to ${NOTIFY_WAIT}s for channel=download_progress"
+  echo "operator: start a download in $PKG; waiting up to ${NOTIFY_WAIT}s for channel=download_progress_v2"
   while [ "$i" -lt "$NOTIFY_WAIT" ]; do
     dump="$(notification_dump)"
-    if printf '%s\n' "$dump" | notification_scope_pkg | grep -Fq 'download_progress'; then
+    if printf '%s\n' "$dump" | notification_scope_pkg | grep -Fq 'download_progress_v2'; then
       break
     fi
     i=$((i + 1))
@@ -530,7 +530,7 @@ device_notification_probe() {
   i=0
   while [ "$i" -lt 10 ]; do
     dump="$(notification_dump)"
-    if ! printf '%s\n' "$dump" | notification_scope_pkg | grep -Eq 'download_progress|foreground_service|isForegroundService=true'; then
+    if ! printf '%s\n' "$dump" | notification_scope_pkg | grep -Eq 'download_progress_v2|foreground_service|isForegroundService=true'; then
       break
     fi
     i=$((i + 1))
@@ -849,10 +849,10 @@ notification_scope_pkg() {
 notification_eval_present() {
   local dump="$1" scoped rc=0
   scoped="$(printf '%s\n' "$dump" | notification_scope_pkg)"
-  if printf '%s' "$scoped" | grep -Fq 'download_progress'; then
-    pass "notification: $PKG download notification present (download_progress)"
+  if printf '%s' "$scoped" | grep -Fq 'download_progress_v2'; then
+    pass "notification: $PKG download notification present (download_progress_v2)"
   else
-    fail "notification: $PKG download notification missing (expected download_progress in dumpsys notification --noredact)"
+    fail "notification: $PKG download notification missing (expected download_progress_v2 in dumpsys notification --noredact)"
     rc=1
   fi
   if printf '%s' "$scoped" | grep -Eq 'foreground_service|isForegroundService=true'; then
@@ -867,7 +867,7 @@ notification_eval_present() {
 notification_eval_removed() {
   local dump="$1" scoped leftover
   scoped="$(printf '%s\n' "$dump" | notification_scope_pkg)"
-  leftover="$(printf '%s' "$scoped" | grep -Ec 'download_progress|foreground_service|isForegroundService=true' || true)"
+  leftover="$(printf '%s' "$scoped" | grep -Ec 'download_progress_v2|foreground_service|isForegroundService=true' || true)"
   [ -n "$leftover" ] || leftover=0
   if [ "$leftover" -eq 0 ]; then
     pass "notification: download + foreground-service notifications removed after cancel"
@@ -926,7 +926,7 @@ notification_removed_case() {
 run_notification_probe_selftest() {
   local good bad_absent bad_other good_removed bad_removed st_failed=0
   good='NotificationRecord{0x1 pkg=com.suno2.gstore uid=10001}
-  channel=download_progress
+  channel=download_progress_v2
   isForegroundService=false
 NotificationRecord{0x2 pkg=com.suno2.gstore uid=10001}
   channel=foreground_service
@@ -935,12 +935,12 @@ NotificationRecord{0x2 pkg=com.suno2.gstore uid=10001}
   channel=foreground_service
   isForegroundService=true'
   bad_other='NotificationRecord{0x4 pkg=com.other.app uid=10002}
-  channel=download_progress
+  channel=download_progress_v2
   isForegroundService=true'
   good_removed='NotificationRecord{0x5 pkg=com.other.app uid=10002}
   channel=other_channel'
   bad_removed='NotificationRecord{0x6 pkg=com.suno2.gstore uid=10001}
-  channel=download_progress'
+  channel=download_progress_v2'
 
   echo
   echo "== notification probe self-test (simulated dumpsys; no device) =="
