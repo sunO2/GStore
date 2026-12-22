@@ -167,18 +167,18 @@ void main() {
       ));
       await tester.pump();
 
-      // 应用卡片：应用名最近的带边框 Container 祖先
+      // 应用卡片：应用名最近的带边框 DecoratedBox 祖先
       final appCard = find.ancestor(
         of: find.text('测试应用'),
         matching: find.byWidgetPredicate((w) =>
-            w is Container &&
+            w is DecoratedBox &&
             w.decoration is BoxDecoration &&
-            (w.decoration! as BoxDecoration).border is Border),
+            (w.decoration as BoxDecoration).border is Border),
       );
       expect(appCard, findsOneWidget);
-      final containerWidget = tester.widget<Container>(appCard);
+      final decoratedWidget = tester.widget<DecoratedBox>(appCard);
       final border =
-          (containerWidget.decoration! as BoxDecoration).border! as Border;
+          (decoratedWidget.decoration as BoxDecoration).border! as Border;
       expect(border.top.width, 1.5,
           reason: '应用卡片边框宽度应随主题 borderStyle（bold=1.5）');
       expect(

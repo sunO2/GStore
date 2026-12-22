@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import 'frb_generated.dart';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 /// One committed change forwarded to a watcher (secrets already masked).
@@ -149,10 +150,7 @@ class ConfigExportDto {
   final BigInt revision;
   final List<ConfigExportEntryDto> entries;
 
-  const ConfigExportDto({
-    required this.revision,
-    required this.entries,
-  });
+  const ConfigExportDto({required this.revision, required this.entries});
 
   @override
   int get hashCode => revision.hashCode ^ entries.hashCode;

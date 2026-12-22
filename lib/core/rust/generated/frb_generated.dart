@@ -5,15 +5,19 @@
 
 import 'bridge.dart';
 import 'config_api.dart';
+
 import 'dart:async';
 import 'dart:convert';
+
 import 'event_bridge.dart';
 import 'frb_generated.dart';
 import 'frb_generated.io.dart'
     if (dart.library.js_interop) 'frb_generated.web.dart';
 import 'log_bridge.dart';
 import 'manager.dart';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+
 import 'script_pack.dart';
 import 'task_bridge.dart';
 
@@ -41,12 +45,8 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
   /// Initialize flutter_rust_bridge in mock mode.
   /// No libraries for FFI are loaded.
-  static void initMock({
-    required RustLibApi api,
-  }) {
-    instance.initMockImpl(
-      api: api,
-    );
+  static void initMock({required RustLibApi api}) {
+    instance.initMockImpl(api: api);
   }
 
   /// Dispose flutter_rust_bridge
@@ -84,530 +84,743 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
-    stem: 'gstore_host',
-    ioDirectory: 'rust/gstore_host/target/release/',
-    webPrefix: 'pkg/',
-    wasmBindgenName: 'wasm_bindgen',
-  );
+        stem: 'gstore_host',
+        ioDirectory: 'rust/gstore_host/target/release/',
+        webPrefix: 'pkg/',
+        wasmBindgenName: 'wasm_bindgen',
+      );
 }
 
 abstract class RustLibApi extends BaseApi {
-  Future<AddedAppEntry> crateBridgeAddedAppsApiAdd(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      PlatformInt64? sortOrder});
+  Future<AddedAppEntry> crateBridgeAddedAppsApiAdd({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  });
 
-  Future<void> crateBridgeAddedAppsApiAddTag(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required String tag});
+  Future<void> crateBridgeAddedAppsApiAddTag({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
   Future<int> crateBridgeAddedAppsApiClearAll({required AddedAppsApi that});
 
-  Future<int> crateBridgeAddedAppsApiClearChannel(
-      {required AddedAppsApi that, required String channel});
+  Future<int> crateBridgeAddedAppsApiClearChannel({
+    required AddedAppsApi that,
+    required String channel,
+  });
 
-  Future<PlatformInt64> crateBridgeAddedAppsApiCountChannel(
-      {required AddedAppsApi that, required String channel});
+  Future<PlatformInt64> crateBridgeAddedAppsApiCountChannel({
+    required AddedAppsApi that,
+    required String channel,
+  });
 
-  Future<AddedAppEntry?> crateBridgeAddedAppsApiGet(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId});
+  Future<AddedAppEntry?> crateBridgeAddedAppsApiGet({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<AddedAppsApi> crateBridgeAddedAppsApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<AddedAppsApi> crateBridgeAddedAppsApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
-  Future<bool> crateBridgeAddedAppsApiIsAdded(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId});
+  Future<bool> crateBridgeAddedAppsApiIsAdded({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiList(
-      {required AddedAppsApi that});
+  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiList({
+    required AddedAppsApi that,
+  });
 
-  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiListChannel(
-      {required AddedAppsApi that, required String channel});
+  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiListChannel({
+    required AddedAppsApi that,
+    required String channel,
+  });
 
-  Future<bool> crateBridgeAddedAppsApiRemove(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId});
+  Future<bool> crateBridgeAddedAppsApiRemove({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<void> crateBridgeAddedAppsApiRemoveTag(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required String tag});
+  Future<void> crateBridgeAddedAppsApiRemoveTag({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
-  Future<bool> crateBridgeAddedAppsApiRename(
-      {required AddedAppsApi that,
-      required String channel,
-      required String oldAppId,
-      required String newAppId});
+  Future<bool> crateBridgeAddedAppsApiRename({
+    required AddedAppsApi that,
+    required String channel,
+    required String oldAppId,
+    required String newAppId,
+  });
 
-  Future<void> crateBridgeAddedAppsApiSetOrder(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required PlatformInt64 sortOrder});
+  Future<void> crateBridgeAddedAppsApiSetOrder({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  });
 
-  Future<void> crateBridgeAddedAppsApiSetTags(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required List<String> tags});
+  Future<void> crateBridgeAddedAppsApiSetTags({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  });
 
-  Future<List<String>> crateBridgeAddedAppsApiTags(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId});
+  Future<List<String>> crateBridgeAddedAppsApiTags({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<List<TagGroup>> crateBridgeAddedAppsApiTagsIndex(
-      {required AddedAppsApi that});
+  Future<List<TagGroup>> crateBridgeAddedAppsApiTagsIndex({
+    required AddedAppsApi that,
+  });
 
-  Future<bool> crateBridgeAddedAppsApiToggle(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId});
+  Future<bool> crateBridgeAddedAppsApiToggle({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<PlatformInt64> crateBridgeAddedAppsApiTotalCount(
-      {required AddedAppsApi that});
+  Future<PlatformInt64> crateBridgeAddedAppsApiTotalCount({
+    required AddedAppsApi that,
+  });
 
-  Future<String> crateBridgeAgentStoreApiAddMemory(
-      {required AgentStoreApi that, required String text});
+  Future<String> crateBridgeAgentStoreApiAddMemory({
+    required AgentStoreApi that,
+    required String text,
+  });
 
-  Future<void> crateBridgeAgentStoreApiClearMemories(
-      {required AgentStoreApi that});
+  Future<void> crateBridgeAgentStoreApiClearMemories({
+    required AgentStoreApi that,
+  });
 
-  Future<void> crateBridgeAgentStoreApiClearSessions(
-      {required AgentStoreApi that});
+  Future<void> crateBridgeAgentStoreApiClearSessions({
+    required AgentStoreApi that,
+  });
 
-  Future<void> crateBridgeAgentStoreApiClearTraces(
-      {required AgentStoreApi that});
+  Future<void> crateBridgeAgentStoreApiClearTraces({
+    required AgentStoreApi that,
+  });
 
-  Future<String?> crateBridgeAgentStoreApiCurrentSessionId(
-      {required AgentStoreApi that});
+  Future<String?> crateBridgeAgentStoreApiCurrentSessionId({
+    required AgentStoreApi that,
+  });
 
-  Future<void> crateBridgeAgentStoreApiDeleteSession(
-      {required AgentStoreApi that, required String id});
+  Future<void> crateBridgeAgentStoreApiDeleteSession({
+    required AgentStoreApi that,
+    required String id,
+  });
 
   Future<AgentStoreApi> crateBridgeAgentStoreApiInit({required String dataDir});
 
-  Future<void> crateBridgeAgentStoreApiInsertTraceJson(
-      {required AgentStoreApi that, required String json});
+  Future<void> crateBridgeAgentStoreApiInsertTraceJson({
+    required AgentStoreApi that,
+    required String json,
+  });
 
-  Future<String> crateBridgeAgentStoreApiMemoriesJson(
-      {required AgentStoreApi that});
+  Future<String> crateBridgeAgentStoreApiMemoriesJson({
+    required AgentStoreApi that,
+  });
 
-  Future<PlatformInt64> crateBridgeAgentStoreApiPruneTraces(
-      {required AgentStoreApi that, required PlatformInt64 keep});
+  Future<PlatformInt64> crateBridgeAgentStoreApiPruneTraces({
+    required AgentStoreApi that,
+    required PlatformInt64 keep,
+  });
 
-  Future<String?> crateBridgeAgentStoreApiReadMeta(
-      {required AgentStoreApi that, required String key});
+  Future<String?> crateBridgeAgentStoreApiReadMeta({
+    required AgentStoreApi that,
+    required String key,
+  });
 
-  Future<PlatformInt64> crateBridgeAgentStoreApiRemoveMemory(
-      {required AgentStoreApi that, required String idOrText});
+  Future<PlatformInt64> crateBridgeAgentStoreApiRemoveMemory({
+    required AgentStoreApi that,
+    required String idOrText,
+  });
 
-  Future<void> crateBridgeAgentStoreApiReplaceMemoriesJson(
-      {required AgentStoreApi that, required String json});
+  Future<void> crateBridgeAgentStoreApiReplaceMemoriesJson({
+    required AgentStoreApi that,
+    required String json,
+  });
 
-  Future<void> crateBridgeAgentStoreApiReplaceSessionsJson(
-      {required AgentStoreApi that, required String json});
+  Future<void> crateBridgeAgentStoreApiReplaceSessionsJson({
+    required AgentStoreApi that,
+    required String json,
+  });
 
-  Future<String> crateBridgeAgentStoreApiSearchMemoriesJson(
-      {required AgentStoreApi that,
-      required String query,
-      required PlatformInt64 limit});
+  Future<String> crateBridgeAgentStoreApiSearchMemoriesJson({
+    required AgentStoreApi that,
+    required String query,
+    required PlatformInt64 limit,
+  });
 
-  Future<String> crateBridgeAgentStoreApiSearchSessionsJson(
-      {required AgentStoreApi that,
-      required String query,
-      required PlatformInt64 limit});
+  Future<String> crateBridgeAgentStoreApiSearchSessionsJson({
+    required AgentStoreApi that,
+    required String query,
+    required PlatformInt64 limit,
+  });
 
-  Future<String> crateBridgeAgentStoreApiSessionsJson(
-      {required AgentStoreApi that});
+  Future<String> crateBridgeAgentStoreApiSessionsJson({
+    required AgentStoreApi that,
+  });
 
-  Future<String> crateBridgeAgentStoreApiSessionsJsonFiltered(
-      {required AgentStoreApi that,
-      String? ownerModule,
-      String? ownerInstance,
-      String? status,
-      required PlatformInt64 limit,
-      required PlatformInt64 offset});
+  Future<String> crateBridgeAgentStoreApiSessionsJsonFiltered({
+    required AgentStoreApi that,
+    String? ownerModule,
+    String? ownerInstance,
+    String? status,
+    required PlatformInt64 limit,
+    required PlatformInt64 offset,
+  });
 
-  Future<void> crateBridgeAgentStoreApiSetCurrentSessionId(
-      {required AgentStoreApi that, String? id});
+  Future<void> crateBridgeAgentStoreApiSetCurrentSessionId({
+    required AgentStoreApi that,
+    String? id,
+  });
 
-  Future<String> crateBridgeAgentStoreApiTracesJson(
-      {required AgentStoreApi that, required PlatformInt64 limit});
+  Future<String> crateBridgeAgentStoreApiTracesJson({
+    required AgentStoreApi that,
+    required PlatformInt64 limit,
+  });
 
-  Future<void> crateBridgeAgentStoreApiUpsertSessionJson(
-      {required AgentStoreApi that, required String json});
+  Future<void> crateBridgeAgentStoreApiUpsertSessionJson({
+    required AgentStoreApi that,
+    required String json,
+  });
 
-  Future<void> crateBridgeAgentStoreApiWriteMeta(
-      {required AgentStoreApi that, required String key, String? value});
+  Future<void> crateBridgeAgentStoreApiWriteMeta({
+    required AgentStoreApi that,
+    required String key,
+    String? value,
+  });
 
-  Future<List<ChannelAppInfo>> crateBridgeCatalogApiByCategory(
-      {required CatalogApi that, required String categoryId});
+  Future<List<ChannelAppInfo>> crateBridgeCatalogApiByCategory({
+    required CatalogApi that,
+    required String categoryId,
+  });
 
-  Future<List<ChannelCategoryInfo>> crateBridgeCatalogApiCategories(
-      {required CatalogApi that});
+  Future<List<ChannelCategoryInfo>> crateBridgeCatalogApiCategories({
+    required CatalogApi that,
+  });
 
-  Future<ChannelAppInfo?> crateBridgeCatalogApiGetApp(
-      {required CatalogApi that, required String appId});
+  Future<ChannelAppInfo?> crateBridgeCatalogApiGetApp({
+    required CatalogApi that,
+    required String appId,
+  });
 
-  Future<ChannelAppDetailInfo?> crateBridgeCatalogApiGetAppDetail(
-      {required CatalogApi that, required String appId});
+  Future<ChannelAppDetailInfo?> crateBridgeCatalogApiGetAppDetail({
+    required CatalogApi that,
+    required String appId,
+  });
 
-  Future<CatalogApi> crateBridgeCatalogApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<CatalogApi> crateBridgeCatalogApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
-  Future<List<ChannelAppInfo>> crateBridgeCatalogApiList(
-      {required CatalogApi that});
+  Future<List<ChannelAppInfo>> crateBridgeCatalogApiList({
+    required CatalogApi that,
+  });
 
-  Future<CatalogPage> crateBridgeCatalogApiListPage(
-      {required CatalogApi that, required int offset, required int limit});
+  Future<CatalogPage> crateBridgeCatalogApiListPage({
+    required CatalogApi that,
+    required int offset,
+    required int limit,
+  });
 
-  Future<CatalogRefreshResult> crateBridgeCatalogApiRefresh(
-      {required CatalogApi that, required String url});
+  Future<CatalogRefreshResult> crateBridgeCatalogApiRefresh({
+    required CatalogApi that,
+    required String url,
+  });
 
-  Future<CatalogRepoDownload> crateBridgeCatalogApiRepoDownload(
-      {required CatalogApi that, required String url});
+  Future<CatalogRepoDownload> crateBridgeCatalogApiRepoDownload({
+    required CatalogApi that,
+    required String url,
+  });
 
-  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoEnsureSeed(
-      {required CatalogApi that, required String path});
+  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoEnsureSeed({
+    required CatalogApi that,
+    required String path,
+  });
 
-  Future<CatalogMaterializeResult> crateBridgeCatalogApiRepoMaterialize(
-      {required CatalogApi that});
+  Future<CatalogMaterializeResult> crateBridgeCatalogApiRepoMaterialize({
+    required CatalogApi that,
+  });
 
-  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoSelect(
-      {required CatalogApi that, required String version});
+  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoSelect({
+    required CatalogApi that,
+    required String version,
+  });
 
-  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoStatus(
-      {required CatalogApi that});
+  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoStatus({
+    required CatalogApi that,
+  });
 
-  Future<List<ChannelAppInfo>> crateBridgeCatalogApiSearch(
-      {required CatalogApi that, required String keyword});
+  Future<List<ChannelAppInfo>> crateBridgeCatalogApiSearch({
+    required CatalogApi that,
+    required String keyword,
+  });
 
-  Future<void> crateBridgeChannelApiAddApp(
-      {required ChannelApi that,
-      required String key,
-      required ChannelAppInfo app});
+  Future<void> crateBridgeChannelApiAddApp({
+    required ChannelApi that,
+    required String key,
+    required ChannelAppInfo app,
+  });
 
-  Future<String> crateBridgeChannelApiCanonicalAppId(
-      {required ChannelApi that,
-      required String key,
-      required ChannelAppInfo app});
+  Future<String> crateBridgeChannelApiCanonicalAppId({
+    required ChannelApi that,
+    required String key,
+    required ChannelAppInfo app,
+  });
 
-  Future<bool> crateBridgeChannelApiCheckUpdate(
-      {required ChannelApi that, required String key});
+  Future<bool> crateBridgeChannelApiCheckUpdate({
+    required ChannelApi that,
+    required String key,
+  });
 
-  Future<ChannelEntry> crateBridgeChannelApiDisable(
-      {required ChannelApi that, required String key});
+  Future<ChannelEntry> crateBridgeChannelApiDisable({
+    required ChannelApi that,
+    required String key,
+  });
 
-  Future<ChannelEntry> crateBridgeChannelApiEnable(
-      {required ChannelApi that, required String key});
+  Future<ChannelEntry> crateBridgeChannelApiEnable({
+    required ChannelApi that,
+    required String key,
+  });
 
-  Future<String?> crateBridgeChannelApiEnvGet(
-      {required ChannelApi that, required String key, required String name});
+  Future<String?> crateBridgeChannelApiEnvGet({
+    required ChannelApi that,
+    required String key,
+    required String name,
+  });
 
-  Future<bool> crateBridgeChannelApiEnvRemove(
-      {required ChannelApi that, required String key, required String name});
+  Future<bool> crateBridgeChannelApiEnvRemove({
+    required ChannelApi that,
+    required String key,
+    required String name,
+  });
 
-  Future<void> crateBridgeChannelApiEnvSet(
-      {required ChannelApi that,
-      required String key,
-      required String name,
-      required String value});
+  Future<void> crateBridgeChannelApiEnvSet({
+    required ChannelApi that,
+    required String key,
+    required String name,
+    required String value,
+  });
 
-  Future<BigInt> crateBridgeChannelApiExportPack(
-      {required ChannelApi that, required String key, required String path});
+  Future<BigInt> crateBridgeChannelApiExportPack({
+    required ChannelApi that,
+    required String key,
+    required String path,
+  });
 
-  Future<String?> crateBridgeChannelApiFetchReadme(
-      {required ChannelApi that, required String key, required String appId});
+  Future<String?> crateBridgeChannelApiFetchReadme({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  });
 
-  Future<ChannelEntry> crateBridgeChannelApiGet(
-      {required ChannelApi that, required String key});
+  Future<ChannelEntry> crateBridgeChannelApiGet({
+    required ChannelApi that,
+    required String key,
+  });
 
-  Future<List<ChannelCategoryInfo>> crateBridgeChannelApiGetAllCategories(
-      {required ChannelApi that,
-      required String key,
-      required bool forceRefresh});
+  Future<List<ChannelCategoryInfo>> crateBridgeChannelApiGetAllCategories({
+    required ChannelApi that,
+    required String key,
+    required bool forceRefresh,
+  });
 
-  Future<ChannelAppDetailInfo> crateBridgeChannelApiGetAppDetail(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required bool forceRefresh});
+  Future<ChannelAppDetailInfo> crateBridgeChannelApiGetAppDetail({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  });
 
-  Future<ChannelAppInfo> crateBridgeChannelApiGetAppInfo(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required bool forceRefresh});
+  Future<ChannelAppInfo> crateBridgeChannelApiGetAppInfo({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  });
 
-  Future<ChannelConfigInfo?> crateBridgeChannelApiGetConfig(
-      {required ChannelApi that,
-      required String key,
-      required bool forceRefresh});
+  Future<ChannelConfigInfo?> crateBridgeChannelApiGetConfig({
+    required ChannelApi that,
+    required String key,
+    required bool forceRefresh,
+  });
 
-  Future<ChannelPackInfo> crateBridgeChannelApiImportPack(
-      {required ChannelApi that, required String path});
+  Future<ChannelPackInfo> crateBridgeChannelApiImportPack({
+    required ChannelApi that,
+    required String path,
+  });
 
-  Future<ChannelApi> crateBridgeChannelApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<ChannelApi> crateBridgeChannelApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
   Future<LibraryApi> crateBridgeChannelApiLibrary({required ChannelApi that});
 
-  Future<List<ChannelEntry>> crateBridgeChannelApiList(
-      {required ChannelApi that});
+  Future<List<ChannelEntry>> crateBridgeChannelApiList({
+    required ChannelApi that,
+  });
 
-  Future<List<ChannelAppInfo>> crateBridgeChannelApiListApps(
-      {required ChannelApi that,
-      required String key,
-      required bool forceRefresh});
+  Future<List<ChannelAppInfo>> crateBridgeChannelApiListApps({
+    required ChannelApi that,
+    required String key,
+    required bool forceRefresh,
+  });
 
-  Future<bool> crateBridgeChannelApiRefresh(
-      {required ChannelApi that, required String key});
+  Future<bool> crateBridgeChannelApiRefresh({
+    required ChannelApi that,
+    required String key,
+  });
 
-  Future<ChannelEntry> crateBridgeChannelApiRegister(
-      {required ChannelApi that, required ChannelRegistration registration});
+  Future<ChannelEntry> crateBridgeChannelApiRegister({
+    required ChannelApi that,
+    required ChannelRegistration registration,
+  });
 
-  Future<void> crateBridgeChannelApiRemoveApp(
-      {required ChannelApi that, required String key, required String appId});
+  Future<void> crateBridgeChannelApiRemoveApp({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  });
 
-  Future<bool> crateBridgeChannelApiRemovePack(
-      {required ChannelApi that, required String key});
+  Future<bool> crateBridgeChannelApiRemovePack({
+    required ChannelApi that,
+    required String key,
+  });
 
-  Future<List<ScriptBuild>> crateBridgeChannelApiScriptBuildHistory(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required String env,
-      required String version});
+  Future<List<ScriptBuild>> crateBridgeChannelApiScriptBuildHistory({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+  });
 
-  Future<void> crateBridgeChannelApiScriptDetailAction(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required String jscall});
+  Future<void> crateBridgeChannelApiScriptDetailAction({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required String jscall,
+  });
 
-  Future<List<ChannelDetailAction>> crateBridgeChannelApiScriptDetailMenu(
-      {required ChannelApi that, required String key, required String appId});
+  Future<List<ChannelDetailAction>> crateBridgeChannelApiScriptDetailMenu({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  });
 
-  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptGetAppDetail(
-      {required ChannelApi that, required String key, required String appId});
+  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptGetAppDetail({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  });
 
-  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptSwitchVersion(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required String env,
-      required String version,
-      String? buildJson});
+  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptSwitchVersion({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+    String? buildJson,
+  });
 
-  Future<ScriptVersionOptions?> crateBridgeChannelApiScriptVersionOptions(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      String? env,
-      String? currentVersion});
+  Future<ScriptVersionOptions?> crateBridgeChannelApiScriptVersionOptions({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    String? env,
+    String? currentVersion,
+  });
 
-  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearch(
-      {required ChannelApi that,
-      required String key,
-      required String keyword,
-      required bool forceRefresh});
+  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearch({
+    required ChannelApi that,
+    required String key,
+    required String keyword,
+    required bool forceRefresh,
+  });
 
-  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearchByCategory(
-      {required ChannelApi that,
-      required String key,
-      required String categoryId,
-      required bool forceRefresh});
+  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearchByCategory({
+    required ChannelApi that,
+    required String key,
+    required String categoryId,
+    required bool forceRefresh,
+  });
 
-  Future<void> crateBridgeChannelApiSetFdroidSources(
-      {required ChannelApi that, required List<String> sources});
+  Future<void> crateBridgeChannelApiSetFdroidSources({
+    required ChannelApi that,
+    required List<String> sources,
+  });
 
-  Future<void> crateBridgeChannelApiSetGithubToken(
-      {required ChannelApi that, String? token});
+  Future<void> crateBridgeChannelApiSetGithubToken({
+    required ChannelApi that,
+    String? token,
+  });
 
-  Future<void> crateBridgeChannelApiUnregister(
-      {required ChannelApi that, required String key});
+  Future<void> crateBridgeChannelApiUnregister({
+    required ChannelApi that,
+    required String key,
+  });
 
-  Future<ConfigOpResultDto> crateBridgeConfigApiClear(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required String source});
+  Future<ConfigOpResultDto> crateBridgeConfigApiClear({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required String source,
+  });
 
-  Stream<ConfigChangeDto> crateBridgeConfigApiConfigEventsStream(
-      {required ConfigApi that});
+  Stream<ConfigChangeDto> crateBridgeConfigApiConfigEventsStream({
+    required ConfigApi that,
+  });
 
-  Future<ConfigMigrationStateDto> crateBridgeConfigApiEnsureMigrated(
-      {required ConfigApi that});
+  Future<ConfigMigrationStateDto> crateBridgeConfigApiEnsureMigrated({
+    required ConfigApi that,
+  });
 
   Future<ConfigExportDto> crateBridgeConfigApiExport({required ConfigApi that});
 
-  Future<String> crateBridgeConfigApiGet(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required bool masked});
+  Future<String> crateBridgeConfigApiGet({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required bool masked,
+  });
 
-  Future<ConfigImportReportDto> crateBridgeConfigApiImport(
-      {required ConfigApi that,
-      required List<ConfigImportEntryDto> entries,
-      required String source});
+  Future<ConfigImportReportDto> crateBridgeConfigApiImport({
+    required ConfigApi that,
+    required List<ConfigImportEntryDto> entries,
+    required String source,
+  });
 
   Future<ConfigApi> crateBridgeConfigApiInit();
 
-  Future<List<ConfigEntryDto>> crateBridgeConfigApiList(
-      {required ConfigApi that, String? module});
+  Future<List<ConfigEntryDto>> crateBridgeConfigApiList({
+    required ConfigApi that,
+    String? module,
+  });
 
-  Future<String?> crateBridgeConfigApiMetaGet(
-      {required ConfigApi that, required String key});
+  Future<String?> crateBridgeConfigApiMetaGet({
+    required ConfigApi that,
+    required String key,
+  });
 
-  Future<void> crateBridgeConfigApiMetaSet(
-      {required ConfigApi that,
-      required String key,
-      required String valueJson});
+  Future<void> crateBridgeConfigApiMetaSet({
+    required ConfigApi that,
+    required String key,
+    required String valueJson,
+  });
 
-  Future<ConfigOpResultDto> crateBridgeConfigApiReset(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required String source});
+  Future<ConfigOpResultDto> crateBridgeConfigApiReset({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required String source,
+  });
 
-  Future<ConfigOpResultDto> crateBridgeConfigApiSet(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required String valueJson,
-      required String source});
+  Future<ConfigOpResultDto> crateBridgeConfigApiSet({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required String valueJson,
+    required String source,
+  });
 
-  Future<ConfigSnapshotDto?> crateBridgeConfigApiSnapshot(
-      {required ConfigApi that, required String module, required String key});
+  Future<ConfigSnapshotDto?> crateBridgeConfigApiSnapshot({
+    required ConfigApi that,
+    required String module,
+    required String key,
+  });
 
-  Future<List<ConfigSnapshotDto>> crateBridgeConfigApiSnapshots(
-      {required ConfigApi that, String? module});
+  Future<List<ConfigSnapshotDto>> crateBridgeConfigApiSnapshots({
+    required ConfigApi that,
+    String? module,
+  });
 
-  Future<ConfigVerifyReportDto> crateBridgeConfigApiVerify(
-      {required ConfigApi that, required List<ConfigVerifyEntryDto> entries});
+  Future<ConfigVerifyReportDto> crateBridgeConfigApiVerify({
+    required ConfigApi that,
+    required List<ConfigVerifyEntryDto> entries,
+  });
 
-  Stream<ConfigChangeDto> crateBridgeConfigApiWatch(
-      {required ConfigApi that, required String module, String? key});
+  Stream<ConfigChangeDto> crateBridgeConfigApiWatch({
+    required ConfigApi that,
+    required String module,
+    String? key,
+  });
 
-  Future<CoreWritesMarkerDto> crateBridgeCoreApiArmCoreWrite(
-      {required CoreApi that, required String domain});
+  Future<CoreWritesMarkerDto> crateBridgeCoreApiArmCoreWrite({
+    required CoreApi that,
+    required String domain,
+  });
 
-  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWriteMarker(
-      {required CoreApi that, required String domain});
+  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWriteMarker({
+    required CoreApi that,
+    required String domain,
+  });
 
-  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWrites(
-      {required CoreApi that, required String domain});
+  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWrites({
+    required CoreApi that,
+    required String domain,
+  });
 
-  Future<BigInt> crateBridgeCoreApiExportSnapshot(
-      {required CoreApi that, required String path});
+  Future<BigInt> crateBridgeCoreApiExportSnapshot({
+    required CoreApi that,
+    required String path,
+  });
 
-  Future<InstallRulesDto> crateBridgeCoreApiGetInstallRules(
-      {required CoreApi that});
+  Future<InstallRulesDto> crateBridgeCoreApiGetInstallRules({
+    required CoreApi that,
+  });
 
-  Future<UpdateRulesDto> crateBridgeCoreApiGetUpdateRules(
-      {required CoreApi that});
+  Future<UpdateRulesDto> crateBridgeCoreApiGetUpdateRules({
+    required CoreApi that,
+  });
 
-  Future<BigInt> crateBridgeCoreApiImportFile(
-      {required CoreApi that, required String pathOrFd});
+  Future<BigInt> crateBridgeCoreApiImportFile({
+    required CoreApi that,
+    required String pathOrFd,
+  });
 
-  Future<int> crateBridgeCoreApiImportMigrationFile(
-      {required CoreApi that, required String kind, required String path});
+  Future<int> crateBridgeCoreApiImportMigrationFile({
+    required CoreApi that,
+    required String kind,
+    required String path,
+  });
 
-  Future<int> crateBridgeCoreApiImportSnapshot(
-      {required CoreApi that, required String path});
+  Future<int> crateBridgeCoreApiImportSnapshot({
+    required CoreApi that,
+    required String path,
+  });
 
-  Future<CoreApi> crateBridgeCoreApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<CoreApi> crateBridgeCoreApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
-  Future<InventoryStatusDto> crateBridgeCoreApiInventoryStatus(
-      {required CoreApi that});
+  Future<InventoryStatusDto> crateBridgeCoreApiInventoryStatus({
+    required CoreApi that,
+  });
 
-  Future<CoreInitResult> crateBridgeCoreApiMigratePaths(
-      {required CoreApi that});
+  Future<CoreInitResult> crateBridgeCoreApiMigratePaths({
+    required CoreApi that,
+  });
 
-  Future<InventoryPushResultDto> crateBridgeCoreApiPushInventory(
-      {required CoreApi that, required InventorySnapshotDto snapshot});
+  Future<InventoryPushResultDto> crateBridgeCoreApiPushInventory({
+    required CoreApi that,
+    required InventorySnapshotDto snapshot,
+  });
 
-  Future<void> crateBridgeCoreApiPushPlatformFacts(
-      {required CoreApi that, required PlatformFactsDto facts});
+  Future<void> crateBridgeCoreApiPushPlatformFacts({
+    required CoreApi that,
+    required PlatformFactsDto facts,
+  });
 
-  Future<ResyncReportDto> crateBridgeCoreApiResyncDownloads(
-      {required CoreApi that, required bool apply, String? floorDbPath});
+  Future<ResyncReportDto> crateBridgeCoreApiResyncDownloads({
+    required CoreApi that,
+    required bool apply,
+    String? floorDbPath,
+  });
 
-  Future<void> crateBridgeCoreApiSetInstallRules(
-      {required CoreApi that, required InstallRulesDto rules});
+  Future<void> crateBridgeCoreApiSetInstallRules({
+    required CoreApi that,
+    required InstallRulesDto rules,
+  });
 
-  Future<void> crateBridgeCoreApiSetUpdateRules(
-      {required CoreApi that, required UpdateRulesDto rules});
+  Future<void> crateBridgeCoreApiSetUpdateRules({
+    required CoreApi that,
+    required UpdateRulesDto rules,
+  });
 
   Future<List<String>> crateBridgeCoreApiTakeEvents({required CoreApi that});
 
-  Future<void> crateBridgeDownloadApiCancel(
-      {required DownloadApi that, required String moduleTaskId});
+  Future<void> crateBridgeDownloadApiCancel({
+    required DownloadApi that,
+    required String moduleTaskId,
+  });
 
-  Future<DownloadTaskDto?> crateBridgeDownloadApiGet(
-      {required DownloadApi that, required String moduleTaskId});
+  Future<DownloadTaskDto?> crateBridgeDownloadApiGet({
+    required DownloadApi that,
+    required String moduleTaskId,
+  });
 
-  Future<DownloadImportReportDto> crateBridgeDownloadApiImportLegacy(
-      {required DownloadApi that,
-      required String floorDbPath,
-      required String moduleDbPath});
+  Future<DownloadImportReportDto> crateBridgeDownloadApiImportLegacy({
+    required DownloadApi that,
+    required String floorDbPath,
+    required String moduleDbPath,
+  });
 
-  Future<DownloadApi> crateBridgeDownloadApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<DownloadApi> crateBridgeDownloadApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
-  Future<List<DownloadTaskDto>> crateBridgeDownloadApiList(
-      {required DownloadApi that});
+  Future<List<DownloadTaskDto>> crateBridgeDownloadApiList({
+    required DownloadApi that,
+  });
 
-  Future<void> crateBridgeDownloadApiPause(
-      {required DownloadApi that, required String moduleTaskId});
+  Future<void> crateBridgeDownloadApiPause({
+    required DownloadApi that,
+    required String moduleTaskId,
+  });
 
-  Future<void> crateBridgeDownloadApiRemove(
-      {required DownloadApi that, required String moduleTaskId});
+  Future<void> crateBridgeDownloadApiRemove({
+    required DownloadApi that,
+    required String moduleTaskId,
+  });
 
-  Future<void> crateBridgeDownloadApiRestart(
-      {required DownloadApi that, required String moduleTaskId});
+  Future<void> crateBridgeDownloadApiRestart({
+    required DownloadApi that,
+    required String moduleTaskId,
+  });
 
-  Future<void> crateBridgeDownloadApiResume(
-      {required DownloadApi that, required String moduleTaskId});
+  Future<void> crateBridgeDownloadApiResume({
+    required DownloadApi that,
+    required String moduleTaskId,
+  });
 
-  Future<void> crateBridgeDownloadApiRetry(
-      {required DownloadApi that, required String moduleTaskId});
+  Future<void> crateBridgeDownloadApiRetry({
+    required DownloadApi that,
+    required String moduleTaskId,
+  });
 
-  Future<PlatformInt64> crateBridgeDownloadApiStart(
-      {required DownloadApi that, required DownloadStartRequest request});
+  Future<PlatformInt64> crateBridgeDownloadApiStart({
+    required DownloadApi that,
+    required DownloadStartRequest request,
+  });
 
-  Stream<DownloadTaskDto> crateBridgeDownloadApiWatchAll(
-      {required DownloadApi that});
+  Stream<DownloadTaskDto> crateBridgeDownloadApiWatchAll({
+    required DownloadApi that,
+  });
 
-  Future<void> crateBridgeEventBridgeBroadcast(
-      {required EventBridge that,
-      required String kind,
-      required List<int> data});
+  Future<void> crateBridgeEventBridgeBroadcast({
+    required EventBridge that,
+    required String kind,
+    required List<int> data,
+  });
 
-  Stream<ModuleEvent> crateBridgeEventBridgeEventsStream(
-      {required EventBridge that});
+  Stream<ModuleEvent> crateBridgeEventBridgeEventsStream({
+    required EventBridge that,
+  });
 
   Future<EventBridge> crateBridgeEventBridgeNew();
 
@@ -617,136 +830,174 @@ abstract class RustLibApi extends BaseApi {
 
   Future<Flags> crateBridgeFlagsApiReset({required FlagsApi that});
 
-  Future<Flags> crateBridgeFlagsApiSet(
-      {required FlagsApi that, required FlagsPatch patch});
+  Future<Flags> crateBridgeFlagsApiSet({
+    required FlagsApi that,
+    required FlagsPatch patch,
+  });
 
-  Future<List<ModuleInfo>> crateBridgeHostInspectorLoadedModules(
-      {required HostInspector that});
+  Future<List<ModuleInfo>> crateBridgeHostInspectorLoadedModules({
+    required HostInspector that,
+  });
 
   Future<HostInspector> crateBridgeHostInspectorNew();
 
-  Future<void> crateBridgeHostInspectorResetBridges(
-      {required HostInspector that});
+  Future<void> crateBridgeHostInspectorResetBridges({
+    required HostInspector that,
+  });
 
-  Future<InstallRecordDto?> crateBridgeInstallApiGet(
-      {required InstallApi that, required String moduleTaskId});
+  Future<InstallRecordDto?> crateBridgeInstallApiGet({
+    required InstallApi that,
+    required String moduleTaskId,
+  });
 
-  Future<InstallApi> crateBridgeInstallApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<InstallApi> crateBridgeInstallApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
-  Future<InstallStartDto> crateBridgeInstallApiInstall(
-      {required InstallApi that, required String moduleTaskId});
+  Future<InstallStartDto> crateBridgeInstallApiInstall({
+    required InstallApi that,
+    required String moduleTaskId,
+  });
 
-  Future<List<InstallStartDto>> crateBridgeInstallApiPendingRequests(
-      {required InstallApi that});
+  Future<List<InstallStartDto>> crateBridgeInstallApiPendingRequests({
+    required InstallApi that,
+  });
 
-  Future<InstallResultAckDto> crateBridgeInstallApiReportResult(
-      {required InstallApi that, required InstallReportDto report});
+  Future<InstallResultAckDto> crateBridgeInstallApiReportResult({
+    required InstallApi that,
+    required InstallReportDto report,
+  });
 
-  Future<List<String>> crateBridgeInstallApiTakeEvents(
-      {required InstallApi that});
+  Future<List<String>> crateBridgeInstallApiTakeEvents({
+    required InstallApi that,
+  });
 
-  Future<Uint8List> crateBridgeInstanceHandleCall(
-      {required InstanceHandle that,
-      required String method,
-      required List<int> payload});
+  Future<Uint8List> crateBridgeInstanceHandleCall({
+    required InstanceHandle that,
+    required String method,
+    required List<int> payload,
+  });
 
   Future<void> crateBridgeInstanceHandleDispose({required InstanceHandle that});
 
-  Future<String> crateBridgeInstanceHandleInstanceId(
-      {required InstanceHandle that});
+  Future<String> crateBridgeInstanceHandleInstanceId({
+    required InstanceHandle that,
+  });
 
-  Future<AddedAppEntry> crateBridgeLibraryApiAdd(
-      {required LibraryApi that,
-      required String channel,
-      required ChannelAppInfo app,
-      PlatformInt64? sortOrder});
+  Future<AddedAppEntry> crateBridgeLibraryApiAdd({
+    required LibraryApi that,
+    required String channel,
+    required ChannelAppInfo app,
+    PlatformInt64? sortOrder,
+  });
 
-  Future<AddedAppEntry> crateBridgeLibraryApiAddMembership(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      PlatformInt64? sortOrder});
+  Future<AddedAppEntry> crateBridgeLibraryApiAddMembership({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  });
 
-  Future<void> crateBridgeLibraryApiAddTag(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required String tag});
+  Future<void> crateBridgeLibraryApiAddTag({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
-  Future<PlatformInt64> crateBridgeLibraryApiClearAll(
-      {required LibraryApi that});
+  Future<PlatformInt64> crateBridgeLibraryApiClearAll({
+    required LibraryApi that,
+  });
 
-  Future<PlatformInt64> crateBridgeLibraryApiClearChannel(
-      {required LibraryApi that, required String channel});
+  Future<PlatformInt64> crateBridgeLibraryApiClearChannel({
+    required LibraryApi that,
+    required String channel,
+  });
 
-  Future<PlatformInt64> crateBridgeLibraryApiCountChannel(
-      {required LibraryApi that, required String channel});
+  Future<PlatformInt64> crateBridgeLibraryApiCountChannel({
+    required LibraryApi that,
+    required String channel,
+  });
 
-  Future<AddedAppEntry?> crateBridgeLibraryApiGet(
-      {required LibraryApi that,
-      required String channel,
-      required String appId});
+  Future<AddedAppEntry?> crateBridgeLibraryApiGet({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<bool> crateBridgeLibraryApiIsAdded(
-      {required LibraryApi that,
-      required String channel,
-      required String appId});
+  Future<bool> crateBridgeLibraryApiIsAdded({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<List<AddedAppEntry>> crateBridgeLibraryApiList(
-      {required LibraryApi that});
+  Future<List<AddedAppEntry>> crateBridgeLibraryApiList({
+    required LibraryApi that,
+  });
 
-  Future<List<AddedAppEntry>> crateBridgeLibraryApiListChannel(
-      {required LibraryApi that, required String channel});
+  Future<List<AddedAppEntry>> crateBridgeLibraryApiListChannel({
+    required LibraryApi that,
+    required String channel,
+  });
 
-  Future<LibraryPage> crateBridgeLibraryApiPage(
-      {required LibraryApi that,
-      required PlatformInt64 offset,
-      required PlatformInt64 limit});
+  Future<LibraryPage> crateBridgeLibraryApiPage({
+    required LibraryApi that,
+    required PlatformInt64 offset,
+    required PlatformInt64 limit,
+  });
 
-  Future<bool> crateBridgeLibraryApiRemove(
-      {required LibraryApi that,
-      required String channel,
-      required String appId});
+  Future<bool> crateBridgeLibraryApiRemove({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<void> crateBridgeLibraryApiRemoveTag(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required String tag});
+  Future<void> crateBridgeLibraryApiRemoveTag({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
-  Future<RepairReport> crateBridgeLibraryApiRepairMissingMetadata(
-      {required LibraryApi that});
+  Future<RepairReport> crateBridgeLibraryApiRepairMissingMetadata({
+    required LibraryApi that,
+  });
 
-  Future<void> crateBridgeLibraryApiSetOrder(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required PlatformInt64 sortOrder});
+  Future<void> crateBridgeLibraryApiSetOrder({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  });
 
-  Future<void> crateBridgeLibraryApiSetTags(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required List<String> tags});
+  Future<void> crateBridgeLibraryApiSetTags({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  });
 
-  Future<List<String>> crateBridgeLibraryApiTags(
-      {required LibraryApi that,
-      required String channel,
-      required String appId});
+  Future<List<String>> crateBridgeLibraryApiTags({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  });
 
-  Future<List<TagGroup>> crateBridgeLibraryApiTagsIndex(
-      {required LibraryApi that});
+  Future<List<TagGroup>> crateBridgeLibraryApiTagsIndex({
+    required LibraryApi that,
+  });
 
-  Future<bool> crateBridgeLibraryApiToggle(
-      {required LibraryApi that,
-      required String channel,
-      required ChannelAppInfo app});
+  Future<bool> crateBridgeLibraryApiToggle({
+    required LibraryApi that,
+    required String channel,
+    required ChannelAppInfo app,
+  });
 
-  Future<PlatformInt64> crateBridgeLibraryApiTotalCount(
-      {required LibraryApi that});
+  Future<PlatformInt64> crateBridgeLibraryApiTotalCount({
+    required LibraryApi that,
+  });
 
   Stream<LogMessage> crateBridgeLogBridgeLogsStream({required LogBridge that});
 
@@ -754,83 +1005,114 @@ abstract class RustLibApi extends BaseApi {
 
   BigInt crateBridgeModuleHandleAutoAccessorGetId({required ModuleHandle that});
 
-  void crateBridgeModuleHandleAutoAccessorSetId(
-      {required ModuleHandle that, required BigInt id});
+  void crateBridgeModuleHandleAutoAccessorSetId({
+    required ModuleHandle that,
+    required BigInt id,
+  });
 
-  Future<Uint8List> crateBridgeModuleHandleCallEnvelope(
-      {required ModuleHandle that, required List<int> requestBytes});
+  Future<Uint8List> crateBridgeModuleHandleCallEnvelope({
+    required ModuleHandle that,
+    required List<int> requestBytes,
+  });
 
-  Future<Uint8List> crateBridgeModuleHandleCallEnvelopeTimed(
-      {required ModuleHandle that,
-      required List<int> requestBytes,
-      required BigInt timeoutMs});
+  Future<Uint8List> crateBridgeModuleHandleCallEnvelopeTimed({
+    required ModuleHandle that,
+    required List<int> requestBytes,
+    required BigInt timeoutMs,
+  });
 
-  Future<Uint8List> crateBridgeModuleHandleCallStatic(
-      {required ModuleHandle that,
-      required String method,
-      required List<int> payload});
+  Future<Uint8List> crateBridgeModuleHandleCallStatic({
+    required ModuleHandle that,
+    required String method,
+    required List<int> payload,
+  });
 
-  Future<void> crateBridgeModuleHandleCancelCall(
-      {required ModuleHandle that, required String requestId});
+  Future<void> crateBridgeModuleHandleCancelCall({
+    required ModuleHandle that,
+    required String requestId,
+  });
 
-  Future<InstanceHandle> crateBridgeModuleHandleCreateInstance(
-      {required ModuleHandle that, required List<int> config});
+  Future<InstanceHandle> crateBridgeModuleHandleCreateInstance({
+    required ModuleHandle that,
+    required List<int> config,
+  });
 
   Future<void> crateBridgeModuleHandleDispose({required ModuleHandle that});
 
   Future<bool> crateBridgeModuleHandleIsLoaded({required ModuleHandle that});
 
-  Future<ModuleHandle> crateBridgeModuleHandleLoad(
-      {required String moduleName});
+  Future<ModuleHandle> crateBridgeModuleHandleLoad({
+    required String moduleName,
+  });
 
-  Future<ModuleHandle> crateBridgeModuleHandleMountFromSo(
-      {required String soPath});
+  Future<ModuleHandle> crateBridgeModuleHandleMountFromSo({
+    required String soPath,
+  });
 
-  Future<void> crateBridgeScriptApiAddApp(
-      {required ScriptApi that,
-      required String key,
-      required ChannelAppInfo app});
+  Future<void> crateBridgeScriptApiAddApp({
+    required ScriptApi that,
+    required String key,
+    required ChannelAppInfo app,
+  });
 
-  Future<String> crateBridgeScriptApiEnv(
-      {required ScriptApi that, required String key});
+  Future<String> crateBridgeScriptApiEnv({
+    required ScriptApi that,
+    required String key,
+  });
 
-  Future<ScriptPackInfo> crateBridgeScriptApiImport(
-      {required ScriptApi that,
-      required List<int> packZipBytes,
-      String? expectedKey});
+  Future<ScriptPackInfo> crateBridgeScriptApiImport({
+    required ScriptApi that,
+    required List<int> packZipBytes,
+    String? expectedKey,
+  });
 
-  Future<ScriptApi> crateBridgeScriptApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<ScriptApi> crateBridgeScriptApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
-  Future<List<ScriptPackInfo>> crateBridgeScriptApiList(
-      {required ScriptApi that});
+  Future<List<ScriptPackInfo>> crateBridgeScriptApiList({
+    required ScriptApi that,
+  });
 
-  Future<ScriptPackInfo> crateBridgeScriptApiRefresh(
-      {required ScriptApi that, required String key});
+  Future<ScriptPackInfo> crateBridgeScriptApiRefresh({
+    required ScriptApi that,
+    required String key,
+  });
 
-  Future<void> crateBridgeScriptApiReleaseDetail(
-      {required ScriptApi that, required String key, required String appId});
+  Future<void> crateBridgeScriptApiReleaseDetail({
+    required ScriptApi that,
+    required String key,
+    required String appId,
+  });
 
-  Future<void> crateBridgeScriptApiRemove(
-      {required ScriptApi that, required String key});
+  Future<void> crateBridgeScriptApiRemove({
+    required ScriptApi that,
+    required String key,
+  });
 
-  Future<void> crateBridgeScriptApiSetConfig(
-      {required ScriptApi that,
-      required String key,
-      required Map<String, String> config});
+  Future<void> crateBridgeScriptApiSetConfig({
+    required ScriptApi that,
+    required String key,
+    required Map<String, String> config,
+  });
 
-  Future<void> crateBridgeScriptApiSetEnv(
-      {required ScriptApi that,
-      required String key,
-      required Map<String, String> env});
+  Future<void> crateBridgeScriptApiSetEnv({
+    required ScriptApi that,
+    required String key,
+    required Map<String, String> env,
+  });
 
-  Future<String> crateBridgeScriptApiStoredApps(
-      {required ScriptApi that, required String key});
+  Future<String> crateBridgeScriptApiStoredApps({
+    required ScriptApi that,
+    required String key,
+  });
 
-  Future<void> crateBridgeTaskBridgeCancel(
-      {required TaskBridge that, required String taskId});
+  Future<void> crateBridgeTaskBridgeCancel({
+    required TaskBridge that,
+    required String taskId,
+  });
 
   Future<TaskBridge> crateBridgeTaskBridgeDefault();
 
@@ -838,112 +1120,132 @@ abstract class RustLibApi extends BaseApi {
 
   Future<int> crateBridgeTaskBridgeRunningCount({required TaskBridge that});
 
-  Future<String> crateBridgeTaskBridgeStart(
-      {required TaskBridge that,
-      required String module,
-      BigInt? instance,
-      required String method,
-      required List<int> payload});
+  Future<String> crateBridgeTaskBridgeStart({
+    required TaskBridge that,
+    required String module,
+    BigInt? instance,
+    required String method,
+    required List<int> payload,
+  });
 
-  Stream<TaskEvent> crateBridgeTaskBridgeWatch(
-      {required TaskBridge that, required String taskId});
+  Stream<TaskEvent> crateBridgeTaskBridgeWatch({
+    required TaskBridge that,
+    required String taskId,
+  });
 
   Future<UiApi> crateBridgeUiApiDefault();
 
   Future<UiApi> crateBridgeUiApiNew();
 
-  Future<void> crateBridgeUiApiRespond(
-      {required UiApi that,
-      required String requestId,
-      required String payloadJson});
+  Future<void> crateBridgeUiApiRespond({
+    required UiApi that,
+    required String requestId,
+    required String payloadJson,
+  });
 
   Future<bool> crateBridgeUpdateApiCacheValid({required UpdateApi that});
 
-  Future<CachedUpdateStateDto> crateBridgeUpdateApiCachedState(
-      {required UpdateApi that});
+  Future<CachedUpdateStateDto> crateBridgeUpdateApiCachedState({
+    required UpdateApi that,
+  });
 
-  Future<UpdateReport> crateBridgeUpdateApiCheck(
-      {required UpdateApi that, required bool force});
+  Future<UpdateReport> crateBridgeUpdateApiCheck({
+    required UpdateApi that,
+    required bool force,
+  });
 
-  Future<String?> crateBridgeUpdateApiCheckApp(
-      {required UpdateApi that, required String appId, String? channelCode});
+  Future<String?> crateBridgeUpdateApiCheckApp({
+    required UpdateApi that,
+    required String appId,
+    String? channelCode,
+  });
 
-  Stream<UpdateProgressDto> crateBridgeUpdateApiCheckWithProgress(
-      {required UpdateApi that, required bool force});
+  Stream<UpdateProgressDto> crateBridgeUpdateApiCheckWithProgress({
+    required UpdateApi that,
+    required bool force,
+  });
 
-  Future<void> crateBridgeUpdateApiClearPreferredApk(
-      {required UpdateApi that,
-      required String channelCode,
-      required String appId});
+  Future<void> crateBridgeUpdateApiClearPreferredApk({
+    required UpdateApi that,
+    required String channelCode,
+    required String appId,
+  });
 
   Future<PlatformInt64> crateBridgeUpdateApiCount({required UpdateApi that});
 
-  Future<bool> crateBridgeUpdateApiHasUpdate(
-      {required UpdateApi that, required String appId});
+  Future<bool> crateBridgeUpdateApiHasUpdate({
+    required UpdateApi that,
+    required String appId,
+  });
 
-  Future<UpdateApi> crateBridgeUpdateApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir});
+  Future<UpdateApi> crateBridgeUpdateApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  });
 
   Future<String> crateBridgeUpdateApiList({required UpdateApi that});
 
-  Future<bool> crateBridgeUpdateApiMarkUpdated(
-      {required UpdateApi that, required String appId});
+  Future<bool> crateBridgeUpdateApiMarkUpdated({
+    required UpdateApi that,
+    required String appId,
+  });
 
-  Future<String?> crateBridgeUpdateApiPreferredApkName(
-      {required UpdateApi that,
-      required String channelCode,
-      required String appId});
+  Future<String?> crateBridgeUpdateApiPreferredApkName({
+    required UpdateApi that,
+    required String channelCode,
+    required String appId,
+  });
 
   Future<UpdateReport> crateBridgeUpdateApiRun({required UpdateApi that});
 
-  Future<void> crateBridgeUpdateApiSetPreferredApk(
-      {required UpdateApi that,
-      required String channelCode,
-      required String appId,
-      required String fileName});
+  Future<void> crateBridgeUpdateApiSetPreferredApk({
+    required UpdateApi that,
+    required String channelCode,
+    required String appId,
+    required String fileName,
+  });
 
   Future<void> crateBridgeInstallHostPanicHook();
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_AddedAppsApi;
+  get rust_arc_increment_strong_count_AddedAppsApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_AddedAppsApi;
+  get rust_arc_decrement_strong_count_AddedAppsApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_AddedAppsApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_AgentStoreApi;
+  get rust_arc_increment_strong_count_AgentStoreApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_AgentStoreApi;
+  get rust_arc_decrement_strong_count_AgentStoreApi;
 
   CrossPlatformFinalizerArg
-      get rust_arc_decrement_strong_count_AgentStoreApiPtr;
+  get rust_arc_decrement_strong_count_AgentStoreApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_CatalogApi;
+  get rust_arc_increment_strong_count_CatalogApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_CatalogApi;
+  get rust_arc_decrement_strong_count_CatalogApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_CatalogApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ChannelApi;
+  get rust_arc_increment_strong_count_ChannelApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ChannelApi;
+  get rust_arc_decrement_strong_count_ChannelApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_ChannelApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ConfigApi;
+  get rust_arc_increment_strong_count_ConfigApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ConfigApi;
+  get rust_arc_decrement_strong_count_ConfigApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_ConfigApiPtr;
 
@@ -954,92 +1256,92 @@ abstract class RustLibApi extends BaseApi {
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_CoreApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_DownloadApi;
+  get rust_arc_increment_strong_count_DownloadApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_DownloadApi;
+  get rust_arc_decrement_strong_count_DownloadApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_DownloadApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_EventBridge;
+  get rust_arc_increment_strong_count_EventBridge;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_EventBridge;
+  get rust_arc_decrement_strong_count_EventBridge;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_EventBridgePtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_FlagsApi;
+  get rust_arc_increment_strong_count_FlagsApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_FlagsApi;
+  get rust_arc_decrement_strong_count_FlagsApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_FlagsApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_HostInspector;
+  get rust_arc_increment_strong_count_HostInspector;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_HostInspector;
+  get rust_arc_decrement_strong_count_HostInspector;
 
   CrossPlatformFinalizerArg
-      get rust_arc_decrement_strong_count_HostInspectorPtr;
+  get rust_arc_decrement_strong_count_HostInspectorPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_InstallApi;
+  get rust_arc_increment_strong_count_InstallApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_InstallApi;
+  get rust_arc_decrement_strong_count_InstallApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_InstallApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_InstanceHandle;
+  get rust_arc_increment_strong_count_InstanceHandle;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_InstanceHandle;
+  get rust_arc_decrement_strong_count_InstanceHandle;
 
   CrossPlatformFinalizerArg
-      get rust_arc_decrement_strong_count_InstanceHandlePtr;
+  get rust_arc_decrement_strong_count_InstanceHandlePtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_LibraryApi;
+  get rust_arc_increment_strong_count_LibraryApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_LibraryApi;
+  get rust_arc_decrement_strong_count_LibraryApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_LibraryApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_LogBridge;
+  get rust_arc_increment_strong_count_LogBridge;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_LogBridge;
+  get rust_arc_decrement_strong_count_LogBridge;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_LogBridgePtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ModuleHandle;
+  get rust_arc_increment_strong_count_ModuleHandle;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ModuleHandle;
+  get rust_arc_decrement_strong_count_ModuleHandle;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_ModuleHandlePtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ScriptApi;
+  get rust_arc_increment_strong_count_ScriptApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ScriptApi;
+  get rust_arc_decrement_strong_count_ScriptApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_ScriptApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_TaskBridge;
+  get rust_arc_increment_strong_count_TaskBridge;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_TaskBridge;
+  get rust_arc_decrement_strong_count_TaskBridge;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_TaskBridgePtr;
 
@@ -1050,10 +1352,10 @@ abstract class RustLibApi extends BaseApi {
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_UiApiPtr;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_UpdateApi;
+  get rust_arc_increment_strong_count_UpdateApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_UpdateApi;
+  get rust_arc_decrement_strong_count_UpdateApi;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_UpdateApiPtr;
 }
@@ -1067,62 +1369,80 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  Future<AddedAppEntry> crateBridgeAddedAppsApiAdd(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      PlatformInt64? sortOrder}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_opt_box_autoadd_i_64(sortOrder, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 1, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<AddedAppEntry> crateBridgeAddedAppsApiAdd({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_opt_box_autoadd_i_64(sortOrder, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiAddConstMeta,
+        argValues: [that, channel, appId, sortOrder],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiAddConstMeta,
-      argValues: [that, channel, appId, sortOrder],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiAddConstMeta => const TaskConstMeta(
-        debugName: "AddedAppsApi_add",
-        argNames: ["that", "channel", "appId", "sortOrder"],
-      );
+    debugName: "AddedAppsApi_add",
+    argNames: ["that", "channel", "appId", "sortOrder"],
+  );
 
   @override
-  Future<void> crateBridgeAddedAppsApiAddTag(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required String tag}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(tag, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 2, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAddedAppsApiAddTag({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(tag, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiAddTagConstMeta,
+        argValues: [that, channel, appId, tag],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiAddTagConstMeta,
-      argValues: [that, channel, appId, tag],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiAddTagConstMeta =>
@@ -1133,22 +1453,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<int> crateBridgeAddedAppsApiClearAll({required AddedAppsApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 3, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_32,
-        decodeErrorData: sse_decode_String,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiClearAllConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiClearAllConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiClearAllConstMeta =>
@@ -1158,25 +1486,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<int> crateBridgeAddedAppsApiClearChannel(
-      {required AddedAppsApi that, required String channel}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 4, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_32,
-        decodeErrorData: sse_decode_String,
+  Future<int> crateBridgeAddedAppsApiClearChannel({
+    required AddedAppsApi that,
+    required String channel,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiClearChannelConstMeta,
+        argValues: [that, channel],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiClearChannelConstMeta,
-      argValues: [that, channel],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiClearChannelConstMeta =>
@@ -1186,25 +1524,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeAddedAppsApiCountChannel(
-      {required AddedAppsApi that, required String channel}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 5, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeAddedAppsApiCountChannel({
+    required AddedAppsApi that,
+    required String channel,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiCountChannelConstMeta,
+        argValues: [that, channel],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiCountChannelConstMeta,
-      argValues: [that, channel],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiCountChannelConstMeta =>
@@ -1214,58 +1562,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<AddedAppEntry?> crateBridgeAddedAppsApiGet(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 6, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<AddedAppEntry?> crateBridgeAddedAppsApiGet({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiGetConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiGetConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiGetConstMeta => const TaskConstMeta(
-        debugName: "AddedAppsApi_get",
-        argNames: ["that", "channel", "appId"],
-      );
+    debugName: "AddedAppsApi_get",
+    argNames: ["that", "channel", "appId"],
+  );
 
   @override
-  Future<AddedAppsApi> crateBridgeAddedAppsApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 7, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi,
-        decodeErrorData: sse_decode_String,
+  Future<AddedAppsApi> crateBridgeAddedAppsApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiInitConstMeta =>
@@ -1275,28 +1639,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeAddedAppsApiIsAdded(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 8, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeAddedAppsApiIsAdded({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiIsAddedConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiIsAddedConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiIsAddedConstMeta =>
@@ -1306,52 +1679,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiList(
-      {required AddedAppsApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 9, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiList({
+    required AddedAppsApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiListConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiListConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiListConstMeta =>
-      const TaskConstMeta(
-        debugName: "AddedAppsApi_list",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "AddedAppsApi_list", argNames: ["that"]);
 
   @override
-  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiListChannel(
-      {required AddedAppsApi that, required String channel}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 10, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<List<AddedAppEntry>> crateBridgeAddedAppsApiListChannel({
+    required AddedAppsApi that,
+    required String channel,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiListChannelConstMeta,
+        argValues: [that, channel],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiListChannelConstMeta,
-      argValues: [that, channel],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiListChannelConstMeta =>
@@ -1361,28 +1750,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeAddedAppsApiRemove(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 11, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeAddedAppsApiRemove({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiRemoveConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiRemoveConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiRemoveConstMeta =>
@@ -1392,30 +1790,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAddedAppsApiRemoveTag(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required String tag}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(tag, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 12, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAddedAppsApiRemoveTag({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(tag, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiRemoveTagConstMeta,
+        argValues: [that, channel, appId, tag],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiRemoveTagConstMeta,
-      argValues: [that, channel, appId, tag],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiRemoveTagConstMeta =>
@@ -1425,30 +1832,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeAddedAppsApiRename(
-      {required AddedAppsApi that,
-      required String channel,
-      required String oldAppId,
-      required String newAppId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(oldAppId, serializer);
-        sse_encode_String(newAppId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 13, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeAddedAppsApiRename({
+    required AddedAppsApi that,
+    required String channel,
+    required String oldAppId,
+    required String newAppId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(oldAppId, serializer);
+          sse_encode_String(newAppId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiRenameConstMeta,
+        argValues: [that, channel, oldAppId, newAppId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiRenameConstMeta,
-      argValues: [that, channel, oldAppId, newAppId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiRenameConstMeta =>
@@ -1458,30 +1874,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAddedAppsApiSetOrder(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required PlatformInt64 sortOrder}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_i_64(sortOrder, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 14, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAddedAppsApiSetOrder({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_i_64(sortOrder, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiSetOrderConstMeta,
+        argValues: [that, channel, appId, sortOrder],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiSetOrderConstMeta,
-      argValues: [that, channel, appId, sortOrder],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiSetOrderConstMeta =>
@@ -1491,30 +1916,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAddedAppsApiSetTags(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId,
-      required List<String> tags}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_list_String(tags, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 15, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAddedAppsApiSetTags({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_list_String(tags, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiSetTagsConstMeta,
+        argValues: [that, channel, appId, tags],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiSetTagsConstMeta,
-      argValues: [that, channel, appId, tags],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiSetTagsConstMeta =>
@@ -1524,28 +1958,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<String>> crateBridgeAddedAppsApiTags(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 16, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_String,
-        decodeErrorData: sse_decode_String,
+  Future<List<String>> crateBridgeAddedAppsApiTags({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiTagsConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiTagsConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiTagsConstMeta =>
@@ -1555,24 +1998,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<TagGroup>> crateBridgeAddedAppsApiTagsIndex(
-      {required AddedAppsApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 17, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_tag_group,
-        decodeErrorData: sse_decode_String,
+  Future<List<TagGroup>> crateBridgeAddedAppsApiTagsIndex({
+    required AddedAppsApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_tag_group,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiTagsIndexConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiTagsIndexConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiTagsIndexConstMeta =>
@@ -1582,28 +2034,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeAddedAppsApiToggle(
-      {required AddedAppsApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 18, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeAddedAppsApiToggle({
+    required AddedAppsApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiToggleConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiToggleConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiToggleConstMeta =>
@@ -1613,24 +2074,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeAddedAppsApiTotalCount(
-      {required AddedAppsApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 19, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeAddedAppsApiTotalCount({
+    required AddedAppsApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAddedAppsApiTotalCountConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAddedAppsApiTotalCountConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAddedAppsApiTotalCountConstMeta =>
@@ -1640,25 +2110,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeAgentStoreApiAddMemory(
-      {required AgentStoreApi that, required String text}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(text, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 20, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeAgentStoreApiAddMemory({
+    required AgentStoreApi that,
+    required String text,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(text, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiAddMemoryConstMeta,
+        argValues: [that, text],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiAddMemoryConstMeta,
-      argValues: [that, text],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiAddMemoryConstMeta =>
@@ -1668,24 +2148,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiClearMemories(
-      {required AgentStoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 21, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiClearMemories({
+    required AgentStoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiClearMemoriesConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiClearMemoriesConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiClearMemoriesConstMeta =>
@@ -1695,24 +2184,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiClearSessions(
-      {required AgentStoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 22, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiClearSessions({
+    required AgentStoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiClearSessionsConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiClearSessionsConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiClearSessionsConstMeta =>
@@ -1722,24 +2220,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiClearTraces(
-      {required AgentStoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 23, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiClearTraces({
+    required AgentStoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiClearTracesConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiClearTracesConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiClearTracesConstMeta =>
@@ -1749,24 +2256,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String?> crateBridgeAgentStoreApiCurrentSessionId(
-      {required AgentStoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 24, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_String,
-        decodeErrorData: sse_decode_String,
+  Future<String?> crateBridgeAgentStoreApiCurrentSessionId({
+    required AgentStoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiCurrentSessionIdConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiCurrentSessionIdConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiCurrentSessionIdConstMeta =>
@@ -1776,25 +2292,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiDeleteSession(
-      {required AgentStoreApi that, required String id}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(id, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 25, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiDeleteSession({
+    required AgentStoreApi that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiDeleteSessionConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiDeleteSessionConstMeta,
-      argValues: [that, id],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiDeleteSessionConstMeta =>
@@ -1804,24 +2330,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<AgentStoreApi> crateBridgeAgentStoreApiInit(
-      {required String dataDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 26, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi,
-        decodeErrorData: sse_decode_String,
+  Future<AgentStoreApi> crateBridgeAgentStoreApiInit({
+    required String dataDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiInitConstMeta,
+        argValues: [dataDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiInitConstMeta,
-      argValues: [dataDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiInitConstMeta =>
@@ -1831,25 +2364,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiInsertTraceJson(
-      {required AgentStoreApi that, required String json}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(json, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 27, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiInsertTraceJson({
+    required AgentStoreApi that,
+    required String json,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(json, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiInsertTraceJsonConstMeta,
+        argValues: [that, json],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiInsertTraceJsonConstMeta,
-      argValues: [that, json],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiInsertTraceJsonConstMeta =>
@@ -1859,24 +2402,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeAgentStoreApiMemoriesJson(
-      {required AgentStoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 28, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeAgentStoreApiMemoriesJson({
+    required AgentStoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiMemoriesJsonConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiMemoriesJsonConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiMemoriesJsonConstMeta =>
@@ -1886,25 +2438,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeAgentStoreApiPruneTraces(
-      {required AgentStoreApi that, required PlatformInt64 keep}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_i_64(keep, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 29, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeAgentStoreApiPruneTraces({
+    required AgentStoreApi that,
+    required PlatformInt64 keep,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(keep, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiPruneTracesConstMeta,
+        argValues: [that, keep],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiPruneTracesConstMeta,
-      argValues: [that, keep],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiPruneTracesConstMeta =>
@@ -1914,25 +2476,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String?> crateBridgeAgentStoreApiReadMeta(
-      {required AgentStoreApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 30, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_String,
-        decodeErrorData: sse_decode_String,
+  Future<String?> crateBridgeAgentStoreApiReadMeta({
+    required AgentStoreApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 30,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiReadMetaConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiReadMetaConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiReadMetaConstMeta =>
@@ -1942,25 +2514,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeAgentStoreApiRemoveMemory(
-      {required AgentStoreApi that, required String idOrText}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(idOrText, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 31, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeAgentStoreApiRemoveMemory({
+    required AgentStoreApi that,
+    required String idOrText,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(idOrText, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 31,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiRemoveMemoryConstMeta,
+        argValues: [that, idOrText],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiRemoveMemoryConstMeta,
-      argValues: [that, idOrText],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiRemoveMemoryConstMeta =>
@@ -1970,25 +2552,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiReplaceMemoriesJson(
-      {required AgentStoreApi that, required String json}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(json, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 32, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiReplaceMemoriesJson({
+    required AgentStoreApi that,
+    required String json,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(json, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiReplaceMemoriesJsonConstMeta,
+        argValues: [that, json],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiReplaceMemoriesJsonConstMeta,
-      argValues: [that, json],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiReplaceMemoriesJsonConstMeta =>
@@ -1998,25 +2590,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiReplaceSessionsJson(
-      {required AgentStoreApi that, required String json}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(json, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 33, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiReplaceSessionsJson({
+    required AgentStoreApi that,
+    required String json,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(json, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 33,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiReplaceSessionsJsonConstMeta,
+        argValues: [that, json],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiReplaceSessionsJsonConstMeta,
-      argValues: [that, json],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiReplaceSessionsJsonConstMeta =>
@@ -2026,28 +2628,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeAgentStoreApiSearchMemoriesJson(
-      {required AgentStoreApi that,
-      required String query,
-      required PlatformInt64 limit}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(query, serializer);
-        sse_encode_i_64(limit, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 34, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeAgentStoreApiSearchMemoriesJson({
+    required AgentStoreApi that,
+    required String query,
+    required PlatformInt64 limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(query, serializer);
+          sse_encode_i_64(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 34,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiSearchMemoriesJsonConstMeta,
+        argValues: [that, query, limit],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiSearchMemoriesJsonConstMeta,
-      argValues: [that, query, limit],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiSearchMemoriesJsonConstMeta =>
@@ -2057,28 +2668,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeAgentStoreApiSearchSessionsJson(
-      {required AgentStoreApi that,
-      required String query,
-      required PlatformInt64 limit}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(query, serializer);
-        sse_encode_i_64(limit, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 35, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeAgentStoreApiSearchSessionsJson({
+    required AgentStoreApi that,
+    required String query,
+    required PlatformInt64 limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(query, serializer);
+          sse_encode_i_64(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 35,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiSearchSessionsJsonConstMeta,
+        argValues: [that, query, limit],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiSearchSessionsJsonConstMeta,
-      argValues: [that, query, limit],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiSearchSessionsJsonConstMeta =>
@@ -2088,24 +2708,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeAgentStoreApiSessionsJson(
-      {required AgentStoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 36, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeAgentStoreApiSessionsJson({
+    required AgentStoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 36,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiSessionsJsonConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiSessionsJsonConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiSessionsJsonConstMeta =>
@@ -2115,34 +2744,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeAgentStoreApiSessionsJsonFiltered(
-      {required AgentStoreApi that,
-      String? ownerModule,
-      String? ownerInstance,
-      String? status,
-      required PlatformInt64 limit,
-      required PlatformInt64 offset}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_opt_String(ownerModule, serializer);
-        sse_encode_opt_String(ownerInstance, serializer);
-        sse_encode_opt_String(status, serializer);
-        sse_encode_i_64(limit, serializer);
-        sse_encode_i_64(offset, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 37, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeAgentStoreApiSessionsJsonFiltered({
+    required AgentStoreApi that,
+    String? ownerModule,
+    String? ownerInstance,
+    String? status,
+    required PlatformInt64 limit,
+    required PlatformInt64 offset,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_opt_String(ownerModule, serializer);
+          sse_encode_opt_String(ownerInstance, serializer);
+          sse_encode_opt_String(status, serializer);
+          sse_encode_i_64(limit, serializer);
+          sse_encode_i_64(offset, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 37,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiSessionsJsonFilteredConstMeta,
+        argValues: [that, ownerModule, ownerInstance, status, limit, offset],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiSessionsJsonFilteredConstMeta,
-      argValues: [that, ownerModule, ownerInstance, status, limit, offset],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiSessionsJsonFilteredConstMeta =>
@@ -2154,30 +2792,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "ownerInstance",
           "status",
           "limit",
-          "offset"
+          "offset",
         ],
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiSetCurrentSessionId(
-      {required AgentStoreApi that, String? id}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_opt_String(id, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 38, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiSetCurrentSessionId({
+    required AgentStoreApi that,
+    String? id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_opt_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 38,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiSetCurrentSessionIdConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiSetCurrentSessionIdConstMeta,
-      argValues: [that, id],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiSetCurrentSessionIdConstMeta =>
@@ -2187,25 +2835,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeAgentStoreApiTracesJson(
-      {required AgentStoreApi that, required PlatformInt64 limit}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_i_64(limit, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 39, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeAgentStoreApiTracesJson({
+    required AgentStoreApi that,
+    required PlatformInt64 limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 39,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiTracesJsonConstMeta,
+        argValues: [that, limit],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiTracesJsonConstMeta,
-      argValues: [that, limit],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiTracesJsonConstMeta =>
@@ -2215,25 +2873,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiUpsertSessionJson(
-      {required AgentStoreApi that, required String json}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(json, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 40, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiUpsertSessionJson({
+    required AgentStoreApi that,
+    required String json,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(json, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 40,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiUpsertSessionJsonConstMeta,
+        argValues: [that, json],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiUpsertSessionJsonConstMeta,
-      argValues: [that, json],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiUpsertSessionJsonConstMeta =>
@@ -2243,26 +2911,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeAgentStoreApiWriteMeta(
-      {required AgentStoreApi that, required String key, String? value}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_opt_String(value, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 41, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeAgentStoreApiWriteMeta({
+    required AgentStoreApi that,
+    required String key,
+    String? value,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_opt_String(value, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 41,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeAgentStoreApiWriteMetaConstMeta,
+        argValues: [that, key, value],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeAgentStoreApiWriteMetaConstMeta,
-      argValues: [that, key, value],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeAgentStoreApiWriteMetaConstMeta =>
@@ -2272,25 +2951,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ChannelAppInfo>> crateBridgeCatalogApiByCategory(
-      {required CatalogApi that, required String categoryId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(categoryId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 42, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelAppInfo>> crateBridgeCatalogApiByCategory({
+    required CatalogApi that,
+    required String categoryId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(categoryId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 42,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiByCategoryConstMeta,
+        argValues: [that, categoryId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiByCategoryConstMeta,
-      argValues: [that, categoryId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiByCategoryConstMeta =>
@@ -2300,24 +2989,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ChannelCategoryInfo>> crateBridgeCatalogApiCategories(
-      {required CatalogApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 43, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_category_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelCategoryInfo>> crateBridgeCatalogApiCategories({
+    required CatalogApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 43,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_category_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiCategoriesConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiCategoriesConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiCategoriesConstMeta =>
@@ -2327,25 +3025,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelAppInfo?> crateBridgeCatalogApiGetApp(
-      {required CatalogApi that, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 44, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelAppInfo?> crateBridgeCatalogApiGetApp({
+    required CatalogApi that,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 44,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiGetAppConstMeta,
+        argValues: [that, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiGetAppConstMeta,
-      argValues: [that, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiGetAppConstMeta =>
@@ -2355,25 +3063,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelAppDetailInfo?> crateBridgeCatalogApiGetAppDetail(
-      {required CatalogApi that, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 45, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_detail_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelAppDetailInfo?> crateBridgeCatalogApiGetAppDetail({
+    required CatalogApi that,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 45,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_detail_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiGetAppDetailConstMeta,
+        argValues: [that, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiGetAppDetailConstMeta,
-      argValues: [that, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiGetAppDetailConstMeta =>
@@ -2383,82 +3101,107 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CatalogApi> crateBridgeCatalogApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 46, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogApi> crateBridgeCatalogApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 46,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiInitConstMeta => const TaskConstMeta(
-        debugName: "CatalogApi_init",
-        argNames: ["dataDir", "filesDir", "cacheDir"],
-      );
+    debugName: "CatalogApi_init",
+    argNames: ["dataDir", "filesDir", "cacheDir"],
+  );
 
   @override
-  Future<List<ChannelAppInfo>> crateBridgeCatalogApiList(
-      {required CatalogApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 47, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelAppInfo>> crateBridgeCatalogApiList({
+    required CatalogApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 47,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiListConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiListConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeCatalogApiListConstMeta => const TaskConstMeta(
-        debugName: "CatalogApi_list",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeCatalogApiListConstMeta =>
+      const TaskConstMeta(debugName: "CatalogApi_list", argNames: ["that"]);
 
   @override
-  Future<CatalogPage> crateBridgeCatalogApiListPage(
-      {required CatalogApi that, required int offset, required int limit}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_u_32(offset, serializer);
-        sse_encode_u_32(limit, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 48, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_catalog_page,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogPage> crateBridgeCatalogApiListPage({
+    required CatalogApi that,
+    required int offset,
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_u_32(offset, serializer);
+          sse_encode_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 48,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_page,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiListPageConstMeta,
+        argValues: [that, offset, limit],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiListPageConstMeta,
-      argValues: [that, offset, limit],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiListPageConstMeta =>
@@ -2468,25 +3211,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CatalogRefreshResult> crateBridgeCatalogApiRefresh(
-      {required CatalogApi that, required String url}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(url, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 49, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_catalog_refresh_result,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogRefreshResult> crateBridgeCatalogApiRefresh({
+    required CatalogApi that,
+    required String url,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(url, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 49,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_refresh_result,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiRefreshConstMeta,
+        argValues: [that, url],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiRefreshConstMeta,
-      argValues: [that, url],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiRefreshConstMeta =>
@@ -2496,25 +3249,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CatalogRepoDownload> crateBridgeCatalogApiRepoDownload(
-      {required CatalogApi that, required String url}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(url, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 50, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_catalog_repo_download,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogRepoDownload> crateBridgeCatalogApiRepoDownload({
+    required CatalogApi that,
+    required String url,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(url, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 50,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_repo_download,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiRepoDownloadConstMeta,
+        argValues: [that, url],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiRepoDownloadConstMeta,
-      argValues: [that, url],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiRepoDownloadConstMeta =>
@@ -2524,25 +3287,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoEnsureSeed(
-      {required CatalogApi that, required String path}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(path, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 51, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_catalog_repo_status,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoEnsureSeed({
+    required CatalogApi that,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 51,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_repo_status,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiRepoEnsureSeedConstMeta,
+        argValues: [that, path],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiRepoEnsureSeedConstMeta,
-      argValues: [that, path],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiRepoEnsureSeedConstMeta =>
@@ -2552,24 +3325,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CatalogMaterializeResult> crateBridgeCatalogApiRepoMaterialize(
-      {required CatalogApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 52, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_catalog_materialize_result,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogMaterializeResult> crateBridgeCatalogApiRepoMaterialize({
+    required CatalogApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 52,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_materialize_result,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiRepoMaterializeConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiRepoMaterializeConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiRepoMaterializeConstMeta =>
@@ -2579,25 +3361,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoSelect(
-      {required CatalogApi that, required String version}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(version, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 53, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_catalog_repo_status,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoSelect({
+    required CatalogApi that,
+    required String version,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(version, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 53,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_repo_status,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiRepoSelectConstMeta,
+        argValues: [that, version],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiRepoSelectConstMeta,
-      argValues: [that, version],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiRepoSelectConstMeta =>
@@ -2607,24 +3399,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoStatus(
-      {required CatalogApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 54, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_catalog_repo_status,
-        decodeErrorData: sse_decode_String,
+  Future<CatalogRepoStatus> crateBridgeCatalogApiRepoStatus({
+    required CatalogApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 54,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_repo_status,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiRepoStatusConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiRepoStatusConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiRepoStatusConstMeta =>
@@ -2634,25 +3435,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ChannelAppInfo>> crateBridgeCatalogApiSearch(
-      {required CatalogApi that, required String keyword}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-            that, serializer);
-        sse_encode_String(keyword, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 55, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelAppInfo>> crateBridgeCatalogApiSearch({
+    required CatalogApi that,
+    required String keyword,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(keyword, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 55,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCatalogApiSearchConstMeta,
+        argValues: [that, keyword],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCatalogApiSearchConstMeta,
-      argValues: [that, keyword],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCatalogApiSearchConstMeta =>
@@ -2662,28 +3473,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeChannelApiAddApp(
-      {required ChannelApi that,
-      required String key,
-      required ChannelAppInfo app}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_box_autoadd_channel_app_info(app, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 56, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeChannelApiAddApp({
+    required ChannelApi that,
+    required String key,
+    required ChannelAppInfo app,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_box_autoadd_channel_app_info(app, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 56,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiAddAppConstMeta,
+        argValues: [that, key, app],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiAddAppConstMeta,
-      argValues: [that, key, app],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiAddAppConstMeta =>
@@ -2693,28 +3513,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeChannelApiCanonicalAppId(
-      {required ChannelApi that,
-      required String key,
-      required ChannelAppInfo app}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_box_autoadd_channel_app_info(app, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 57, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeChannelApiCanonicalAppId({
+    required ChannelApi that,
+    required String key,
+    required ChannelAppInfo app,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_box_autoadd_channel_app_info(app, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 57,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiCanonicalAppIdConstMeta,
+        argValues: [that, key, app],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiCanonicalAppIdConstMeta,
-      argValues: [that, key, app],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiCanonicalAppIdConstMeta =>
@@ -2724,25 +3553,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeChannelApiCheckUpdate(
-      {required ChannelApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 58, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeChannelApiCheckUpdate({
+    required ChannelApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 58,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiCheckUpdateConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiCheckUpdateConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiCheckUpdateConstMeta =>
@@ -2752,25 +3591,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelEntry> crateBridgeChannelApiDisable(
-      {required ChannelApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 59, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_channel_entry,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelEntry> crateBridgeChannelApiDisable({
+    required ChannelApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 59,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_channel_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiDisableConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiDisableConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiDisableConstMeta =>
@@ -2780,25 +3629,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelEntry> crateBridgeChannelApiEnable(
-      {required ChannelApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 60, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_channel_entry,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelEntry> crateBridgeChannelApiEnable({
+    required ChannelApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 60,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_channel_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiEnableConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiEnableConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiEnableConstMeta =>
@@ -2808,26 +3667,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String?> crateBridgeChannelApiEnvGet(
-      {required ChannelApi that, required String key, required String name}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(name, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 61, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_String,
-        decodeErrorData: sse_decode_String,
+  Future<String?> crateBridgeChannelApiEnvGet({
+    required ChannelApi that,
+    required String key,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 61,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiEnvGetConstMeta,
+        argValues: [that, key, name],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiEnvGetConstMeta,
-      argValues: [that, key, name],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiEnvGetConstMeta =>
@@ -2837,26 +3707,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeChannelApiEnvRemove(
-      {required ChannelApi that, required String key, required String name}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(name, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 62, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeChannelApiEnvRemove({
+    required ChannelApi that,
+    required String key,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 62,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiEnvRemoveConstMeta,
+        argValues: [that, key, name],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiEnvRemoveConstMeta,
-      argValues: [that, key, name],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiEnvRemoveConstMeta =>
@@ -2866,30 +3747,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeChannelApiEnvSet(
-      {required ChannelApi that,
-      required String key,
-      required String name,
-      required String value}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(name, serializer);
-        sse_encode_String(value, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 63, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeChannelApiEnvSet({
+    required ChannelApi that,
+    required String key,
+    required String name,
+    required String value,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_String(value, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 63,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiEnvSetConstMeta,
+        argValues: [that, key, name, value],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiEnvSetConstMeta,
-      argValues: [that, key, name, value],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiEnvSetConstMeta =>
@@ -2899,26 +3789,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<BigInt> crateBridgeChannelApiExportPack(
-      {required ChannelApi that, required String key, required String path}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(path, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 64, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_64,
-        decodeErrorData: sse_decode_String,
+  Future<BigInt> crateBridgeChannelApiExportPack({
+    required ChannelApi that,
+    required String key,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 64,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiExportPackConstMeta,
+        argValues: [that, key, path],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiExportPackConstMeta,
-      argValues: [that, key, path],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiExportPackConstMeta =>
@@ -2928,26 +3829,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String?> crateBridgeChannelApiFetchReadme(
-      {required ChannelApi that, required String key, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 65, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_String,
-        decodeErrorData: sse_decode_String,
+  Future<String?> crateBridgeChannelApiFetchReadme({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 65,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiFetchReadmeConstMeta,
+        argValues: [that, key, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiFetchReadmeConstMeta,
-      argValues: [that, key, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiFetchReadmeConstMeta =>
@@ -2957,55 +3869,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelEntry> crateBridgeChannelApiGet(
-      {required ChannelApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 66, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_channel_entry,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelEntry> crateBridgeChannelApiGet({
+    required ChannelApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 66,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_channel_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiGetConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiGetConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiGetConstMeta => const TaskConstMeta(
-        debugName: "ChannelApi_get",
-        argNames: ["that", "key"],
-      );
+    debugName: "ChannelApi_get",
+    argNames: ["that", "key"],
+  );
 
   @override
-  Future<List<ChannelCategoryInfo>> crateBridgeChannelApiGetAllCategories(
-      {required ChannelApi that,
-      required String key,
-      required bool forceRefresh}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_bool(forceRefresh, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 67, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_category_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelCategoryInfo>> crateBridgeChannelApiGetAllCategories({
+    required ChannelApi that,
+    required String key,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 67,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_category_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiGetAllCategoriesConstMeta,
+        argValues: [that, key, forceRefresh],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiGetAllCategoriesConstMeta,
-      argValues: [that, key, forceRefresh],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiGetAllCategoriesConstMeta =>
@@ -3015,30 +3946,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelAppDetailInfo> crateBridgeChannelApiGetAppDetail(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required bool forceRefresh}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_bool(forceRefresh, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 68, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_channel_app_detail_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelAppDetailInfo> crateBridgeChannelApiGetAppDetail({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 68,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_channel_app_detail_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiGetAppDetailConstMeta,
+        argValues: [that, key, appId, forceRefresh],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiGetAppDetailConstMeta,
-      argValues: [that, key, appId, forceRefresh],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiGetAppDetailConstMeta =>
@@ -3048,30 +3988,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelAppInfo> crateBridgeChannelApiGetAppInfo(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required bool forceRefresh}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_bool(forceRefresh, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 69, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelAppInfo> crateBridgeChannelApiGetAppInfo({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 69,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiGetAppInfoConstMeta,
+        argValues: [that, key, appId, forceRefresh],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiGetAppInfoConstMeta,
-      argValues: [that, key, appId, forceRefresh],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiGetAppInfoConstMeta =>
@@ -3081,28 +4030,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelConfigInfo?> crateBridgeChannelApiGetConfig(
-      {required ChannelApi that,
-      required String key,
-      required bool forceRefresh}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_bool(forceRefresh, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 70, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_channel_config_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelConfigInfo?> crateBridgeChannelApiGetConfig({
+    required ChannelApi that,
+    required String key,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 70,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_channel_config_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiGetConfigConstMeta,
+        argValues: [that, key, forceRefresh],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiGetConfigConstMeta,
-      argValues: [that, key, forceRefresh],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiGetConfigConstMeta =>
@@ -3112,25 +4070,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelPackInfo> crateBridgeChannelApiImportPack(
-      {required ChannelApi that, required String path}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(path, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 71, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_channel_pack_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelPackInfo> crateBridgeChannelApiImportPack({
+    required ChannelApi that,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 71,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_channel_pack_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiImportPackConstMeta,
+        argValues: [that, path],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiImportPackConstMeta,
-      argValues: [that, path],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiImportPackConstMeta =>
@@ -3140,111 +4108,139 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelApi> crateBridgeChannelApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 72, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelApi> crateBridgeChannelApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 72,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiInitConstMeta => const TaskConstMeta(
-        debugName: "ChannelApi_init",
-        argNames: ["dataDir", "filesDir", "cacheDir"],
-      );
+    debugName: "ChannelApi_init",
+    argNames: ["dataDir", "filesDir", "cacheDir"],
+  );
 
   @override
   Future<LibraryApi> crateBridgeChannelApiLibrary({required ChannelApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 73, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 73,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeChannelApiLibraryConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiLibraryConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiLibraryConstMeta =>
-      const TaskConstMeta(
-        debugName: "ChannelApi_library",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "ChannelApi_library", argNames: ["that"]);
 
   @override
-  Future<List<ChannelEntry>> crateBridgeChannelApiList(
-      {required ChannelApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 74, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_entry,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelEntry>> crateBridgeChannelApiList({
+    required ChannelApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 74,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiListConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiListConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeChannelApiListConstMeta => const TaskConstMeta(
-        debugName: "ChannelApi_list",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeChannelApiListConstMeta =>
+      const TaskConstMeta(debugName: "ChannelApi_list", argNames: ["that"]);
 
   @override
-  Future<List<ChannelAppInfo>> crateBridgeChannelApiListApps(
-      {required ChannelApi that,
-      required String key,
-      required bool forceRefresh}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_bool(forceRefresh, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 75, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelAppInfo>> crateBridgeChannelApiListApps({
+    required ChannelApi that,
+    required String key,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 75,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiListAppsConstMeta,
+        argValues: [that, key, forceRefresh],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiListAppsConstMeta,
-      argValues: [that, key, forceRefresh],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiListAppsConstMeta =>
@@ -3254,25 +4250,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeChannelApiRefresh(
-      {required ChannelApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 76, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeChannelApiRefresh({
+    required ChannelApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 76,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiRefreshConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiRefreshConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiRefreshConstMeta =>
@@ -3282,25 +4288,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelEntry> crateBridgeChannelApiRegister(
-      {required ChannelApi that, required ChannelRegistration registration}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_box_autoadd_channel_registration(registration, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 77, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_channel_entry,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelEntry> crateBridgeChannelApiRegister({
+    required ChannelApi that,
+    required ChannelRegistration registration,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_channel_registration(registration, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 77,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_channel_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiRegisterConstMeta,
+        argValues: [that, registration],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiRegisterConstMeta,
-      argValues: [that, registration],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiRegisterConstMeta =>
@@ -3310,26 +4326,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeChannelApiRemoveApp(
-      {required ChannelApi that, required String key, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 78, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeChannelApiRemoveApp({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 78,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiRemoveAppConstMeta,
+        argValues: [that, key, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiRemoveAppConstMeta,
-      argValues: [that, key, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiRemoveAppConstMeta =>
@@ -3339,25 +4366,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeChannelApiRemovePack(
-      {required ChannelApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 79, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeChannelApiRemovePack({
+    required ChannelApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 79,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiRemovePackConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiRemovePackConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiRemovePackConstMeta =>
@@ -3367,32 +4404,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ScriptBuild>> crateBridgeChannelApiScriptBuildHistory(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required String env,
-      required String version}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(env, serializer);
-        sse_encode_String(version, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 80, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_script_build,
-        decodeErrorData: sse_decode_String,
+  Future<List<ScriptBuild>> crateBridgeChannelApiScriptBuildHistory({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(env, serializer);
+          sse_encode_String(version, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 80,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_script_build,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiScriptBuildHistoryConstMeta,
+        argValues: [that, key, appId, env, version],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiScriptBuildHistoryConstMeta,
-      argValues: [that, key, appId, env, version],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiScriptBuildHistoryConstMeta =>
@@ -3402,30 +4448,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeChannelApiScriptDetailAction(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required String jscall}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(jscall, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 81, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeChannelApiScriptDetailAction({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required String jscall,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(jscall, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 81,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiScriptDetailActionConstMeta,
+        argValues: [that, key, appId, jscall],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiScriptDetailActionConstMeta,
-      argValues: [that, key, appId, jscall],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiScriptDetailActionConstMeta =>
@@ -3435,26 +4490,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ChannelDetailAction>> crateBridgeChannelApiScriptDetailMenu(
-      {required ChannelApi that, required String key, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 82, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_detail_action,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelDetailAction>> crateBridgeChannelApiScriptDetailMenu({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 82,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_detail_action,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiScriptDetailMenuConstMeta,
+        argValues: [that, key, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiScriptDetailMenuConstMeta,
-      argValues: [that, key, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiScriptDetailMenuConstMeta =>
@@ -3464,26 +4530,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptGetAppDetail(
-      {required ChannelApi that, required String key, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 83, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_detail_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptGetAppDetail({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 83,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_detail_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiScriptGetAppDetailConstMeta,
+        argValues: [that, key, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiScriptGetAppDetailConstMeta,
-      argValues: [that, key, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiScriptGetAppDetailConstMeta =>
@@ -3493,34 +4570,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptSwitchVersion(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      required String env,
-      required String version,
-      String? buildJson}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(env, serializer);
-        sse_encode_String(version, serializer);
-        sse_encode_opt_String(buildJson, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 84, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_detail_info,
-        decodeErrorData: sse_decode_String,
+  Future<ChannelAppDetailInfo?> crateBridgeChannelApiScriptSwitchVersion({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+    String? buildJson,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(env, serializer);
+          sse_encode_String(version, serializer);
+          sse_encode_opt_String(buildJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 84,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_channel_app_detail_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiScriptSwitchVersionConstMeta,
+        argValues: [that, key, appId, env, version, buildJson],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiScriptSwitchVersionConstMeta,
-      argValues: [that, key, appId, env, version, buildJson],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiScriptSwitchVersionConstMeta =>
@@ -3530,32 +4616,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ScriptVersionOptions?> crateBridgeChannelApiScriptVersionOptions(
-      {required ChannelApi that,
-      required String key,
-      required String appId,
-      String? env,
-      String? currentVersion}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_opt_String(env, serializer);
-        sse_encode_opt_String(currentVersion, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 85, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_script_version_options,
-        decodeErrorData: sse_decode_String,
+  Future<ScriptVersionOptions?> crateBridgeChannelApiScriptVersionOptions({
+    required ChannelApi that,
+    required String key,
+    required String appId,
+    String? env,
+    String? currentVersion,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_opt_String(env, serializer);
+          sse_encode_opt_String(currentVersion, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 85,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_script_version_options,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiScriptVersionOptionsConstMeta,
+        argValues: [that, key, appId, env, currentVersion],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiScriptVersionOptionsConstMeta,
-      argValues: [that, key, appId, env, currentVersion],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiScriptVersionOptionsConstMeta =>
@@ -3565,30 +4660,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearch(
-      {required ChannelApi that,
-      required String key,
-      required String keyword,
-      required bool forceRefresh}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(keyword, serializer);
-        sse_encode_bool(forceRefresh, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 86, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearch({
+    required ChannelApi that,
+    required String key,
+    required String keyword,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(keyword, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 86,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiSearchConstMeta,
+        argValues: [that, key, keyword, forceRefresh],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiSearchConstMeta,
-      argValues: [that, key, keyword, forceRefresh],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiSearchConstMeta =>
@@ -3598,30 +4702,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearchByCategory(
-      {required ChannelApi that,
-      required String key,
-      required String categoryId,
-      required bool forceRefresh}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(categoryId, serializer);
-        sse_encode_bool(forceRefresh, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 87, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_channel_app_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ChannelAppInfo>> crateBridgeChannelApiSearchByCategory({
+    required ChannelApi that,
+    required String key,
+    required String categoryId,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(categoryId, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 87,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_channel_app_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiSearchByCategoryConstMeta,
+        argValues: [that, key, categoryId, forceRefresh],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiSearchByCategoryConstMeta,
-      argValues: [that, key, categoryId, forceRefresh],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiSearchByCategoryConstMeta =>
@@ -3631,25 +4744,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeChannelApiSetFdroidSources(
-      {required ChannelApi that, required List<String> sources}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_list_String(sources, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 88, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeChannelApiSetFdroidSources({
+    required ChannelApi that,
+    required List<String> sources,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_list_String(sources, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 88,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiSetFdroidSourcesConstMeta,
+        argValues: [that, sources],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiSetFdroidSourcesConstMeta,
-      argValues: [that, sources],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiSetFdroidSourcesConstMeta =>
@@ -3659,25 +4782,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeChannelApiSetGithubToken(
-      {required ChannelApi that, String? token}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_opt_String(token, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 89, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeChannelApiSetGithubToken({
+    required ChannelApi that,
+    String? token,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_opt_String(token, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 89,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiSetGithubTokenConstMeta,
+        argValues: [that, token],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiSetGithubTokenConstMeta,
-      argValues: [that, token],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiSetGithubTokenConstMeta =>
@@ -3687,25 +4820,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeChannelApiUnregister(
-      {required ChannelApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 90, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeChannelApiUnregister({
+    required ChannelApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 90,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeChannelApiUnregisterConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeChannelApiUnregisterConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeChannelApiUnregisterConstMeta =>
@@ -3715,58 +4858,78 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ConfigOpResultDto> crateBridgeConfigApiClear(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required String source}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(module, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(source, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 91, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_config_op_result_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigOpResultDto> crateBridgeConfigApiClear({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required String source,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(module, serializer);
+          sse_encode_String(key, serializer);
+          sse_encode_String(source, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 91,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_op_result_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiClearConstMeta,
+        argValues: [that, module, key, source],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiClearConstMeta,
-      argValues: [that, module, key, source],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiClearConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_clear",
-        argNames: ["that", "module", "key", "source"],
-      );
+    debugName: "ConfigApi_clear",
+    argNames: ["that", "module", "key", "source"],
+  );
 
   @override
-  Stream<ConfigChangeDto> crateBridgeConfigApiConfigEventsStream(
-      {required ConfigApi that}) {
+  Stream<ConfigChangeDto> crateBridgeConfigApiConfigEventsStream({
+    required ConfigApi that,
+  }) {
     final sink = RustStreamSink<ConfigChangeDto>();
-    unawaited(handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_StreamSink_config_change_dto_Sse(sink, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 92, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_config_change_dto_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 92,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateBridgeConfigApiConfigEventsStreamConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
       ),
-      constMeta: kCrateBridgeConfigApiConfigEventsStreamConstMeta,
-      argValues: [that, sink],
-      apiImpl: this,
-    )));
+    );
     return sink.stream;
   }
 
@@ -3777,24 +4940,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ConfigMigrationStateDto> crateBridgeConfigApiEnsureMigrated(
-      {required ConfigApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 93, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_config_migration_state_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigMigrationStateDto> crateBridgeConfigApiEnsureMigrated({
+    required ConfigApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 93,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_migration_state_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiEnsureMigratedConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiEnsureMigratedConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiEnsureMigratedConstMeta =>
@@ -3804,164 +4976,213 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ConfigExportDto> crateBridgeConfigApiExport(
-      {required ConfigApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 94, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_config_export_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigExportDto> crateBridgeConfigApiExport({
+    required ConfigApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 94,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_export_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiExportConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiExportConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeConfigApiExportConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_export",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeConfigApiExportConstMeta =>
+      const TaskConstMeta(debugName: "ConfigApi_export", argNames: ["that"]);
 
   @override
-  Future<String> crateBridgeConfigApiGet(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required bool masked}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(module, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_bool(masked, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 95, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeConfigApiGet({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required bool masked,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(module, serializer);
+          sse_encode_String(key, serializer);
+          sse_encode_bool(masked, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 95,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiGetConstMeta,
+        argValues: [that, module, key, masked],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiGetConstMeta,
-      argValues: [that, module, key, masked],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiGetConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_get",
-        argNames: ["that", "module", "key", "masked"],
-      );
+    debugName: "ConfigApi_get",
+    argNames: ["that", "module", "key", "masked"],
+  );
 
   @override
-  Future<ConfigImportReportDto> crateBridgeConfigApiImport(
-      {required ConfigApi that,
-      required List<ConfigImportEntryDto> entries,
-      required String source}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_list_config_import_entry_dto(entries, serializer);
-        sse_encode_String(source, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 96, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_config_import_report_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigImportReportDto> crateBridgeConfigApiImport({
+    required ConfigApi that,
+    required List<ConfigImportEntryDto> entries,
+    required String source,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_list_config_import_entry_dto(entries, serializer);
+          sse_encode_String(source, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 96,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_import_report_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiImportConstMeta,
+        argValues: [that, entries, source],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiImportConstMeta,
-      argValues: [that, entries, source],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiImportConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_import",
-        argNames: ["that", "entries", "source"],
-      );
+    debugName: "ConfigApi_import",
+    argNames: ["that", "entries", "source"],
+  );
 
   @override
   Future<ConfigApi> crateBridgeConfigApiInit() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 97, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi,
-        decodeErrorData: sse_decode_String,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 97,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiInitConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiInitConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeConfigApiInitConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_init",
-        argNames: [],
-      );
+  TaskConstMeta get kCrateBridgeConfigApiInitConstMeta =>
+      const TaskConstMeta(debugName: "ConfigApi_init", argNames: []);
 
   @override
-  Future<List<ConfigEntryDto>> crateBridgeConfigApiList(
-      {required ConfigApi that, String? module}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_opt_String(module, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 98, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_config_entry_dto,
-        decodeErrorData: sse_decode_String,
+  Future<List<ConfigEntryDto>> crateBridgeConfigApiList({
+    required ConfigApi that,
+    String? module,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_opt_String(module, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 98,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_config_entry_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiListConstMeta,
+        argValues: [that, module],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiListConstMeta,
-      argValues: [that, module],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiListConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_list",
-        argNames: ["that", "module"],
-      );
+    debugName: "ConfigApi_list",
+    argNames: ["that", "module"],
+  );
 
   @override
-  Future<String?> crateBridgeConfigApiMetaGet(
-      {required ConfigApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 99, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_String,
-        decodeErrorData: sse_decode_String,
+  Future<String?> crateBridgeConfigApiMetaGet({
+    required ConfigApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 99,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiMetaGetConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiMetaGetConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiMetaGetConstMeta =>
@@ -3971,28 +5192,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeConfigApiMetaSet(
-      {required ConfigApi that,
-      required String key,
-      required String valueJson}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(valueJson, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 100, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeConfigApiMetaSet({
+    required ConfigApi that,
+    required String key,
+    required String valueJson,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(valueJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 100,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiMetaSetConstMeta,
+        argValues: [that, key, valueJson],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiMetaSetConstMeta,
-      argValues: [that, key, valueJson],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiMetaSetConstMeta =>
@@ -4002,92 +5232,121 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ConfigOpResultDto> crateBridgeConfigApiReset(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required String source}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(module, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(source, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 101, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_config_op_result_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigOpResultDto> crateBridgeConfigApiReset({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required String source,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(module, serializer);
+          sse_encode_String(key, serializer);
+          sse_encode_String(source, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 101,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_op_result_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiResetConstMeta,
+        argValues: [that, module, key, source],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiResetConstMeta,
-      argValues: [that, module, key, source],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiResetConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_reset",
-        argNames: ["that", "module", "key", "source"],
-      );
+    debugName: "ConfigApi_reset",
+    argNames: ["that", "module", "key", "source"],
+  );
 
   @override
-  Future<ConfigOpResultDto> crateBridgeConfigApiSet(
-      {required ConfigApi that,
-      required String module,
-      required String key,
-      required String valueJson,
-      required String source}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(module, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(valueJson, serializer);
-        sse_encode_String(source, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 102, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_config_op_result_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigOpResultDto> crateBridgeConfigApiSet({
+    required ConfigApi that,
+    required String module,
+    required String key,
+    required String valueJson,
+    required String source,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(module, serializer);
+          sse_encode_String(key, serializer);
+          sse_encode_String(valueJson, serializer);
+          sse_encode_String(source, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 102,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_op_result_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiSetConstMeta,
+        argValues: [that, module, key, valueJson, source],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiSetConstMeta,
-      argValues: [that, module, key, valueJson, source],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiSetConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_set",
-        argNames: ["that", "module", "key", "valueJson", "source"],
-      );
+    debugName: "ConfigApi_set",
+    argNames: ["that", "module", "key", "valueJson", "source"],
+  );
 
   @override
-  Future<ConfigSnapshotDto?> crateBridgeConfigApiSnapshot(
-      {required ConfigApi that, required String module, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(module, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 103, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_config_snapshot_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigSnapshotDto?> crateBridgeConfigApiSnapshot({
+    required ConfigApi that,
+    required String module,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(module, serializer);
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 103,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_config_snapshot_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiSnapshotConstMeta,
+        argValues: [that, module, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiSnapshotConstMeta,
-      argValues: [that, module, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiSnapshotConstMeta =>
@@ -4097,25 +5356,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ConfigSnapshotDto>> crateBridgeConfigApiSnapshots(
-      {required ConfigApi that, String? module}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_opt_String(module, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 104, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_config_snapshot_dto,
-        decodeErrorData: sse_decode_String,
+  Future<List<ConfigSnapshotDto>> crateBridgeConfigApiSnapshots({
+    required ConfigApi that,
+    String? module,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_opt_String(module, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 104,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_config_snapshot_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiSnapshotsConstMeta,
+        argValues: [that, module],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiSnapshotsConstMeta,
-      argValues: [that, module],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiSnapshotsConstMeta =>
@@ -4125,83 +5394,116 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ConfigVerifyReportDto> crateBridgeConfigApiVerify(
-      {required ConfigApi that, required List<ConfigVerifyEntryDto> entries}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_list_config_verify_entry_dto(entries, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 105, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_config_verify_report_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ConfigVerifyReportDto> crateBridgeConfigApiVerify({
+    required ConfigApi that,
+    required List<ConfigVerifyEntryDto> entries,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+            that,
+            serializer,
+          );
+          sse_encode_list_config_verify_entry_dto(entries, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 105,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_verify_report_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeConfigApiVerifyConstMeta,
+        argValues: [that, entries],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeConfigApiVerifyConstMeta,
-      argValues: [that, entries],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeConfigApiVerifyConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_verify",
-        argNames: ["that", "entries"],
-      );
+    debugName: "ConfigApi_verify",
+    argNames: ["that", "entries"],
+  );
 
   @override
-  Stream<ConfigChangeDto> crateBridgeConfigApiWatch(
-      {required ConfigApi that, required String module, String? key}) {
+  Stream<ConfigChangeDto> crateBridgeConfigApiWatch({
+    required ConfigApi that,
+    required String module,
+    String? key,
+  }) {
     final sink = RustStreamSink<ConfigChangeDto>();
-    unawaited(handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-            that, serializer);
-        sse_encode_String(module, serializer);
-        sse_encode_opt_String(key, serializer);
-        sse_encode_StreamSink_config_change_dto_Sse(sink, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 106, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+              that,
+              serializer,
+            );
+            sse_encode_String(module, serializer);
+            sse_encode_opt_String(key, serializer);
+            sse_encode_StreamSink_config_change_dto_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 106,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateBridgeConfigApiWatchConstMeta,
+          argValues: [that, module, key, sink],
+          apiImpl: this,
+        ),
       ),
-      constMeta: kCrateBridgeConfigApiWatchConstMeta,
-      argValues: [that, module, key, sink],
-      apiImpl: this,
-    )));
+    );
     return sink.stream;
   }
 
   TaskConstMeta get kCrateBridgeConfigApiWatchConstMeta => const TaskConstMeta(
-        debugName: "ConfigApi_watch",
-        argNames: ["that", "module", "key", "sink"],
-      );
+    debugName: "ConfigApi_watch",
+    argNames: ["that", "module", "key", "sink"],
+  );
 
   @override
-  Future<CoreWritesMarkerDto> crateBridgeCoreApiArmCoreWrite(
-      {required CoreApi that, required String domain}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_String(domain, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 107, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_core_writes_marker_dto,
-        decodeErrorData: sse_decode_String,
+  Future<CoreWritesMarkerDto> crateBridgeCoreApiArmCoreWrite({
+    required CoreApi that,
+    required String domain,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(domain, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 107,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_core_writes_marker_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiArmCoreWriteConstMeta,
+        argValues: [that, domain],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiArmCoreWriteConstMeta,
-      argValues: [that, domain],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiArmCoreWriteConstMeta =>
@@ -4211,25 +5513,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWriteMarker(
-      {required CoreApi that, required String domain}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_String(domain, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 108, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_core_writes_marker_dto,
-        decodeErrorData: sse_decode_String,
+  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWriteMarker({
+    required CoreApi that,
+    required String domain,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(domain, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 108,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_core_writes_marker_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiCoreWriteMarkerConstMeta,
+        argValues: [that, domain],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiCoreWriteMarkerConstMeta,
-      argValues: [that, domain],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiCoreWriteMarkerConstMeta =>
@@ -4239,25 +5551,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWrites(
-      {required CoreApi that, required String domain}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_String(domain, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 109, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_core_writes_marker_dto,
-        decodeErrorData: sse_decode_String,
+  Future<CoreWritesMarkerDto?> crateBridgeCoreApiCoreWrites({
+    required CoreApi that,
+    required String domain,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(domain, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 109,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_core_writes_marker_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiCoreWritesConstMeta,
+        argValues: [that, domain],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiCoreWritesConstMeta,
-      argValues: [that, domain],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiCoreWritesConstMeta =>
@@ -4267,25 +5589,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<BigInt> crateBridgeCoreApiExportSnapshot(
-      {required CoreApi that, required String path}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_String(path, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 110, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_64,
-        decodeErrorData: sse_decode_String,
+  Future<BigInt> crateBridgeCoreApiExportSnapshot({
+    required CoreApi that,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 110,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiExportSnapshotConstMeta,
+        argValues: [that, path],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiExportSnapshotConstMeta,
-      argValues: [that, path],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiExportSnapshotConstMeta =>
@@ -4295,24 +5627,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<InstallRulesDto> crateBridgeCoreApiGetInstallRules(
-      {required CoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 111, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_install_rules_dto,
-        decodeErrorData: sse_decode_String,
+  Future<InstallRulesDto> crateBridgeCoreApiGetInstallRules({
+    required CoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 111,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_install_rules_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiGetInstallRulesConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiGetInstallRulesConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiGetInstallRulesConstMeta =>
@@ -4322,24 +5663,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<UpdateRulesDto> crateBridgeCoreApiGetUpdateRules(
-      {required CoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 112, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_update_rules_dto,
-        decodeErrorData: sse_decode_String,
+  Future<UpdateRulesDto> crateBridgeCoreApiGetUpdateRules({
+    required CoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 112,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_update_rules_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiGetUpdateRulesConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiGetUpdateRulesConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiGetUpdateRulesConstMeta =>
@@ -4349,25 +5699,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<BigInt> crateBridgeCoreApiImportFile(
-      {required CoreApi that, required String pathOrFd}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_String(pathOrFd, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 113, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_64,
-        decodeErrorData: sse_decode_String,
+  Future<BigInt> crateBridgeCoreApiImportFile({
+    required CoreApi that,
+    required String pathOrFd,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(pathOrFd, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 113,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiImportFileConstMeta,
+        argValues: [that, pathOrFd],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiImportFileConstMeta,
-      argValues: [that, pathOrFd],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiImportFileConstMeta =>
@@ -4377,26 +5737,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<int> crateBridgeCoreApiImportMigrationFile(
-      {required CoreApi that, required String kind, required String path}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_String(kind, serializer);
-        sse_encode_String(path, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 114, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_32,
-        decodeErrorData: sse_decode_String,
+  Future<int> crateBridgeCoreApiImportMigrationFile({
+    required CoreApi that,
+    required String kind,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(kind, serializer);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 114,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiImportMigrationFileConstMeta,
+        argValues: [that, kind, path],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiImportMigrationFileConstMeta,
-      argValues: [that, kind, path],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiImportMigrationFileConstMeta =>
@@ -4406,25 +5777,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<int> crateBridgeCoreApiImportSnapshot(
-      {required CoreApi that, required String path}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_String(path, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 115, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_32,
-        decodeErrorData: sse_decode_String,
+  Future<int> crateBridgeCoreApiImportSnapshot({
+    required CoreApi that,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 115,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_32,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiImportSnapshotConstMeta,
+        argValues: [that, path],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiImportSnapshotConstMeta,
-      argValues: [that, path],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiImportSnapshotConstMeta =>
@@ -4434,54 +5815,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CoreApi> crateBridgeCoreApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 116, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi,
-        decodeErrorData: sse_decode_String,
+  Future<CoreApi> crateBridgeCoreApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 116,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiInitConstMeta => const TaskConstMeta(
-        debugName: "CoreApi_init",
-        argNames: ["dataDir", "filesDir", "cacheDir"],
-      );
+    debugName: "CoreApi_init",
+    argNames: ["dataDir", "filesDir", "cacheDir"],
+  );
 
   @override
-  Future<InventoryStatusDto> crateBridgeCoreApiInventoryStatus(
-      {required CoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 117, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_inventory_status_dto,
-        decodeErrorData: sse_decode_String,
+  Future<InventoryStatusDto> crateBridgeCoreApiInventoryStatus({
+    required CoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 117,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_inventory_status_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiInventoryStatusConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiInventoryStatusConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiInventoryStatusConstMeta =>
@@ -4491,24 +5888,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CoreInitResult> crateBridgeCoreApiMigratePaths(
-      {required CoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 118, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_core_init_result,
-        decodeErrorData: sse_decode_String,
+  Future<CoreInitResult> crateBridgeCoreApiMigratePaths({
+    required CoreApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 118,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_core_init_result,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiMigratePathsConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiMigratePathsConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiMigratePathsConstMeta =>
@@ -4518,25 +5924,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<InventoryPushResultDto> crateBridgeCoreApiPushInventory(
-      {required CoreApi that, required InventorySnapshotDto snapshot}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_box_autoadd_inventory_snapshot_dto(snapshot, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 119, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_inventory_push_result_dto,
-        decodeErrorData: sse_decode_String,
+  Future<InventoryPushResultDto> crateBridgeCoreApiPushInventory({
+    required CoreApi that,
+    required InventorySnapshotDto snapshot,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_inventory_snapshot_dto(snapshot, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 119,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_inventory_push_result_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiPushInventoryConstMeta,
+        argValues: [that, snapshot],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiPushInventoryConstMeta,
-      argValues: [that, snapshot],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiPushInventoryConstMeta =>
@@ -4546,25 +5962,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeCoreApiPushPlatformFacts(
-      {required CoreApi that, required PlatformFactsDto facts}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_box_autoadd_platform_facts_dto(facts, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 120, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeCoreApiPushPlatformFacts({
+    required CoreApi that,
+    required PlatformFactsDto facts,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_platform_facts_dto(facts, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 120,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiPushPlatformFactsConstMeta,
+        argValues: [that, facts],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiPushPlatformFactsConstMeta,
-      argValues: [that, facts],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiPushPlatformFactsConstMeta =>
@@ -4574,26 +6000,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ResyncReportDto> crateBridgeCoreApiResyncDownloads(
-      {required CoreApi that, required bool apply, String? floorDbPath}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_bool(apply, serializer);
-        sse_encode_opt_String(floorDbPath, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 121, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_resync_report_dto,
-        decodeErrorData: sse_decode_String,
+  Future<ResyncReportDto> crateBridgeCoreApiResyncDownloads({
+    required CoreApi that,
+    required bool apply,
+    String? floorDbPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_bool(apply, serializer);
+          sse_encode_opt_String(floorDbPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 121,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_resync_report_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiResyncDownloadsConstMeta,
+        argValues: [that, apply, floorDbPath],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiResyncDownloadsConstMeta,
-      argValues: [that, apply, floorDbPath],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiResyncDownloadsConstMeta =>
@@ -4603,25 +6040,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeCoreApiSetInstallRules(
-      {required CoreApi that, required InstallRulesDto rules}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_box_autoadd_install_rules_dto(rules, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 122, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeCoreApiSetInstallRules({
+    required CoreApi that,
+    required InstallRulesDto rules,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_install_rules_dto(rules, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 122,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiSetInstallRulesConstMeta,
+        argValues: [that, rules],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiSetInstallRulesConstMeta,
-      argValues: [that, rules],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiSetInstallRulesConstMeta =>
@@ -4631,25 +6078,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeCoreApiSetUpdateRules(
-      {required CoreApi that, required UpdateRulesDto rules}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        sse_encode_box_autoadd_update_rules_dto(rules, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 123, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeCoreApiSetUpdateRules({
+    required CoreApi that,
+    required UpdateRulesDto rules,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_update_rules_dto(rules, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 123,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiSetUpdateRulesConstMeta,
+        argValues: [that, rules],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiSetUpdateRulesConstMeta,
-      argValues: [that, rules],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiSetUpdateRulesConstMeta =>
@@ -4660,50 +6117,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<List<String>> crateBridgeCoreApiTakeEvents({required CoreApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 124, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_String,
-        decodeErrorData: sse_decode_String,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 124,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeCoreApiTakeEventsConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeCoreApiTakeEventsConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeCoreApiTakeEventsConstMeta =>
-      const TaskConstMeta(
-        debugName: "CoreApi_take_events",
-        argNames: ["that"],
-      );
+      const TaskConstMeta(debugName: "CoreApi_take_events", argNames: ["that"]);
 
   @override
-  Future<void> crateBridgeDownloadApiCancel(
-      {required DownloadApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 125, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeDownloadApiCancel({
+    required DownloadApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 125,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiCancelConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiCancelConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiCancelConstMeta =>
@@ -4713,55 +6185,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<DownloadTaskDto?> crateBridgeDownloadApiGet(
-      {required DownloadApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 126, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_download_task_dto,
-        decodeErrorData: sse_decode_String,
+  Future<DownloadTaskDto?> crateBridgeDownloadApiGet({
+    required DownloadApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 126,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_download_task_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiGetConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiGetConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiGetConstMeta => const TaskConstMeta(
-        debugName: "DownloadApi_get",
-        argNames: ["that", "moduleTaskId"],
-      );
+    debugName: "DownloadApi_get",
+    argNames: ["that", "moduleTaskId"],
+  );
 
   @override
-  Future<DownloadImportReportDto> crateBridgeDownloadApiImportLegacy(
-      {required DownloadApi that,
-      required String floorDbPath,
-      required String moduleDbPath}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(floorDbPath, serializer);
-        sse_encode_String(moduleDbPath, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 127, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_download_import_report_dto,
-        decodeErrorData: sse_decode_String,
+  Future<DownloadImportReportDto> crateBridgeDownloadApiImportLegacy({
+    required DownloadApi that,
+    required String floorDbPath,
+    required String moduleDbPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(floorDbPath, serializer);
+          sse_encode_String(moduleDbPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 127,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_download_import_report_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiImportLegacyConstMeta,
+        argValues: [that, floorDbPath, moduleDbPath],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiImportLegacyConstMeta,
-      argValues: [that, floorDbPath, moduleDbPath],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiImportLegacyConstMeta =>
@@ -4771,81 +6262,105 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<DownloadApi> crateBridgeDownloadApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 128, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi,
-        decodeErrorData: sse_decode_String,
+  Future<DownloadApi> crateBridgeDownloadApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 128,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiInitConstMeta => const TaskConstMeta(
-        debugName: "DownloadApi_init",
-        argNames: ["dataDir", "filesDir", "cacheDir"],
-      );
+    debugName: "DownloadApi_init",
+    argNames: ["dataDir", "filesDir", "cacheDir"],
+  );
 
   @override
-  Future<List<DownloadTaskDto>> crateBridgeDownloadApiList(
-      {required DownloadApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 129, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_download_task_dto,
-        decodeErrorData: sse_decode_String,
+  Future<List<DownloadTaskDto>> crateBridgeDownloadApiList({
+    required DownloadApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 129,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_download_task_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiListConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiListConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeDownloadApiListConstMeta => const TaskConstMeta(
-        debugName: "DownloadApi_list",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeDownloadApiListConstMeta =>
+      const TaskConstMeta(debugName: "DownloadApi_list", argNames: ["that"]);
 
   @override
-  Future<void> crateBridgeDownloadApiPause(
-      {required DownloadApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 130, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeDownloadApiPause({
+    required DownloadApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 130,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiPauseConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiPauseConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiPauseConstMeta =>
@@ -4855,25 +6370,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeDownloadApiRemove(
-      {required DownloadApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 131, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeDownloadApiRemove({
+    required DownloadApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 131,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiRemoveConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiRemoveConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiRemoveConstMeta =>
@@ -4883,25 +6408,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeDownloadApiRestart(
-      {required DownloadApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 132, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeDownloadApiRestart({
+    required DownloadApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 132,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiRestartConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiRestartConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiRestartConstMeta =>
@@ -4911,25 +6446,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeDownloadApiResume(
-      {required DownloadApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 133, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeDownloadApiResume({
+    required DownloadApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 133,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiResumeConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiResumeConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiResumeConstMeta =>
@@ -4939,25 +6484,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeDownloadApiRetry(
-      {required DownloadApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 134, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeDownloadApiRetry({
+    required DownloadApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 134,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiRetryConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiRetryConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiRetryConstMeta =>
@@ -4967,25 +6522,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeDownloadApiStart(
-      {required DownloadApi that, required DownloadStartRequest request}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_box_autoadd_download_start_request(request, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 135, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeDownloadApiStart({
+    required DownloadApi that,
+    required DownloadStartRequest request,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_download_start_request(request, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 135,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeDownloadApiStartConstMeta,
+        argValues: [that, request],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeDownloadApiStartConstMeta,
-      argValues: [that, request],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeDownloadApiStartConstMeta =>
@@ -4995,26 +6560,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Stream<DownloadTaskDto> crateBridgeDownloadApiWatchAll(
-      {required DownloadApi that}) {
+  Stream<DownloadTaskDto> crateBridgeDownloadApiWatchAll({
+    required DownloadApi that,
+  }) {
     final sink = RustStreamSink<DownloadTaskDto>();
-    unawaited(handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-            that, serializer);
-        sse_encode_StreamSink_download_task_dto_Sse(sink, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 136, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_download_task_dto_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 136,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateBridgeDownloadApiWatchAllConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
       ),
-      constMeta: kCrateBridgeDownloadApiWatchAllConstMeta,
-      argValues: [that, sink],
-      apiImpl: this,
-    )));
+    );
     return sink.stream;
   }
 
@@ -5025,28 +6601,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeEventBridgeBroadcast(
-      {required EventBridge that,
-      required String kind,
-      required List<int> data}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-            that, serializer);
-        sse_encode_String(kind, serializer);
-        sse_encode_list_prim_u_8_loose(data, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 137, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+  Future<void> crateBridgeEventBridgeBroadcast({
+    required EventBridge that,
+    required String kind,
+    required List<int> data,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+            that,
+            serializer,
+          );
+          sse_encode_String(kind, serializer);
+          sse_encode_list_prim_u_8_loose(data, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 137,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeEventBridgeBroadcastConstMeta,
+        argValues: [that, kind, data],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeEventBridgeBroadcastConstMeta,
-      argValues: [that, kind, data],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeEventBridgeBroadcastConstMeta =>
@@ -5056,26 +6641,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Stream<ModuleEvent> crateBridgeEventBridgeEventsStream(
-      {required EventBridge that}) {
+  Stream<ModuleEvent> crateBridgeEventBridgeEventsStream({
+    required EventBridge that,
+  }) {
     final sink = RustStreamSink<ModuleEvent>();
-    unawaited(handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-            that, serializer);
-        sse_encode_StreamSink_module_event_Sse(sink, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 138, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_module_event_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 138,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateBridgeEventBridgeEventsStreamConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
       ),
-      constMeta: kCrateBridgeEventBridgeEventsStreamConstMeta,
-      argValues: [that, sink],
-      apiImpl: this,
-    )));
+    );
     return sink.stream;
   }
 
@@ -5087,148 +6683,187 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<EventBridge> crateBridgeEventBridgeNew() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 139, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 139,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeEventBridgeNewConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeEventBridgeNewConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeEventBridgeNewConstMeta => const TaskConstMeta(
-        debugName: "EventBridge_new",
-        argNames: [],
-      );
+  TaskConstMeta get kCrateBridgeEventBridgeNewConstMeta =>
+      const TaskConstMeta(debugName: "EventBridge_new", argNames: []);
 
   @override
   Future<Flags> crateBridgeFlagsApiGet({required FlagsApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 140, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_flags,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 140,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_flags,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeFlagsApiGetConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeFlagsApiGetConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeFlagsApiGetConstMeta => const TaskConstMeta(
-        debugName: "FlagsApi_get",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeFlagsApiGetConstMeta =>
+      const TaskConstMeta(debugName: "FlagsApi_get", argNames: ["that"]);
 
   @override
   Future<FlagsApi> crateBridgeFlagsApiInit() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 141, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 141,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeFlagsApiInitConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeFlagsApiInitConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeFlagsApiInitConstMeta => const TaskConstMeta(
-        debugName: "FlagsApi_init",
-        argNames: [],
-      );
+  TaskConstMeta get kCrateBridgeFlagsApiInitConstMeta =>
+      const TaskConstMeta(debugName: "FlagsApi_init", argNames: []);
 
   @override
   Future<Flags> crateBridgeFlagsApiReset({required FlagsApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 142, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_flags,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 142,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_flags,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeFlagsApiResetConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeFlagsApiResetConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeFlagsApiResetConstMeta => const TaskConstMeta(
-        debugName: "FlagsApi_reset",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeFlagsApiResetConstMeta =>
+      const TaskConstMeta(debugName: "FlagsApi_reset", argNames: ["that"]);
 
   @override
-  Future<Flags> crateBridgeFlagsApiSet(
-      {required FlagsApi that, required FlagsPatch patch}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-            that, serializer);
-        sse_encode_box_autoadd_flags_patch(patch, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 143, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_flags,
-        decodeErrorData: sse_decode_String,
+  Future<Flags> crateBridgeFlagsApiSet({
+    required FlagsApi that,
+    required FlagsPatch patch,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_flags_patch(patch, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 143,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_flags,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeFlagsApiSetConstMeta,
+        argValues: [that, patch],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeFlagsApiSetConstMeta,
-      argValues: [that, patch],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeFlagsApiSetConstMeta => const TaskConstMeta(
-        debugName: "FlagsApi_set",
-        argNames: ["that", "patch"],
-      );
+    debugName: "FlagsApi_set",
+    argNames: ["that", "patch"],
+  );
 
   @override
-  Future<List<ModuleInfo>> crateBridgeHostInspectorLoadedModules(
-      {required HostInspector that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 144, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_module_info,
-        decodeErrorData: null,
+  Future<List<ModuleInfo>> crateBridgeHostInspectorLoadedModules({
+    required HostInspector that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 144,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_module_info,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeHostInspectorLoadedModulesConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeHostInspectorLoadedModulesConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeHostInspectorLoadedModulesConstMeta =>
@@ -5239,48 +6874,60 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<HostInspector> crateBridgeHostInspectorNew() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 145, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 145,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeHostInspectorNewConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeHostInspectorNewConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeHostInspectorNewConstMeta =>
-      const TaskConstMeta(
-        debugName: "HostInspector_new",
-        argNames: [],
-      );
+      const TaskConstMeta(debugName: "HostInspector_new", argNames: []);
 
   @override
-  Future<void> crateBridgeHostInspectorResetBridges(
-      {required HostInspector that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 146, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+  Future<void> crateBridgeHostInspectorResetBridges({
+    required HostInspector that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 146,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeHostInspectorResetBridgesConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeHostInspectorResetBridgesConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeHostInspectorResetBridgesConstMeta =>
@@ -5290,82 +6937,109 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<InstallRecordDto?> crateBridgeInstallApiGet(
-      {required InstallApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 147, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_install_record_dto,
-        decodeErrorData: sse_decode_String,
+  Future<InstallRecordDto?> crateBridgeInstallApiGet({
+    required InstallApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 147,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_install_record_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstallApiGetConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstallApiGetConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstallApiGetConstMeta => const TaskConstMeta(
-        debugName: "InstallApi_get",
-        argNames: ["that", "moduleTaskId"],
-      );
+    debugName: "InstallApi_get",
+    argNames: ["that", "moduleTaskId"],
+  );
 
   @override
-  Future<InstallApi> crateBridgeInstallApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 148, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi,
-        decodeErrorData: sse_decode_String,
+  Future<InstallApi> crateBridgeInstallApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 148,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstallApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstallApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstallApiInitConstMeta => const TaskConstMeta(
-        debugName: "InstallApi_init",
-        argNames: ["dataDir", "filesDir", "cacheDir"],
-      );
+    debugName: "InstallApi_init",
+    argNames: ["dataDir", "filesDir", "cacheDir"],
+  );
 
   @override
-  Future<InstallStartDto> crateBridgeInstallApiInstall(
-      {required InstallApi that, required String moduleTaskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-            that, serializer);
-        sse_encode_String(moduleTaskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 149, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_install_start_dto,
-        decodeErrorData: sse_decode_String,
+  Future<InstallStartDto> crateBridgeInstallApiInstall({
+    required InstallApi that,
+    required String moduleTaskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(moduleTaskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 149,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_install_start_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstallApiInstallConstMeta,
+        argValues: [that, moduleTaskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstallApiInstallConstMeta,
-      argValues: [that, moduleTaskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstallApiInstallConstMeta =>
@@ -5375,24 +7049,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<InstallStartDto>> crateBridgeInstallApiPendingRequests(
-      {required InstallApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 150, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_install_start_dto,
-        decodeErrorData: sse_decode_String,
+  Future<List<InstallStartDto>> crateBridgeInstallApiPendingRequests({
+    required InstallApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 150,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_install_start_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstallApiPendingRequestsConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstallApiPendingRequestsConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstallApiPendingRequestsConstMeta =>
@@ -5402,25 +7085,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<InstallResultAckDto> crateBridgeInstallApiReportResult(
-      {required InstallApi that, required InstallReportDto report}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-            that, serializer);
-        sse_encode_box_autoadd_install_report_dto(report, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 151, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_install_result_ack_dto,
-        decodeErrorData: sse_decode_String,
+  Future<InstallResultAckDto> crateBridgeInstallApiReportResult({
+    required InstallApi that,
+    required InstallReportDto report,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_install_report_dto(report, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 151,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_install_result_ack_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstallApiReportResultConstMeta,
+        argValues: [that, report],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstallApiReportResultConstMeta,
-      argValues: [that, report],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstallApiReportResultConstMeta =>
@@ -5430,24 +7123,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<String>> crateBridgeInstallApiTakeEvents(
-      {required InstallApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 152, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_String,
-        decodeErrorData: sse_decode_String,
+  Future<List<String>> crateBridgeInstallApiTakeEvents({
+    required InstallApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 152,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstallApiTakeEventsConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstallApiTakeEventsConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstallApiTakeEventsConstMeta =>
@@ -5457,28 +7159,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<Uint8List> crateBridgeInstanceHandleCall(
-      {required InstanceHandle that,
-      required String method,
-      required List<int> payload}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-            that, serializer);
-        sse_encode_String(method, serializer);
-        sse_encode_list_prim_u_8_loose(payload, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 153, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_prim_u_8_strict,
-        decodeErrorData: sse_decode_String,
+  Future<Uint8List> crateBridgeInstanceHandleCall({
+    required InstanceHandle that,
+    required String method,
+    required List<int> payload,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(method, serializer);
+          sse_encode_list_prim_u_8_loose(payload, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 153,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstanceHandleCallConstMeta,
+        argValues: [that, method, payload],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstanceHandleCallConstMeta,
-      argValues: [that, method, payload],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstanceHandleCallConstMeta =>
@@ -5488,24 +7199,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeInstanceHandleDispose(
-      {required InstanceHandle that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 154, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeInstanceHandleDispose({
+    required InstanceHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 154,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeInstanceHandleDisposeConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstanceHandleDisposeConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstanceHandleDisposeConstMeta =>
@@ -5515,24 +7235,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeInstanceHandleInstanceId(
-      {required InstanceHandle that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 155, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: null,
+  Future<String> crateBridgeInstanceHandleInstanceId({
+    required InstanceHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 155,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeInstanceHandleInstanceIdConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstanceHandleInstanceIdConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstanceHandleInstanceIdConstMeta =>
@@ -5542,62 +7271,80 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<AddedAppEntry> crateBridgeLibraryApiAdd(
-      {required LibraryApi that,
-      required String channel,
-      required ChannelAppInfo app,
-      PlatformInt64? sortOrder}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_box_autoadd_channel_app_info(app, serializer);
-        sse_encode_opt_box_autoadd_i_64(sortOrder, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 156, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<AddedAppEntry> crateBridgeLibraryApiAdd({
+    required LibraryApi that,
+    required String channel,
+    required ChannelAppInfo app,
+    PlatformInt64? sortOrder,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_box_autoadd_channel_app_info(app, serializer);
+          sse_encode_opt_box_autoadd_i_64(sortOrder, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 156,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiAddConstMeta,
+        argValues: [that, channel, app, sortOrder],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiAddConstMeta,
-      argValues: [that, channel, app, sortOrder],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiAddConstMeta => const TaskConstMeta(
-        debugName: "LibraryApi_add",
-        argNames: ["that", "channel", "app", "sortOrder"],
-      );
+    debugName: "LibraryApi_add",
+    argNames: ["that", "channel", "app", "sortOrder"],
+  );
 
   @override
-  Future<AddedAppEntry> crateBridgeLibraryApiAddMembership(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      PlatformInt64? sortOrder}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_opt_box_autoadd_i_64(sortOrder, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 157, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<AddedAppEntry> crateBridgeLibraryApiAddMembership({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_opt_box_autoadd_i_64(sortOrder, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 157,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiAddMembershipConstMeta,
+        argValues: [that, channel, appId, sortOrder],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiAddMembershipConstMeta,
-      argValues: [that, channel, appId, sortOrder],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiAddMembershipConstMeta =>
@@ -5607,30 +7354,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeLibraryApiAddTag(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required String tag}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(tag, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 158, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeLibraryApiAddTag({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(tag, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 158,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiAddTagConstMeta,
+        argValues: [that, channel, appId, tag],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiAddTagConstMeta,
-      argValues: [that, channel, appId, tag],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiAddTagConstMeta =>
@@ -5640,24 +7396,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeLibraryApiClearAll(
-      {required LibraryApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 159, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeLibraryApiClearAll({
+    required LibraryApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 159,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiClearAllConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiClearAllConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiClearAllConstMeta =>
@@ -5667,25 +7432,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeLibraryApiClearChannel(
-      {required LibraryApi that, required String channel}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 160, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeLibraryApiClearChannel({
+    required LibraryApi that,
+    required String channel,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 160,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiClearChannelConstMeta,
+        argValues: [that, channel],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiClearChannelConstMeta,
-      argValues: [that, channel],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiClearChannelConstMeta =>
@@ -5695,25 +7470,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeLibraryApiCountChannel(
-      {required LibraryApi that, required String channel}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 161, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeLibraryApiCountChannel({
+    required LibraryApi that,
+    required String channel,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 161,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiCountChannelConstMeta,
+        argValues: [that, channel],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiCountChannelConstMeta,
-      argValues: [that, channel],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiCountChannelConstMeta =>
@@ -5723,58 +7508,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<AddedAppEntry?> crateBridgeLibraryApiGet(
-      {required LibraryApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 162, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_box_autoadd_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<AddedAppEntry?> crateBridgeLibraryApiGet({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 162,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiGetConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiGetConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiGetConstMeta => const TaskConstMeta(
-        debugName: "LibraryApi_get",
-        argNames: ["that", "channel", "appId"],
-      );
+    debugName: "LibraryApi_get",
+    argNames: ["that", "channel", "appId"],
+  );
 
   @override
-  Future<bool> crateBridgeLibraryApiIsAdded(
-      {required LibraryApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 163, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeLibraryApiIsAdded({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 163,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiIsAddedConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiIsAddedConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiIsAddedConstMeta =>
@@ -5784,51 +7587,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<AddedAppEntry>> crateBridgeLibraryApiList(
-      {required LibraryApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 164, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<List<AddedAppEntry>> crateBridgeLibraryApiList({
+    required LibraryApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 164,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiListConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiListConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeLibraryApiListConstMeta => const TaskConstMeta(
-        debugName: "LibraryApi_list",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeLibraryApiListConstMeta =>
+      const TaskConstMeta(debugName: "LibraryApi_list", argNames: ["that"]);
 
   @override
-  Future<List<AddedAppEntry>> crateBridgeLibraryApiListChannel(
-      {required LibraryApi that, required String channel}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 165, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_added_app_entry,
-        decodeErrorData: sse_decode_String,
+  Future<List<AddedAppEntry>> crateBridgeLibraryApiListChannel({
+    required LibraryApi that,
+    required String channel,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 165,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_added_app_entry,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiListChannelConstMeta,
+        argValues: [that, channel],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiListChannelConstMeta,
-      argValues: [that, channel],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiListChannelConstMeta =>
@@ -5838,58 +7658,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<LibraryPage> crateBridgeLibraryApiPage(
-      {required LibraryApi that,
-      required PlatformInt64 offset,
-      required PlatformInt64 limit}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_i_64(offset, serializer);
-        sse_encode_i_64(limit, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 166, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_library_page,
-        decodeErrorData: sse_decode_String,
+  Future<LibraryPage> crateBridgeLibraryApiPage({
+    required LibraryApi that,
+    required PlatformInt64 offset,
+    required PlatformInt64 limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(offset, serializer);
+          sse_encode_i_64(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 166,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_library_page,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiPageConstMeta,
+        argValues: [that, offset, limit],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiPageConstMeta,
-      argValues: [that, offset, limit],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiPageConstMeta => const TaskConstMeta(
-        debugName: "LibraryApi_page",
-        argNames: ["that", "offset", "limit"],
-      );
+    debugName: "LibraryApi_page",
+    argNames: ["that", "offset", "limit"],
+  );
 
   @override
-  Future<bool> crateBridgeLibraryApiRemove(
-      {required LibraryApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 167, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeLibraryApiRemove({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 167,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiRemoveConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiRemoveConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiRemoveConstMeta =>
@@ -5899,30 +7737,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeLibraryApiRemoveTag(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required String tag}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(tag, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 168, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeLibraryApiRemoveTag({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required String tag,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(tag, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 168,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiRemoveTagConstMeta,
+        argValues: [that, channel, appId, tag],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiRemoveTagConstMeta,
-      argValues: [that, channel, appId, tag],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiRemoveTagConstMeta =>
@@ -5932,24 +7779,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<RepairReport> crateBridgeLibraryApiRepairMissingMetadata(
-      {required LibraryApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 169, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_repair_report,
-        decodeErrorData: sse_decode_String,
+  Future<RepairReport> crateBridgeLibraryApiRepairMissingMetadata({
+    required LibraryApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 169,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_repair_report,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiRepairMissingMetadataConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiRepairMissingMetadataConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiRepairMissingMetadataConstMeta =>
@@ -5959,30 +7815,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeLibraryApiSetOrder(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required PlatformInt64 sortOrder}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_i_64(sortOrder, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 170, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeLibraryApiSetOrder({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_i_64(sortOrder, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 170,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiSetOrderConstMeta,
+        argValues: [that, channel, appId, sortOrder],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiSetOrderConstMeta,
-      argValues: [that, channel, appId, sortOrder],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiSetOrderConstMeta =>
@@ -5992,30 +7857,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeLibraryApiSetTags(
-      {required LibraryApi that,
-      required String channel,
-      required String appId,
-      required List<String> tags}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_list_String(tags, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 171, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeLibraryApiSetTags({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_list_String(tags, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 171,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiSetTagsConstMeta,
+        argValues: [that, channel, appId, tags],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiSetTagsConstMeta,
-      argValues: [that, channel, appId, tags],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiSetTagsConstMeta =>
@@ -6025,54 +7899,72 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<String>> crateBridgeLibraryApiTags(
-      {required LibraryApi that,
-      required String channel,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 172, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_String,
-        decodeErrorData: sse_decode_String,
+  Future<List<String>> crateBridgeLibraryApiTags({
+    required LibraryApi that,
+    required String channel,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 172,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiTagsConstMeta,
+        argValues: [that, channel, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiTagsConstMeta,
-      argValues: [that, channel, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiTagsConstMeta => const TaskConstMeta(
-        debugName: "LibraryApi_tags",
-        argNames: ["that", "channel", "appId"],
-      );
+    debugName: "LibraryApi_tags",
+    argNames: ["that", "channel", "appId"],
+  );
 
   @override
-  Future<List<TagGroup>> crateBridgeLibraryApiTagsIndex(
-      {required LibraryApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 173, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_tag_group,
-        decodeErrorData: sse_decode_String,
+  Future<List<TagGroup>> crateBridgeLibraryApiTagsIndex({
+    required LibraryApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 173,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_tag_group,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiTagsIndexConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiTagsIndexConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiTagsIndexConstMeta =>
@@ -6082,28 +7974,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateBridgeLibraryApiToggle(
-      {required LibraryApi that,
-      required String channel,
-      required ChannelAppInfo app}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        sse_encode_String(channel, serializer);
-        sse_encode_box_autoadd_channel_app_info(app, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 174, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeLibraryApiToggle({
+    required LibraryApi that,
+    required String channel,
+    required ChannelAppInfo app,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channel, serializer);
+          sse_encode_box_autoadd_channel_app_info(app, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 174,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiToggleConstMeta,
+        argValues: [that, channel, app],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiToggleConstMeta,
-      argValues: [that, channel, app],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiToggleConstMeta =>
@@ -6113,24 +8014,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<PlatformInt64> crateBridgeLibraryApiTotalCount(
-      {required LibraryApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 175, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+  Future<PlatformInt64> crateBridgeLibraryApiTotalCount({
+    required LibraryApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 175,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeLibraryApiTotalCountConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLibraryApiTotalCountConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeLibraryApiTotalCountConstMeta =>
@@ -6142,23 +8052,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Stream<LogMessage> crateBridgeLogBridgeLogsStream({required LogBridge that}) {
     final sink = RustStreamSink<LogMessage>();
-    unawaited(handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-            that, serializer);
-        sse_encode_StreamSink_log_message_Sse(sink, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 176, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_log_message_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 176,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateBridgeLogBridgeLogsStreamConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
       ),
-      constMeta: kCrateBridgeLogBridgeLogsStreamConstMeta,
-      argValues: [that, sink],
-      apiImpl: this,
-    )));
+    );
     return sink.stream;
   }
 
@@ -6170,46 +8090,59 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<LogBridge> crateBridgeLogBridgeNew() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 177, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 177,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeLogBridgeNewConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeLogBridgeNewConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeLogBridgeNewConstMeta => const TaskConstMeta(
-        debugName: "LogBridge_new",
-        argNames: [],
-      );
+  TaskConstMeta get kCrateBridgeLogBridgeNewConstMeta =>
+      const TaskConstMeta(debugName: "LogBridge_new", argNames: []);
 
   @override
-  BigInt crateBridgeModuleHandleAutoAccessorGetId(
-      {required ModuleHandle that}) {
-    return handler.executeSync(SyncTask(
-      callFfi: () {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 178)!;
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_64,
-        decodeErrorData: null,
+  BigInt crateBridgeModuleHandleAutoAccessorGetId({
+    required ModuleHandle that,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 178,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeModuleHandleAutoAccessorGetIdConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleAutoAccessorGetIdConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleAutoAccessorGetIdConstMeta =>
@@ -6219,24 +8152,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  void crateBridgeModuleHandleAutoAccessorSetId(
-      {required ModuleHandle that, required BigInt id}) {
-    return handler.executeSync(SyncTask(
-      callFfi: () {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        sse_encode_u_64(id, serializer);
-        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 179)!;
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+  void crateBridgeModuleHandleAutoAccessorSetId({
+    required ModuleHandle that,
+    required BigInt id,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(id, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 179,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeModuleHandleAutoAccessorSetIdConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleAutoAccessorSetIdConstMeta,
-      argValues: [that, id],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleAutoAccessorSetIdConstMeta =>
@@ -6246,25 +8189,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<Uint8List> crateBridgeModuleHandleCallEnvelope(
-      {required ModuleHandle that, required List<int> requestBytes}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        sse_encode_list_prim_u_8_loose(requestBytes, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 180, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_prim_u_8_strict,
-        decodeErrorData: null,
+  Future<Uint8List> crateBridgeModuleHandleCallEnvelope({
+    required ModuleHandle that,
+    required List<int> requestBytes,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_8_loose(requestBytes, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 180,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeModuleHandleCallEnvelopeConstMeta,
+        argValues: [that, requestBytes],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleCallEnvelopeConstMeta,
-      argValues: [that, requestBytes],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleCallEnvelopeConstMeta =>
@@ -6274,28 +8227,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<Uint8List> crateBridgeModuleHandleCallEnvelopeTimed(
-      {required ModuleHandle that,
-      required List<int> requestBytes,
-      required BigInt timeoutMs}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        sse_encode_list_prim_u_8_loose(requestBytes, serializer);
-        sse_encode_u_64(timeoutMs, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 181, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_prim_u_8_strict,
-        decodeErrorData: null,
+  Future<Uint8List> crateBridgeModuleHandleCallEnvelopeTimed({
+    required ModuleHandle that,
+    required List<int> requestBytes,
+    required BigInt timeoutMs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_8_loose(requestBytes, serializer);
+          sse_encode_u_64(timeoutMs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 181,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeModuleHandleCallEnvelopeTimedConstMeta,
+        argValues: [that, requestBytes, timeoutMs],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleCallEnvelopeTimedConstMeta,
-      argValues: [that, requestBytes, timeoutMs],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleCallEnvelopeTimedConstMeta =>
@@ -6305,28 +8267,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<Uint8List> crateBridgeModuleHandleCallStatic(
-      {required ModuleHandle that,
-      required String method,
-      required List<int> payload}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        sse_encode_String(method, serializer);
-        sse_encode_list_prim_u_8_loose(payload, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 182, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_prim_u_8_strict,
-        decodeErrorData: sse_decode_String,
+  Future<Uint8List> crateBridgeModuleHandleCallStatic({
+    required ModuleHandle that,
+    required String method,
+    required List<int> payload,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(method, serializer);
+          sse_encode_list_prim_u_8_loose(payload, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 182,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeModuleHandleCallStaticConstMeta,
+        argValues: [that, method, payload],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleCallStaticConstMeta,
-      argValues: [that, method, payload],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleCallStaticConstMeta =>
@@ -6336,25 +8307,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeModuleHandleCancelCall(
-      {required ModuleHandle that, required String requestId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        sse_encode_String(requestId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 183, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeModuleHandleCancelCall({
+    required ModuleHandle that,
+    required String requestId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(requestId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 183,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeModuleHandleCancelCallConstMeta,
+        argValues: [that, requestId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleCancelCallConstMeta,
-      argValues: [that, requestId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleCancelCallConstMeta =>
@@ -6364,26 +8345,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<InstanceHandle> crateBridgeModuleHandleCreateInstance(
-      {required ModuleHandle that, required List<int> config}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        sse_encode_list_prim_u_8_loose(config, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 184, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle,
-        decodeErrorData: sse_decode_String,
+  Future<InstanceHandle> crateBridgeModuleHandleCreateInstance({
+    required ModuleHandle that,
+    required List<int> config,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_8_loose(config, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 184,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeModuleHandleCreateInstanceConstMeta,
+        argValues: [that, config],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleCreateInstanceConstMeta,
-      argValues: [that, config],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleCreateInstanceConstMeta =>
@@ -6394,22 +8385,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<void> crateBridgeModuleHandleDispose({required ModuleHandle that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 185, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 185,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeModuleHandleDisposeConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleDisposeConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleDisposeConstMeta =>
@@ -6420,22 +8419,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<bool> crateBridgeModuleHandleIsLoaded({required ModuleHandle that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 186, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 186,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeModuleHandleIsLoadedConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleIsLoadedConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleIsLoadedConstMeta =>
@@ -6445,24 +8452,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ModuleHandle> crateBridgeModuleHandleLoad(
-      {required String moduleName}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(moduleName, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 187, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle,
-        decodeErrorData: sse_decode_String,
+  Future<ModuleHandle> crateBridgeModuleHandleLoad({
+    required String moduleName,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(moduleName, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 187,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeModuleHandleLoadConstMeta,
+        argValues: [moduleName],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleLoadConstMeta,
-      argValues: [moduleName],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleLoadConstMeta =>
@@ -6472,24 +8486,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ModuleHandle> crateBridgeModuleHandleMountFromSo(
-      {required String soPath}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(soPath, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 188, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle,
-        decodeErrorData: sse_decode_String,
+  Future<ModuleHandle> crateBridgeModuleHandleMountFromSo({
+    required String soPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(soPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 188,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeModuleHandleMountFromSoConstMeta,
+        argValues: [soPath],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeModuleHandleMountFromSoConstMeta,
-      argValues: [soPath],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeModuleHandleMountFromSoConstMeta =>
@@ -6499,168 +8520,220 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeScriptApiAddApp(
-      {required ScriptApi that,
-      required String key,
-      required ChannelAppInfo app}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_box_autoadd_channel_app_info(app, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 189, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeScriptApiAddApp({
+    required ScriptApi that,
+    required String key,
+    required ChannelAppInfo app,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_box_autoadd_channel_app_info(app, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 189,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiAddAppConstMeta,
+        argValues: [that, key, app],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiAddAppConstMeta,
-      argValues: [that, key, app],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiAddAppConstMeta => const TaskConstMeta(
-        debugName: "ScriptApi_add_app",
-        argNames: ["that", "key", "app"],
-      );
+    debugName: "ScriptApi_add_app",
+    argNames: ["that", "key", "app"],
+  );
 
   @override
-  Future<String> crateBridgeScriptApiEnv(
-      {required ScriptApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 190, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeScriptApiEnv({
+    required ScriptApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 190,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiEnvConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiEnvConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiEnvConstMeta => const TaskConstMeta(
-        debugName: "ScriptApi_env",
-        argNames: ["that", "key"],
-      );
+    debugName: "ScriptApi_env",
+    argNames: ["that", "key"],
+  );
 
   @override
-  Future<ScriptPackInfo> crateBridgeScriptApiImport(
-      {required ScriptApi that,
-      required List<int> packZipBytes,
-      String? expectedKey}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_list_prim_u_8_loose(packZipBytes, serializer);
-        sse_encode_opt_String(expectedKey, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 191, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_script_pack_info,
-        decodeErrorData: sse_decode_String,
+  Future<ScriptPackInfo> crateBridgeScriptApiImport({
+    required ScriptApi that,
+    required List<int> packZipBytes,
+    String? expectedKey,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_8_loose(packZipBytes, serializer);
+          sse_encode_opt_String(expectedKey, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 191,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_script_pack_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiImportConstMeta,
+        argValues: [that, packZipBytes, expectedKey],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiImportConstMeta,
-      argValues: [that, packZipBytes, expectedKey],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiImportConstMeta => const TaskConstMeta(
-        debugName: "ScriptApi_import",
-        argNames: ["that", "packZipBytes", "expectedKey"],
-      );
+    debugName: "ScriptApi_import",
+    argNames: ["that", "packZipBytes", "expectedKey"],
+  );
 
   @override
-  Future<ScriptApi> crateBridgeScriptApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 192, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi,
-        decodeErrorData: sse_decode_String,
+  Future<ScriptApi> crateBridgeScriptApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 192,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiInitConstMeta => const TaskConstMeta(
-        debugName: "ScriptApi_init",
-        argNames: ["dataDir", "filesDir", "cacheDir"],
-      );
+    debugName: "ScriptApi_init",
+    argNames: ["dataDir", "filesDir", "cacheDir"],
+  );
 
   @override
-  Future<List<ScriptPackInfo>> crateBridgeScriptApiList(
-      {required ScriptApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 193, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_list_script_pack_info,
-        decodeErrorData: sse_decode_String,
+  Future<List<ScriptPackInfo>> crateBridgeScriptApiList({
+    required ScriptApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 193,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_script_pack_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiListConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiListConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeScriptApiListConstMeta => const TaskConstMeta(
-        debugName: "ScriptApi_list",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeScriptApiListConstMeta =>
+      const TaskConstMeta(debugName: "ScriptApi_list", argNames: ["that"]);
 
   @override
-  Future<ScriptPackInfo> crateBridgeScriptApiRefresh(
-      {required ScriptApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 194, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_script_pack_info,
-        decodeErrorData: sse_decode_String,
+  Future<ScriptPackInfo> crateBridgeScriptApiRefresh({
+    required ScriptApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 194,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_script_pack_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiRefreshConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiRefreshConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiRefreshConstMeta =>
@@ -6670,26 +8743,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeScriptApiReleaseDetail(
-      {required ScriptApi that, required String key, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 195, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeScriptApiReleaseDetail({
+    required ScriptApi that,
+    required String key,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 195,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiReleaseDetailConstMeta,
+        argValues: [that, key, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiReleaseDetailConstMeta,
-      argValues: [that, key, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiReleaseDetailConstMeta =>
@@ -6699,55 +8783,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeScriptApiRemove(
-      {required ScriptApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 196, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeScriptApiRemove({
+    required ScriptApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 196,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiRemoveConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiRemoveConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiRemoveConstMeta => const TaskConstMeta(
-        debugName: "ScriptApi_remove",
-        argNames: ["that", "key"],
-      );
+    debugName: "ScriptApi_remove",
+    argNames: ["that", "key"],
+  );
 
   @override
-  Future<void> crateBridgeScriptApiSetConfig(
-      {required ScriptApi that,
-      required String key,
-      required Map<String, String> config}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_Map_String_String_None(config, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 197, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeScriptApiSetConfig({
+    required ScriptApi that,
+    required String key,
+    required Map<String, String> config,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_Map_String_String_None(config, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 197,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiSetConfigConstMeta,
+        argValues: [that, key, config],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiSetConfigConstMeta,
-      argValues: [that, key, config],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiSetConfigConstMeta =>
@@ -6757,55 +8860,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeScriptApiSetEnv(
-      {required ScriptApi that,
-      required String key,
-      required Map<String, String> env}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        sse_encode_Map_String_String_None(env, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 198, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeScriptApiSetEnv({
+    required ScriptApi that,
+    required String key,
+    required Map<String, String> env,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          sse_encode_Map_String_String_None(env, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 198,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiSetEnvConstMeta,
+        argValues: [that, key, env],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiSetEnvConstMeta,
-      argValues: [that, key, env],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiSetEnvConstMeta => const TaskConstMeta(
-        debugName: "ScriptApi_set_env",
-        argNames: ["that", "key", "env"],
-      );
+    debugName: "ScriptApi_set_env",
+    argNames: ["that", "key", "env"],
+  );
 
   @override
-  Future<String> crateBridgeScriptApiStoredApps(
-      {required ScriptApi that, required String key}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-            that, serializer);
-        sse_encode_String(key, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 199, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeScriptApiStoredApps({
+    required ScriptApi that,
+    required String key,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(key, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 199,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeScriptApiStoredAppsConstMeta,
+        argValues: [that, key],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeScriptApiStoredAppsConstMeta,
-      argValues: [that, key],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeScriptApiStoredAppsConstMeta =>
@@ -6815,25 +8937,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeTaskBridgeCancel(
-      {required TaskBridge that, required String taskId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-            that, serializer);
-        sse_encode_String(taskId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 200, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeTaskBridgeCancel({
+    required TaskBridge that,
+    required String taskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+            that,
+            serializer,
+          );
+          sse_encode_String(taskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 200,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeTaskBridgeCancelConstMeta,
+        argValues: [that, taskId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeTaskBridgeCancelConstMeta,
-      argValues: [that, taskId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeTaskBridgeCancelConstMeta =>
@@ -6844,71 +8976,86 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<TaskBridge> crateBridgeTaskBridgeDefault() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 201, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 201,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeTaskBridgeDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeTaskBridgeDefaultConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeTaskBridgeDefaultConstMeta =>
-      const TaskConstMeta(
-        debugName: "TaskBridge_default",
-        argNames: [],
-      );
+      const TaskConstMeta(debugName: "TaskBridge_default", argNames: []);
 
   @override
   Future<TaskBridge> crateBridgeTaskBridgeNew() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 202, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 202,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeTaskBridgeNewConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeTaskBridgeNewConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeTaskBridgeNewConstMeta => const TaskConstMeta(
-        debugName: "TaskBridge_new",
-        argNames: [],
-      );
+  TaskConstMeta get kCrateBridgeTaskBridgeNewConstMeta =>
+      const TaskConstMeta(debugName: "TaskBridge_new", argNames: []);
 
   @override
   Future<int> crateBridgeTaskBridgeRunningCount({required TaskBridge that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 203, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_32,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 203,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeTaskBridgeRunningCountConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeTaskBridgeRunningCountConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeTaskBridgeRunningCountConstMeta =>
@@ -6918,165 +9065,211 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateBridgeTaskBridgeStart(
-      {required TaskBridge that,
-      required String module,
-      BigInt? instance,
-      required String method,
-      required List<int> payload}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-            that, serializer);
-        sse_encode_String(module, serializer);
-        sse_encode_opt_box_autoadd_u_64(instance, serializer);
-        sse_encode_String(method, serializer);
-        sse_encode_list_prim_u_8_loose(payload, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 204, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+  Future<String> crateBridgeTaskBridgeStart({
+    required TaskBridge that,
+    required String module,
+    BigInt? instance,
+    required String method,
+    required List<int> payload,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+            that,
+            serializer,
+          );
+          sse_encode_String(module, serializer);
+          sse_encode_opt_box_autoadd_u_64(instance, serializer);
+          sse_encode_String(method, serializer);
+          sse_encode_list_prim_u_8_loose(payload, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 204,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeTaskBridgeStartConstMeta,
+        argValues: [that, module, instance, method, payload],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeTaskBridgeStartConstMeta,
-      argValues: [that, module, instance, method, payload],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeTaskBridgeStartConstMeta => const TaskConstMeta(
-        debugName: "TaskBridge_start",
-        argNames: ["that", "module", "instance", "method", "payload"],
-      );
+    debugName: "TaskBridge_start",
+    argNames: ["that", "module", "instance", "method", "payload"],
+  );
 
   @override
-  Stream<TaskEvent> crateBridgeTaskBridgeWatch(
-      {required TaskBridge that, required String taskId}) {
+  Stream<TaskEvent> crateBridgeTaskBridgeWatch({
+    required TaskBridge that,
+    required String taskId,
+  }) {
     final sink = RustStreamSink<TaskEvent>();
-    unawaited(handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-            that, serializer);
-        sse_encode_String(taskId, serializer);
-        sse_encode_StreamSink_task_event_Sse(sink, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 205, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+              that,
+              serializer,
+            );
+            sse_encode_String(taskId, serializer);
+            sse_encode_StreamSink_task_event_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 205,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateBridgeTaskBridgeWatchConstMeta,
+          argValues: [that, taskId, sink],
+          apiImpl: this,
+        ),
       ),
-      constMeta: kCrateBridgeTaskBridgeWatchConstMeta,
-      argValues: [that, taskId, sink],
-      apiImpl: this,
-    )));
+    );
     return sink.stream;
   }
 
   TaskConstMeta get kCrateBridgeTaskBridgeWatchConstMeta => const TaskConstMeta(
-        debugName: "TaskBridge_watch",
-        argNames: ["that", "taskId", "sink"],
-      );
+    debugName: "TaskBridge_watch",
+    argNames: ["that", "taskId", "sink"],
+  );
 
   @override
   Future<UiApi> crateBridgeUiApiDefault() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 206, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 206,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeUiApiDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUiApiDefaultConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeUiApiDefaultConstMeta => const TaskConstMeta(
-        debugName: "UiApi_default",
-        argNames: [],
-      );
+  TaskConstMeta get kCrateBridgeUiApiDefaultConstMeta =>
+      const TaskConstMeta(debugName: "UiApi_default", argNames: []);
 
   @override
   Future<UiApi> crateBridgeUiApiNew() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 207, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 207,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeUiApiNewConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUiApiNewConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeUiApiNewConstMeta => const TaskConstMeta(
-        debugName: "UiApi_new",
-        argNames: [],
-      );
+  TaskConstMeta get kCrateBridgeUiApiNewConstMeta =>
+      const TaskConstMeta(debugName: "UiApi_new", argNames: []);
 
   @override
-  Future<void> crateBridgeUiApiRespond(
-      {required UiApi that,
-      required String requestId,
-      required String payloadJson}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-            that, serializer);
-        sse_encode_String(requestId, serializer);
-        sse_encode_String(payloadJson, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 208, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeUiApiRespond({
+    required UiApi that,
+    required String requestId,
+    required String payloadJson,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(requestId, serializer);
+          sse_encode_String(payloadJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 208,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUiApiRespondConstMeta,
+        argValues: [that, requestId, payloadJson],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUiApiRespondConstMeta,
-      argValues: [that, requestId, payloadJson],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUiApiRespondConstMeta => const TaskConstMeta(
-        debugName: "UiApi_respond",
-        argNames: ["that", "requestId", "payloadJson"],
-      );
+    debugName: "UiApi_respond",
+    argNames: ["that", "requestId", "payloadJson"],
+  );
 
   @override
   Future<bool> crateBridgeUpdateApiCacheValid({required UpdateApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 209, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 209,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiCacheValidConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiCacheValidConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiCacheValidConstMeta =>
@@ -7086,24 +9279,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CachedUpdateStateDto> crateBridgeUpdateApiCachedState(
-      {required UpdateApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 210, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_cached_update_state_dto,
-        decodeErrorData: sse_decode_String,
+  Future<CachedUpdateStateDto> crateBridgeUpdateApiCachedState({
+    required UpdateApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 210,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_cached_update_state_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiCachedStateConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiCachedStateConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiCachedStateConstMeta =>
@@ -7113,53 +9315,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<UpdateReport> crateBridgeUpdateApiCheck(
-      {required UpdateApi that, required bool force}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_bool(force, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 211, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_update_report,
-        decodeErrorData: sse_decode_String,
+  Future<UpdateReport> crateBridgeUpdateApiCheck({
+    required UpdateApi that,
+    required bool force,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          sse_encode_bool(force, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 211,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_update_report,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiCheckConstMeta,
+        argValues: [that, force],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiCheckConstMeta,
-      argValues: [that, force],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiCheckConstMeta => const TaskConstMeta(
-        debugName: "UpdateApi_check",
-        argNames: ["that", "force"],
-      );
+    debugName: "UpdateApi_check",
+    argNames: ["that", "force"],
+  );
 
   @override
-  Future<String?> crateBridgeUpdateApiCheckApp(
-      {required UpdateApi that, required String appId, String? channelCode}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_opt_String(channelCode, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 212, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_String,
-        decodeErrorData: sse_decode_String,
+  Future<String?> crateBridgeUpdateApiCheckApp({
+    required UpdateApi that,
+    required String appId,
+    String? channelCode,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(appId, serializer);
+          sse_encode_opt_String(channelCode, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 212,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiCheckAppConstMeta,
+        argValues: [that, appId, channelCode],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiCheckAppConstMeta,
-      argValues: [that, appId, channelCode],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiCheckAppConstMeta =>
@@ -7169,27 +9392,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Stream<UpdateProgressDto> crateBridgeUpdateApiCheckWithProgress(
-      {required UpdateApi that, required bool force}) {
+  Stream<UpdateProgressDto> crateBridgeUpdateApiCheckWithProgress({
+    required UpdateApi that,
+    required bool force,
+  }) {
     final sink = RustStreamSink<UpdateProgressDto>();
-    unawaited(handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_bool(force, serializer);
-        sse_encode_StreamSink_update_progress_dto_Sse(sink, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 213, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+              that,
+              serializer,
+            );
+            sse_encode_bool(force, serializer);
+            sse_encode_StreamSink_update_progress_dto_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 213,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateBridgeUpdateApiCheckWithProgressConstMeta,
+          argValues: [that, force, sink],
+          apiImpl: this,
+        ),
       ),
-      constMeta: kCrateBridgeUpdateApiCheckWithProgressConstMeta,
-      argValues: [that, force, sink],
-      apiImpl: this,
-    )));
+    );
     return sink.stream;
   }
 
@@ -7200,28 +9435,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateBridgeUpdateApiClearPreferredApk(
-      {required UpdateApi that,
-      required String channelCode,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_String(channelCode, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 214, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeUpdateApiClearPreferredApk({
+    required UpdateApi that,
+    required String channelCode,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channelCode, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 214,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiClearPreferredApkConstMeta,
+        argValues: [that, channelCode, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiClearPreferredApkConstMeta,
-      argValues: [that, channelCode, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiClearPreferredApkConstMeta =>
@@ -7232,49 +9476,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<PlatformInt64> crateBridgeUpdateApiCount({required UpdateApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 215, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_i_64,
-        decodeErrorData: sse_decode_String,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 215,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiCountConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiCountConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeUpdateApiCountConstMeta => const TaskConstMeta(
-        debugName: "UpdateApi_count",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeUpdateApiCountConstMeta =>
+      const TaskConstMeta(debugName: "UpdateApi_count", argNames: ["that"]);
 
   @override
-  Future<bool> crateBridgeUpdateApiHasUpdate(
-      {required UpdateApi that, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 216, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeUpdateApiHasUpdate({
+    required UpdateApi that,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 216,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiHasUpdateConstMeta,
+        argValues: [that, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiHasUpdateConstMeta,
-      argValues: [that, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiHasUpdateConstMeta =>
@@ -7284,80 +9544,103 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<UpdateApi> crateBridgeUpdateApiInit(
-      {required String dataDir,
-      required String filesDir,
-      required String cacheDir}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(dataDir, serializer);
-        sse_encode_String(filesDir, serializer);
-        sse_encode_String(cacheDir, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 217, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData:
-            sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi,
-        decodeErrorData: sse_decode_String,
+  Future<UpdateApi> crateBridgeUpdateApiInit({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(filesDir, serializer);
+          sse_encode_String(cacheDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 217,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiInitConstMeta,
+        argValues: [dataDir, filesDir, cacheDir],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiInitConstMeta,
-      argValues: [dataDir, filesDir, cacheDir],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiInitConstMeta => const TaskConstMeta(
-        debugName: "UpdateApi_init",
-        argNames: ["dataDir", "filesDir", "cacheDir"],
-      );
+    debugName: "UpdateApi_init",
+    argNames: ["dataDir", "filesDir", "cacheDir"],
+  );
 
   @override
   Future<String> crateBridgeUpdateApiList({required UpdateApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 218, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: sse_decode_String,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 218,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiListConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiListConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeUpdateApiListConstMeta => const TaskConstMeta(
-        debugName: "UpdateApi_list",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeUpdateApiListConstMeta =>
+      const TaskConstMeta(debugName: "UpdateApi_list", argNames: ["that"]);
 
   @override
-  Future<bool> crateBridgeUpdateApiMarkUpdated(
-      {required UpdateApi that, required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 219, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_String,
+  Future<bool> crateBridgeUpdateApiMarkUpdated({
+    required UpdateApi that,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 219,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiMarkUpdatedConstMeta,
+        argValues: [that, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiMarkUpdatedConstMeta,
-      argValues: [that, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiMarkUpdatedConstMeta =>
@@ -7367,28 +9650,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String?> crateBridgeUpdateApiPreferredApkName(
-      {required UpdateApi that,
-      required String channelCode,
-      required String appId}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_String(channelCode, serializer);
-        sse_encode_String(appId, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 220, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_opt_String,
-        decodeErrorData: sse_decode_String,
+  Future<String?> crateBridgeUpdateApiPreferredApkName({
+    required UpdateApi that,
+    required String channelCode,
+    required String appId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channelCode, serializer);
+          sse_encode_String(appId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 220,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiPreferredApkNameConstMeta,
+        argValues: [that, channelCode, appId],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiPreferredApkNameConstMeta,
-      argValues: [that, channelCode, appId],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiPreferredApkNameConstMeta =>
@@ -7399,54 +9691,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<UpdateReport> crateBridgeUpdateApiRun({required UpdateApi that}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 221, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_update_report,
-        decodeErrorData: sse_decode_String,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 221,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_update_report,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiRunConstMeta,
+        argValues: [that],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiRunConstMeta,
-      argValues: [that],
-      apiImpl: this,
-    ));
+    );
   }
 
-  TaskConstMeta get kCrateBridgeUpdateApiRunConstMeta => const TaskConstMeta(
-        debugName: "UpdateApi_run",
-        argNames: ["that"],
-      );
+  TaskConstMeta get kCrateBridgeUpdateApiRunConstMeta =>
+      const TaskConstMeta(debugName: "UpdateApi_run", argNames: ["that"]);
 
   @override
-  Future<void> crateBridgeUpdateApiSetPreferredApk(
-      {required UpdateApi that,
-      required String channelCode,
-      required String appId,
-      required String fileName}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-            that, serializer);
-        sse_encode_String(channelCode, serializer);
-        sse_encode_String(appId, serializer);
-        sse_encode_String(fileName, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 222, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_String,
+  Future<void> crateBridgeUpdateApiSetPreferredApk({
+    required UpdateApi that,
+    required String channelCode,
+    required String appId,
+    required String fileName,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(channelCode, serializer);
+          sse_encode_String(appId, serializer);
+          sse_encode_String(fileName, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 222,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateBridgeUpdateApiSetPreferredApkConstMeta,
+        argValues: [that, channelCode, appId, fileName],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeUpdateApiSetPreferredApkConstMeta,
-      argValues: [that, channelCode, appId, fileName],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeUpdateApiSetPreferredApkConstMeta =>
@@ -7457,177 +9764,182 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<void> crateBridgeInstallHostPanicHook() {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 223, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: null,
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 223,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateBridgeInstallHostPanicHookConstMeta,
+        argValues: [],
+        apiImpl: this,
       ),
-      constMeta: kCrateBridgeInstallHostPanicHookConstMeta,
-      argValues: [],
-      apiImpl: this,
-    ));
+    );
   }
 
   TaskConstMeta get kCrateBridgeInstallHostPanicHookConstMeta =>
-      const TaskConstMeta(
-        debugName: "install_host_panic_hook",
-        argNames: [],
-      );
+      const TaskConstMeta(debugName: "install_host_panic_hook", argNames: []);
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_AddedAppsApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi;
+  get rust_arc_increment_strong_count_AddedAppsApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_AddedAppsApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi;
+  get rust_arc_decrement_strong_count_AddedAppsApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_AgentStoreApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi;
+  get rust_arc_increment_strong_count_AgentStoreApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_AgentStoreApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi;
+  get rust_arc_decrement_strong_count_AgentStoreApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_CatalogApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi;
+  get rust_arc_increment_strong_count_CatalogApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_CatalogApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi;
+  get rust_arc_decrement_strong_count_CatalogApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ChannelApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi;
+  get rust_arc_increment_strong_count_ChannelApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ChannelApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi;
+  get rust_arc_decrement_strong_count_ChannelApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ConfigApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi;
+  get rust_arc_increment_strong_count_ConfigApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ConfigApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi;
+  get rust_arc_decrement_strong_count_ConfigApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_CoreApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi;
+  get rust_arc_increment_strong_count_CoreApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_CoreApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi;
+  get rust_arc_decrement_strong_count_CoreApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_DownloadApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi;
+  get rust_arc_increment_strong_count_DownloadApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_DownloadApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi;
+  get rust_arc_decrement_strong_count_DownloadApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_EventBridge => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge;
+  get rust_arc_increment_strong_count_EventBridge => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_EventBridge => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge;
+  get rust_arc_decrement_strong_count_EventBridge => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_FlagsApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi;
+  get rust_arc_increment_strong_count_FlagsApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_FlagsApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi;
+  get rust_arc_decrement_strong_count_FlagsApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_HostInspector => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector;
+  get rust_arc_increment_strong_count_HostInspector => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_HostInspector => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector;
+  get rust_arc_decrement_strong_count_HostInspector => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_InstallApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi;
+  get rust_arc_increment_strong_count_InstallApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_InstallApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi;
+  get rust_arc_decrement_strong_count_InstallApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_InstanceHandle => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle;
+  get rust_arc_increment_strong_count_InstanceHandle => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_InstanceHandle => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle;
+  get rust_arc_decrement_strong_count_InstanceHandle => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_LibraryApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi;
+  get rust_arc_increment_strong_count_LibraryApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_LibraryApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi;
+  get rust_arc_decrement_strong_count_LibraryApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_LogBridge => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge;
+  get rust_arc_increment_strong_count_LogBridge => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_LogBridge => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge;
+  get rust_arc_decrement_strong_count_LogBridge => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ModuleHandle => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle;
+  get rust_arc_increment_strong_count_ModuleHandle => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ModuleHandle => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle;
+  get rust_arc_decrement_strong_count_ModuleHandle => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_ScriptApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi;
+  get rust_arc_increment_strong_count_ScriptApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_ScriptApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi;
+  get rust_arc_decrement_strong_count_ScriptApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_TaskBridge => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge;
+  get rust_arc_increment_strong_count_TaskBridge => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_TaskBridge => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge;
-
-  RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_UiApi =>
-      wire.rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi;
-
-  RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_UiApi =>
-      wire.rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi;
+  get rust_arc_decrement_strong_count_TaskBridge => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge;
 
   RustArcIncrementStrongCountFnType
-      get rust_arc_increment_strong_count_UpdateApi => wire
-          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi;
+  get rust_arc_increment_strong_count_UiApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi;
 
   RustArcDecrementStrongCountFnType
-      get rust_arc_decrement_strong_count_UpdateApi => wire
-          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi;
+  get rust_arc_decrement_strong_count_UiApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi;
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_UpdateApi => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_UpdateApi => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi;
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
@@ -7637,312 +9949,351 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   AddedAppsApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AddedAppsApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   AgentStoreApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AgentStoreApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   CatalogApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CatalogApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ChannelApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ChannelApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ConfigApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ConfigApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   CoreApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CoreApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   DownloadApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return DownloadApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   EventBridge
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return EventBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   FlagsApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return FlagsApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   HostInspector
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return HostInspectorImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   InstallApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return InstallApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   InstanceHandle
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return InstanceHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   LibraryApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return LibraryApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   LogBridge
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return LogBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ModuleHandle
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ScriptApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ScriptApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   TaskBridge
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return TaskBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   UiApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return UiApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   UpdateApi
-      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          dynamic raw) {
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return UpdateApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ModuleHandle
-      dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          dynamic raw) {
+  dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   AddedAppsApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AddedAppsApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   AgentStoreApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AgentStoreApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   CatalogApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CatalogApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ChannelApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ChannelApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ConfigApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ConfigApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   CoreApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CoreApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   DownloadApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return DownloadApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   EventBridge
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return EventBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   FlagsApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return FlagsApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   HostInspector
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return HostInspectorImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   InstallApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return InstallApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   InstanceHandle
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return InstanceHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   LibraryApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return LibraryApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   LogBridge
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return LogBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ModuleHandle
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ScriptApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ScriptApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   TaskBridge
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return TaskBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   UiApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return UiApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   UpdateApi
-      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          dynamic raw) {
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return UpdateApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
@@ -7950,186 +10301,211 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   Map<String, String> dco_decode_Map_String_String_None(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return Map.fromEntries(dco_decode_list_record_string_string(raw)
-        .map((e) => MapEntry(e.$1, e.$2)));
+    return Map.fromEntries(
+      dco_decode_list_record_string_string(raw)
+          .map((e) => MapEntry(e.$1, e.$2)),
+    );
   }
 
   @protected
   AddedAppsApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AddedAppsApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   AgentStoreApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AgentStoreApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   CatalogApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CatalogApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ChannelApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ChannelApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ConfigApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ConfigApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   CoreApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CoreApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   DownloadApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return DownloadApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   EventBridge
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return EventBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   FlagsApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return FlagsApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   HostInspector
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return HostInspectorImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   InstallApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return InstallApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   InstanceHandle
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return InstanceHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   LibraryApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return LibraryApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   LogBridge
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return LogBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ModuleHandle
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   ScriptApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ScriptApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   TaskBridge
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return TaskBridgeImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   UiApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return UiApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   UpdateApi
-      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          dynamic raw) {
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return UpdateApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
   RustStreamSink<ConfigChangeDto> dco_decode_StreamSink_config_change_dto_Sse(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
 
   @protected
   RustStreamSink<DownloadTaskDto> dco_decode_StreamSink_download_task_dto_Sse(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
 
   @protected
   RustStreamSink<LogMessage> dco_decode_StreamSink_log_message_Sse(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
 
   @protected
   RustStreamSink<ModuleEvent> dco_decode_StreamSink_module_event_Sse(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -8142,7 +10518,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<UpdateProgressDto>
-      dco_decode_StreamSink_update_progress_dto_Sse(dynamic raw) {
+  dco_decode_StreamSink_update_progress_dto_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -8189,7 +10565,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelAppDetailInfo dco_decode_box_autoadd_channel_app_detail_info(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_channel_app_detail_info(raw);
   }
@@ -8220,14 +10597,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   CoreWritesMarkerDto dco_decode_box_autoadd_core_writes_marker_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_core_writes_marker_dto(raw);
   }
 
   @protected
   DownloadStartRequest dco_decode_box_autoadd_download_start_request(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_download_start_request(raw);
   }
@@ -8282,7 +10661,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   InventorySnapshotDto dco_decode_box_autoadd_inventory_snapshot_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_inventory_snapshot_dto(raw);
   }
@@ -8301,7 +10681,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ScriptVersionOptions dco_decode_box_autoadd_script_version_options(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_script_version_options(raw);
   }
@@ -9186,7 +11567,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ChannelAppDownloadInfo> dco_decode_list_channel_app_download_info(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_channel_app_download_info)
@@ -9235,7 +11617,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigExportEntryDto> dco_decode_list_config_export_entry_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_config_export_entry_dto)
@@ -9244,7 +11627,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigImportEntryDto> dco_decode_list_config_import_entry_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_config_import_entry_dto)
@@ -9253,7 +11637,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigImportFailureDto> dco_decode_list_config_import_failure_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_config_import_failure_dto)
@@ -9268,7 +11653,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigVerifyEntryDto> dco_decode_list_config_verify_entry_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_config_verify_entry_dto)
@@ -9277,7 +11663,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigVerifyResultDto> dco_decode_list_config_verify_result_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_config_verify_result_dto)
@@ -9435,7 +11822,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelAppDetailInfo? dco_decode_opt_box_autoadd_channel_app_detail_info(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null
         ? null
@@ -9450,21 +11838,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelConfigInfo? dco_decode_opt_box_autoadd_channel_config_info(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_channel_config_info(raw);
   }
 
   @protected
   ConfigSnapshotDto? dco_decode_opt_box_autoadd_config_snapshot_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_config_snapshot_dto(raw);
   }
 
   @protected
   CoreWritesMarkerDto? dco_decode_opt_box_autoadd_core_writes_marker_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null
         ? null
@@ -9497,14 +11888,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   InstallRequestDto? dco_decode_opt_box_autoadd_install_request_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_install_request_dto(raw);
   }
 
   @protected
   MigrationCountsDto? dco_decode_opt_box_autoadd_migration_counts_dto(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null
         ? null
@@ -9513,7 +11906,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ScriptVersionOptions? dco_decode_opt_box_autoadd_script_version_options(
-      dynamic raw) {
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null
         ? null
@@ -9564,10 +11958,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (arr.length != 2) {
       throw Exception('Expected 2 elements, got ${arr.length}');
     }
-    return (
-      dco_decode_String(arr[0]),
-      dco_decode_String(arr[1]),
-    );
+    return (dco_decode_String(arr[0]), dco_decode_String(arr[1]));
   }
 
   @protected
@@ -9798,358 +12189,476 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   AddedAppsApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return AddedAppsApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   AgentStoreApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return AgentStoreApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   CatalogApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CatalogApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ChannelApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ChannelApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ConfigApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ConfigApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   CoreApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CoreApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   DownloadApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return DownloadApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   EventBridge
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return EventBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   FlagsApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return FlagsApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   HostInspector
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return HostInspectorImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   InstallApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return InstallApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   InstanceHandle
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return InstanceHandleImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   LibraryApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return LibraryApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   LogBridge
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return LogBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ModuleHandle
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ScriptApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ScriptApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   TaskBridge
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return TaskBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   UiApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return UiApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   UpdateApi
-      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return UpdateApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ModuleHandle
-      sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   AddedAppsApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return AddedAppsApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   AgentStoreApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return AgentStoreApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   CatalogApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CatalogApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ChannelApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ChannelApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ConfigApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ConfigApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   CoreApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CoreApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   DownloadApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return DownloadApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   EventBridge
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return EventBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   FlagsApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return FlagsApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   HostInspector
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return HostInspectorImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   InstallApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return InstallApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   InstanceHandle
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return InstanceHandleImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   LibraryApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return LibraryApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   LogBridge
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return LogBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ModuleHandle
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ScriptApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ScriptApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   TaskBridge
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return TaskBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   UiApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return UiApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   UpdateApi
-      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          SseDeserializer deserializer) {
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return UpdateApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   Map<String, String> sse_decode_Map_String_String_None(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_record_string_string(deserializer);
     return Map.fromEntries(inner.map((e) => MapEntry(e.$1, e.$2)));
@@ -10157,214 +12666,275 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   AddedAppsApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return AddedAppsApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   AgentStoreApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return AgentStoreApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   CatalogApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CatalogApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ChannelApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ChannelApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ConfigApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ConfigApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   CoreApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return CoreApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   DownloadApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return DownloadApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   EventBridge
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return EventBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   FlagsApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return FlagsApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   HostInspector
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return HostInspectorImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   InstallApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return InstallApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   InstanceHandle
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return InstanceHandleImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   LibraryApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return LibraryApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   LogBridge
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return LogBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ModuleHandle
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ModuleHandleImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   ScriptApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ScriptApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   TaskBridge
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return TaskBridgeImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   UiApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return UiApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   UpdateApi
-      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          SseDeserializer deserializer) {
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return UpdateApiImpl.frbInternalSseDecode(
-        sse_decode_usize(deserializer), sse_decode_i_32(deserializer));
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
   }
 
   @protected
   RustStreamSink<ConfigChangeDto> sse_decode_StreamSink_config_change_dto_Sse(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
 
   @protected
   RustStreamSink<DownloadTaskDto> sse_decode_StreamSink_download_task_dto_Sse(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
 
   @protected
   RustStreamSink<LogMessage> sse_decode_StreamSink_log_message_Sse(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
 
   @protected
   RustStreamSink<ModuleEvent> sse_decode_StreamSink_module_event_Sse(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
 
   @protected
   RustStreamSink<TaskEvent> sse_decode_StreamSink_task_event_Sse(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
 
   @protected
   RustStreamSink<UpdateProgressDto>
-      sse_decode_StreamSink_update_progress_dto_Sse(
-          SseDeserializer deserializer) {
+  sse_decode_StreamSink_update_progress_dto_Sse(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
@@ -10386,12 +12956,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sortOrder = sse_decode_i_64(deserializer);
     var var_isEnabled = sse_decode_bool(deserializer);
     return AddedAppEntry(
-        id: var_id,
-        channelId: var_channelId,
-        appId: var_appId,
-        addTime: var_addTime,
-        sortOrder: var_sortOrder,
-        isEnabled: var_isEnabled);
+      id: var_id,
+      channelId: var_channelId,
+      appId: var_appId,
+      addTime: var_addTime,
+      sortOrder: var_sortOrder,
+      isEnabled: var_isEnabled,
+    );
   }
 
   @protected
@@ -10402,7 +12973,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   AddedAppEntry sse_decode_box_autoadd_added_app_entry(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_added_app_entry(deserializer));
   }
@@ -10415,56 +12987,64 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelAppDetailInfo sse_decode_box_autoadd_channel_app_detail_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_channel_app_detail_info(deserializer));
   }
 
   @protected
   ChannelAppInfo sse_decode_box_autoadd_channel_app_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_channel_app_info(deserializer));
   }
 
   @protected
   ChannelConfigInfo sse_decode_box_autoadd_channel_config_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_channel_config_info(deserializer));
   }
 
   @protected
   ChannelRegistration sse_decode_box_autoadd_channel_registration(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_channel_registration(deserializer));
   }
 
   @protected
   ConfigSnapshotDto sse_decode_box_autoadd_config_snapshot_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_config_snapshot_dto(deserializer));
   }
 
   @protected
   CoreWritesMarkerDto sse_decode_box_autoadd_core_writes_marker_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_core_writes_marker_dto(deserializer));
   }
 
   @protected
   DownloadStartRequest sse_decode_box_autoadd_download_start_request(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_download_start_request(deserializer));
   }
 
   @protected
   DownloadTaskDto sse_decode_box_autoadd_download_task_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_download_task_dto(deserializer));
   }
@@ -10489,56 +13069,64 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   InstallRecordDto sse_decode_box_autoadd_install_record_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_install_record_dto(deserializer));
   }
 
   @protected
   InstallReportDto sse_decode_box_autoadd_install_report_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_install_report_dto(deserializer));
   }
 
   @protected
   InstallRequestDto sse_decode_box_autoadd_install_request_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_install_request_dto(deserializer));
   }
 
   @protected
   InstallRulesDto sse_decode_box_autoadd_install_rules_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_install_rules_dto(deserializer));
   }
 
   @protected
   InventorySnapshotDto sse_decode_box_autoadd_inventory_snapshot_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_inventory_snapshot_dto(deserializer));
   }
 
   @protected
   MigrationCountsDto sse_decode_box_autoadd_migration_counts_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_migration_counts_dto(deserializer));
   }
 
   @protected
   PlatformFactsDto sse_decode_box_autoadd_platform_facts_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_platform_facts_dto(deserializer));
   }
 
   @protected
   ScriptVersionOptions sse_decode_box_autoadd_script_version_options(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_script_version_options(deserializer));
   }
@@ -10557,37 +13145,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   UpdateRulesDto sse_decode_box_autoadd_update_rules_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_update_rules_dto(deserializer));
   }
 
   @protected
   CachedUpdateStateDto sse_decode_cached_update_state_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_lastCheckedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_updatesJson = sse_decode_String(deserializer);
     var var_logsJson = sse_decode_String(deserializer);
     return CachedUpdateStateDto(
-        lastCheckedAt: var_lastCheckedAt,
-        updatesJson: var_updatesJson,
-        logsJson: var_logsJson);
+      lastCheckedAt: var_lastCheckedAt,
+      updatesJson: var_updatesJson,
+      logsJson: var_logsJson,
+    );
   }
 
   @protected
   CatalogMaterializeResult sse_decode_catalog_materialize_result(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_materialized = sse_decode_bool(deserializer);
     var var_version = sse_decode_opt_String(deserializer);
     var var_apps = sse_decode_i_64(deserializer);
     var var_categories = sse_decode_i_64(deserializer);
     return CatalogMaterializeResult(
-        materialized: var_materialized,
-        version: var_version,
-        apps: var_apps,
-        categories: var_categories);
+      materialized: var_materialized,
+      version: var_version,
+      apps: var_apps,
+      categories: var_categories,
+    );
   }
 
   @protected
@@ -10600,7 +13193,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   CatalogRefreshResult sse_decode_catalog_refresh_result(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_apps = sse_decode_i_64(deserializer);
     var var_categories = sse_decode_i_64(deserializer);
@@ -10610,24 +13204,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_backup = sse_decode_opt_String(deserializer);
     var var_eventsJson = sse_decode_String(deserializer);
     return CatalogRefreshResult(
-        apps: var_apps,
-        categories: var_categories,
-        configs: var_configs,
-        ftsRows: var_ftsRows,
-        changed: var_changed,
-        backup: var_backup,
-        eventsJson: var_eventsJson);
+      apps: var_apps,
+      categories: var_categories,
+      configs: var_configs,
+      ftsRows: var_ftsRows,
+      changed: var_changed,
+      backup: var_backup,
+      eventsJson: var_eventsJson,
+    );
   }
 
   @protected
   CatalogRepoDownload sse_decode_catalog_repo_download(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_version = sse_decode_opt_String(deserializer);
     var var_changed = sse_decode_bool(deserializer);
     var var_status = sse_decode_catalog_repo_status(deserializer);
     return CatalogRepoDownload(
-        version: var_version, changed: var_changed, status: var_status);
+      version: var_version,
+      changed: var_changed,
+      status: var_status,
+    );
   }
 
   @protected
@@ -10641,18 +13240,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_addedAt = sse_decode_i_64(deserializer);
     var var_apps = sse_decode_i_64(deserializer);
     return CatalogRepoEntry(
-        file: var_file,
-        version: var_version,
-        sha256: var_sha256,
-        source: var_source,
-        kind: var_kind,
-        addedAt: var_addedAt,
-        apps: var_apps);
+      file: var_file,
+      version: var_version,
+      sha256: var_sha256,
+      source: var_source,
+      kind: var_kind,
+      addedAt: var_addedAt,
+      apps: var_apps,
+    );
   }
 
   @protected
   CatalogRepoStatus sse_decode_catalog_repo_status(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_currentVersion = sse_decode_opt_String(deserializer);
     var var_currentFile = sse_decode_opt_String(deserializer);
@@ -10660,16 +13261,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_categories = sse_decode_i_64(deserializer);
     var var_entries = sse_decode_list_catalog_repo_entry(deserializer);
     return CatalogRepoStatus(
-        currentVersion: var_currentVersion,
-        currentFile: var_currentFile,
-        apps: var_apps,
-        categories: var_categories,
-        entries: var_entries);
+      currentVersion: var_currentVersion,
+      currentFile: var_currentFile,
+      apps: var_apps,
+      categories: var_categories,
+      entries: var_entries,
+    );
   }
 
   @protected
   ChannelAppDetailInfo sse_decode_channel_app_detail_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_appId = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
@@ -10685,24 +13288,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_extraJson = sse_decode_String(deserializer);
     var var_labels = sse_decode_list_channel_label(deserializer);
     return ChannelAppDetailInfo(
-        appId: var_appId,
-        name: var_name,
-        icon: var_icon,
-        description: var_description,
-        version: var_version,
-        developer: var_developer,
-        packageName: var_packageName,
-        projectUrl: var_projectUrl,
-        channel: var_channel,
-        sections: var_sections,
-        downloads: var_downloads,
-        extraJson: var_extraJson,
-        labels: var_labels);
+      appId: var_appId,
+      name: var_name,
+      icon: var_icon,
+      description: var_description,
+      version: var_version,
+      developer: var_developer,
+      packageName: var_packageName,
+      projectUrl: var_projectUrl,
+      channel: var_channel,
+      sections: var_sections,
+      downloads: var_downloads,
+      extraJson: var_extraJson,
+      labels: var_labels,
+    );
   }
 
   @protected
   ChannelAppDownloadInfo sse_decode_channel_app_download_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_url = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
@@ -10718,19 +13323,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_note = sse_decode_opt_String(deserializer);
     var var_extraJson = sse_decode_opt_String(deserializer);
     return ChannelAppDownloadInfo(
-        url: var_url,
-        name: var_name,
-        size: var_size,
-        downloadCount: var_downloadCount,
-        version: var_version,
-        versionCode: var_versionCode,
-        publishedAt: var_publishedAt,
-        platform: var_platform,
-        hash: var_hash,
-        hashType: var_hashType,
-        downloadable: var_downloadable,
-        note: var_note,
-        extraJson: var_extraJson);
+      url: var_url,
+      name: var_name,
+      size: var_size,
+      downloadCount: var_downloadCount,
+      version: var_version,
+      versionCode: var_versionCode,
+      publishedAt: var_publishedAt,
+      platform: var_platform,
+      hash: var_hash,
+      hashType: var_hashType,
+      downloadable: var_downloadable,
+      note: var_note,
+      extraJson: var_extraJson,
+    );
   }
 
   @protected
@@ -10748,33 +13354,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_extraJson = sse_decode_opt_String(deserializer);
     var var_labels = sse_decode_list_channel_label(deserializer);
     return ChannelAppInfo(
-        appId: var_appId,
-        packageName: var_packageName,
-        name: var_name,
-        user: var_user,
-        repositories: var_repositories,
-        icon: var_icon,
-        des: var_des,
-        readme: var_readme,
-        category: var_category,
-        extraJson: var_extraJson,
-        labels: var_labels);
+      appId: var_appId,
+      packageName: var_packageName,
+      name: var_name,
+      user: var_user,
+      repositories: var_repositories,
+      icon: var_icon,
+      des: var_des,
+      readme: var_readme,
+      category: var_category,
+      extraJson: var_extraJson,
+      labels: var_labels,
+    );
   }
 
   @protected
   ChannelCategoryInfo sse_decode_channel_category_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
     var var_description = sse_decode_String(deserializer);
     var var_icon = sse_decode_String(deserializer);
     return ChannelCategoryInfo(
-        id: var_id, description: var_description, icon: var_icon);
+      id: var_id,
+      description: var_description,
+      icon: var_icon,
+    );
   }
 
   @protected
   ChannelConfigInfo sse_decode_channel_config_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_version = sse_decode_String(deserializer);
     var var_proxy = sse_decode_opt_String(deserializer);
@@ -10783,17 +13395,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelDetailAction sse_decode_channel_detail_action(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_action = sse_decode_String(deserializer);
     var var_jscall = sse_decode_String(deserializer);
     var var_icon = sse_decode_opt_String(deserializer);
     var var_clickIsDimiss = sse_decode_opt_box_autoadd_bool(deserializer);
     return ChannelDetailAction(
-        action: var_action,
-        jscall: var_jscall,
-        icon: var_icon,
-        clickIsDimiss: var_clickIsDimiss);
+      action: var_action,
+      jscall: var_jscall,
+      icon: var_icon,
+      clickIsDimiss: var_clickIsDimiss,
+    );
   }
 
   @protected
@@ -10809,15 +13423,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lastUpdateTime = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_version = sse_decode_opt_String(deserializer);
     return ChannelEntry(
-        key: var_key,
-        kind: var_kind,
-        name: var_name,
-        description: var_description,
-        enabled: var_enabled,
-        priority: var_priority,
-        supportOffline: var_supportOffline,
-        lastUpdateTime: var_lastUpdateTime,
-        version: var_version);
+      key: var_key,
+      kind: var_kind,
+      name: var_name,
+      description: var_description,
+      enabled: var_enabled,
+      priority: var_priority,
+      supportOffline: var_supportOffline,
+      lastUpdateTime: var_lastUpdateTime,
+      version: var_version,
+    );
   }
 
   @protected
@@ -10828,7 +13443,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_value = sse_decode_String(deserializer);
     var var_icon = sse_decode_opt_String(deserializer);
     return ChannelLabel(
-        key: var_key, label: var_label, value: var_value, icon: var_icon);
+      key: var_key,
+      label: var_label,
+      value: var_value,
+      icon: var_icon,
+    );
   }
 
   @protected
@@ -10839,15 +13458,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_installedAt = sse_decode_i_64(deserializer);
     var var_dir = sse_decode_String(deserializer);
     return ChannelPackInfo(
-        key: var_key,
-        packHash: var_packHash,
-        installedAt: var_installedAt,
-        dir: var_dir);
+      key: var_key,
+      packHash: var_packHash,
+      installedAt: var_installedAt,
+      dir: var_dir,
+    );
   }
 
   @protected
   ChannelRegistration sse_decode_channel_registration(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_key = sse_decode_String(deserializer);
     var var_kind = sse_decode_String(deserializer);
@@ -10858,14 +13479,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_supportOffline = sse_decode_bool(deserializer);
     var var_version = sse_decode_opt_String(deserializer);
     return ChannelRegistration(
-        key: var_key,
-        kind: var_kind,
-        name: var_name,
-        description: var_description,
-        enabled: var_enabled,
-        priority: var_priority,
-        supportOffline: var_supportOffline,
-        version: var_version);
+      key: var_key,
+      kind: var_kind,
+      name: var_name,
+      description: var_description,
+      enabled: var_enabled,
+      priority: var_priority,
+      supportOffline: var_supportOffline,
+      version: var_version,
+    );
   }
 
   @protected
@@ -10879,13 +13501,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_revision = sse_decode_u_64(deserializer);
     var var_source = sse_decode_String(deserializer);
     return ConfigChangeDto(
-        module: var_module,
-        key: var_key,
-        wireKey: var_wireKey,
-        valueJson: var_valueJson,
-        oldValueJson: var_oldValueJson,
-        revision: var_revision,
-        source: var_source);
+      module: var_module,
+      key: var_key,
+      wireKey: var_wireKey,
+      valueJson: var_valueJson,
+      oldValueJson: var_oldValueJson,
+      revision: var_revision,
+      source: var_source,
+    );
   }
 
   @protected
@@ -10911,25 +13534,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_enumValues = sse_decode_list_String(deserializer);
     var var_example = sse_decode_opt_String(deserializer);
     return ConfigEntryDto(
-        module: var_module,
-        key: var_key,
-        wireKey: var_wireKey,
-        valueType: var_valueType,
-        valueJson: var_valueJson,
-        masked: var_masked,
-        revision: var_revision,
-        sensitive: var_sensitive,
-        agentAccessible: var_agentAccessible,
-        visibility: var_visibility,
-        defaultJson: var_defaultJson,
-        descriptionZh: var_descriptionZh,
-        descriptionEn: var_descriptionEn,
-        category: var_category,
-        unit: var_unit,
-        min: var_min,
-        max: var_max,
-        enumValues: var_enumValues,
-        example: var_example);
+      module: var_module,
+      key: var_key,
+      wireKey: var_wireKey,
+      valueType: var_valueType,
+      valueJson: var_valueJson,
+      masked: var_masked,
+      revision: var_revision,
+      sensitive: var_sensitive,
+      agentAccessible: var_agentAccessible,
+      visibility: var_visibility,
+      defaultJson: var_defaultJson,
+      descriptionZh: var_descriptionZh,
+      descriptionEn: var_descriptionEn,
+      category: var_category,
+      unit: var_unit,
+      min: var_min,
+      max: var_max,
+      enumValues: var_enumValues,
+      example: var_example,
+    );
   }
 
   @protected
@@ -10942,44 +13566,55 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ConfigExportEntryDto sse_decode_config_export_entry_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_module = sse_decode_String(deserializer);
     var var_key = sse_decode_String(deserializer);
     var var_wireKey = sse_decode_String(deserializer);
     var var_valueJson = sse_decode_String(deserializer);
     return ConfigExportEntryDto(
-        module: var_module,
-        key: var_key,
-        wireKey: var_wireKey,
-        valueJson: var_valueJson);
+      module: var_module,
+      key: var_key,
+      wireKey: var_wireKey,
+      valueJson: var_valueJson,
+    );
   }
 
   @protected
   ConfigImportEntryDto sse_decode_config_import_entry_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_module = sse_decode_String(deserializer);
     var var_key = sse_decode_String(deserializer);
     var var_valueJson = sse_decode_String(deserializer);
     return ConfigImportEntryDto(
-        module: var_module, key: var_key, valueJson: var_valueJson);
+      module: var_module,
+      key: var_key,
+      valueJson: var_valueJson,
+    );
   }
 
   @protected
   ConfigImportFailureDto sse_decode_config_import_failure_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_module = sse_decode_String(deserializer);
     var var_key = sse_decode_String(deserializer);
     var var_code = sse_decode_String(deserializer);
     return ConfigImportFailureDto(
-        module: var_module, key: var_key, code: var_code);
+      module: var_module,
+      key: var_key,
+      code: var_code,
+    );
   }
 
   @protected
   ConfigImportReportDto sse_decode_config_import_report_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_total = sse_decode_u_32(deserializer);
     var var_applied = sse_decode_u_32(deserializer);
@@ -10987,26 +13622,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_failed = sse_decode_list_config_import_failure_dto(deserializer);
     var var_eventsPublished = sse_decode_u_32(deserializer);
     return ConfigImportReportDto(
-        total: var_total,
-        applied: var_applied,
-        unchanged: var_unchanged,
-        failed: var_failed,
-        eventsPublished: var_eventsPublished);
+      total: var_total,
+      applied: var_applied,
+      unchanged: var_unchanged,
+      failed: var_failed,
+      eventsPublished: var_eventsPublished,
+    );
   }
 
   @protected
   ConfigMigrationStateDto sse_decode_config_migration_state_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_schemaReady = sse_decode_bool(deserializer);
     var var_migrated = sse_decode_bool(deserializer);
     return ConfigMigrationStateDto(
-        schemaReady: var_schemaReady, migrated: var_migrated);
+      schemaReady: var_schemaReady,
+      migrated: var_migrated,
+    );
   }
 
   @protected
   ConfigOpResultDto sse_decode_config_op_result_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_success = sse_decode_bool(deserializer);
     var var_message = sse_decode_String(deserializer);
@@ -11016,18 +13656,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_valueJson = sse_decode_opt_String(deserializer);
     var var_defaultJson = sse_decode_String(deserializer);
     return ConfigOpResultDto(
-        success: var_success,
-        message: var_message,
-        module: var_module,
-        key: var_key,
-        wireKey: var_wireKey,
-        valueJson: var_valueJson,
-        defaultJson: var_defaultJson);
+      success: var_success,
+      message: var_message,
+      module: var_module,
+      key: var_key,
+      wireKey: var_wireKey,
+      valueJson: var_valueJson,
+      defaultJson: var_defaultJson,
+    );
   }
 
   @protected
   ConfigSnapshotDto sse_decode_config_snapshot_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_module = sse_decode_String(deserializer);
     var var_key = sse_decode_String(deserializer);
@@ -11038,52 +13680,64 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_updatedAt = sse_decode_i_64(deserializer);
     var var_updatedBy = sse_decode_opt_String(deserializer);
     return ConfigSnapshotDto(
-        module: var_module,
-        key: var_key,
-        wireKey: var_wireKey,
-        valueJson: var_valueJson,
-        masked: var_masked,
-        revision: var_revision,
-        updatedAt: var_updatedAt,
-        updatedBy: var_updatedBy);
+      module: var_module,
+      key: var_key,
+      wireKey: var_wireKey,
+      valueJson: var_valueJson,
+      masked: var_masked,
+      revision: var_revision,
+      updatedAt: var_updatedAt,
+      updatedBy: var_updatedBy,
+    );
   }
 
   @protected
   ConfigVerifyEntryDto sse_decode_config_verify_entry_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_module = sse_decode_String(deserializer);
     var var_key = sse_decode_String(deserializer);
     var var_valueJson = sse_decode_String(deserializer);
     return ConfigVerifyEntryDto(
-        module: var_module, key: var_key, valueJson: var_valueJson);
+      module: var_module,
+      key: var_key,
+      valueJson: var_valueJson,
+    );
   }
 
   @protected
   ConfigVerifyReportDto sse_decode_config_verify_report_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_total = sse_decode_u_32(deserializer);
     var var_matched = sse_decode_u_32(deserializer);
     var var_allMatched = sse_decode_bool(deserializer);
     var var_results = sse_decode_list_config_verify_result_dto(deserializer);
     return ConfigVerifyReportDto(
-        total: var_total,
-        matched: var_matched,
-        allMatched: var_allMatched,
-        results: var_results);
+      total: var_total,
+      matched: var_matched,
+      allMatched: var_allMatched,
+      results: var_results,
+    );
   }
 
   @protected
   ConfigVerifyResultDto sse_decode_config_verify_result_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_module = sse_decode_String(deserializer);
     var var_key = sse_decode_String(deserializer);
     var var_status = sse_decode_String(deserializer);
     var var_code = sse_decode_opt_String(deserializer);
     return ConfigVerifyResultDto(
-        module: var_module, key: var_key, status: var_status, code: var_code);
+      module: var_module,
+      key: var_key,
+      status: var_status,
+      code: var_code,
+    );
   }
 
   @protected
@@ -11095,11 +13749,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_filesDir = sse_decode_String(deserializer);
     var var_cacheDir = sse_decode_String(deserializer);
     return CoreInitResult(
-        schemaVersion: var_schemaVersion,
-        dbPath: var_dbPath,
-        dataDir: var_dataDir,
-        filesDir: var_filesDir,
-        cacheDir: var_cacheDir);
+      schemaVersion: var_schemaVersion,
+      dbPath: var_dbPath,
+      dataDir: var_dataDir,
+      filesDir: var_filesDir,
+      cacheDir: var_cacheDir,
+    );
   }
 
   @protected
@@ -11113,15 +13768,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   CoreWritesMarkerDto sse_decode_core_writes_marker_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_domain = sse_decode_String(deserializer);
     var var_firstWriteAt = sse_decode_i_64(deserializer);
     var var_snapshotId = sse_decode_opt_String(deserializer);
     return CoreWritesMarkerDto(
-        domain: var_domain,
-        firstWriteAt: var_firstWriteAt,
-        snapshotId: var_snapshotId);
+      domain: var_domain,
+      firstWriteAt: var_firstWriteAt,
+      snapshotId: var_snapshotId,
+    );
   }
 
   @protected
@@ -11134,22 +13791,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   DownloadImportReportDto sse_decode_download_import_report_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_floor =
-        sse_decode_opt_box_autoadd_migration_counts_dto(deserializer);
-    var var_module =
-        sse_decode_opt_box_autoadd_migration_counts_dto(deserializer);
+    var var_floor = sse_decode_opt_box_autoadd_migration_counts_dto(
+      deserializer,
+    );
+    var var_module = sse_decode_opt_box_autoadd_migration_counts_dto(
+      deserializer,
+    );
     var var_skippedMissing = sse_decode_list_String(deserializer);
     return DownloadImportReportDto(
-        floor: var_floor,
-        module: var_module,
-        skippedMissing: var_skippedMissing);
+      floor: var_floor,
+      module: var_module,
+      skippedMissing: var_skippedMissing,
+    );
   }
 
   @protected
   DownloadStartRequest sse_decode_download_start_request(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_appId = sse_decode_String(deserializer);
     var var_appName = sse_decode_String(deserializer);
@@ -11169,23 +13831,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_conflict = sse_decode_String(deserializer);
     var var_strictDedup = sse_decode_bool(deserializer);
     return DownloadStartRequest(
-        appId: var_appId,
-        appName: var_appName,
-        version: var_version,
-        fileName: var_fileName,
-        url: var_url,
-        destPath: var_destPath,
-        kind: var_kind,
-        resourceId: var_resourceId,
-        resourceVersion: var_resourceVersion,
-        dedupKey: var_dedupKey,
-        expectedSha256: var_expectedSha256,
-        installAfterDownload: var_installAfterDownload,
-        headers: var_headers,
-        priority: var_priority,
-        connections: var_connections,
-        conflict: var_conflict,
-        strictDedup: var_strictDedup);
+      appId: var_appId,
+      appName: var_appName,
+      version: var_version,
+      fileName: var_fileName,
+      url: var_url,
+      destPath: var_destPath,
+      kind: var_kind,
+      resourceId: var_resourceId,
+      resourceVersion: var_resourceVersion,
+      dedupKey: var_dedupKey,
+      expectedSha256: var_expectedSha256,
+      installAfterDownload: var_installAfterDownload,
+      headers: var_headers,
+      priority: var_priority,
+      connections: var_connections,
+      conflict: var_conflict,
+      strictDedup: var_strictDedup,
+    );
   }
 
   @protected
@@ -11220,34 +13883,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_createdAt = sse_decode_i_64(deserializer);
     var var_updatedAt = sse_decode_i_64(deserializer);
     return DownloadTaskDto(
-        id: var_id,
-        moduleTaskId: var_moduleTaskId,
-        dedupKey: var_dedupKey,
-        appId: var_appId,
-        appName: var_appName,
-        version: var_version,
-        fileName: var_fileName,
-        kind: var_kind,
-        resourceId: var_resourceId,
-        resourceVersion: var_resourceVersion,
-        url: var_url,
-        destPath: var_destPath,
-        status: var_status,
-        bytesDone: var_bytesDone,
-        total: var_total,
-        speedBps: var_speedBps,
-        etaSec: var_etaSec,
-        segmentsJson: var_segmentsJson,
-        retries: var_retries,
-        serverMeta: var_serverMeta,
-        priority: var_priority,
-        headersJson: var_headersJson,
-        expectedSha256: var_expectedSha256,
-        installAfterDownload: var_installAfterDownload,
-        error: var_error,
-        lastStartedAt: var_lastStartedAt,
-        createdAt: var_createdAt,
-        updatedAt: var_updatedAt);
+      id: var_id,
+      moduleTaskId: var_moduleTaskId,
+      dedupKey: var_dedupKey,
+      appId: var_appId,
+      appName: var_appName,
+      version: var_version,
+      fileName: var_fileName,
+      kind: var_kind,
+      resourceId: var_resourceId,
+      resourceVersion: var_resourceVersion,
+      url: var_url,
+      destPath: var_destPath,
+      status: var_status,
+      bytesDone: var_bytesDone,
+      total: var_total,
+      speedBps: var_speedBps,
+      etaSec: var_etaSec,
+      segmentsJson: var_segmentsJson,
+      retries: var_retries,
+      serverMeta: var_serverMeta,
+      priority: var_priority,
+      headersJson: var_headersJson,
+      expectedSha256: var_expectedSha256,
+      installAfterDownload: var_installAfterDownload,
+      error: var_error,
+      lastStartedAt: var_lastStartedAt,
+      createdAt: var_createdAt,
+      updatedAt: var_updatedAt,
+    );
   }
 
   @protected
@@ -11267,13 +13931,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_jsChannel = sse_decode_bool(deserializer);
     var var_coreWrites = sse_decode_bool(deserializer);
     return Flags(
-        channels: var_channels,
-        catalog: var_catalog,
-        update: var_update,
-        download: var_download,
-        install: var_install,
-        jsChannel: var_jsChannel,
-        coreWrites: var_coreWrites);
+      channels: var_channels,
+      catalog: var_catalog,
+      update: var_update,
+      download: var_download,
+      install: var_install,
+      jsChannel: var_jsChannel,
+      coreWrites: var_coreWrites,
+    );
   }
 
   @protected
@@ -11287,13 +13952,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_jsChannel = sse_decode_opt_box_autoadd_bool(deserializer);
     var var_coreWrites = sse_decode_opt_box_autoadd_bool(deserializer);
     return FlagsPatch(
-        channels: var_channels,
-        catalog: var_catalog,
-        update: var_update,
-        download: var_download,
-        install: var_install,
-        jsChannel: var_jsChannel,
-        coreWrites: var_coreWrites);
+      channels: var_channels,
+      catalog: var_catalog,
+      update: var_update,
+      download: var_download,
+      install: var_install,
+      jsChannel: var_jsChannel,
+      coreWrites: var_coreWrites,
+    );
   }
 
   @protected
@@ -11321,15 +13987,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_installedVersion = sse_decode_opt_String(deserializer);
     var var_installAfterDownload = sse_decode_bool(deserializer);
     return InstallRecordDto(
-        moduleTaskId: var_moduleTaskId,
-        appId: var_appId,
-        status: var_status,
-        method: var_method,
-        sessionId: var_sessionId,
-        error: var_error,
-        installedAt: var_installedAt,
-        installedVersion: var_installedVersion,
-        installAfterDownload: var_installAfterDownload);
+      moduleTaskId: var_moduleTaskId,
+      appId: var_appId,
+      status: var_status,
+      method: var_method,
+      sessionId: var_sessionId,
+      error: var_error,
+      installedAt: var_installedAt,
+      installedVersion: var_installedVersion,
+      installAfterDownload: var_installAfterDownload,
+    );
   }
 
   @protected
@@ -11342,17 +14009,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_error = sse_decode_opt_String(deserializer);
     var var_reportedAt = sse_decode_i_64(deserializer);
     return InstallReportDto(
-        sessionId: var_sessionId,
-        status: var_status,
-        method: var_method,
-        installedVersion: var_installedVersion,
-        error: var_error,
-        reportedAt: var_reportedAt);
+      sessionId: var_sessionId,
+      status: var_status,
+      method: var_method,
+      installedVersion: var_installedVersion,
+      error: var_error,
+      reportedAt: var_reportedAt,
+    );
   }
 
   @protected
   InstallRequestDto sse_decode_install_request_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_moduleTaskId = sse_decode_String(deserializer);
     var var_sessionId = sse_decode_String(deserializer);
@@ -11362,24 +14031,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_method = sse_decode_String(deserializer);
     var var_variant = sse_decode_variant_choice_dto(deserializer);
     return InstallRequestDto(
-        moduleTaskId: var_moduleTaskId,
-        sessionId: var_sessionId,
-        packageName: var_packageName,
-        versionName: var_versionName,
-        apkPath: var_apkPath,
-        method: var_method,
-        variant: var_variant);
+      moduleTaskId: var_moduleTaskId,
+      sessionId: var_sessionId,
+      packageName: var_packageName,
+      versionName: var_versionName,
+      apkPath: var_apkPath,
+      method: var_method,
+      variant: var_variant,
+    );
   }
 
   @protected
   InstallResultAckDto sse_decode_install_result_ack_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_sessionId = sse_decode_String(deserializer);
     var var_status = sse_decode_String(deserializer);
     var var_changed = sse_decode_bool(deserializer);
     return InstallResultAckDto(
-        sessionId: var_sessionId, status: var_status, changed: var_changed);
+      sessionId: var_sessionId,
+      status: var_status,
+      changed: var_changed,
+    );
   }
 
   @protected
@@ -11394,22 +14068,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_silentInstall = sse_decode_bool(deserializer);
     var var_timeoutSecs = sse_decode_i_64(deserializer);
     return InstallRulesDto(
-        version: var_version,
-        installEnabled: var_installEnabled,
-        abiPriority: var_abiPriority,
-        allowDowngrade: var_allowDowngrade,
-        allowUnknownSources: var_allowUnknownSources,
-        signaturePolicy: var_signaturePolicy,
-        silentInstall: var_silentInstall,
-        timeoutSecs: var_timeoutSecs);
+      version: var_version,
+      installEnabled: var_installEnabled,
+      abiPriority: var_abiPriority,
+      allowDowngrade: var_allowDowngrade,
+      allowUnknownSources: var_allowUnknownSources,
+      signaturePolicy: var_signaturePolicy,
+      silentInstall: var_silentInstall,
+      timeoutSecs: var_timeoutSecs,
+    );
   }
 
   @protected
   InstallStartDto sse_decode_install_start_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_record = sse_decode_install_record_dto(deserializer);
-    var var_request =
-        sse_decode_opt_box_autoadd_install_request_dto(deserializer);
+    var var_request = sse_decode_opt_box_autoadd_install_request_dto(
+      deserializer,
+    );
     return InstallStartDto(record: var_record, request: var_request);
   }
 
@@ -11428,22 +14104,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_minSdk = sse_decode_i_32(deserializer);
     var var_abis = sse_decode_list_String(deserializer);
     return InstalledAppDto(
-        packageName: var_packageName,
-        appName: var_appName,
-        versionName: var_versionName,
-        versionCode: var_versionCode,
-        signatureSha256: var_signatureSha256,
-        sourceDir: var_sourceDir,
-        installer: var_installer,
-        isSystem: var_isSystem,
-        targetSdk: var_targetSdk,
-        minSdk: var_minSdk,
-        abis: var_abis);
+      packageName: var_packageName,
+      appName: var_appName,
+      versionName: var_versionName,
+      versionCode: var_versionCode,
+      signatureSha256: var_signatureSha256,
+      sourceDir: var_sourceDir,
+      installer: var_installer,
+      isSystem: var_isSystem,
+      targetSdk: var_targetSdk,
+      minSdk: var_minSdk,
+      abis: var_abis,
+    );
   }
 
   @protected
   InventoryPushResultDto sse_decode_inventory_push_result_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_accepted = sse_decode_bool(deserializer);
     var var_reason = sse_decode_opt_String(deserializer);
@@ -11452,22 +14130,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   InventorySnapshotDto sse_decode_inventory_snapshot_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_sourceId = sse_decode_String(deserializer);
     var var_seq = sse_decode_i_64(deserializer);
     var var_capturedAt = sse_decode_i_64(deserializer);
     var var_apps = sse_decode_list_installed_app_dto(deserializer);
     return InventorySnapshotDto(
-        sourceId: var_sourceId,
-        seq: var_seq,
-        capturedAt: var_capturedAt,
-        apps: var_apps);
+      sourceId: var_sourceId,
+      seq: var_seq,
+      capturedAt: var_capturedAt,
+      apps: var_apps,
+    );
   }
 
   @protected
   InventoryStatusDto sse_decode_inventory_status_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_sourceId = sse_decode_String(deserializer);
     var var_seq = sse_decode_opt_box_autoadd_i_64(deserializer);
@@ -11475,11 +14156,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_count = sse_decode_u_32(deserializer);
     var var_stale = sse_decode_bool(deserializer);
     return InventoryStatusDto(
-        sourceId: var_sourceId,
-        seq: var_seq,
-        capturedAt: var_capturedAt,
-        count: var_count,
-        stale: var_stale);
+      sourceId: var_sourceId,
+      seq: var_seq,
+      capturedAt: var_capturedAt,
+      count: var_count,
+      stale: var_stale,
+    );
   }
 
   @protected
@@ -11493,13 +14175,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_error = sse_decode_opt_String(deserializer);
     var var_metadataState = sse_decode_String(deserializer);
     return LibraryEntry(
-        added: var_added,
-        app: var_app,
-        channelCode: var_channelCode,
-        channelKind: var_channelKind,
-        isFromCache: var_isFromCache,
-        error: var_error,
-        metadataState: var_metadataState);
+      added: var_added,
+      app: var_app,
+      channelCode: var_channelCode,
+      channelKind: var_channelKind,
+      isFromCache: var_isFromCache,
+      error: var_error,
+      metadataState: var_metadataState,
+    );
   }
 
   @protected
@@ -11524,7 +14207,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<AddedAppEntry> sse_decode_list_added_app_entry(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11537,7 +14221,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<CatalogRepoEntry> sse_decode_list_catalog_repo_entry(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11550,7 +14235,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ChannelAppDownloadInfo> sse_decode_list_channel_app_download_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11563,7 +14249,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ChannelAppInfo> sse_decode_list_channel_app_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11576,7 +14263,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ChannelCategoryInfo> sse_decode_list_channel_category_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11589,7 +14277,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ChannelDetailAction> sse_decode_list_channel_detail_action(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11602,7 +14291,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ChannelEntry> sse_decode_list_channel_entry(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11615,7 +14305,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ChannelLabel> sse_decode_list_channel_label(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11628,7 +14319,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigEntryDto> sse_decode_list_config_entry_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11641,7 +14333,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigExportEntryDto> sse_decode_list_config_export_entry_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11654,7 +14347,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigImportEntryDto> sse_decode_list_config_import_entry_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11667,7 +14361,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigImportFailureDto> sse_decode_list_config_import_failure_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11680,7 +14375,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigSnapshotDto> sse_decode_list_config_snapshot_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11693,7 +14389,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigVerifyEntryDto> sse_decode_list_config_verify_entry_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11706,7 +14403,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ConfigVerifyResultDto> sse_decode_list_config_verify_result_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11719,7 +14417,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<DownloadTaskDto> sse_decode_list_download_task_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11732,7 +14431,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<InstallStartDto> sse_decode_list_install_start_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11745,7 +14445,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<InstalledAppDto> sse_decode_list_installed_app_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11758,7 +14459,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<LibraryEntry> sse_decode_list_library_entry(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11797,7 +14499,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<(String, String)> sse_decode_list_record_string_string(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11822,7 +14525,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ScriptPackInfo> sse_decode_list_script_pack_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11835,7 +14539,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   List<ScriptVersionOption> sse_decode_list_script_version_option(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
@@ -11866,21 +14571,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_module = sse_decode_String(deserializer);
     var var_timestampMs = sse_decode_i_64(deserializer);
     return LogMessage(
-        level: var_level,
-        message: var_message,
-        module: var_module,
-        timestampMs: var_timestampMs);
+      level: var_level,
+      message: var_message,
+      module: var_module,
+      timestampMs: var_timestampMs,
+    );
   }
 
   @protected
   MigrationCountsDto sse_decode_migration_counts_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_inserted = sse_decode_i_64(deserializer);
     var var_updated = sse_decode_i_64(deserializer);
     var var_skipped = sse_decode_i_64(deserializer);
     return MigrationCountsDto(
-        inserted: var_inserted, updated: var_updated, skipped: var_skipped);
+      inserted: var_inserted,
+      updated: var_updated,
+      skipped: var_skipped,
+    );
   }
 
   @protected
@@ -11892,11 +14602,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_data = sse_decode_list_prim_u_8_strict(deserializer);
     var var_timestampMs = sse_decode_i_64(deserializer);
     return ModuleEvent(
-        moduleId: var_moduleId,
-        instanceId: var_instanceId,
-        eventType: var_eventType,
-        data: var_data,
-        timestampMs: var_timestampMs);
+      moduleId: var_moduleId,
+      instanceId: var_instanceId,
+      eventType: var_eventType,
+      data: var_data,
+      timestampMs: var_timestampMs,
+    );
   }
 
   @protected
@@ -11908,11 +14619,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_persistent = sse_decode_bool(deserializer);
     var var_refcount = sse_decode_u_64(deserializer);
     return ModuleInfo(
-        id: var_id,
-        name: var_name,
-        version: var_version,
-        persistent: var_persistent,
-        refcount: var_refcount);
+      id: var_id,
+      name: var_name,
+      version: var_version,
+      persistent: var_persistent,
+      refcount: var_refcount,
+    );
   }
 
   @protected
@@ -11928,7 +14640,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   AddedAppEntry? sse_decode_opt_box_autoadd_added_app_entry(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -11951,7 +14664,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelAppDetailInfo? sse_decode_opt_box_autoadd_channel_app_detail_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -11963,7 +14677,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelAppInfo? sse_decode_opt_box_autoadd_channel_app_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -11975,7 +14690,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ChannelConfigInfo? sse_decode_opt_box_autoadd_channel_config_info(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -11987,7 +14703,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ConfigSnapshotDto? sse_decode_opt_box_autoadd_config_snapshot_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -11999,7 +14716,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   CoreWritesMarkerDto? sse_decode_opt_box_autoadd_core_writes_marker_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -12011,7 +14729,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   DownloadTaskDto? sse_decode_opt_box_autoadd_download_task_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -12045,7 +14764,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   InstallRecordDto? sse_decode_opt_box_autoadd_install_record_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -12057,7 +14777,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   InstallRequestDto? sse_decode_opt_box_autoadd_install_request_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -12069,7 +14790,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   MigrationCountsDto? sse_decode_opt_box_autoadd_migration_counts_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -12081,7 +14803,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   ScriptVersionOptions? sse_decode_opt_box_autoadd_script_version_options(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
@@ -12137,20 +14860,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_cryptoKey = sse_decode_opt_list_prim_u_8_strict(deserializer);
     var var_capturedAt = sse_decode_i_64(deserializer);
     return PlatformFactsDto(
-        sourceId: var_sourceId,
-        os: var_os,
-        arch: var_arch,
-        abis: var_abis,
-        sdk: var_sdk,
-        device: var_device,
-        paths: var_paths,
-        cryptoKey: var_cryptoKey,
-        capturedAt: var_capturedAt);
+      sourceId: var_sourceId,
+      os: var_os,
+      arch: var_arch,
+      abis: var_abis,
+      sdk: var_sdk,
+      device: var_device,
+      paths: var_paths,
+      cryptoKey: var_cryptoKey,
+      capturedAt: var_capturedAt,
+    );
   }
 
   @protected
   (String, String) sse_decode_record_string_string(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_field0 = sse_decode_String(deserializer);
     var var_field1 = sse_decode_String(deserializer);
@@ -12178,15 +14903,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_needsRestart = sse_decode_i_64(deserializer);
     var var_snapshotPath = sse_decode_opt_String(deserializer);
     return ResyncReportDto(
-        floorRows: var_floorRows,
-        moduleRows: var_moduleRows,
-        coreRows: var_coreRows,
-        matched: var_matched,
-        updated: var_updated,
-        missing: var_missing,
-        conflicts: var_conflicts,
-        needsRestart: var_needsRestart,
-        snapshotPath: var_snapshotPath);
+      floorRows: var_floorRows,
+      moduleRows: var_moduleRows,
+      coreRows: var_coreRows,
+      matched: var_matched,
+      updated: var_updated,
+      missing: var_missing,
+      conflicts: var_conflicts,
+      needsRestart: var_needsRestart,
+      snapshotPath: var_snapshotPath,
+    );
   }
 
   @protected
@@ -12199,12 +14925,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_installTimes = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_extraJson = sse_decode_String(deserializer);
     return ScriptBuild(
-        num: var_num,
-        publishedAt: var_publishedAt,
-        size: var_size,
-        changelog: var_changelog,
-        installTimes: var_installTimes,
-        extraJson: var_extraJson);
+      num: var_num,
+      publishedAt: var_publishedAt,
+      size: var_size,
+      changelog: var_changelog,
+      installTimes: var_installTimes,
+      extraJson: var_extraJson,
+    );
   }
 
   @protected
@@ -12216,27 +14943,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_icon = sse_decode_String(deserializer);
     var var_hasDetail = sse_decode_bool(deserializer);
     return ScriptPackInfo(
-        key: var_key,
-        name: var_name,
-        description: var_description,
-        icon: var_icon,
-        hasDetail: var_hasDetail);
+      key: var_key,
+      name: var_name,
+      description: var_description,
+      icon: var_icon,
+      hasDetail: var_hasDetail,
+    );
   }
 
   @protected
   ScriptVersionOption sse_decode_script_version_option(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_version = sse_decode_String(deserializer);
     var var_envs = sse_decode_list_String(deserializer);
     var var_buildCount = sse_decode_i_64(deserializer);
     return ScriptVersionOption(
-        version: var_version, envs: var_envs, buildCount: var_buildCount);
+      version: var_version,
+      envs: var_envs,
+      buildCount: var_buildCount,
+    );
   }
 
   @protected
   ScriptVersionOptions sse_decode_script_version_options(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_title = sse_decode_opt_String(deserializer);
     var var_envs = sse_decode_list_String(deserializer);
@@ -12245,12 +14978,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_currentVersion = sse_decode_opt_String(deserializer);
     var var_extraJson = sse_decode_String(deserializer);
     return ScriptVersionOptions(
-        title: var_title,
-        envs: var_envs,
-        versions: var_versions,
-        currentEnv: var_currentEnv,
-        currentVersion: var_currentVersion,
-        extraJson: var_extraJson);
+      title: var_title,
+      envs: var_envs,
+      versions: var_versions,
+      currentEnv: var_currentEnv,
+      currentVersion: var_currentVersion,
+      extraJson: var_extraJson,
+    );
   }
 
   @protected
@@ -12271,12 +15005,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_error = sse_decode_String(deserializer);
     var var_errorCode = sse_decode_String(deserializer);
     return TaskEvent(
-        taskId: var_taskId,
-        kind: var_kind,
-        seq: var_seq,
-        data: var_data,
-        error: var_error,
-        errorCode: var_errorCode);
+      taskId: var_taskId,
+      kind: var_kind,
+      seq: var_seq,
+      data: var_data,
+      error: var_error,
+      errorCode: var_errorCode,
+    );
   }
 
   @protected
@@ -12304,7 +15039,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   UpdateProgressDto sse_decode_update_progress_dto(
-      SseDeserializer deserializer) {
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_total = sse_decode_i_64(deserializer);
     var var_index = sse_decode_i_64(deserializer);
@@ -12323,22 +15059,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_eventsJson = sse_decode_String(deserializer);
     var var_usedCache = sse_decode_bool(deserializer);
     return UpdateProgressDto(
-        total: var_total,
-        index: var_index,
-        appId: var_appId,
-        appName: var_appName,
-        iconUrl: var_iconUrl,
-        logLevel: var_logLevel,
-        logText: var_logText,
-        isResult: var_isResult,
-        namesJson: var_namesJson,
-        finished: var_finished,
-        error: var_error,
-        checkedAt: var_checkedAt,
-        updatesJson: var_updatesJson,
-        skippedJson: var_skippedJson,
-        eventsJson: var_eventsJson,
-        usedCache: var_usedCache);
+      total: var_total,
+      index: var_index,
+      appId: var_appId,
+      appName: var_appName,
+      iconUrl: var_iconUrl,
+      logLevel: var_logLevel,
+      logText: var_logText,
+      isResult: var_isResult,
+      namesJson: var_namesJson,
+      finished: var_finished,
+      error: var_error,
+      checkedAt: var_checkedAt,
+      updatesJson: var_updatesJson,
+      skippedJson: var_skippedJson,
+      eventsJson: var_eventsJson,
+      usedCache: var_usedCache,
+    );
   }
 
   @protected
@@ -12351,12 +15088,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_skippedJson = sse_decode_String(deserializer);
     var var_eventsJson = sse_decode_String(deserializer);
     return UpdateReport(
-        checkedAt: var_checkedAt,
-        total: var_total,
-        usedCache: var_usedCache,
-        updatesJson: var_updatesJson,
-        skippedJson: var_skippedJson,
-        eventsJson: var_eventsJson);
+      checkedAt: var_checkedAt,
+      total: var_total,
+      usedCache: var_usedCache,
+      updatesJson: var_updatesJson,
+      skippedJson: var_skippedJson,
+      eventsJson: var_eventsJson,
+    );
   }
 
   @protected
@@ -12368,11 +15106,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_signaturePolicy = sse_decode_String(deserializer);
     var var_maxInventoryAgeSecs = sse_decode_i_64(deserializer);
     return UpdateRulesDto(
-        version: var_version,
-        channelPriority: var_channelPriority,
-        allowPrerelease: var_allowPrerelease,
-        signaturePolicy: var_signaturePolicy,
-        maxInventoryAgeSecs: var_maxInventoryAgeSecs);
+      version: var_version,
+      channelPriority: var_channelPriority,
+      allowPrerelease: var_allowPrerelease,
+      signaturePolicy: var_signaturePolicy,
+      maxInventoryAgeSecs: var_maxInventoryAgeSecs,
+    );
   }
 
   @protected
@@ -12388,640 +15127,887 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_url = sse_decode_String(deserializer);
     var var_fallbackChain = sse_decode_list_String(deserializer);
     return VariantChoiceDto(
-        abi: var_abi, url: var_url, fallbackChain: var_fallbackChain);
+      abi: var_abi,
+      url: var_url,
+      fallbackChain: var_fallbackChain,
+    );
   }
 
   @protected
   void sse_encode_AnyhowException(
-      AnyhowException self, SseSerializer serializer) {
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.message, serializer);
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          AddedAppsApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    AddedAppsApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as AddedAppsApiImpl).frbInternalSseEncode(move: true),
-        serializer);
+      (self as AddedAppsApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          AgentStoreApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    AgentStoreApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as AgentStoreApiImpl).frbInternalSseEncode(move: true),
-        serializer);
+      (self as AgentStoreApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          CatalogApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    CatalogApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as CatalogApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as CatalogApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          ChannelApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    ChannelApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ChannelApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as ChannelApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          ConfigApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    ConfigApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ConfigApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as ConfigApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          CoreApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    CoreApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as CoreApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as CoreApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          DownloadApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    DownloadApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as DownloadApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as DownloadApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          EventBridge self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    EventBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as EventBridgeImpl).frbInternalSseEncode(move: true), serializer);
+      (self as EventBridgeImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          FlagsApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    FlagsApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as FlagsApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as FlagsApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          HostInspector self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    HostInspector self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as HostInspectorImpl).frbInternalSseEncode(move: true),
-        serializer);
+      (self as HostInspectorImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          InstallApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    InstallApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as InstallApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as InstallApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          InstanceHandle self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    InstanceHandle self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as InstanceHandleImpl).frbInternalSseEncode(move: true),
-        serializer);
+      (self as InstanceHandleImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          LibraryApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    LibraryApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as LibraryApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as LibraryApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          LogBridge self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    LogBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as LogBridgeImpl).frbInternalSseEncode(move: true), serializer);
+      (self as LogBridgeImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          ModuleHandle self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    ModuleHandle self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ModuleHandleImpl).frbInternalSseEncode(move: true),
-        serializer);
+      (self as ModuleHandleImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          ScriptApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    ScriptApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ScriptApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as ScriptApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          TaskBridge self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    TaskBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as TaskBridgeImpl).frbInternalSseEncode(move: true), serializer);
+      (self as TaskBridgeImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          UiApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    UiApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as UiApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as UiApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          UpdateApi self, SseSerializer serializer) {
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    UpdateApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as UpdateApiImpl).frbInternalSseEncode(move: true), serializer);
+      (self as UpdateApiImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          ModuleHandle self, SseSerializer serializer) {
+  sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    ModuleHandle self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ModuleHandleImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as ModuleHandleImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          AddedAppsApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    AddedAppsApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as AddedAppsApiImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as AddedAppsApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          AgentStoreApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    AgentStoreApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as AgentStoreApiImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as AgentStoreApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          CatalogApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    CatalogApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as CatalogApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as CatalogApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          ChannelApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    ChannelApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ChannelApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as ChannelApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          ConfigApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    ConfigApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ConfigApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as ConfigApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          CoreApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    CoreApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as CoreApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as CoreApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          DownloadApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    DownloadApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as DownloadApiImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as DownloadApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          EventBridge self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    EventBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as EventBridgeImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as EventBridgeImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          FlagsApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    FlagsApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as FlagsApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as FlagsApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          HostInspector self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    HostInspector self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as HostInspectorImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as HostInspectorImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          InstallApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    InstallApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as InstallApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as InstallApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          InstanceHandle self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    InstanceHandle self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as InstanceHandleImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as InstanceHandleImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          LibraryApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    LibraryApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as LibraryApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as LibraryApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          LogBridge self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    LogBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as LogBridgeImpl).frbInternalSseEncode(move: false), serializer);
+      (self as LogBridgeImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          ModuleHandle self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    ModuleHandle self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ModuleHandleImpl).frbInternalSseEncode(move: false),
-        serializer);
+      (self as ModuleHandleImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          ScriptApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    ScriptApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ScriptApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as ScriptApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          TaskBridge self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    TaskBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as TaskBridgeImpl).frbInternalSseEncode(move: false), serializer);
+      (self as TaskBridgeImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          UiApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    UiApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as UiApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as UiApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          UpdateApi self, SseSerializer serializer) {
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    UpdateApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as UpdateApiImpl).frbInternalSseEncode(move: false), serializer);
+      (self as UpdateApiImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_Map_String_String_None(
-      Map<String, String> self, SseSerializer serializer) {
+    Map<String, String> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_record_string_string(
-        self.entries.map((e) => (e.key, e.value)).toList(), serializer);
+      self.entries.map((e) => (e.key, e.value)).toList(),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
-          AddedAppsApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAddedAppsApi(
+    AddedAppsApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as AddedAppsApiImpl).frbInternalSseEncode(move: null),
-        serializer);
+      (self as AddedAppsApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
-          AgentStoreApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAgentStoreApi(
+    AgentStoreApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as AgentStoreApiImpl).frbInternalSseEncode(move: null),
-        serializer);
+      (self as AgentStoreApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
-          CatalogApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCatalogApi(
+    CatalogApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as CatalogApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as CatalogApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
-          ChannelApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerChannelApi(
+    ChannelApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ChannelApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as ChannelApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
-          ConfigApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConfigApi(
+    ConfigApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ConfigApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as ConfigApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
-          CoreApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoreApi(
+    CoreApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as CoreApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as CoreApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
-          DownloadApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerDownloadApi(
+    DownloadApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as DownloadApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as DownloadApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
-          EventBridge self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEventBridge(
+    EventBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as EventBridgeImpl).frbInternalSseEncode(move: null), serializer);
+      (self as EventBridgeImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
-          FlagsApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFlagsApi(
+    FlagsApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as FlagsApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as FlagsApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
-          HostInspector self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostInspector(
+    HostInspector self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as HostInspectorImpl).frbInternalSseEncode(move: null),
-        serializer);
+      (self as HostInspectorImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
-          InstallApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstallApi(
+    InstallApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as InstallApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as InstallApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
-          InstanceHandle self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerInstanceHandle(
+    InstanceHandle self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as InstanceHandleImpl).frbInternalSseEncode(move: null),
-        serializer);
+      (self as InstanceHandleImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
-          LibraryApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLibraryApi(
+    LibraryApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as LibraryApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as LibraryApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
-          LogBridge self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLogBridge(
+    LogBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as LogBridgeImpl).frbInternalSseEncode(move: null), serializer);
+      (self as LogBridgeImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
-          ModuleHandle self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerModuleHandle(
+    ModuleHandle self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ModuleHandleImpl).frbInternalSseEncode(move: null),
-        serializer);
+      (self as ModuleHandleImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
-          ScriptApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerScriptApi(
+    ScriptApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as ScriptApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as ScriptApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
-          TaskBridge self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTaskBridge(
+    TaskBridge self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as TaskBridgeImpl).frbInternalSseEncode(move: null), serializer);
+      (self as TaskBridgeImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
-          UiApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUiApi(
+    UiApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as UiApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as UiApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void
-      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
-          UpdateApi self, SseSerializer serializer) {
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdateApi(
+    UpdateApi self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
-        (self as UpdateApiImpl).frbInternalSseEncode(move: null), serializer);
+      (self as UpdateApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_StreamSink_config_change_dto_Sse(
-      RustStreamSink<ConfigChangeDto> self, SseSerializer serializer) {
+    RustStreamSink<ConfigChangeDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(
-        self.setupAndSerialize(
-            codec: SseCodec(
+      self.setupAndSerialize(
+        codec: SseCodec(
           decodeSuccessData: sse_decode_config_change_dto,
           decodeErrorData: sse_decode_AnyhowException,
-        )),
-        serializer);
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_StreamSink_download_task_dto_Sse(
-      RustStreamSink<DownloadTaskDto> self, SseSerializer serializer) {
+    RustStreamSink<DownloadTaskDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(
-        self.setupAndSerialize(
-            codec: SseCodec(
+      self.setupAndSerialize(
+        codec: SseCodec(
           decodeSuccessData: sse_decode_download_task_dto,
           decodeErrorData: sse_decode_AnyhowException,
-        )),
-        serializer);
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_StreamSink_log_message_Sse(
-      RustStreamSink<LogMessage> self, SseSerializer serializer) {
+    RustStreamSink<LogMessage> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(
-        self.setupAndSerialize(
-            codec: SseCodec(
+      self.setupAndSerialize(
+        codec: SseCodec(
           decodeSuccessData: sse_decode_log_message,
           decodeErrorData: sse_decode_AnyhowException,
-        )),
-        serializer);
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_StreamSink_module_event_Sse(
-      RustStreamSink<ModuleEvent> self, SseSerializer serializer) {
+    RustStreamSink<ModuleEvent> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(
-        self.setupAndSerialize(
-            codec: SseCodec(
+      self.setupAndSerialize(
+        codec: SseCodec(
           decodeSuccessData: sse_decode_module_event,
           decodeErrorData: sse_decode_AnyhowException,
-        )),
-        serializer);
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_StreamSink_task_event_Sse(
-      RustStreamSink<TaskEvent> self, SseSerializer serializer) {
+    RustStreamSink<TaskEvent> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(
-        self.setupAndSerialize(
-            codec: SseCodec(
+      self.setupAndSerialize(
+        codec: SseCodec(
           decodeSuccessData: sse_decode_task_event,
           decodeErrorData: sse_decode_AnyhowException,
-        )),
-        serializer);
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_StreamSink_update_progress_dto_Sse(
-      RustStreamSink<UpdateProgressDto> self, SseSerializer serializer) {
+    RustStreamSink<UpdateProgressDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(
-        self.setupAndSerialize(
-            codec: SseCodec(
+      self.setupAndSerialize(
+        codec: SseCodec(
           decodeSuccessData: sse_decode_update_progress_dto,
           decodeErrorData: sse_decode_AnyhowException,
-        )),
-        serializer);
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
@@ -13032,7 +16018,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_added_app_entry(
-      AddedAppEntry self, SseSerializer serializer) {
+    AddedAppEntry self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.id, serializer);
     sse_encode_String(self.channelId, serializer);
@@ -13050,7 +16038,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_box_autoadd_added_app_entry(
-      AddedAppEntry self, SseSerializer serializer) {
+    AddedAppEntry self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_added_app_entry(self, serializer);
   }
@@ -13063,56 +16053,72 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_box_autoadd_channel_app_detail_info(
-      ChannelAppDetailInfo self, SseSerializer serializer) {
+    ChannelAppDetailInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_channel_app_detail_info(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_channel_app_info(
-      ChannelAppInfo self, SseSerializer serializer) {
+    ChannelAppInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_channel_app_info(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_channel_config_info(
-      ChannelConfigInfo self, SseSerializer serializer) {
+    ChannelConfigInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_channel_config_info(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_channel_registration(
-      ChannelRegistration self, SseSerializer serializer) {
+    ChannelRegistration self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_channel_registration(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_config_snapshot_dto(
-      ConfigSnapshotDto self, SseSerializer serializer) {
+    ConfigSnapshotDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_config_snapshot_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_core_writes_marker_dto(
-      CoreWritesMarkerDto self, SseSerializer serializer) {
+    CoreWritesMarkerDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_core_writes_marker_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_download_start_request(
-      DownloadStartRequest self, SseSerializer serializer) {
+    DownloadStartRequest self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_download_start_request(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_download_task_dto(
-      DownloadTaskDto self, SseSerializer serializer) {
+    DownloadTaskDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_download_task_dto(self, serializer);
   }
@@ -13125,70 +16131,90 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_box_autoadd_flags_patch(
-      FlagsPatch self, SseSerializer serializer) {
+    FlagsPatch self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_flags_patch(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_i_64(
-      PlatformInt64 self, SseSerializer serializer) {
+    PlatformInt64 self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_install_record_dto(
-      InstallRecordDto self, SseSerializer serializer) {
+    InstallRecordDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_install_record_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_install_report_dto(
-      InstallReportDto self, SseSerializer serializer) {
+    InstallReportDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_install_report_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_install_request_dto(
-      InstallRequestDto self, SseSerializer serializer) {
+    InstallRequestDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_install_request_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_install_rules_dto(
-      InstallRulesDto self, SseSerializer serializer) {
+    InstallRulesDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_install_rules_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_inventory_snapshot_dto(
-      InventorySnapshotDto self, SseSerializer serializer) {
+    InventorySnapshotDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_inventory_snapshot_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_migration_counts_dto(
-      MigrationCountsDto self, SseSerializer serializer) {
+    MigrationCountsDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_migration_counts_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_platform_facts_dto(
-      PlatformFactsDto self, SseSerializer serializer) {
+    PlatformFactsDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_platform_facts_dto(self, serializer);
   }
 
   @protected
   void sse_encode_box_autoadd_script_version_options(
-      ScriptVersionOptions self, SseSerializer serializer) {
+    ScriptVersionOptions self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_script_version_options(self, serializer);
   }
@@ -13207,14 +16233,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_box_autoadd_update_rules_dto(
-      UpdateRulesDto self, SseSerializer serializer) {
+    UpdateRulesDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_update_rules_dto(self, serializer);
   }
 
   @protected
   void sse_encode_cached_update_state_dto(
-      CachedUpdateStateDto self, SseSerializer serializer) {
+    CachedUpdateStateDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_box_autoadd_i_64(self.lastCheckedAt, serializer);
     sse_encode_String(self.updatesJson, serializer);
@@ -13223,7 +16253,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_catalog_materialize_result(
-      CatalogMaterializeResult self, SseSerializer serializer) {
+    CatalogMaterializeResult self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.materialized, serializer);
     sse_encode_opt_String(self.version, serializer);
@@ -13240,7 +16272,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_catalog_refresh_result(
-      CatalogRefreshResult self, SseSerializer serializer) {
+    CatalogRefreshResult self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.apps, serializer);
     sse_encode_i_64(self.categories, serializer);
@@ -13253,7 +16287,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_catalog_repo_download(
-      CatalogRepoDownload self, SseSerializer serializer) {
+    CatalogRepoDownload self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.version, serializer);
     sse_encode_bool(self.changed, serializer);
@@ -13262,7 +16298,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_catalog_repo_entry(
-      CatalogRepoEntry self, SseSerializer serializer) {
+    CatalogRepoEntry self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.file, serializer);
     sse_encode_String(self.version, serializer);
@@ -13275,7 +16313,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_catalog_repo_status(
-      CatalogRepoStatus self, SseSerializer serializer) {
+    CatalogRepoStatus self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.currentVersion, serializer);
     sse_encode_opt_String(self.currentFile, serializer);
@@ -13286,7 +16326,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_app_detail_info(
-      ChannelAppDetailInfo self, SseSerializer serializer) {
+    ChannelAppDetailInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.appId, serializer);
     sse_encode_String(self.name, serializer);
@@ -13305,7 +16347,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_app_download_info(
-      ChannelAppDownloadInfo self, SseSerializer serializer) {
+    ChannelAppDownloadInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.url, serializer);
     sse_encode_String(self.name, serializer);
@@ -13324,7 +16368,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_app_info(
-      ChannelAppInfo self, SseSerializer serializer) {
+    ChannelAppInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.appId, serializer);
     sse_encode_opt_String(self.packageName, serializer);
@@ -13341,7 +16387,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_category_info(
-      ChannelCategoryInfo self, SseSerializer serializer) {
+    ChannelCategoryInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.description, serializer);
@@ -13350,7 +16398,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_config_info(
-      ChannelConfigInfo self, SseSerializer serializer) {
+    ChannelConfigInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.version, serializer);
     sse_encode_opt_String(self.proxy, serializer);
@@ -13358,7 +16408,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_detail_action(
-      ChannelDetailAction self, SseSerializer serializer) {
+    ChannelDetailAction self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.action, serializer);
     sse_encode_String(self.jscall, serializer);
@@ -13391,7 +16443,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_pack_info(
-      ChannelPackInfo self, SseSerializer serializer) {
+    ChannelPackInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.key, serializer);
     sse_encode_String(self.packHash, serializer);
@@ -13401,7 +16455,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_channel_registration(
-      ChannelRegistration self, SseSerializer serializer) {
+    ChannelRegistration self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.key, serializer);
     sse_encode_String(self.kind, serializer);
@@ -13415,7 +16471,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_change_dto(
-      ConfigChangeDto self, SseSerializer serializer) {
+    ConfigChangeDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13428,7 +16486,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_entry_dto(
-      ConfigEntryDto self, SseSerializer serializer) {
+    ConfigEntryDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13453,7 +16513,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_export_dto(
-      ConfigExportDto self, SseSerializer serializer) {
+    ConfigExportDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_64(self.revision, serializer);
     sse_encode_list_config_export_entry_dto(self.entries, serializer);
@@ -13461,7 +16523,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_export_entry_dto(
-      ConfigExportEntryDto self, SseSerializer serializer) {
+    ConfigExportEntryDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13471,7 +16535,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_import_entry_dto(
-      ConfigImportEntryDto self, SseSerializer serializer) {
+    ConfigImportEntryDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13480,7 +16546,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_import_failure_dto(
-      ConfigImportFailureDto self, SseSerializer serializer) {
+    ConfigImportFailureDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13489,7 +16557,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_import_report_dto(
-      ConfigImportReportDto self, SseSerializer serializer) {
+    ConfigImportReportDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.total, serializer);
     sse_encode_u_32(self.applied, serializer);
@@ -13500,7 +16570,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_migration_state_dto(
-      ConfigMigrationStateDto self, SseSerializer serializer) {
+    ConfigMigrationStateDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.schemaReady, serializer);
     sse_encode_bool(self.migrated, serializer);
@@ -13508,7 +16580,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_op_result_dto(
-      ConfigOpResultDto self, SseSerializer serializer) {
+    ConfigOpResultDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.success, serializer);
     sse_encode_String(self.message, serializer);
@@ -13521,7 +16595,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_snapshot_dto(
-      ConfigSnapshotDto self, SseSerializer serializer) {
+    ConfigSnapshotDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13535,7 +16611,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_verify_entry_dto(
-      ConfigVerifyEntryDto self, SseSerializer serializer) {
+    ConfigVerifyEntryDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13544,7 +16622,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_verify_report_dto(
-      ConfigVerifyReportDto self, SseSerializer serializer) {
+    ConfigVerifyReportDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.total, serializer);
     sse_encode_u_32(self.matched, serializer);
@@ -13554,7 +16634,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_config_verify_result_dto(
-      ConfigVerifyResultDto self, SseSerializer serializer) {
+    ConfigVerifyResultDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.module, serializer);
     sse_encode_String(self.key, serializer);
@@ -13564,7 +16646,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_core_init_result(
-      CoreInitResult self, SseSerializer serializer) {
+    CoreInitResult self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.schemaVersion, serializer);
     sse_encode_String(self.dbPath, serializer);
@@ -13583,7 +16667,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_core_writes_marker_dto(
-      CoreWritesMarkerDto self, SseSerializer serializer) {
+    CoreWritesMarkerDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.domain, serializer);
     sse_encode_i_64(self.firstWriteAt, serializer);
@@ -13592,7 +16678,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_device_facts_dto(
-      DeviceFactsDto self, SseSerializer serializer) {
+    DeviceFactsDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.model, serializer);
     sse_encode_String(self.manufacturer, serializer);
@@ -13600,7 +16688,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_download_import_report_dto(
-      DownloadImportReportDto self, SseSerializer serializer) {
+    DownloadImportReportDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_box_autoadd_migration_counts_dto(self.floor, serializer);
     sse_encode_opt_box_autoadd_migration_counts_dto(self.module, serializer);
@@ -13609,7 +16699,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_download_start_request(
-      DownloadStartRequest self, SseSerializer serializer) {
+    DownloadStartRequest self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.appId, serializer);
     sse_encode_String(self.appName, serializer);
@@ -13632,7 +16724,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_download_task_dto(
-      DownloadTaskDto self, SseSerializer serializer) {
+    DownloadTaskDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.id, serializer);
     sse_encode_opt_String(self.moduleTaskId, serializer);
@@ -13708,7 +16802,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_install_record_dto(
-      InstallRecordDto self, SseSerializer serializer) {
+    InstallRecordDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.moduleTaskId, serializer);
     sse_encode_String(self.appId, serializer);
@@ -13723,7 +16819,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_install_report_dto(
-      InstallReportDto self, SseSerializer serializer) {
+    InstallReportDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.sessionId, serializer);
     sse_encode_String(self.status, serializer);
@@ -13735,7 +16833,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_install_request_dto(
-      InstallRequestDto self, SseSerializer serializer) {
+    InstallRequestDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.moduleTaskId, serializer);
     sse_encode_String(self.sessionId, serializer);
@@ -13748,7 +16848,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_install_result_ack_dto(
-      InstallResultAckDto self, SseSerializer serializer) {
+    InstallResultAckDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.sessionId, serializer);
     sse_encode_String(self.status, serializer);
@@ -13757,7 +16859,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_install_rules_dto(
-      InstallRulesDto self, SseSerializer serializer) {
+    InstallRulesDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.version, serializer);
     sse_encode_bool(self.installEnabled, serializer);
@@ -13771,7 +16875,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_install_start_dto(
-      InstallStartDto self, SseSerializer serializer) {
+    InstallStartDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_install_record_dto(self.record, serializer);
     sse_encode_opt_box_autoadd_install_request_dto(self.request, serializer);
@@ -13779,7 +16885,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_installed_app_dto(
-      InstalledAppDto self, SseSerializer serializer) {
+    InstalledAppDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.packageName, serializer);
     sse_encode_opt_String(self.appName, serializer);
@@ -13796,7 +16904,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_inventory_push_result_dto(
-      InventoryPushResultDto self, SseSerializer serializer) {
+    InventoryPushResultDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.accepted, serializer);
     sse_encode_opt_String(self.reason, serializer);
@@ -13804,7 +16914,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_inventory_snapshot_dto(
-      InventorySnapshotDto self, SseSerializer serializer) {
+    InventorySnapshotDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.sourceId, serializer);
     sse_encode_i_64(self.seq, serializer);
@@ -13814,7 +16926,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_inventory_status_dto(
-      InventoryStatusDto self, SseSerializer serializer) {
+    InventoryStatusDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.sourceId, serializer);
     sse_encode_opt_box_autoadd_i_64(self.seq, serializer);
@@ -13853,7 +16967,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_added_app_entry(
-      List<AddedAppEntry> self, SseSerializer serializer) {
+    List<AddedAppEntry> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13863,7 +16979,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_catalog_repo_entry(
-      List<CatalogRepoEntry> self, SseSerializer serializer) {
+    List<CatalogRepoEntry> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13873,7 +16991,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_channel_app_download_info(
-      List<ChannelAppDownloadInfo> self, SseSerializer serializer) {
+    List<ChannelAppDownloadInfo> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13883,7 +17003,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_channel_app_info(
-      List<ChannelAppInfo> self, SseSerializer serializer) {
+    List<ChannelAppInfo> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13893,7 +17015,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_channel_category_info(
-      List<ChannelCategoryInfo> self, SseSerializer serializer) {
+    List<ChannelCategoryInfo> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13903,7 +17027,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_channel_detail_action(
-      List<ChannelDetailAction> self, SseSerializer serializer) {
+    List<ChannelDetailAction> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13913,7 +17039,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_channel_entry(
-      List<ChannelEntry> self, SseSerializer serializer) {
+    List<ChannelEntry> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13923,7 +17051,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_channel_label(
-      List<ChannelLabel> self, SseSerializer serializer) {
+    List<ChannelLabel> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13933,7 +17063,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_config_entry_dto(
-      List<ConfigEntryDto> self, SseSerializer serializer) {
+    List<ConfigEntryDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13943,7 +17075,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_config_export_entry_dto(
-      List<ConfigExportEntryDto> self, SseSerializer serializer) {
+    List<ConfigExportEntryDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13953,7 +17087,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_config_import_entry_dto(
-      List<ConfigImportEntryDto> self, SseSerializer serializer) {
+    List<ConfigImportEntryDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13963,7 +17099,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_config_import_failure_dto(
-      List<ConfigImportFailureDto> self, SseSerializer serializer) {
+    List<ConfigImportFailureDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13973,7 +17111,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_config_snapshot_dto(
-      List<ConfigSnapshotDto> self, SseSerializer serializer) {
+    List<ConfigSnapshotDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13983,7 +17123,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_config_verify_entry_dto(
-      List<ConfigVerifyEntryDto> self, SseSerializer serializer) {
+    List<ConfigVerifyEntryDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -13993,7 +17135,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_config_verify_result_dto(
-      List<ConfigVerifyResultDto> self, SseSerializer serializer) {
+    List<ConfigVerifyResultDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14003,7 +17147,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_download_task_dto(
-      List<DownloadTaskDto> self, SseSerializer serializer) {
+    List<DownloadTaskDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14013,7 +17159,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_install_start_dto(
-      List<InstallStartDto> self, SseSerializer serializer) {
+    List<InstallStartDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14023,7 +17171,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_installed_app_dto(
-      List<InstalledAppDto> self, SseSerializer serializer) {
+    List<InstalledAppDto> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14033,7 +17183,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_library_entry(
-      List<LibraryEntry> self, SseSerializer serializer) {
+    List<LibraryEntry> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14043,7 +17195,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_module_info(
-      List<ModuleInfo> self, SseSerializer serializer) {
+    List<ModuleInfo> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14053,16 +17207,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_prim_u_8_loose(
-      List<int> self, SseSerializer serializer) {
+    List<int> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
-    serializer.buffer
-        .putUint8List(self is Uint8List ? self : Uint8List.fromList(self));
+    serializer.buffer.putUint8List(
+      self is Uint8List ? self : Uint8List.fromList(self),
+    );
   }
 
   @protected
   void sse_encode_list_prim_u_8_strict(
-      Uint8List self, SseSerializer serializer) {
+    Uint8List self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
@@ -14070,7 +17229,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_record_string_string(
-      List<(String, String)> self, SseSerializer serializer) {
+    List<(String, String)> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14080,7 +17241,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_script_build(
-      List<ScriptBuild> self, SseSerializer serializer) {
+    List<ScriptBuild> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14090,7 +17253,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_script_pack_info(
-      List<ScriptPackInfo> self, SseSerializer serializer) {
+    List<ScriptPackInfo> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14100,7 +17265,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_script_version_option(
-      List<ScriptVersionOption> self, SseSerializer serializer) {
+    List<ScriptVersionOption> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14110,7 +17277,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_list_tag_group(
-      List<TagGroup> self, SseSerializer serializer) {
+    List<TagGroup> self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
@@ -14129,7 +17298,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_migration_counts_dto(
-      MigrationCountsDto self, SseSerializer serializer) {
+    MigrationCountsDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.inserted, serializer);
     sse_encode_i_64(self.updated, serializer);
@@ -14168,7 +17339,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_added_app_entry(
-      AddedAppEntry? self, SseSerializer serializer) {
+    AddedAppEntry? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14189,7 +17362,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_channel_app_detail_info(
-      ChannelAppDetailInfo? self, SseSerializer serializer) {
+    ChannelAppDetailInfo? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14200,7 +17375,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_channel_app_info(
-      ChannelAppInfo? self, SseSerializer serializer) {
+    ChannelAppInfo? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14211,7 +17388,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_channel_config_info(
-      ChannelConfigInfo? self, SseSerializer serializer) {
+    ChannelConfigInfo? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14222,7 +17401,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_config_snapshot_dto(
-      ConfigSnapshotDto? self, SseSerializer serializer) {
+    ConfigSnapshotDto? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14233,7 +17414,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_core_writes_marker_dto(
-      CoreWritesMarkerDto? self, SseSerializer serializer) {
+    CoreWritesMarkerDto? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14244,7 +17427,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_download_task_dto(
-      DownloadTaskDto? self, SseSerializer serializer) {
+    DownloadTaskDto? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14265,7 +17450,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(
-      PlatformInt64? self, SseSerializer serializer) {
+    PlatformInt64? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14276,7 +17463,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_install_record_dto(
-      InstallRecordDto? self, SseSerializer serializer) {
+    InstallRecordDto? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14287,7 +17476,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_install_request_dto(
-      InstallRequestDto? self, SseSerializer serializer) {
+    InstallRequestDto? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14298,7 +17489,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_migration_counts_dto(
-      MigrationCountsDto? self, SseSerializer serializer) {
+    MigrationCountsDto? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14309,7 +17502,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_box_autoadd_script_version_options(
-      ScriptVersionOptions? self, SseSerializer serializer) {
+    ScriptVersionOptions? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14340,7 +17535,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_opt_list_prim_u_8_strict(
-      Uint8List? self, SseSerializer serializer) {
+    Uint8List? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
@@ -14351,7 +17548,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_platform_facts_dto(
-      PlatformFactsDto self, SseSerializer serializer) {
+    PlatformFactsDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.sourceId, serializer);
     sse_encode_String(self.os, serializer);
@@ -14366,7 +17565,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_record_string_string(
-      (String, String) self, SseSerializer serializer) {
+    (String, String) self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.$1, serializer);
     sse_encode_String(self.$2, serializer);
@@ -14381,7 +17582,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_resync_report_dto(
-      ResyncReportDto self, SseSerializer serializer) {
+    ResyncReportDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.floorRows, serializer);
     sse_encode_i_64(self.moduleRows, serializer);
@@ -14407,7 +17610,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_script_pack_info(
-      ScriptPackInfo self, SseSerializer serializer) {
+    ScriptPackInfo self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.key, serializer);
     sse_encode_String(self.name, serializer);
@@ -14418,7 +17623,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_script_version_option(
-      ScriptVersionOption self, SseSerializer serializer) {
+    ScriptVersionOption self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.version, serializer);
     sse_encode_list_String(self.envs, serializer);
@@ -14427,7 +17634,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_script_version_options(
-      ScriptVersionOptions self, SseSerializer serializer) {
+    ScriptVersionOptions self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.title, serializer);
     sse_encode_list_String(self.envs, serializer);
@@ -14480,7 +17689,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_update_progress_dto(
-      UpdateProgressDto self, SseSerializer serializer) {
+    UpdateProgressDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.total, serializer);
     sse_encode_i_64(self.index, serializer);
@@ -14513,7 +17724,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_update_rules_dto(
-      UpdateRulesDto self, SseSerializer serializer) {
+    UpdateRulesDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self.version, serializer);
     sse_encode_list_String(self.channelPriority, serializer);
@@ -14530,7 +17743,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_variant_choice_dto(
-      VariantChoiceDto self, SseSerializer serializer) {
+    VariantChoiceDto self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.abi, serializer);
     sse_encode_String(self.url, serializer);
@@ -14542,11 +17757,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 class AddedAppsApiImpl extends RustOpaque implements AddedAppsApi {
   // Not to be used by end users
   AddedAppsApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   AddedAppsApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -14558,127 +17773,161 @@ class AddedAppsApiImpl extends RustOpaque implements AddedAppsApi {
   );
 
   /// Adds or refreshes one `(channel, app_id)` row.
-  Future<AddedAppEntry> add(
-          {required String channel,
-          required String appId,
-          PlatformInt64? sortOrder}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiAdd(
-          that: this, channel: channel, appId: appId, sortOrder: sortOrder);
+  Future<AddedAppEntry> add({
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiAdd(
+    that: this,
+    channel: channel,
+    appId: appId,
+    sortOrder: sortOrder,
+  );
 
   /// Adds one tag (idempotent, trimmed; empty is a no-op).
-  Future<void> addTag(
-          {required String channel,
-          required String appId,
-          required String tag}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiAddTag(
-          that: this, channel: channel, appId: appId, tag: tag);
+  Future<void> addTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiAddTag(
+    that: this,
+    channel: channel,
+    appId: appId,
+    tag: tag,
+  );
 
   /// Deletes every added row across all channels.
   Future<int> clearAll() =>
-      RustLib.instance.api.crateBridgeAddedAppsApiClearAll(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAddedAppsApiClearAll(that: this);
 
   /// Deletes every added row in one channel.
   Future<int> clearChannel({required String channel}) => RustLib.instance.api
       .crateBridgeAddedAppsApiClearChannel(that: this, channel: channel);
 
   /// Number of added apps in one channel.
-  Future<PlatformInt64> countChannel({required String channel}) =>
-      RustLib.instance.api
-          .crateBridgeAddedAppsApiCountChannel(that: this, channel: channel);
+  Future<PlatformInt64> countChannel({required String channel}) => RustLib
+      .instance
+      .api
+      .crateBridgeAddedAppsApiCountChannel(that: this, channel: channel);
 
   /// Returns one row, if present.
-  Future<AddedAppEntry?> get_(
-          {required String channel, required String appId}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiGet(
-          that: this, channel: channel, appId: appId);
+  Future<AddedAppEntry?> get_({
+    required String channel,
+    required String appId,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiGet(
+    that: this,
+    channel: channel,
+    appId: appId,
+  );
 
   /// Whether `(channel, app_id)` is in `added_apps`.
   Future<bool> isAdded({required String channel, required String appId}) =>
       RustLib.instance.api.crateBridgeAddedAppsApiIsAdded(
-          that: this, channel: channel, appId: appId);
+        that: this,
+        channel: channel,
+        appId: appId,
+      );
 
   /// Lists every added app, newest first.
   Future<List<AddedAppEntry>> list() =>
-      RustLib.instance.api.crateBridgeAddedAppsApiList(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAddedAppsApiList(that: this);
 
   /// Lists one channel's added apps, newest first.
-  Future<List<AddedAppEntry>> listChannel({required String channel}) =>
-      RustLib.instance.api
-          .crateBridgeAddedAppsApiListChannel(that: this, channel: channel);
+  Future<List<AddedAppEntry>> listChannel({required String channel}) => RustLib
+      .instance
+      .api
+      .crateBridgeAddedAppsApiListChannel(that: this, channel: channel);
 
   /// Removes one row and all of its tags.
   Future<bool> remove({required String channel, required String appId}) =>
       RustLib.instance.api.crateBridgeAddedAppsApiRemove(
-          that: this, channel: channel, appId: appId);
+        that: this,
+        channel: channel,
+        appId: appId,
+      );
 
   /// Removes one tag; absent tags are a no-op.
-  Future<void> removeTag(
-          {required String channel,
-          required String appId,
-          required String tag}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiRemoveTag(
-          that: this, channel: channel, appId: appId, tag: tag);
+  Future<void> removeTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiRemoveTag(
+    that: this,
+    channel: channel,
+    appId: appId,
+    tag: tag,
+  );
 
   /// Renames an app id inside one channel.
-  Future<bool> rename(
-          {required String channel,
-          required String oldAppId,
-          required String newAppId}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiRename(
-          that: this, channel: channel, oldAppId: oldAppId, newAppId: newAppId);
+  Future<bool> rename({
+    required String channel,
+    required String oldAppId,
+    required String newAppId,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiRename(
+    that: this,
+    channel: channel,
+    oldAppId: oldAppId,
+    newAppId: newAppId,
+  );
 
   /// Sets one row's sort weight.
-  Future<void> setOrder(
-          {required String channel,
-          required String appId,
-          required PlatformInt64 sortOrder}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiSetOrder(
-          that: this, channel: channel, appId: appId, sortOrder: sortOrder);
+  Future<void> setOrder({
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiSetOrder(
+    that: this,
+    channel: channel,
+    appId: appId,
+    sortOrder: sortOrder,
+  );
 
   /// Replaces all tags for one app.
-  Future<void> setTags(
-          {required String channel,
-          required String appId,
-          required List<String> tags}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiSetTags(
-          that: this, channel: channel, appId: appId, tags: tags);
+  Future<void> setTags({
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiSetTags(
+    that: this,
+    channel: channel,
+    appId: appId,
+    tags: tags,
+  );
 
   /// Returns one app's tags, earliest first.
   Future<List<String>> tags({required String channel, required String appId}) =>
       RustLib.instance.api.crateBridgeAddedAppsApiTags(
-          that: this, channel: channel, appId: appId);
+        that: this,
+        channel: channel,
+        appId: appId,
+      );
 
   /// Returns all tag buckets keyed by `"{channel}:{app_id}"`.
   Future<List<TagGroup>> tagsIndex() =>
-      RustLib.instance.api.crateBridgeAddedAppsApiTagsIndex(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAddedAppsApiTagsIndex(that: this);
 
   /// Toggles one row and returns the new added state.
   Future<bool> toggle({required String channel, required String appId}) =>
       RustLib.instance.api.crateBridgeAddedAppsApiToggle(
-          that: this, channel: channel, appId: appId);
+        that: this,
+        channel: channel,
+        appId: appId,
+      );
 
   /// Total number of added apps.
   Future<PlatformInt64> totalCount() =>
-      RustLib.instance.api.crateBridgeAddedAppsApiTotalCount(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAddedAppsApiTotalCount(that: this);
 }
 
 @sealed
 class AgentStoreApiImpl extends RustOpaque implements AgentStoreApi {
   // Not to be used by end users
   AgentStoreApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   AgentStoreApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -14694,24 +17943,16 @@ class AgentStoreApiImpl extends RustOpaque implements AgentStoreApi {
       .crateBridgeAgentStoreApiAddMemory(that: this, text: text);
 
   Future<void> clearMemories() =>
-      RustLib.instance.api.crateBridgeAgentStoreApiClearMemories(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAgentStoreApiClearMemories(that: this);
 
   Future<void> clearSessions() =>
-      RustLib.instance.api.crateBridgeAgentStoreApiClearSessions(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAgentStoreApiClearSessions(that: this);
 
   Future<void> clearTraces() =>
-      RustLib.instance.api.crateBridgeAgentStoreApiClearTraces(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAgentStoreApiClearTraces(that: this);
 
   Future<String?> currentSessionId() =>
-      RustLib.instance.api.crateBridgeAgentStoreApiCurrentSessionId(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAgentStoreApiCurrentSessionId(that: this);
 
   Future<void> deleteSession({required String id}) => RustLib.instance.api
       .crateBridgeAgentStoreApiDeleteSession(that: this, id: id);
@@ -14720,76 +17961,87 @@ class AgentStoreApiImpl extends RustOpaque implements AgentStoreApi {
       .crateBridgeAgentStoreApiInsertTraceJson(that: this, json: json);
 
   Future<String> memoriesJson() =>
-      RustLib.instance.api.crateBridgeAgentStoreApiMemoriesJson(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAgentStoreApiMemoriesJson(that: this);
 
   /// Keeps only the newest `keep` traces; returns the removed row count.
-  Future<PlatformInt64> pruneTraces({required PlatformInt64 keep}) =>
-      RustLib.instance.api
-          .crateBridgeAgentStoreApiPruneTraces(that: this, keep: keep);
+  Future<PlatformInt64> pruneTraces({required PlatformInt64 keep}) => RustLib
+      .instance
+      .api
+      .crateBridgeAgentStoreApiPruneTraces(that: this, keep: keep);
 
   Future<String?> readMeta({required String key}) => RustLib.instance.api
       .crateBridgeAgentStoreApiReadMeta(that: this, key: key);
 
-  Future<PlatformInt64> removeMemory({required String idOrText}) =>
-      RustLib.instance.api
-          .crateBridgeAgentStoreApiRemoveMemory(that: this, idOrText: idOrText);
+  Future<PlatformInt64> removeMemory({required String idOrText}) => RustLib
+      .instance
+      .api
+      .crateBridgeAgentStoreApiRemoveMemory(that: this, idOrText: idOrText);
 
-  Future<void> replaceMemoriesJson({required String json}) =>
-      RustLib.instance.api
-          .crateBridgeAgentStoreApiReplaceMemoriesJson(that: this, json: json);
+  Future<void> replaceMemoriesJson({required String json}) => RustLib
+      .instance
+      .api
+      .crateBridgeAgentStoreApiReplaceMemoriesJson(that: this, json: json);
 
-  Future<void> replaceSessionsJson({required String json}) =>
-      RustLib.instance.api
-          .crateBridgeAgentStoreApiReplaceSessionsJson(that: this, json: json);
+  Future<void> replaceSessionsJson({required String json}) => RustLib
+      .instance
+      .api
+      .crateBridgeAgentStoreApiReplaceSessionsJson(that: this, json: json);
 
-  Future<String> searchMemoriesJson(
-          {required String query, required PlatformInt64 limit}) =>
-      RustLib.instance.api.crateBridgeAgentStoreApiSearchMemoriesJson(
-          that: this, query: query, limit: limit);
+  Future<String> searchMemoriesJson({
+    required String query,
+    required PlatformInt64 limit,
+  }) => RustLib.instance.api.crateBridgeAgentStoreApiSearchMemoriesJson(
+    that: this,
+    query: query,
+    limit: limit,
+  );
 
   /// Conversation full-text search (`agent_message_fts`); returns matching
   /// session ids as a JSON array, newest updated first.
-  Future<String> searchSessionsJson(
-          {required String query, required PlatformInt64 limit}) =>
-      RustLib.instance.api.crateBridgeAgentStoreApiSearchSessionsJson(
-          that: this, query: query, limit: limit);
+  Future<String> searchSessionsJson({
+    required String query,
+    required PlatformInt64 limit,
+  }) => RustLib.instance.api.crateBridgeAgentStoreApiSearchSessionsJson(
+    that: this,
+    query: query,
+    limit: limit,
+  );
 
   Future<String> sessionsJson() =>
-      RustLib.instance.api.crateBridgeAgentStoreApiSessionsJson(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeAgentStoreApiSessionsJson(that: this);
 
   /// Sessions for one owner/status, newest-updated first.
   ///
   /// `status` null → `active` only, `all`/`*` → every status (schema v9).
-  Future<String> sessionsJsonFiltered(
-          {String? ownerModule,
-          String? ownerInstance,
-          String? status,
-          required PlatformInt64 limit,
-          required PlatformInt64 offset}) =>
-      RustLib.instance.api.crateBridgeAgentStoreApiSessionsJsonFiltered(
-          that: this,
-          ownerModule: ownerModule,
-          ownerInstance: ownerInstance,
-          status: status,
-          limit: limit,
-          offset: offset);
+  Future<String> sessionsJsonFiltered({
+    String? ownerModule,
+    String? ownerInstance,
+    String? status,
+    required PlatformInt64 limit,
+    required PlatformInt64 offset,
+  }) => RustLib.instance.api.crateBridgeAgentStoreApiSessionsJsonFiltered(
+    that: this,
+    ownerModule: ownerModule,
+    ownerInstance: ownerInstance,
+    status: status,
+    limit: limit,
+    offset: offset,
+  );
 
   Future<void> setCurrentSessionId({String? id}) => RustLib.instance.api
       .crateBridgeAgentStoreApiSetCurrentSessionId(that: this, id: id);
 
-  Future<String> tracesJson({required PlatformInt64 limit}) =>
-      RustLib.instance.api
-          .crateBridgeAgentStoreApiTracesJson(that: this, limit: limit);
+  Future<String> tracesJson({required PlatformInt64 limit}) => RustLib
+      .instance
+      .api
+      .crateBridgeAgentStoreApiTracesJson(that: this, limit: limit);
 
   Future<void> upsertSessionJson({required String json}) => RustLib.instance.api
       .crateBridgeAgentStoreApiUpsertSessionJson(that: this, json: json);
 
   Future<void> writeMeta({required String key, String? value}) => RustLib
-      .instance.api
+      .instance
+      .api
       .crateBridgeAgentStoreApiWriteMeta(that: this, key: key, value: value);
 }
 
@@ -14797,11 +18049,11 @@ class AgentStoreApiImpl extends RustOpaque implements AgentStoreApi {
 class CatalogApiImpl extends RustOpaque implements CatalogApi {
   // Not to be used by end users
   CatalogApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   CatalogApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -14814,35 +18066,38 @@ class CatalogApiImpl extends RustOpaque implements CatalogApi {
 
   /// Lists apps whose category contains `category_id`.
   Future<List<ChannelAppInfo>> byCategory({required String categoryId}) =>
-      RustLib.instance.api
-          .crateBridgeCatalogApiByCategory(that: this, categoryId: categoryId);
+      RustLib.instance.api.crateBridgeCatalogApiByCategory(
+        that: this,
+        categoryId: categoryId,
+      );
 
   /// Lists imported categories in `rowid` order.
   Future<List<ChannelCategoryInfo>> categories() =>
-      RustLib.instance.api.crateBridgeCatalogApiCategories(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCatalogApiCategories(that: this);
 
   /// Reads one app, or `None` when it is absent.
-  Future<ChannelAppInfo?> getApp({required String appId}) =>
-      RustLib.instance.api
-          .crateBridgeCatalogApiGetApp(that: this, appId: appId);
+  Future<ChannelAppInfo?> getApp({required String appId}) => RustLib
+      .instance
+      .api
+      .crateBridgeCatalogApiGetApp(that: this, appId: appId);
 
   /// Reads one app detail payload, or `None` when it is absent.
-  Future<ChannelAppDetailInfo?> getAppDetail({required String appId}) =>
-      RustLib.instance.api
-          .crateBridgeCatalogApiGetAppDetail(that: this, appId: appId);
+  Future<ChannelAppDetailInfo?> getAppDetail({required String appId}) => RustLib
+      .instance
+      .api
+      .crateBridgeCatalogApiGetAppDetail(that: this, appId: appId);
 
   /// Lists every imported app in `rowid` order.
   Future<List<ChannelAppInfo>> list() =>
-      RustLib.instance.api.crateBridgeCatalogApiList(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCatalogApiList(that: this);
 
   /// Returns one page plus the unpaged total.
   Future<CatalogPage> listPage({required int offset, required int limit}) =>
       RustLib.instance.api.crateBridgeCatalogApiListPage(
-          that: this, offset: offset, limit: limit);
+        that: this,
+        offset: offset,
+        limit: limit,
+      );
 
   /// Downloads and atomically replaces the catalog.
   ///
@@ -14853,47 +18108,47 @@ class CatalogApiImpl extends RustOpaque implements CatalogApi {
       RustLib.instance.api.crateBridgeCatalogApiRefresh(that: this, url: url);
 
   /// Downloads and validates a remote catalog, switching `current` when newer.
-  Future<CatalogRepoDownload> repoDownload({required String url}) =>
-      RustLib.instance.api
-          .crateBridgeCatalogApiRepoDownload(that: this, url: url);
+  Future<CatalogRepoDownload> repoDownload({required String url}) => RustLib
+      .instance
+      .api
+      .crateBridgeCatalogApiRepoDownload(that: this, url: url);
 
   /// Registers a validated seed database (content-addressed, idempotent).
-  Future<CatalogRepoStatus> repoEnsureSeed({required String path}) =>
-      RustLib.instance.api
-          .crateBridgeCatalogApiRepoEnsureSeed(that: this, path: path);
+  Future<CatalogRepoStatus> repoEnsureSeed({required String path}) => RustLib
+      .instance
+      .api
+      .crateBridgeCatalogApiRepoEnsureSeed(that: this, path: path);
 
   /// Materializes the current repository database into the core catalog.
   Future<CatalogMaterializeResult> repoMaterialize() =>
-      RustLib.instance.api.crateBridgeCatalogApiRepoMaterialize(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCatalogApiRepoMaterialize(that: this);
 
   /// Selects a repository entry by version or file name.
-  Future<CatalogRepoStatus> repoSelect({required String version}) =>
-      RustLib.instance.api
-          .crateBridgeCatalogApiRepoSelect(that: this, version: version);
+  Future<CatalogRepoStatus> repoSelect({required String version}) => RustLib
+      .instance
+      .api
+      .crateBridgeCatalogApiRepoSelect(that: this, version: version);
 
   /// Current catalog repository snapshot.
   Future<CatalogRepoStatus> repoStatus() =>
-      RustLib.instance.api.crateBridgeCatalogApiRepoStatus(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCatalogApiRepoStatus(that: this);
 
   /// Searches by keyword (empty keyword yields an empty list).
-  Future<List<ChannelAppInfo>> search({required String keyword}) =>
-      RustLib.instance.api
-          .crateBridgeCatalogApiSearch(that: this, keyword: keyword);
+  Future<List<ChannelAppInfo>> search({required String keyword}) => RustLib
+      .instance
+      .api
+      .crateBridgeCatalogApiSearch(that: this, keyword: keyword);
 }
 
 @sealed
 class ChannelApiImpl extends RustOpaque implements ChannelApi {
   // Not to be used by end users
   ChannelApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   ChannelApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -14906,14 +18161,21 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
 
   /// Adds/saves an app through the channel driver.
   Future<void> addApp({required String key, required ChannelAppInfo app}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiAddApp(that: this, key: key, app: app);
+      RustLib.instance.api.crateBridgeChannelApiAddApp(
+        that: this,
+        key: key,
+        app: app,
+      );
 
   /// Returns the driver's canonical app id.
-  Future<String> canonicalAppId(
-          {required String key, required ChannelAppInfo app}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiCanonicalAppId(that: this, key: key, app: app);
+  Future<String> canonicalAppId({
+    required String key,
+    required ChannelAppInfo app,
+  }) => RustLib.instance.api.crateBridgeChannelApiCanonicalAppId(
+    that: this,
+    key: key,
+    app: app,
+  );
 
   /// Checks whether a registered channel reports an update.
   Future<bool> checkUpdate({required String key}) => RustLib.instance.api
@@ -14929,89 +18191,120 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
 
   /// Reads one env value. Sensitive names come from the secret port; other
   /// names come from the plaintext `channel_env` row.
-  Future<String?> envGet({required String key, required String name}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiEnvGet(that: this, key: key, name: name);
+  Future<String?> envGet({required String key, required String name}) => RustLib
+      .instance
+      .api
+      .crateBridgeChannelApiEnvGet(that: this, key: key, name: name);
 
   /// Removes one env value from both the plaintext row and the secret port.
-  Future<bool> envRemove({required String key, required String name}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiEnvRemove(that: this, key: key, name: name);
+  Future<bool> envRemove({required String key, required String name}) => RustLib
+      .instance
+      .api
+      .crateBridgeChannelApiEnvRemove(that: this, key: key, name: name);
 
   /// Writes one env value, routing sensitive names to the secret port.
-  Future<void> envSet(
-          {required String key, required String name, required String value}) =>
-      RustLib.instance.api.crateBridgeChannelApiEnvSet(
-          that: this, key: key, name: name, value: value);
+  Future<void> envSet({
+    required String key,
+    required String name,
+    required String value,
+  }) => RustLib.instance.api.crateBridgeChannelApiEnvSet(
+    that: this,
+    key: key,
+    name: name,
+    value: value,
+  );
 
   /// Exports an installed pack as a flat zip at `path`; returns bytes written.
   Future<BigInt> exportPack({required String key, required String path}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiExportPack(that: this, key: key, path: path);
+      RustLib.instance.api.crateBridgeChannelApiExportPack(
+        that: this,
+        key: key,
+        path: path,
+      );
 
   /// Progressive detail block: README only.
   Future<String?> fetchReadme({required String key, required String appId}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiFetchReadme(that: this, key: key, appId: appId);
+      RustLib.instance.api.crateBridgeChannelApiFetchReadme(
+        that: this,
+        key: key,
+        appId: appId,
+      );
 
   /// Reads one registered channel.
   Future<ChannelEntry> get_({required String key}) =>
       RustLib.instance.api.crateBridgeChannelApiGet(that: this, key: key);
 
   /// Lists the channel's categories.
-  Future<List<ChannelCategoryInfo>> getAllCategories(
-          {required String key, required bool forceRefresh}) =>
-      RustLib.instance.api.crateBridgeChannelApiGetAllCategories(
-          that: this, key: key, forceRefresh: forceRefresh);
+  Future<List<ChannelCategoryInfo>> getAllCategories({
+    required String key,
+    required bool forceRefresh,
+  }) => RustLib.instance.api.crateBridgeChannelApiGetAllCategories(
+    that: this,
+    key: key,
+    forceRefresh: forceRefresh,
+  );
 
   /// Reads one app detail page.
-  Future<ChannelAppDetailInfo> getAppDetail(
-          {required String key,
-          required String appId,
-          required bool forceRefresh}) =>
-      RustLib.instance.api.crateBridgeChannelApiGetAppDetail(
-          that: this, key: key, appId: appId, forceRefresh: forceRefresh);
+  Future<ChannelAppDetailInfo> getAppDetail({
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  }) => RustLib.instance.api.crateBridgeChannelApiGetAppDetail(
+    that: this,
+    key: key,
+    appId: appId,
+    forceRefresh: forceRefresh,
+  );
 
   /// Reads one app summary.
-  Future<ChannelAppInfo> getAppInfo(
-          {required String key,
-          required String appId,
-          required bool forceRefresh}) =>
-      RustLib.instance.api.crateBridgeChannelApiGetAppInfo(
-          that: this, key: key, appId: appId, forceRefresh: forceRefresh);
+  Future<ChannelAppInfo> getAppInfo({
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  }) => RustLib.instance.api.crateBridgeChannelApiGetAppInfo(
+    that: this,
+    key: key,
+    appId: appId,
+    forceRefresh: forceRefresh,
+  );
 
   /// Reads the channel configuration row.
-  Future<ChannelConfigInfo?> getConfig(
-          {required String key, required bool forceRefresh}) =>
-      RustLib.instance.api.crateBridgeChannelApiGetConfig(
-          that: this, key: key, forceRefresh: forceRefresh);
+  Future<ChannelConfigInfo?> getConfig({
+    required String key,
+    required bool forceRefresh,
+  }) => RustLib.instance.api.crateBridgeChannelApiGetConfig(
+    that: this,
+    key: key,
+    forceRefresh: forceRefresh,
+  );
 
   /// Imports a legacy flat pack from `zip_path`.
-  Future<ChannelPackInfo> importPack({required String path}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiImportPack(that: this, path: path);
+  Future<ChannelPackInfo> importPack({required String path}) => RustLib
+      .instance
+      .api
+      .crateBridgeChannelApiImportPack(that: this, path: path);
 
   /// Returns the unified library facade, sharing this facade's database
   /// handle and driver resolution.
   Future<LibraryApi> library_() =>
-      RustLib.instance.api.crateBridgeChannelApiLibrary(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeChannelApiLibrary(that: this);
 
   /// Lists every registered channel in deterministic key order.
   Future<List<ChannelEntry>> list() =>
-      RustLib.instance.api.crateBridgeChannelApiList(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeChannelApiList(that: this);
 
   /// Lists every app owned by a registered channel.
   ///
   /// Dart discovery reads this instead of calling its legacy `IChannel`
   /// implementation when `CoreFlags.channels` is armed.
-  Future<List<ChannelAppInfo>> listApps(
-          {required String key, required bool forceRefresh}) =>
-      RustLib.instance.api.crateBridgeChannelApiListApps(
-          that: this, key: key, forceRefresh: forceRefresh);
+  Future<List<ChannelAppInfo>> listApps({
+    required String key,
+    required bool forceRefresh,
+  }) => RustLib.instance.api.crateBridgeChannelApiListApps(
+    that: this,
+    key: key,
+    forceRefresh: forceRefresh,
+  );
 
   /// Runs the channel's update loop (`do_update`).
   Future<bool> refresh({required String key}) =>
@@ -15021,12 +18314,17 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
   /// built-in driver when the kind maps to one.
   Future<ChannelEntry> register({required ChannelRegistration registration}) =>
       RustLib.instance.api.crateBridgeChannelApiRegister(
-          that: this, registration: registration);
+        that: this,
+        registration: registration,
+      );
 
   /// Removes an app from the channel.
   Future<void> removeApp({required String key, required String appId}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiRemoveApp(that: this, key: key, appId: appId);
+      RustLib.instance.api.crateBridgeChannelApiRemoveApp(
+        that: this,
+        key: key,
+        appId: appId,
+      );
 
   /// Removes an installed pack (row plus version directories).
   Future<bool> removePack({required String key}) => RustLib.instance.api
@@ -15035,13 +18333,18 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
   /// Runs a pack's `detail.js` `buildHistory({appId, version, env})`.
   ///
   /// A missing result (JSON null / no `builds` array) degrades to an empty list.
-  Future<List<ScriptBuild>> scriptBuildHistory(
-          {required String key,
-          required String appId,
-          required String env,
-          required String version}) =>
-      RustLib.instance.api.crateBridgeChannelApiScriptBuildHistory(
-          that: this, key: key, appId: appId, env: env, version: version);
+  Future<List<ScriptBuild>> scriptBuildHistory({
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+  }) => RustLib.instance.api.crateBridgeChannelApiScriptBuildHistory(
+    that: this,
+    key: key,
+    appId: appId,
+    env: env,
+    version: version,
+  );
 
   /// Runs one page-scoped pack `jscall` (for example `jsswitchUA`) on a fresh
   /// per-call [`ScriptDetail`].
@@ -15051,20 +18354,28 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
   /// the shared entry runtime, so a parked round-trip cannot contend on the
   /// entry's `op` guard and cannot deadlock a re-entrant dispatch. The pack drives
   /// the UI itself; the action's own result is not surfaced.
-  Future<void> scriptDetailAction(
-          {required String key,
-          required String appId,
-          required String jscall}) =>
-      RustLib.instance.api.crateBridgeChannelApiScriptDetailAction(
-          that: this, key: key, appId: appId, jscall: jscall);
+  Future<void> scriptDetailAction({
+    required String key,
+    required String appId,
+    required String jscall,
+  }) => RustLib.instance.api.crateBridgeChannelApiScriptDetailAction(
+    that: this,
+    key: key,
+    appId: appId,
+    jscall: jscall,
+  );
 
   /// Runs a pack's `detail.js` `detailMenu(appId)`.
   ///
   /// A missing/non-array result degrades to an empty list.
-  Future<List<ChannelDetailAction>> scriptDetailMenu(
-          {required String key, required String appId}) =>
-      RustLib.instance.api.crateBridgeChannelApiScriptDetailMenu(
-          that: this, key: key, appId: appId);
+  Future<List<ChannelDetailAction>> scriptDetailMenu({
+    required String key,
+    required String appId,
+  }) => RustLib.instance.api.crateBridgeChannelApiScriptDetailMenu(
+    that: this,
+    key: key,
+    appId: appId,
+  );
 
   /// Runs a pack's `detail.js` `getAppDetail({appId})` and returns the typed
   /// detail page.
@@ -15076,10 +18387,14 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
   /// copy. Returns `Ok(None)` when the pack answers JSON null / `{ok:false}`
   /// (unimplemented or no detail); an unknown/uninstalled pack is a typed
   /// `not_found`.
-  Future<ChannelAppDetailInfo?> scriptGetAppDetail(
-          {required String key, required String appId}) =>
-      RustLib.instance.api.crateBridgeChannelApiScriptGetAppDetail(
-          that: this, key: key, appId: appId);
+  Future<ChannelAppDetailInfo?> scriptGetAppDetail({
+    required String key,
+    required String appId,
+  }) => RustLib.instance.api.crateBridgeChannelApiScriptGetAppDetail(
+    that: this,
+    key: key,
+    appId: appId,
+  );
 
   /// Runs a pack's `detail.js` `switchVersion({appId, env, version, build?})`
   /// and returns the typed detail page.
@@ -15088,19 +18403,20 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
   /// historical build; malformed JSON is a typed `invalid_argument`. Returns
   /// `Ok(None)` when the pack answers JSON null; an unknown/uninstalled pack
   /// is a typed `not_found`.
-  Future<ChannelAppDetailInfo?> scriptSwitchVersion(
-          {required String key,
-          required String appId,
-          required String env,
-          required String version,
-          String? buildJson}) =>
-      RustLib.instance.api.crateBridgeChannelApiScriptSwitchVersion(
-          that: this,
-          key: key,
-          appId: appId,
-          env: env,
-          version: version,
-          buildJson: buildJson);
+  Future<ChannelAppDetailInfo?> scriptSwitchVersion({
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+    String? buildJson,
+  }) => RustLib.instance.api.crateBridgeChannelApiScriptSwitchVersion(
+    that: this,
+    key: key,
+    appId: appId,
+    env: env,
+    version: version,
+    buildJson: buildJson,
+  );
 
   /// Runs a pack's `detail.js` `versionOptions({appId, env?, currentVersion?})`.
   ///
@@ -15109,36 +18425,42 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
   /// Returns `Ok(None)` when the pack answers JSON null (unimplemented /
   /// `{ok:false}` / a JS throw); an unknown/uninstalled pack is a typed
   /// `not_found`.
-  Future<ScriptVersionOptions?> scriptVersionOptions(
-          {required String key,
-          required String appId,
-          String? env,
-          String? currentVersion}) =>
-      RustLib.instance.api.crateBridgeChannelApiScriptVersionOptions(
-          that: this,
-          key: key,
-          appId: appId,
-          env: env,
-          currentVersion: currentVersion);
+  Future<ScriptVersionOptions?> scriptVersionOptions({
+    required String key,
+    required String appId,
+    String? env,
+    String? currentVersion,
+  }) => RustLib.instance.api.crateBridgeChannelApiScriptVersionOptions(
+    that: this,
+    key: key,
+    appId: appId,
+    env: env,
+    currentVersion: currentVersion,
+  );
 
   /// Searches one channel by keyword.
-  Future<List<ChannelAppInfo>> search(
-          {required String key,
-          required String keyword,
-          required bool forceRefresh}) =>
-      RustLib.instance.api.crateBridgeChannelApiSearch(
-          that: this, key: key, keyword: keyword, forceRefresh: forceRefresh);
+  Future<List<ChannelAppInfo>> search({
+    required String key,
+    required String keyword,
+    required bool forceRefresh,
+  }) => RustLib.instance.api.crateBridgeChannelApiSearch(
+    that: this,
+    key: key,
+    keyword: keyword,
+    forceRefresh: forceRefresh,
+  );
 
   /// Searches one channel by category id.
-  Future<List<ChannelAppInfo>> searchByCategory(
-          {required String key,
-          required String categoryId,
-          required bool forceRefresh}) =>
-      RustLib.instance.api.crateBridgeChannelApiSearchByCategory(
-          that: this,
-          key: key,
-          categoryId: categoryId,
-          forceRefresh: forceRefresh);
+  Future<List<ChannelAppInfo>> searchByCategory({
+    required String key,
+    required String categoryId,
+    required bool forceRefresh,
+  }) => RustLib.instance.api.crateBridgeChannelApiSearchByCategory(
+    that: this,
+    key: key,
+    categoryId: categoryId,
+    forceRefresh: forceRefresh,
+  );
 
   /// Replaces the active F-Droid source set and rebinds the F-Droid driver.
   ///
@@ -15148,9 +18470,10 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
   /// bare URL; the full set is persisted into the core DB `update_prefs` table
   /// under key `fdroid_sources` so mirrors survive restarts. URLs are validated
   /// before anything is stored; an invalid URL is a typed error.
-  Future<void> setFdroidSources({required List<String> sources}) =>
-      RustLib.instance.api
-          .crateBridgeChannelApiSetFdroidSources(that: this, sources: sources);
+  Future<void> setFdroidSources({required List<String> sources}) => RustLib
+      .instance
+      .api
+      .crateBridgeChannelApiSetFdroidSources(that: this, sources: sources);
 
   /// Persists (or clears) the GitHub token and rebinds channel drivers.
   ///
@@ -15168,11 +18491,11 @@ class ChannelApiImpl extends RustOpaque implements ChannelApi {
 class ConfigApiImpl extends RustOpaque implements ConfigApi {
   // Not to be used by end users
   ConfigApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   ConfigApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15184,49 +18507,54 @@ class ConfigApiImpl extends RustOpaque implements ConfigApi {
   );
 
   /// Clears a stored value (reads fall back to the registry default).
-  Future<ConfigOpResultDto> clear(
-          {required String module,
-          required String key,
-          required String source}) =>
-      RustLib.instance.api.crateBridgeConfigApiClear(
-          that: this, module: module, key: key, source: source);
+  Future<ConfigOpResultDto> clear({
+    required String module,
+    required String key,
+    required String source,
+  }) => RustLib.instance.api.crateBridgeConfigApiClear(
+    that: this,
+    module: module,
+    key: key,
+    source: source,
+  );
 
   /// Global compatibility stream (all modules). Prefer [`ConfigApi::watch`].
   Stream<ConfigChangeDto> configEventsStream() =>
-      RustLib.instance.api.crateBridgeConfigApiConfigEventsStream(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeConfigApiConfigEventsStream(that: this);
 
   /// Hydrates the store cache; reports readiness separately from migration.
   ///
   /// Todo 8 never runs legacy migration, so `migrated` is always `false`.
   Future<ConfigMigrationStateDto> ensureMigrated() =>
-      RustLib.instance.api.crateBridgeConfigApiEnsureMigrated(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeConfigApiEnsureMigrated(that: this);
 
   /// Raw export for backups. The only DTO that may contain plaintext secrets.
   Future<ConfigExportDto> export_() =>
-      RustLib.instance.api.crateBridgeConfigApiExport(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeConfigApiExport(that: this);
 
   /// Reads one value as JSON. `masked = true` is the default contract;
   /// trusted Dart may pass `masked = false` for the owner's raw value (C3).
-  Future<String> get_(
-          {required String module,
-          required String key,
-          required bool masked}) =>
-      RustLib.instance.api.crateBridgeConfigApiGet(
-          that: this, module: module, key: key, masked: masked);
+  Future<String> get_({
+    required String module,
+    required String key,
+    required bool masked,
+  }) => RustLib.instance.api.crateBridgeConfigApiGet(
+    that: this,
+    module: module,
+    key: key,
+    masked: masked,
+  );
 
   /// Idempotent bulk import: validates everything, applies the valid subset
   /// in one transaction, publishes one event per applied key.
-  Future<ConfigImportReportDto> import_(
-          {required List<ConfigImportEntryDto> entries,
-          required String source}) =>
-      RustLib.instance.api.crateBridgeConfigApiImport(
-          that: this, entries: entries, source: source);
+  Future<ConfigImportReportDto> import_({
+    required List<ConfigImportEntryDto> entries,
+    required String source,
+  }) => RustLib.instance.api.crateBridgeConfigApiImport(
+    that: this,
+    entries: entries,
+    source: source,
+  );
 
   /// Registry metadata plus the current (masked) value. `None` = all modules.
   Future<List<ConfigEntryDto>> list({String? module}) =>
@@ -15239,64 +18567,82 @@ class ConfigApiImpl extends RustOpaque implements ConfigApi {
   /// Writes an arbitrary `config_meta` key (`revision` is store-owned).
   Future<void> metaSet({required String key, required String valueJson}) =>
       RustLib.instance.api.crateBridgeConfigApiMetaSet(
-          that: this, key: key, valueJson: valueJson);
+        that: this,
+        key: key,
+        valueJson: valueJson,
+      );
 
   /// Restores and persists the registry default.
-  Future<ConfigOpResultDto> reset(
-          {required String module,
-          required String key,
-          required String source}) =>
-      RustLib.instance.api.crateBridgeConfigApiReset(
-          that: this, module: module, key: key, source: source);
+  Future<ConfigOpResultDto> reset({
+    required String module,
+    required String key,
+    required String source,
+  }) => RustLib.instance.api.crateBridgeConfigApiReset(
+    that: this,
+    module: module,
+    key: key,
+    source: source,
+  );
 
   /// Validates, commits, and publishes one value.
-  Future<ConfigOpResultDto> set_(
-          {required String module,
-          required String key,
-          required String valueJson,
-          required String source}) =>
-      RustLib.instance.api.crateBridgeConfigApiSet(
-          that: this,
-          module: module,
-          key: key,
-          valueJson: valueJson,
-          source: source);
+  Future<ConfigOpResultDto> set_({
+    required String module,
+    required String key,
+    required String valueJson,
+    required String source,
+  }) => RustLib.instance.api.crateBridgeConfigApiSet(
+    that: this,
+    module: module,
+    key: key,
+    valueJson: valueJson,
+    source: source,
+  );
 
   /// One stored snapshot (masked), or `None` when unset.
-  Future<ConfigSnapshotDto?> snapshot(
-          {required String module, required String key}) =>
-      RustLib.instance.api
-          .crateBridgeConfigApiSnapshot(that: this, module: module, key: key);
+  Future<ConfigSnapshotDto?> snapshot({
+    required String module,
+    required String key,
+  }) => RustLib.instance.api.crateBridgeConfigApiSnapshot(
+    that: this,
+    module: module,
+    key: key,
+  );
 
   /// Stored snapshots, optionally filtered to one module.
-  Future<List<ConfigSnapshotDto>> snapshots({String? module}) =>
-      RustLib.instance.api
-          .crateBridgeConfigApiSnapshots(that: this, module: module);
+  Future<List<ConfigSnapshotDto>> snapshots({String? module}) => RustLib
+      .instance
+      .api
+      .crateBridgeConfigApiSnapshots(that: this, module: module);
 
   /// Re-reads the committed values and compares them with `entries`.
-  Future<ConfigVerifyReportDto> verify(
-          {required List<ConfigVerifyEntryDto> entries}) =>
-      RustLib.instance.api
-          .crateBridgeConfigApiVerify(that: this, entries: entries);
+  Future<ConfigVerifyReportDto> verify({
+    required List<ConfigVerifyEntryDto> entries,
+  }) => RustLib.instance.api.crateBridgeConfigApiVerify(
+    that: this,
+    entries: entries,
+  );
 
   /// Per-subscription filtered stream; `key = None` observes the whole module.
   ///
   /// Two listeners on the same filter both receive (C18); a sink whose send
   /// fails is pruned without affecting the others.
   Stream<ConfigChangeDto> watch({required String module, String? key}) =>
-      RustLib.instance.api
-          .crateBridgeConfigApiWatch(that: this, module: module, key: key);
+      RustLib.instance.api.crateBridgeConfigApiWatch(
+        that: this,
+        module: module,
+        key: key,
+      );
 }
 
 @sealed
 class CoreApiImpl extends RustOpaque implements CoreApi {
   // Not to be used by end users
   CoreApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   CoreApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15312,33 +18658,33 @@ class CoreApiImpl extends RustOpaque implements CoreApi {
   /// Idempotent: a second call returns the original `first_write_at` and
   /// `snapshot_id`. The call is rejected with `CORE_E_CORE_WRITE_DOMAIN` for
   /// anything outside `CORE_WRITES_DOMAINS`.
-  Future<CoreWritesMarkerDto> armCoreWrite({required String domain}) =>
-      RustLib.instance.api
-          .crateBridgeCoreApiArmCoreWrite(that: this, domain: domain);
+  Future<CoreWritesMarkerDto> armCoreWrite({required String domain}) => RustLib
+      .instance
+      .api
+      .crateBridgeCoreApiArmCoreWrite(that: this, domain: domain);
 
   /// Reads the marker for `domain` without writing anything.
   Future<CoreWritesMarkerDto?> coreWriteMarker({required String domain}) =>
-      RustLib.instance.api
-          .crateBridgeCoreApiCoreWriteMarker(that: this, domain: domain);
+      RustLib.instance.api.crateBridgeCoreApiCoreWriteMarker(
+        that: this,
+        domain: domain,
+      );
 
-  Future<CoreWritesMarkerDto?> coreWrites({required String domain}) =>
-      RustLib.instance.api
-          .crateBridgeCoreApiCoreWrites(that: this, domain: domain);
+  Future<CoreWritesMarkerDto?> coreWrites({required String domain}) => RustLib
+      .instance
+      .api
+      .crateBridgeCoreApiCoreWrites(that: this, domain: domain);
 
   Future<BigInt> exportSnapshot({required String path}) => RustLib.instance.api
       .crateBridgeCoreApiExportSnapshot(that: this, path: path);
 
   /// Returns the stored install rules or the pinned defaults.
   Future<InstallRulesDto> getInstallRules() =>
-      RustLib.instance.api.crateBridgeCoreApiGetInstallRules(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCoreApiGetInstallRules(that: this);
 
   /// Returns the stored update rules or the pinned defaults.
   Future<UpdateRulesDto> getUpdateRules() =>
-      RustLib.instance.api.crateBridgeCoreApiGetUpdateRules(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCoreApiGetUpdateRules(that: this);
 
   Future<BigInt> importFile({required String pathOrFd}) => RustLib.instance.api
       .crateBridgeCoreApiImportFile(that: this, pathOrFd: pathOrFd);
@@ -15351,35 +18697,38 @@ class CoreApiImpl extends RustOpaque implements CoreApi {
   /// legacy Floor catalog into the core `added_apps`/`app_config` tables. The
   /// old source files are never moved or deleted by this method (only
   /// successfully imported env/fdroid documents are removed).
-  Future<int> importMigrationFile(
-          {required String kind, required String path}) =>
-      RustLib.instance.api.crateBridgeCoreApiImportMigrationFile(
-          that: this, kind: kind, path: path);
+  Future<int> importMigrationFile({
+    required String kind,
+    required String path,
+  }) => RustLib.instance.api.crateBridgeCoreApiImportMigrationFile(
+    that: this,
+    kind: kind,
+    path: path,
+  );
 
   Future<int> importSnapshot({required String path}) => RustLib.instance.api
       .crateBridgeCoreApiImportSnapshot(that: this, path: path);
 
   /// Reports the stored inventory sequence, capture time, size, and staleness.
   Future<InventoryStatusDto> inventoryStatus() =>
-      RustLib.instance.api.crateBridgeCoreApiInventoryStatus(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCoreApiInventoryStatus(that: this);
 
   Future<CoreInitResult> migratePaths() =>
-      RustLib.instance.api.crateBridgeCoreApiMigratePaths(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCoreApiMigratePaths(that: this);
 
   /// Applies one inventory snapshot under the core stale-seq policy.
-  Future<InventoryPushResultDto> pushInventory(
-          {required InventorySnapshotDto snapshot}) =>
-      RustLib.instance.api
-          .crateBridgeCoreApiPushInventory(that: this, snapshot: snapshot);
+  Future<InventoryPushResultDto> pushInventory({
+    required InventorySnapshotDto snapshot,
+  }) => RustLib.instance.api.crateBridgeCoreApiPushInventory(
+    that: this,
+    snapshot: snapshot,
+  );
 
   /// Stores the latest frontend-pushed platform facts.
-  Future<void> pushPlatformFacts({required PlatformFactsDto facts}) =>
-      RustLib.instance.api
-          .crateBridgeCoreApiPushPlatformFacts(that: this, facts: facts);
+  Future<void> pushPlatformFacts({required PlatformFactsDto facts}) => RustLib
+      .instance
+      .api
+      .crateBridgeCoreApiPushPlatformFacts(that: this, facts: facts);
 
   /// Three-way download resync (dry-run by default).
   ///
@@ -15399,37 +18748,41 @@ class CoreApiImpl extends RustOpaque implements CoreApi {
   /// conflicts found during an apply.
   ///
   /// Neither path writes a `core_writes` marker or flips a flag.
-  Future<ResyncReportDto> resyncDownloads(
-          {required bool apply, String? floorDbPath}) =>
-      RustLib.instance.api.crateBridgeCoreApiResyncDownloads(
-          that: this, apply: apply, floorDbPath: floorDbPath);
+  Future<ResyncReportDto> resyncDownloads({
+    required bool apply,
+    String? floorDbPath,
+  }) => RustLib.instance.api.crateBridgeCoreApiResyncDownloads(
+    that: this,
+    apply: apply,
+    floorDbPath: floorDbPath,
+  );
 
   /// Persists install rules after validation.
-  Future<void> setInstallRules({required InstallRulesDto rules}) =>
-      RustLib.instance.api
-          .crateBridgeCoreApiSetInstallRules(that: this, rules: rules);
+  Future<void> setInstallRules({required InstallRulesDto rules}) => RustLib
+      .instance
+      .api
+      .crateBridgeCoreApiSetInstallRules(that: this, rules: rules);
 
   /// Persists update rules after validation.
-  Future<void> setUpdateRules({required UpdateRulesDto rules}) =>
-      RustLib.instance.api
-          .crateBridgeCoreApiSetUpdateRules(that: this, rules: rules);
+  Future<void> setUpdateRules({required UpdateRulesDto rules}) => RustLib
+      .instance
+      .api
+      .crateBridgeCoreApiSetUpdateRules(that: this, rules: rules);
 
   /// Drains queued core events (`inventory.changed`, ...) as JSON strings.
   Future<List<String>> takeEvents() =>
-      RustLib.instance.api.crateBridgeCoreApiTakeEvents(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeCoreApiTakeEvents(that: this);
 }
 
 @sealed
 class DownloadApiImpl extends RustOpaque implements DownloadApi {
   // Not to be used by end users
   DownloadApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   DownloadApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15443,24 +18796,27 @@ class DownloadApiImpl extends RustOpaque implements DownloadApi {
   Future<void> cancel({required String moduleTaskId}) => RustLib.instance.api
       .crateBridgeDownloadApiCancel(that: this, moduleTaskId: moduleTaskId);
 
-  Future<DownloadTaskDto?> get_({required String moduleTaskId}) =>
-      RustLib.instance.api
-          .crateBridgeDownloadApiGet(that: this, moduleTaskId: moduleTaskId);
+  Future<DownloadTaskDto?> get_({required String moduleTaskId}) => RustLib
+      .instance
+      .api
+      .crateBridgeDownloadApiGet(that: this, moduleTaskId: moduleTaskId);
 
   /// One-shot, idempotent import of the legacy Floor and module databases.
   ///
   /// Missing databases are skipped and reported, never fatal. The core row
   /// always wins over a duplicate legacy row (`dedup_key`), so this is safe
   /// to call once per process before the first core-owned download.
-  Future<DownloadImportReportDto> importLegacy(
-          {required String floorDbPath, required String moduleDbPath}) =>
-      RustLib.instance.api.crateBridgeDownloadApiImportLegacy(
-          that: this, floorDbPath: floorDbPath, moduleDbPath: moduleDbPath);
+  Future<DownloadImportReportDto> importLegacy({
+    required String floorDbPath,
+    required String moduleDbPath,
+  }) => RustLib.instance.api.crateBridgeDownloadApiImportLegacy(
+    that: this,
+    floorDbPath: floorDbPath,
+    moduleDbPath: moduleDbPath,
+  );
 
   Future<List<DownloadTaskDto>> list() =>
-      RustLib.instance.api.crateBridgeDownloadApiList(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeDownloadApiList(that: this);
 
   Future<void> pause({required String moduleTaskId}) => RustLib.instance.api
       .crateBridgeDownloadApiPause(that: this, moduleTaskId: moduleTaskId);
@@ -15478,8 +18834,10 @@ class DownloadApiImpl extends RustOpaque implements DownloadApi {
       .crateBridgeDownloadApiRetry(that: this, moduleTaskId: moduleTaskId);
 
   Future<PlatformInt64> start({required DownloadStartRequest request}) =>
-      RustLib.instance.api
-          .crateBridgeDownloadApiStart(that: this, request: request);
+      RustLib.instance.api.crateBridgeDownloadApiStart(
+        that: this,
+        request: request,
+      );
 
   /// 500 ms polling stream over the authoritative core rows.
   ///
@@ -15488,20 +18846,18 @@ class DownloadApiImpl extends RustOpaque implements DownloadApi {
   /// The thread exits when Dart cancels the stream (`sink.add` errors) or the
   /// core read fails.
   Stream<DownloadTaskDto> watchAll() =>
-      RustLib.instance.api.crateBridgeDownloadApiWatchAll(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeDownloadApiWatchAll(that: this);
 }
 
 @sealed
 class EventBridgeImpl extends RustOpaque implements EventBridge {
   // Not to be used by end users
   EventBridgeImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   EventBridgeImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15515,25 +18871,26 @@ class EventBridgeImpl extends RustOpaque implements EventBridge {
   /// 应用侧事件下行：广播给所有已加载模块（模块经 ABI `on_event` 订阅）。
   /// [kind] 事件类型（如 "config.changed"），[data] 为 JSON 载荷字节。
   Future<void> broadcast({required String kind, required List<int> data}) =>
-      RustLib.instance.api
-          .crateBridgeEventBridgeBroadcast(that: this, kind: kind, data: data);
+      RustLib.instance.api.crateBridgeEventBridgeBroadcast(
+        that: this,
+        kind: kind,
+        data: data,
+      );
 
   /// 订阅模块事件流。首次订阅时补发环形缓冲中的历史事件。
   Stream<ModuleEvent> eventsStream() =>
-      RustLib.instance.api.crateBridgeEventBridgeEventsStream(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeEventBridgeEventsStream(that: this);
 }
 
 @sealed
 class FlagsApiImpl extends RustOpaque implements FlagsApi {
   // Not to be used by end users
   FlagsApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   FlagsApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15545,14 +18902,12 @@ class FlagsApiImpl extends RustOpaque implements FlagsApi {
   );
 
   /// Returns the current Rust-owned snapshot.
-  Future<Flags> get_() => RustLib.instance.api.crateBridgeFlagsApiGet(
-        that: this,
-      );
+  Future<Flags> get_() =>
+      RustLib.instance.api.crateBridgeFlagsApiGet(that: this);
 
   /// Resets every flag to `false` and returns the resulting snapshot.
-  Future<Flags> reset() => RustLib.instance.api.crateBridgeFlagsApiReset(
-        that: this,
-      );
+  Future<Flags> reset() =>
+      RustLib.instance.api.crateBridgeFlagsApiReset(that: this);
 
   /// Applies a partial update and returns the resulting snapshot.
   Future<Flags> set_({required FlagsPatch patch}) =>
@@ -15563,11 +18918,11 @@ class FlagsApiImpl extends RustOpaque implements FlagsApi {
 class HostInspectorImpl extends RustOpaque implements HostInspector {
   // Not to be used by end users
   HostInspectorImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   HostInspectorImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15580,9 +18935,7 @@ class HostInspectorImpl extends RustOpaque implements HostInspector {
 
   /// 已加载的原生插件快照（名字/版本/常驻/引用计数）
   Future<List<ModuleInfo>> loadedModules() =>
-      RustLib.instance.api.crateBridgeHostInspectorLoadedModules(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeHostInspectorLoadedModules(that: this);
 
   /// 清空日志/事件/任务桥的订阅 sink。引擎在同进程内被销毁重建、或 Flutter
   /// engine/Dart isolate 重启（Activity 重建）时，宿主仍持有指向上一个
@@ -15592,20 +18945,18 @@ class HostInspectorImpl extends RustOpaque implements HostInspector {
   /// `nativeSetTunFd` 持有，模块事件/日志继续入有界环形缓冲，新 isolate
   /// 重新订阅时补发）。任务（[`crate::task_bridge`]）继续运行，仅其 sink 被丢弃。
   Future<void> resetBridges() =>
-      RustLib.instance.api.crateBridgeHostInspectorResetBridges(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeHostInspectorResetBridges(that: this);
 }
 
 @sealed
 class InstallApiImpl extends RustOpaque implements InstallApi {
   // Not to be used by end users
   InstallApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   InstallApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15619,36 +18970,38 @@ class InstallApiImpl extends RustOpaque implements InstallApi {
   /// Reads the durable install record for `module_task_id`.
   ///
   /// Returns `None` when no `download_task` row exists for the id.
-  Future<InstallRecordDto?> get_({required String moduleTaskId}) =>
-      RustLib.instance.api
-          .crateBridgeInstallApiGet(that: this, moduleTaskId: moduleTaskId);
+  Future<InstallRecordDto?> get_({required String moduleTaskId}) => RustLib
+      .instance
+      .api
+      .crateBridgeInstallApiGet(that: this, moduleTaskId: moduleTaskId);
 
   /// Starts (or observes) an install for `module_task_id`.
   ///
   /// Exactly one of `record.status == "installed"` or `request.is_some()` is
   /// true.
-  Future<InstallStartDto> install({required String moduleTaskId}) =>
-      RustLib.instance.api
-          .crateBridgeInstallApiInstall(that: this, moduleTaskId: moduleTaskId);
+  Future<InstallStartDto> install({required String moduleTaskId}) => RustLib
+      .instance
+      .api
+      .crateBridgeInstallApiInstall(that: this, moduleTaskId: moduleTaskId);
 
   /// Lists every still-pending install request after sweeping expired rows.
   ///
   /// Dart re-derives the auto-install path from this list, so a process
   /// restart never loses a request.
   Future<List<InstallStartDto>> pendingRequests() =>
-      RustLib.instance.api.crateBridgeInstallApiPendingRequests(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeInstallApiPendingRequests(that: this);
 
   /// Applies an installer result and returns the durable acknowledgement.
   ///
   /// A duplicate terminal report is accepted idempotently with
   /// `changed: false`. Bad report statuses fail with `CORE_E_INSTALL_STATUS`;
   /// an unknown session fails with `CORE_E_INSTALL_SESSION`.
-  Future<InstallResultAckDto> reportResult(
-          {required InstallReportDto report}) =>
-      RustLib.instance.api
-          .crateBridgeInstallApiReportResult(that: this, report: report);
+  Future<InstallResultAckDto> reportResult({
+    required InstallReportDto report,
+  }) => RustLib.instance.api.crateBridgeInstallApiReportResult(
+    that: this,
+    report: report,
+  );
 
   /// Drains queued install events (`install.requested` / `install.unknown`)
   /// as JSON strings.
@@ -15657,20 +19010,18 @@ class InstallApiImpl extends RustOpaque implements InstallApi {
   /// download has `install_after_download=1`, an `install.requested` entry
   /// carries the request to execute.
   Future<List<String>> takeEvents() =>
-      RustLib.instance.api.crateBridgeInstallApiTakeEvents(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeInstallApiTakeEvents(that: this);
 }
 
 @sealed
 class InstanceHandleImpl extends RustOpaque implements InstanceHandle {
   // Not to be used by end users
   InstanceHandleImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   InstanceHandleImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15682,33 +19033,33 @@ class InstanceHandleImpl extends RustOpaque implements InstanceHandle {
   );
 
   /// 实例方法调用 —— 外部不用携带任何 id
-  Future<Uint8List> call(
-          {required String method, required List<int> payload}) =>
-      RustLib.instance.api.crateBridgeInstanceHandleCall(
-          that: this, method: method, payload: payload);
+  Future<Uint8List> call({
+    required String method,
+    required List<int> payload,
+  }) => RustLib.instance.api.crateBridgeInstanceHandleCall(
+    that: this,
+    method: method,
+    payload: payload,
+  );
 
   /// 显式释放实例（幂等）
   Future<void> dispose() =>
-      RustLib.instance.api.crateBridgeInstanceHandleDispose(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeInstanceHandleDispose(that: this);
 
   /// 实例句柄的字符串形式（信封 instance 字段用；Dart 侧拼 EnvelopeRequest 路由）
   Future<String> instanceId() =>
-      RustLib.instance.api.crateBridgeInstanceHandleInstanceId(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeInstanceHandleInstanceId(that: this);
 }
 
 @sealed
 class LibraryApiImpl extends RustOpaque implements LibraryApi {
   // Not to be used by end users
   LibraryApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   LibraryApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15720,146 +19071,183 @@ class LibraryApiImpl extends RustOpaque implements LibraryApi {
   );
 
   /// Adds an app: channel metadata first, membership second.
-  Future<AddedAppEntry> add(
-          {required String channel,
-          required ChannelAppInfo app,
-          PlatformInt64? sortOrder}) =>
-      RustLib.instance.api.crateBridgeLibraryApiAdd(
-          that: this, channel: channel, app: app, sortOrder: sortOrder);
+  Future<AddedAppEntry> add({
+    required String channel,
+    required ChannelAppInfo app,
+    PlatformInt64? sortOrder,
+  }) => RustLib.instance.api.crateBridgeLibraryApiAdd(
+    that: this,
+    channel: channel,
+    app: app,
+    sortOrder: sortOrder,
+  );
 
   /// Adds only `added_apps` membership; never writes `channel_apps`.
   ///
   /// Backup restore uses this for reference-only items so a placeholder
   /// name/icon cannot overwrite a good `channel_apps` metadata row.
-  Future<AddedAppEntry> addMembership(
-          {required String channel,
-          required String appId,
-          PlatformInt64? sortOrder}) =>
-      RustLib.instance.api.crateBridgeLibraryApiAddMembership(
-          that: this, channel: channel, appId: appId, sortOrder: sortOrder);
+  Future<AddedAppEntry> addMembership({
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  }) => RustLib.instance.api.crateBridgeLibraryApiAddMembership(
+    that: this,
+    channel: channel,
+    appId: appId,
+    sortOrder: sortOrder,
+  );
 
   /// Adds one tag to an app.
-  Future<void> addTag(
-          {required String channel,
-          required String appId,
-          required String tag}) =>
-      RustLib.instance.api.crateBridgeLibraryApiAddTag(
-          that: this, channel: channel, appId: appId, tag: tag);
+  Future<void> addTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  }) => RustLib.instance.api.crateBridgeLibraryApiAddTag(
+    that: this,
+    channel: channel,
+    appId: appId,
+    tag: tag,
+  );
 
   /// Deletes every membership row.
   Future<PlatformInt64> clearAll() =>
-      RustLib.instance.api.crateBridgeLibraryApiClearAll(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeLibraryApiClearAll(that: this);
 
   /// Deletes every membership row in one channel.
-  Future<PlatformInt64> clearChannel({required String channel}) =>
-      RustLib.instance.api
-          .crateBridgeLibraryApiClearChannel(that: this, channel: channel);
+  Future<PlatformInt64> clearChannel({required String channel}) => RustLib
+      .instance
+      .api
+      .crateBridgeLibraryApiClearChannel(that: this, channel: channel);
 
   /// Number of library members in one channel.
-  Future<PlatformInt64> countChannel({required String channel}) =>
-      RustLib.instance.api
-          .crateBridgeLibraryApiCountChannel(that: this, channel: channel);
+  Future<PlatformInt64> countChannel({required String channel}) => RustLib
+      .instance
+      .api
+      .crateBridgeLibraryApiCountChannel(that: this, channel: channel);
 
   /// Returns one membership row, if present.
-  Future<AddedAppEntry?> get_(
-          {required String channel, required String appId}) =>
-      RustLib.instance.api
-          .crateBridgeLibraryApiGet(that: this, channel: channel, appId: appId);
+  Future<AddedAppEntry?> get_({
+    required String channel,
+    required String appId,
+  }) => RustLib.instance.api.crateBridgeLibraryApiGet(
+    that: this,
+    channel: channel,
+    appId: appId,
+  );
 
   /// Whether `(channel, app_id)` is a library member.
   Future<bool> isAdded({required String channel, required String appId}) =>
       RustLib.instance.api.crateBridgeLibraryApiIsAdded(
-          that: this, channel: channel, appId: appId);
+        that: this,
+        channel: channel,
+        appId: appId,
+      );
 
   /// Lists every membership row, newest first.
   Future<List<AddedAppEntry>> list() =>
-      RustLib.instance.api.crateBridgeLibraryApiList(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeLibraryApiList(that: this);
 
   /// Lists one channel's membership rows, newest first.
-  Future<List<AddedAppEntry>> listChannel({required String channel}) =>
-      RustLib.instance.api
-          .crateBridgeLibraryApiListChannel(that: this, channel: channel);
+  Future<List<AddedAppEntry>> listChannel({required String channel}) => RustLib
+      .instance
+      .api
+      .crateBridgeLibraryApiListChannel(that: this, channel: channel);
 
   /// Returns one page of the unified read model, newest first.
-  Future<LibraryPage> page(
-          {required PlatformInt64 offset, required PlatformInt64 limit}) =>
-      RustLib.instance.api
-          .crateBridgeLibraryApiPage(that: this, offset: offset, limit: limit);
+  Future<LibraryPage> page({
+    required PlatformInt64 offset,
+    required PlatformInt64 limit,
+  }) => RustLib.instance.api.crateBridgeLibraryApiPage(
+    that: this,
+    offset: offset,
+    limit: limit,
+  );
 
   /// Removes membership, keeping the channel's saved metadata row.
   Future<bool> remove({required String channel, required String appId}) =>
       RustLib.instance.api.crateBridgeLibraryApiRemove(
-          that: this, channel: channel, appId: appId);
+        that: this,
+        channel: channel,
+        appId: appId,
+      );
 
   /// Removes one tag from an app.
-  Future<void> removeTag(
-          {required String channel,
-          required String appId,
-          required String tag}) =>
-      RustLib.instance.api.crateBridgeLibraryApiRemoveTag(
-          that: this, channel: channel, appId: appId, tag: tag);
+  Future<void> removeTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  }) => RustLib.instance.api.crateBridgeLibraryApiRemoveTag(
+    that: this,
+    channel: channel,
+    appId: appId,
+    tag: tag,
+  );
 
   /// Re-fetches metadata for membership rows missing a `channel_apps` row.
   ///
   /// Never deletes a membership row. `local_db` is skipped because its
   /// metadata lives in the `apps` catalog, not `channel_apps`.
-  Future<RepairReport> repairMissingMetadata() =>
-      RustLib.instance.api.crateBridgeLibraryApiRepairMissingMetadata(
-        that: this,
-      );
+  Future<RepairReport> repairMissingMetadata() => RustLib.instance.api
+      .crateBridgeLibraryApiRepairMissingMetadata(that: this);
 
   /// Sets one membership row's sort weight.
-  Future<void> setOrder(
-          {required String channel,
-          required String appId,
-          required PlatformInt64 sortOrder}) =>
-      RustLib.instance.api.crateBridgeLibraryApiSetOrder(
-          that: this, channel: channel, appId: appId, sortOrder: sortOrder);
+  Future<void> setOrder({
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  }) => RustLib.instance.api.crateBridgeLibraryApiSetOrder(
+    that: this,
+    channel: channel,
+    appId: appId,
+    sortOrder: sortOrder,
+  );
 
   /// Replaces all tags for one app.
-  Future<void> setTags(
-          {required String channel,
-          required String appId,
-          required List<String> tags}) =>
-      RustLib.instance.api.crateBridgeLibraryApiSetTags(
-          that: this, channel: channel, appId: appId, tags: tags);
+  Future<void> setTags({
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  }) => RustLib.instance.api.crateBridgeLibraryApiSetTags(
+    that: this,
+    channel: channel,
+    appId: appId,
+    tags: tags,
+  );
 
   /// Returns one app's tags, earliest first.
   Future<List<String>> tags({required String channel, required String appId}) =>
       RustLib.instance.api.crateBridgeLibraryApiTags(
-          that: this, channel: channel, appId: appId);
+        that: this,
+        channel: channel,
+        appId: appId,
+      );
 
   /// Returns all tag buckets keyed by `"{channel}:{app_id}"`.
   Future<List<TagGroup>> tagsIndex() =>
-      RustLib.instance.api.crateBridgeLibraryApiTagsIndex(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeLibraryApiTagsIndex(that: this);
 
   /// Toggles membership and returns whether the app is now added.
   Future<bool> toggle({required String channel, required ChannelAppInfo app}) =>
-      RustLib.instance.api
-          .crateBridgeLibraryApiToggle(that: this, channel: channel, app: app);
+      RustLib.instance.api.crateBridgeLibraryApiToggle(
+        that: this,
+        channel: channel,
+        app: app,
+      );
 
   /// Total number of library members.
   Future<PlatformInt64> totalCount() =>
-      RustLib.instance.api.crateBridgeLibraryApiTotalCount(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeLibraryApiTotalCount(that: this);
 }
 
 @sealed
 class LogBridgeImpl extends RustOpaque implements LogBridge {
   // Not to be used by end users
   LogBridgeImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   LogBridgeImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15872,20 +19260,18 @@ class LogBridgeImpl extends RustOpaque implements LogBridge {
 
   /// 订阅日志流。首次订阅时补发环形缓冲中的历史日志。
   Stream<LogMessage> logsStream() =>
-      RustLib.instance.api.crateBridgeLogBridgeLogsStream(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeLogBridgeLogsStream(that: this);
 }
 
 @sealed
 class ModuleHandleImpl extends RustOpaque implements ModuleHandle {
   // Not to be used by end users
   ModuleHandleImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   ModuleHandleImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15897,9 +19283,7 @@ class ModuleHandleImpl extends RustOpaque implements ModuleHandle {
   );
 
   BigInt get id =>
-      RustLib.instance.api.crateBridgeModuleHandleAutoAccessorGetId(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeModuleHandleAutoAccessorGetId(that: this);
 
   set id(BigInt id) => RustLib.instance.api
       .crateBridgeModuleHandleAutoAccessorSetId(that: this, id: id);
@@ -15907,50 +19291,58 @@ class ModuleHandleImpl extends RustOpaque implements ModuleHandle {
   /// 信封级调用：Dart 侧传 EnvelopeRequest 编码字节，宿主解包→路由→封包返回
   Future<Uint8List> callEnvelope({required List<int> requestBytes}) =>
       RustLib.instance.api.crateBridgeModuleHandleCallEnvelope(
-          that: this, requestBytes: requestBytes);
+        that: this,
+        requestBytes: requestBytes,
+      );
 
   /// 带超时的信封级调用（毫秒；0 = 不超时）。超时后尽力 cancel 并返回 504 信封。
-  Future<Uint8List> callEnvelopeTimed(
-          {required List<int> requestBytes, required BigInt timeoutMs}) =>
-      RustLib.instance.api.crateBridgeModuleHandleCallEnvelopeTimed(
-          that: this, requestBytes: requestBytes, timeoutMs: timeoutMs);
+  Future<Uint8List> callEnvelopeTimed({
+    required List<int> requestBytes,
+    required BigInt timeoutMs,
+  }) => RustLib.instance.api.crateBridgeModuleHandleCallEnvelopeTimed(
+    that: this,
+    requestBytes: requestBytes,
+    timeoutMs: timeoutMs,
+  );
 
   /// 模块级静态调用（不创建实例）
-  Future<Uint8List> callStatic(
-          {required String method, required List<int> payload}) =>
-      RustLib.instance.api.crateBridgeModuleHandleCallStatic(
-          that: this, method: method, payload: payload);
+  Future<Uint8List> callStatic({
+    required String method,
+    required List<int> payload,
+  }) => RustLib.instance.api.crateBridgeModuleHandleCallStatic(
+    that: this,
+    method: method,
+    payload: payload,
+  );
 
   /// 取消某次在途调用（按 request_id 路由到模块 cancel；模块未实现则无操作）
   Future<void> cancelCall({required String requestId}) => RustLib.instance.api
       .crateBridgeModuleHandleCancelCall(that: this, requestId: requestId);
 
   /// 实例化：宿主转发给模块 create()，返回实例代理对象
-  Future<InstanceHandle> createInstance({required List<int> config}) =>
-      RustLib.instance.api
-          .crateBridgeModuleHandleCreateInstance(that: this, config: config);
+  Future<InstanceHandle> createInstance({required List<int> config}) => RustLib
+      .instance
+      .api
+      .crateBridgeModuleHandleCreateInstance(that: this, config: config);
 
   /// 释放模块引用（refcount-1；归零时回收模块状态）
-  Future<void> dispose() => RustLib.instance.api.crateBridgeModuleHandleDispose(
-        that: this,
-      );
+  Future<void> dispose() =>
+      RustLib.instance.api.crateBridgeModuleHandleDispose(that: this);
 
   /// 是否已加载
   Future<bool> isLoaded() =>
-      RustLib.instance.api.crateBridgeModuleHandleIsLoaded(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeModuleHandleIsLoaded(that: this);
 }
 
 @sealed
 class ScriptApiImpl extends RustOpaque implements ScriptApi {
   // Not to be used by end users
   ScriptApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   ScriptApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -15970,8 +19362,11 @@ class ScriptApiImpl extends RustOpaque implements ScriptApi {
   /// is a typed `pack_not_found` error and an empty `app.app_id` is
   /// `invalid_argument`.
   Future<void> addApp({required String key, required ChannelAppInfo app}) =>
-      RustLib.instance.api
-          .crateBridgeScriptApiAddApp(that: this, key: key, app: app);
+      RustLib.instance.api.crateBridgeScriptApiAddApp(
+        that: this,
+        key: key,
+        app: app,
+      );
 
   /// Returns the persisted channel env snapshot for `key` as a JSON object
   /// string (`{"NAME":"value",...}`, `{}` when nothing is stored).
@@ -15994,16 +19389,18 @@ class ScriptApiImpl extends RustOpaque implements ScriptApi {
   /// paths and oversized packs still fail under both policies. `expected_key`
   /// is the channel key (`js_<stem>`); a bare `<stem>` is accepted too. When
   /// omitted, a stable content-hash key is generated.
-  Future<ScriptPackInfo> import_(
-          {required List<int> packZipBytes, String? expectedKey}) =>
-      RustLib.instance.api.crateBridgeScriptApiImport(
-          that: this, packZipBytes: packZipBytes, expectedKey: expectedKey);
+  Future<ScriptPackInfo> import_({
+    required List<int> packZipBytes,
+    String? expectedKey,
+  }) => RustLib.instance.api.crateBridgeScriptApiImport(
+    that: this,
+    packZipBytes: packZipBytes,
+    expectedKey: expectedKey,
+  );
 
   /// Lists installed packs in deterministic key order (diagnostics).
   Future<List<ScriptPackInfo>> list() =>
-      RustLib.instance.api.crateBridgeScriptApiList(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeScriptApiList(that: this);
 
   /// Reloads a pack from its installed directory and rebuilds its runtimes.
   Future<ScriptPackInfo> refresh({required String key}) =>
@@ -16015,7 +19412,10 @@ class ScriptApiImpl extends RustOpaque implements ScriptApi {
   /// detail call for that app gets a fresh, isolated runtime.
   Future<void> releaseDetail({required String key, required String appId}) =>
       RustLib.instance.api.crateBridgeScriptApiReleaseDetail(
-          that: this, key: key, appId: appId);
+        that: this,
+        key: key,
+        appId: appId,
+      );
 
   /// Removes an installed pack, its cached runtimes, and its channel env.
   Future<void> remove({required String key}) =>
@@ -16029,16 +19429,24 @@ class ScriptApiImpl extends RustOpaque implements ScriptApi {
   /// `"42"`, and an object as `"{\"a\":1}"`. A key that was never injected (or
   /// was injected as JSON `null`) resolves to `null`, never a fabricated value.
   /// Invalid JSON is rejected as `invalid_argument` without changing the map.
-  Future<void> setConfig(
-          {required String key, required Map<String, String> config}) =>
-      RustLib.instance.api
-          .crateBridgeScriptApiSetConfig(that: this, key: key, config: config);
+  Future<void> setConfig({
+    required String key,
+    required Map<String, String> config,
+  }) => RustLib.instance.api.crateBridgeScriptApiSetConfig(
+    that: this,
+    key: key,
+    config: config,
+  );
 
   /// Replaces the channel env snapshot and hot-updates live runtimes.
-  Future<void> setEnv(
-          {required String key, required Map<String, String> env}) =>
-      RustLib.instance.api
-          .crateBridgeScriptApiSetEnv(that: this, key: key, env: env);
+  Future<void> setEnv({
+    required String key,
+    required Map<String, String> env,
+  }) => RustLib.instance.api.crateBridgeScriptApiSetEnv(
+    that: this,
+    key: key,
+    env: env,
+  );
 
   /// Returns the saved `channel_apps` rows for `key` as a JSON array string.
   ///
@@ -16052,11 +19460,11 @@ class ScriptApiImpl extends RustOpaque implements ScriptApi {
 class TaskBridgeImpl extends RustOpaque implements TaskBridge {
   // Not to be used by end users
   TaskBridgeImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   TaskBridgeImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -16073,22 +19481,21 @@ class TaskBridgeImpl extends RustOpaque implements TaskBridge {
 
   /// 在跑任务数（诊断）
   Future<int> runningCount() =>
-      RustLib.instance.api.crateBridgeTaskBridgeRunningCount(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeTaskBridgeRunningCount(that: this);
 
   /// 启动长任务：**立即返回** task_id，工作在宿主自有线程执行（不占 FRB 任务池）
-  Future<String> start(
-          {required String module,
-          BigInt? instance,
-          required String method,
-          required List<int> payload}) =>
-      RustLib.instance.api.crateBridgeTaskBridgeStart(
-          that: this,
-          module: module,
-          instance: instance,
-          method: method,
-          payload: payload);
+  Future<String> start({
+    required String module,
+    BigInt? instance,
+    required String method,
+    required List<int> payload,
+  }) => RustLib.instance.api.crateBridgeTaskBridgeStart(
+    that: this,
+    module: module,
+    instance: instance,
+    method: method,
+    payload: payload,
+  );
 
   /// 订阅任务事件流（先补发缓冲，再转实时）
   Stream<TaskEvent> watch({required String taskId}) => RustLib.instance.api
@@ -16099,11 +19506,11 @@ class TaskBridgeImpl extends RustOpaque implements TaskBridge {
 class UiApiImpl extends RustOpaque implements UiApi {
   // Not to be used by end users
   UiApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   UiApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -16119,21 +19526,25 @@ class UiApiImpl extends RustOpaque implements UiApi {
   /// `payload_json` is the JSON value the script's `host.ui.call` resolves to
   /// (`null` is valid). Unknown or expired ids return the typed
   /// `CORE_E_SCRIPT_UI_UNKNOWN_REQUEST` error.
-  Future<void> respond(
-          {required String requestId, required String payloadJson}) =>
-      RustLib.instance.api.crateBridgeUiApiRespond(
-          that: this, requestId: requestId, payloadJson: payloadJson);
+  Future<void> respond({
+    required String requestId,
+    required String payloadJson,
+  }) => RustLib.instance.api.crateBridgeUiApiRespond(
+    that: this,
+    requestId: requestId,
+    payloadJson: payloadJson,
+  );
 }
 
 @sealed
 class UpdateApiImpl extends RustOpaque implements UpdateApi {
   // Not to be used by end users
   UpdateApiImpl.frbInternalDcoDecode(List<dynamic> wire)
-      : super.frbInternalDcoDecode(wire, _kStaticData);
+    : super.frbInternalDcoDecode(wire, _kStaticData);
 
   // Not to be used by end users
   UpdateApiImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
-      : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
 
   static final _kStaticData = RustArcStaticData(
     rustArcIncrementStrongCount:
@@ -16146,15 +19557,11 @@ class UpdateApiImpl extends RustOpaque implements UpdateApi {
 
   /// Whether the cached results are still inside the one-hour window.
   Future<bool> cacheValid() =>
-      RustLib.instance.api.crateBridgeUpdateApiCacheValid(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeUpdateApiCacheValid(that: this);
 
   /// Returns the persisted result/log snapshot for startup cache restore.
   Future<CachedUpdateStateDto> cachedState() =>
-      RustLib.instance.api.crateBridgeUpdateApiCachedState(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeUpdateApiCachedState(that: this);
 
   /// Checks every added app, honoring the one-hour cache unless `force`.
   Future<UpdateReport> check({required bool force}) =>
@@ -16164,7 +19571,10 @@ class UpdateApiImpl extends RustOpaque implements UpdateApi {
   /// `AppUpdateInfo` or `None`.
   Future<String?> checkApp({required String appId, String? channelCode}) =>
       RustLib.instance.api.crateBridgeUpdateApiCheckApp(
-          that: this, appId: appId, channelCode: channelCode);
+        that: this,
+        appId: appId,
+        channelCode: channelCode,
+      );
 
   /// Streams per-app progress while running a full check.
   ///
@@ -16172,57 +19582,63 @@ class UpdateApiImpl extends RustOpaque implements UpdateApi {
   /// the same report as [`Self::check`] (or a typed error). The Dart facade
   /// mirrors these events into the shared update page state so logs, the
   /// progress wheel and the current app icon update in real time.
-  Stream<UpdateProgressDto> checkWithProgress({required bool force}) =>
-      RustLib.instance.api
-          .crateBridgeUpdateApiCheckWithProgress(that: this, force: force);
+  Stream<UpdateProgressDto> checkWithProgress({required bool force}) => RustLib
+      .instance
+      .api
+      .crateBridgeUpdateApiCheckWithProgress(that: this, force: force);
 
   /// Removes the persisted preferred APK for one channel/app.
-  Future<void> clearPreferredApk(
-          {required String channelCode, required String appId}) =>
-      RustLib.instance.api.crateBridgeUpdateApiClearPreferredApk(
-          that: this, channelCode: channelCode, appId: appId);
+  Future<void> clearPreferredApk({
+    required String channelCode,
+    required String appId,
+  }) => RustLib.instance.api.crateBridgeUpdateApiClearPreferredApk(
+    that: this,
+    channelCode: channelCode,
+    appId: appId,
+  );
 
   /// Number of cached updatable apps.
   Future<PlatformInt64> count() =>
-      RustLib.instance.api.crateBridgeUpdateApiCount(
-        that: this,
-      );
+      RustLib.instance.api.crateBridgeUpdateApiCount(that: this);
 
   /// Whether the cache contains `app_id`.
   Future<bool> hasUpdate({required String appId}) => RustLib.instance.api
       .crateBridgeUpdateApiHasUpdate(that: this, appId: appId);
 
   /// Returns the cached updatable apps as a JSON array.
-  Future<String> list() => RustLib.instance.api.crateBridgeUpdateApiList(
-        that: this,
-      );
+  Future<String> list() =>
+      RustLib.instance.api.crateBridgeUpdateApiList(that: this);
 
   /// Drops `app_id` from the cache once the installed version caught up.
   Future<bool> markUpdated({required String appId}) => RustLib.instance.api
       .crateBridgeUpdateApiMarkUpdated(that: this, appId: appId);
 
   /// Returns the persisted preferred APK file name, if any.
-  Future<String?> preferredApkName(
-          {required String channelCode, required String appId}) =>
-      RustLib.instance.api.crateBridgeUpdateApiPreferredApkName(
-          that: this, channelCode: channelCode, appId: appId);
+  Future<String?> preferredApkName({
+    required String channelCode,
+    required String appId,
+  }) => RustLib.instance.api.crateBridgeUpdateApiPreferredApkName(
+    that: this,
+    channelCode: channelCode,
+    appId: appId,
+  );
 
   /// Forces a full update check.
-  Future<UpdateReport> run() => RustLib.instance.api.crateBridgeUpdateApiRun(
-        that: this,
-      );
+  Future<UpdateReport> run() =>
+      RustLib.instance.api.crateBridgeUpdateApiRun(that: this);
 
   /// Persists the preferred APK file name for one channel/app.
   ///
   /// An empty `file_name` removes the preference. This never triggers a
   /// network update check.
-  Future<void> setPreferredApk(
-          {required String channelCode,
-          required String appId,
-          required String fileName}) =>
-      RustLib.instance.api.crateBridgeUpdateApiSetPreferredApk(
-          that: this,
-          channelCode: channelCode,
-          appId: appId,
-          fileName: fileName);
+  Future<void> setPreferredApk({
+    required String channelCode,
+    required String appId,
+    required String fileName,
+  }) => RustLib.instance.api.crateBridgeUpdateApiSetPreferredApk(
+    that: this,
+    channelCode: channelCode,
+    appId: appId,
+    fileName: fileName,
+  );
 }

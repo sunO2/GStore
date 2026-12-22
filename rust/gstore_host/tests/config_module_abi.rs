@@ -286,11 +286,15 @@ fn wait_for_prefix(path: &Path, prefix: &str) -> bool {
     false
 }
 
-const DOWNLOAD_KEYS: [&str; 7] = [
+const DOWNLOAD_KEYS: [&str; 10] = [
     // 注册表按 key 字典序返回；auto_proxy.enabled 为后续新增项
-    // （gstore_core::config::schema，commit 5b4e5559）。
+    // （gstore_core::config::schema，commit 5b4e5559），download.directory.*
+    // 为下载目录改造新增项（commit bec2d69d）。
     "download.auto_proxy.enabled",
     "download.default_connections",
+    "download.directory.external_path",
+    "download.directory.mode",
+    "download.directory.subdir",
     "download.max_concurrent",
     "download.max_retries",
     "download.multi_segment.enabled",

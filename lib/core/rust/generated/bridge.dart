@@ -8,7 +8,9 @@ import 'event_bridge.dart';
 import 'frb_generated.dart';
 import 'log_bridge.dart';
 import 'manager.dart';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+
 import 'script_pack.dart';
 import 'task_bridge.dart';
 
@@ -27,14 +29,18 @@ Future<void> installHostPanicHook() =>
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddedAppsApi>>
 abstract class AddedAppsApi implements RustOpaqueInterface {
   /// Adds or refreshes one `(channel, app_id)` row.
-  Future<AddedAppEntry> add(
-      {required String channel,
-      required String appId,
-      PlatformInt64? sortOrder});
+  Future<AddedAppEntry> add({
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  });
 
   /// Adds one tag (idempotent, trimmed; empty is a no-op).
-  Future<void> addTag(
-      {required String channel, required String appId, required String tag});
+  Future<void> addTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
   /// Deletes every added row across all channels.
   Future<int> clearAll();
@@ -49,12 +55,15 @@ abstract class AddedAppsApi implements RustOpaqueInterface {
   Future<AddedAppEntry?> get_({required String channel, required String appId});
 
   /// Opens the core database and binds the added-apps service.
-  static Future<AddedAppsApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeAddedAppsApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<AddedAppsApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeAddedAppsApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   /// Whether `(channel, app_id)` is in `added_apps`.
   Future<bool> isAdded({required String channel, required String appId});
@@ -69,26 +78,32 @@ abstract class AddedAppsApi implements RustOpaqueInterface {
   Future<bool> remove({required String channel, required String appId});
 
   /// Removes one tag; absent tags are a no-op.
-  Future<void> removeTag(
-      {required String channel, required String appId, required String tag});
+  Future<void> removeTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
   /// Renames an app id inside one channel.
-  Future<bool> rename(
-      {required String channel,
-      required String oldAppId,
-      required String newAppId});
+  Future<bool> rename({
+    required String channel,
+    required String oldAppId,
+    required String newAppId,
+  });
 
   /// Sets one row's sort weight.
-  Future<void> setOrder(
-      {required String channel,
-      required String appId,
-      required PlatformInt64 sortOrder});
+  Future<void> setOrder({
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  });
 
   /// Replaces all tags for one app.
-  Future<void> setTags(
-      {required String channel,
-      required String appId,
-      required List<String> tags});
+  Future<void> setTags({
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  });
 
   /// Returns one app's tags, earliest first.
   Future<List<String>> tags({required String channel, required String appId});
@@ -137,25 +152,30 @@ abstract class AgentStoreApi implements RustOpaqueInterface {
 
   Future<void> replaceSessionsJson({required String json});
 
-  Future<String> searchMemoriesJson(
-      {required String query, required PlatformInt64 limit});
+  Future<String> searchMemoriesJson({
+    required String query,
+    required PlatformInt64 limit,
+  });
 
   /// Conversation full-text search (`agent_message_fts`); returns matching
   /// session ids as a JSON array, newest updated first.
-  Future<String> searchSessionsJson(
-      {required String query, required PlatformInt64 limit});
+  Future<String> searchSessionsJson({
+    required String query,
+    required PlatformInt64 limit,
+  });
 
   Future<String> sessionsJson();
 
   /// Sessions for one owner/status, newest-updated first.
   ///
   /// `status` null → `active` only, `all`/`*` → every status (schema v9).
-  Future<String> sessionsJsonFiltered(
-      {String? ownerModule,
-      String? ownerInstance,
-      String? status,
-      required PlatformInt64 limit,
-      required PlatformInt64 offset});
+  Future<String> sessionsJsonFiltered({
+    String? ownerModule,
+    String? ownerInstance,
+    String? status,
+    required PlatformInt64 limit,
+    required PlatformInt64 offset,
+  });
 
   Future<void> setCurrentSessionId({String? id});
 
@@ -183,12 +203,15 @@ abstract class CatalogApi implements RustOpaqueInterface {
   /// Opens the core database and binds the local catalog service.
   ///
   /// Safe to call more than once against the same directories.
-  static Future<CatalogApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeCatalogApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<CatalogApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeCatalogApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   /// Lists every imported app in `rowid` order.
   Future<List<ChannelAppInfo>> list();
@@ -228,8 +251,10 @@ abstract class ChannelApi implements RustOpaqueInterface {
   Future<void> addApp({required String key, required ChannelAppInfo app});
 
   /// Returns the driver's canonical app id.
-  Future<String> canonicalAppId(
-      {required String key, required ChannelAppInfo app});
+  Future<String> canonicalAppId({
+    required String key,
+    required ChannelAppInfo app,
+  });
 
   /// Checks whether a registered channel reports an update.
   Future<bool> checkUpdate({required String key});
@@ -248,8 +273,11 @@ abstract class ChannelApi implements RustOpaqueInterface {
   Future<bool> envRemove({required String key, required String name});
 
   /// Writes one env value, routing sensitive names to the secret port.
-  Future<void> envSet(
-      {required String key, required String name, required String value});
+  Future<void> envSet({
+    required String key,
+    required String name,
+    required String value,
+  });
 
   /// Exports an installed pack as a flat zip at `path`; returns bytes written.
   Future<BigInt> exportPack({required String key, required String path});
@@ -261,20 +289,30 @@ abstract class ChannelApi implements RustOpaqueInterface {
   Future<ChannelEntry> get_({required String key});
 
   /// Lists the channel's categories.
-  Future<List<ChannelCategoryInfo>> getAllCategories(
-      {required String key, required bool forceRefresh});
+  Future<List<ChannelCategoryInfo>> getAllCategories({
+    required String key,
+    required bool forceRefresh,
+  });
 
   /// Reads one app detail page.
-  Future<ChannelAppDetailInfo> getAppDetail(
-      {required String key, required String appId, required bool forceRefresh});
+  Future<ChannelAppDetailInfo> getAppDetail({
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  });
 
   /// Reads one app summary.
-  Future<ChannelAppInfo> getAppInfo(
-      {required String key, required String appId, required bool forceRefresh});
+  Future<ChannelAppInfo> getAppInfo({
+    required String key,
+    required String appId,
+    required bool forceRefresh,
+  });
 
   /// Reads the channel configuration row.
-  Future<ChannelConfigInfo?> getConfig(
-      {required String key, required bool forceRefresh});
+  Future<ChannelConfigInfo?> getConfig({
+    required String key,
+    required bool forceRefresh,
+  });
 
   /// Imports a legacy flat pack from `zip_path`.
   Future<ChannelPackInfo> importPack({required String path});
@@ -285,12 +323,15 @@ abstract class ChannelApi implements RustOpaqueInterface {
   /// caches the [`ChannelApiInner`] process-wide and later calls return that
   /// same inner, so the core DB handle, repo port and driver set are never
   /// duplicated. No feature flag is armed.
-  static Future<ChannelApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeChannelApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<ChannelApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeChannelApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   /// Returns the unified library facade, sharing this facade's database
   /// handle and driver resolution.
@@ -303,8 +344,10 @@ abstract class ChannelApi implements RustOpaqueInterface {
   ///
   /// Dart discovery reads this instead of calling its legacy `IChannel`
   /// implementation when `CoreFlags.channels` is armed.
-  Future<List<ChannelAppInfo>> listApps(
-      {required String key, required bool forceRefresh});
+  Future<List<ChannelAppInfo>> listApps({
+    required String key,
+    required bool forceRefresh,
+  });
 
   /// Runs the channel's update loop (`do_update`).
   Future<bool> refresh({required String key});
@@ -322,11 +365,12 @@ abstract class ChannelApi implements RustOpaqueInterface {
   /// Runs a pack's `detail.js` `buildHistory({appId, version, env})`.
   ///
   /// A missing result (JSON null / no `builds` array) degrades to an empty list.
-  Future<List<ScriptBuild>> scriptBuildHistory(
-      {required String key,
-      required String appId,
-      required String env,
-      required String version});
+  Future<List<ScriptBuild>> scriptBuildHistory({
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+  });
 
   /// Runs one page-scoped pack `jscall` (for example `jsswitchUA`) on a fresh
   /// per-call [`ScriptDetail`].
@@ -336,14 +380,19 @@ abstract class ChannelApi implements RustOpaqueInterface {
   /// the shared entry runtime, so a parked round-trip cannot contend on the
   /// entry's `op` guard and cannot deadlock a re-entrant dispatch. The pack drives
   /// the UI itself; the action's own result is not surfaced.
-  Future<void> scriptDetailAction(
-      {required String key, required String appId, required String jscall});
+  Future<void> scriptDetailAction({
+    required String key,
+    required String appId,
+    required String jscall,
+  });
 
   /// Runs a pack's `detail.js` `detailMenu(appId)`.
   ///
   /// A missing/non-array result degrades to an empty list.
-  Future<List<ChannelDetailAction>> scriptDetailMenu(
-      {required String key, required String appId});
+  Future<List<ChannelDetailAction>> scriptDetailMenu({
+    required String key,
+    required String appId,
+  });
 
   /// Runs a pack's `detail.js` `getAppDetail({appId})` and returns the typed
   /// detail page.
@@ -355,8 +404,10 @@ abstract class ChannelApi implements RustOpaqueInterface {
   /// copy. Returns `Ok(None)` when the pack answers JSON null / `{ok:false}`
   /// (unimplemented or no detail); an unknown/uninstalled pack is a typed
   /// `not_found`.
-  Future<ChannelAppDetailInfo?> scriptGetAppDetail(
-      {required String key, required String appId});
+  Future<ChannelAppDetailInfo?> scriptGetAppDetail({
+    required String key,
+    required String appId,
+  });
 
   /// Runs a pack's `detail.js` `switchVersion({appId, env, version, build?})`
   /// and returns the typed detail page.
@@ -365,12 +416,13 @@ abstract class ChannelApi implements RustOpaqueInterface {
   /// historical build; malformed JSON is a typed `invalid_argument`. Returns
   /// `Ok(None)` when the pack answers JSON null; an unknown/uninstalled pack
   /// is a typed `not_found`.
-  Future<ChannelAppDetailInfo?> scriptSwitchVersion(
-      {required String key,
-      required String appId,
-      required String env,
-      required String version,
-      String? buildJson});
+  Future<ChannelAppDetailInfo?> scriptSwitchVersion({
+    required String key,
+    required String appId,
+    required String env,
+    required String version,
+    String? buildJson,
+  });
 
   /// Runs a pack's `detail.js` `versionOptions({appId, env?, currentVersion?})`.
   ///
@@ -379,23 +431,26 @@ abstract class ChannelApi implements RustOpaqueInterface {
   /// Returns `Ok(None)` when the pack answers JSON null (unimplemented /
   /// `{ok:false}` / a JS throw); an unknown/uninstalled pack is a typed
   /// `not_found`.
-  Future<ScriptVersionOptions?> scriptVersionOptions(
-      {required String key,
-      required String appId,
-      String? env,
-      String? currentVersion});
+  Future<ScriptVersionOptions?> scriptVersionOptions({
+    required String key,
+    required String appId,
+    String? env,
+    String? currentVersion,
+  });
 
   /// Searches one channel by keyword.
-  Future<List<ChannelAppInfo>> search(
-      {required String key,
-      required String keyword,
-      required bool forceRefresh});
+  Future<List<ChannelAppInfo>> search({
+    required String key,
+    required String keyword,
+    required bool forceRefresh,
+  });
 
   /// Searches one channel by category id.
-  Future<List<ChannelAppInfo>> searchByCategory(
-      {required String key,
-      required String categoryId,
-      required bool forceRefresh});
+  Future<List<ChannelAppInfo>> searchByCategory({
+    required String key,
+    required String categoryId,
+    required bool forceRefresh,
+  });
 
   /// Replaces the active F-Droid source set and rebinds the F-Droid driver.
   ///
@@ -420,8 +475,11 @@ abstract class ChannelApi implements RustOpaqueInterface {
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ConfigApi>>
 abstract class ConfigApi implements RustOpaqueInterface {
   /// Clears a stored value (reads fall back to the registry default).
-  Future<ConfigOpResultDto> clear(
-      {required String module, required String key, required String source});
+  Future<ConfigOpResultDto> clear({
+    required String module,
+    required String key,
+    required String source,
+  });
 
   /// Global compatibility stream (all modules). Prefer [`ConfigApi::watch`].
   Stream<ConfigChangeDto> configEventsStream();
@@ -436,13 +494,18 @@ abstract class ConfigApi implements RustOpaqueInterface {
 
   /// Reads one value as JSON. `masked = true` is the default contract;
   /// trusted Dart may pass `masked = false` for the owner's raw value (C3).
-  Future<String> get_(
-      {required String module, required String key, required bool masked});
+  Future<String> get_({
+    required String module,
+    required String key,
+    required bool masked,
+  });
 
   /// Idempotent bulk import: validates everything, applies the valid subset
   /// in one transaction, publishes one event per applied key.
-  Future<ConfigImportReportDto> import_(
-      {required List<ConfigImportEntryDto> entries, required String source});
+  Future<ConfigImportReportDto> import_({
+    required List<ConfigImportEntryDto> entries,
+    required String source,
+  });
 
   /// Creates the facade; fails with `CORE_E_NOT_INITIALIZED` until
   /// `CoreApi.init()` has installed the process-global store.
@@ -459,26 +522,33 @@ abstract class ConfigApi implements RustOpaqueInterface {
   Future<void> metaSet({required String key, required String valueJson});
 
   /// Restores and persists the registry default.
-  Future<ConfigOpResultDto> reset(
-      {required String module, required String key, required String source});
+  Future<ConfigOpResultDto> reset({
+    required String module,
+    required String key,
+    required String source,
+  });
 
   /// Validates, commits, and publishes one value.
-  Future<ConfigOpResultDto> set_(
-      {required String module,
-      required String key,
-      required String valueJson,
-      required String source});
+  Future<ConfigOpResultDto> set_({
+    required String module,
+    required String key,
+    required String valueJson,
+    required String source,
+  });
 
   /// One stored snapshot (masked), or `None` when unset.
-  Future<ConfigSnapshotDto?> snapshot(
-      {required String module, required String key});
+  Future<ConfigSnapshotDto?> snapshot({
+    required String module,
+    required String key,
+  });
 
   /// Stored snapshots, optionally filtered to one module.
   Future<List<ConfigSnapshotDto>> snapshots({String? module});
 
   /// Re-reads the committed values and compares them with `entries`.
-  Future<ConfigVerifyReportDto> verify(
-      {required List<ConfigVerifyEntryDto> entries});
+  Future<ConfigVerifyReportDto> verify({
+    required List<ConfigVerifyEntryDto> entries,
+  });
 
   /// Per-subscription filtered stream; `key = None` observes the whole module.
   ///
@@ -523,12 +593,15 @@ abstract class CoreApi implements RustOpaqueInterface {
 
   Future<int> importSnapshot({required String path});
 
-  static Future<CoreApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeCoreApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<CoreApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeCoreApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   /// Reports the stored inventory sequence, capture time, size, and staleness.
   Future<InventoryStatusDto> inventoryStatus();
@@ -536,8 +609,9 @@ abstract class CoreApi implements RustOpaqueInterface {
   Future<CoreInitResult> migratePaths();
 
   /// Applies one inventory snapshot under the core stale-seq policy.
-  Future<InventoryPushResultDto> pushInventory(
-      {required InventorySnapshotDto snapshot});
+  Future<InventoryPushResultDto> pushInventory({
+    required InventorySnapshotDto snapshot,
+  });
 
   /// Stores the latest frontend-pushed platform facts.
   Future<void> pushPlatformFacts({required PlatformFactsDto facts});
@@ -560,8 +634,10 @@ abstract class CoreApi implements RustOpaqueInterface {
   /// conflicts found during an apply.
   ///
   /// Neither path writes a `core_writes` marker or flips a flag.
-  Future<ResyncReportDto> resyncDownloads(
-      {required bool apply, String? floorDbPath});
+  Future<ResyncReportDto> resyncDownloads({
+    required bool apply,
+    String? floorDbPath,
+  });
 
   /// Persists install rules after validation.
   Future<void> setInstallRules({required InstallRulesDto rules});
@@ -584,19 +660,24 @@ abstract class DownloadApi implements RustOpaqueInterface {
   /// Missing databases are skipped and reported, never fatal. The core row
   /// always wins over a duplicate legacy row (`dedup_key`), so this is safe
   /// to call once per process before the first core-owned download.
-  Future<DownloadImportReportDto> importLegacy(
-      {required String floorDbPath, required String moduleDbPath});
+  Future<DownloadImportReportDto> importLegacy({
+    required String floorDbPath,
+    required String moduleDbPath,
+  });
 
   /// Opens the core database and binds the download port.
   ///
   /// The one reconcile sweep is best-effort: a missing module is logged and
   /// never fails initialization.
-  static Future<DownloadApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeDownloadApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<DownloadApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeDownloadApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   Future<List<DownloadTaskDto>> list();
 
@@ -682,12 +763,15 @@ abstract class InstallApi implements RustOpaqueInterface {
   ///
   /// The sweep is never fatal; a failure is logged and initialization still
   /// succeeds.
-  static Future<InstallApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeInstallApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<InstallApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeInstallApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   /// Starts (or observes) an install for `module_task_id`.
   ///
@@ -733,23 +817,28 @@ abstract class InstanceHandle implements RustOpaqueInterface {
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LibraryApi>>
 abstract class LibraryApi implements RustOpaqueInterface {
   /// Adds an app: channel metadata first, membership second.
-  Future<AddedAppEntry> add(
-      {required String channel,
-      required ChannelAppInfo app,
-      PlatformInt64? sortOrder});
+  Future<AddedAppEntry> add({
+    required String channel,
+    required ChannelAppInfo app,
+    PlatformInt64? sortOrder,
+  });
 
   /// Adds only `added_apps` membership; never writes `channel_apps`.
   ///
   /// Backup restore uses this for reference-only items so a placeholder
   /// name/icon cannot overwrite a good `channel_apps` metadata row.
-  Future<AddedAppEntry> addMembership(
-      {required String channel,
-      required String appId,
-      PlatformInt64? sortOrder});
+  Future<AddedAppEntry> addMembership({
+    required String channel,
+    required String appId,
+    PlatformInt64? sortOrder,
+  });
 
   /// Adds one tag to an app.
-  Future<void> addTag(
-      {required String channel, required String appId, required String tag});
+  Future<void> addTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
   /// Deletes every membership row.
   Future<PlatformInt64> clearAll();
@@ -773,15 +862,20 @@ abstract class LibraryApi implements RustOpaqueInterface {
   Future<List<AddedAppEntry>> listChannel({required String channel});
 
   /// Returns one page of the unified read model, newest first.
-  Future<LibraryPage> page(
-      {required PlatformInt64 offset, required PlatformInt64 limit});
+  Future<LibraryPage> page({
+    required PlatformInt64 offset,
+    required PlatformInt64 limit,
+  });
 
   /// Removes membership, keeping the channel's saved metadata row.
   Future<bool> remove({required String channel, required String appId});
 
   /// Removes one tag from an app.
-  Future<void> removeTag(
-      {required String channel, required String appId, required String tag});
+  Future<void> removeTag({
+    required String channel,
+    required String appId,
+    required String tag,
+  });
 
   /// Re-fetches metadata for membership rows missing a `channel_apps` row.
   ///
@@ -790,16 +884,18 @@ abstract class LibraryApi implements RustOpaqueInterface {
   Future<RepairReport> repairMissingMetadata();
 
   /// Sets one membership row's sort weight.
-  Future<void> setOrder(
-      {required String channel,
-      required String appId,
-      required PlatformInt64 sortOrder});
+  Future<void> setOrder({
+    required String channel,
+    required String appId,
+    required PlatformInt64 sortOrder,
+  });
 
   /// Replaces all tags for one app.
-  Future<void> setTags(
-      {required String channel,
-      required String appId,
-      required List<String> tags});
+  Future<void> setTags({
+    required String channel,
+    required String appId,
+    required List<String> tags,
+  });
 
   /// Returns one app's tags, earliest first.
   Future<List<String>> tags({required String channel, required String appId});
@@ -834,12 +930,16 @@ abstract class ModuleHandle implements RustOpaqueInterface {
   Future<Uint8List> callEnvelope({required List<int> requestBytes});
 
   /// 带超时的信封级调用（毫秒；0 = 不超时）。超时后尽力 cancel 并返回 504 信封。
-  Future<Uint8List> callEnvelopeTimed(
-      {required List<int> requestBytes, required BigInt timeoutMs});
+  Future<Uint8List> callEnvelopeTimed({
+    required List<int> requestBytes,
+    required BigInt timeoutMs,
+  });
 
   /// 模块级静态调用（不创建实例）
-  Future<Uint8List> callStatic(
-      {required String method, required List<int> payload});
+  Future<Uint8List> callStatic({
+    required String method,
+    required List<int> payload,
+  });
 
   /// 取消某次在途调用（按 request_id 路由到模块 cancel；模块未实现则无操作）
   Future<void> cancelCall({required String requestId});
@@ -896,18 +996,23 @@ abstract class ScriptApi implements RustOpaqueInterface {
   /// paths and oversized packs still fail under both policies. `expected_key`
   /// is the channel key (`js_<stem>`); a bare `<stem>` is accepted too. When
   /// omitted, a stable content-hash key is generated.
-  Future<ScriptPackInfo> import_(
-      {required List<int> packZipBytes, String? expectedKey});
+  Future<ScriptPackInfo> import_({
+    required List<int> packZipBytes,
+    String? expectedKey,
+  });
 
   /// Opens the core database and binds the pack store.
   ///
   /// Safe to call more than once against the same directories.
-  static Future<ScriptApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeScriptApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<ScriptApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeScriptApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   /// Lists installed packs in deterministic key order (diagnostics).
   Future<List<ScriptPackInfo>> list();
@@ -932,8 +1037,10 @@ abstract class ScriptApi implements RustOpaqueInterface {
   /// `"42"`, and an object as `"{\"a\":1}"`. A key that was never injected (or
   /// was injected as JSON `null`) resolves to `null`, never a fabricated value.
   /// Invalid JSON is rejected as `invalid_argument` without changing the map.
-  Future<void> setConfig(
-      {required String key, required Map<String, String> config});
+  Future<void> setConfig({
+    required String key,
+    required Map<String, String> config,
+  });
 
   /// Replaces the channel env snapshot and hot-updates live runtimes.
   Future<void> setEnv({required String key, required Map<String, String> env});
@@ -961,11 +1068,12 @@ abstract class TaskBridge implements RustOpaqueInterface {
   Future<int> runningCount();
 
   /// 启动长任务：**立即返回** task_id，工作在宿主自有线程执行（不占 FRB 任务池）
-  Future<String> start(
-      {required String module,
-      BigInt? instance,
-      required String method,
-      required List<int> payload});
+  Future<String> start({
+    required String module,
+    BigInt? instance,
+    required String method,
+    required List<int> payload,
+  });
 
   /// 订阅任务事件流（先补发缓冲，再转实时）
   Stream<TaskEvent> watch({required String taskId});
@@ -985,8 +1093,10 @@ abstract class UiApi implements RustOpaqueInterface {
   /// `payload_json` is the JSON value the script's `host.ui.call` resolves to
   /// (`null` is valid). Unknown or expired ids return the typed
   /// `CORE_E_SCRIPT_UI_UNKNOWN_REQUEST` error.
-  Future<void> respond(
-      {required String requestId, required String payloadJson});
+  Future<void> respond({
+    required String requestId,
+    required String payloadJson,
+  });
 }
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<UpdateApi>>
@@ -1013,8 +1123,10 @@ abstract class UpdateApi implements RustOpaqueInterface {
   Stream<UpdateProgressDto> checkWithProgress({required bool force});
 
   /// Removes the persisted preferred APK for one channel/app.
-  Future<void> clearPreferredApk(
-      {required String channelCode, required String appId});
+  Future<void> clearPreferredApk({
+    required String channelCode,
+    required String appId,
+  });
 
   /// Number of cached updatable apps.
   Future<PlatformInt64> count();
@@ -1024,12 +1136,15 @@ abstract class UpdateApi implements RustOpaqueInterface {
 
   /// Opens the core database and binds the channel drivers. Update
   /// judgement reads the core-maintained inventory and facts.
-  static Future<UpdateApi> init(
-          {required String dataDir,
-          required String filesDir,
-          required String cacheDir}) =>
-      RustLib.instance.api.crateBridgeUpdateApiInit(
-          dataDir: dataDir, filesDir: filesDir, cacheDir: cacheDir);
+  static Future<UpdateApi> init({
+    required String dataDir,
+    required String filesDir,
+    required String cacheDir,
+  }) => RustLib.instance.api.crateBridgeUpdateApiInit(
+    dataDir: dataDir,
+    filesDir: filesDir,
+    cacheDir: cacheDir,
+  );
 
   /// Returns the cached updatable apps as a JSON array.
   Future<String> list();
@@ -1038,8 +1153,10 @@ abstract class UpdateApi implements RustOpaqueInterface {
   Future<bool> markUpdated({required String appId});
 
   /// Returns the persisted preferred APK file name, if any.
-  Future<String?> preferredApkName(
-      {required String channelCode, required String appId});
+  Future<String?> preferredApkName({
+    required String channelCode,
+    required String appId,
+  });
 
   /// Forces a full update check.
   Future<UpdateReport> run();
@@ -1048,10 +1165,11 @@ abstract class UpdateApi implements RustOpaqueInterface {
   ///
   /// An empty `file_name` removes the preference. This never triggers a
   /// network update check.
-  Future<void> setPreferredApk(
-      {required String channelCode,
-      required String appId,
-      required String fileName});
+  Future<void> setPreferredApk({
+    required String channelCode,
+    required String appId,
+    required String fileName,
+  });
 }
 
 /// One `added_apps` row crossing the FRB boundary.
@@ -1161,10 +1279,7 @@ class CatalogPage {
   final List<ChannelAppInfo> apps;
   final PlatformInt64 total;
 
-  const CatalogPage({
-    required this.apps,
-    required this.total,
-  });
+  const CatalogPage({required this.apps, required this.total});
 
   @override
   int get hashCode => apps.hashCode ^ total.hashCode;
@@ -1555,10 +1670,7 @@ class ChannelConfigInfo {
   final String version;
   final String? proxy;
 
-  const ChannelConfigInfo({
-    required this.version,
-    this.proxy,
-  });
+  const ChannelConfigInfo({required this.version, this.proxy});
 
   @override
   int get hashCode => version.hashCode ^ proxy.hashCode;
@@ -1859,10 +1971,7 @@ class DeviceFactsDto {
   final String model;
   final String manufacturer;
 
-  const DeviceFactsDto({
-    required this.model,
-    required this.manufacturer,
-  });
+  const DeviceFactsDto({required this.model, required this.manufacturer});
 
   @override
   int get hashCode => model.hashCode ^ manufacturer.hashCode;
@@ -2439,10 +2548,7 @@ class InstallStartDto {
   final InstallRecordDto record;
   final InstallRequestDto? request;
 
-  const InstallStartDto({
-    required this.record,
-    this.request,
-  });
+  const InstallStartDto({required this.record, this.request});
 
   @override
   int get hashCode => record.hashCode ^ request.hashCode;
@@ -2521,10 +2627,7 @@ class InventoryPushResultDto {
   final bool accepted;
   final String? reason;
 
-  const InventoryPushResultDto({
-    required this.accepted,
-    this.reason,
-  });
+  const InventoryPushResultDto({required this.accepted, this.reason});
 
   @override
   int get hashCode => accepted.hashCode ^ reason.hashCode;
@@ -2652,10 +2755,7 @@ class LibraryPage {
   final List<LibraryEntry> entries;
   final PlatformInt64 total;
 
-  const LibraryPage({
-    required this.entries,
-    required this.total,
-  });
+  const LibraryPage({required this.entries, required this.total});
 
   @override
   int get hashCode => entries.hashCode ^ total.hashCode;
@@ -2751,10 +2851,7 @@ class RepairReport {
   final int repaired;
   final int unresolved;
 
-  const RepairReport({
-    required this.repaired,
-    required this.unresolved,
-  });
+  const RepairReport({required this.repaired, required this.unresolved});
 
   @override
   int get hashCode => repaired.hashCode ^ unresolved.hashCode;
@@ -2940,10 +3037,7 @@ class TagGroup {
   final String key;
   final List<String> tags;
 
-  const TagGroup({
-    required this.key,
-    required this.tags,
-  });
+  const TagGroup({required this.key, required this.tags});
 
   @override
   int get hashCode => key.hashCode ^ tags.hashCode;
