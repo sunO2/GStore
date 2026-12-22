@@ -268,6 +268,9 @@ class InstallModule extends AppModule {
       onResumed: () => InstallManager.instance.recheckPendingInstalls(),
     ))
         .start();
+    // 启动恢复：把上次进程遗留的 pending 安装请求重新交给全局串行队列。
+    // 不阻塞启动；队列内部吞掉异常并记录日志。
+    unawaited(InstallQueue.instance.recoverPendingOnStartup());
   }
 
   @override

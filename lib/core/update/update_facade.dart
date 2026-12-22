@@ -95,6 +95,10 @@ class UpdateFacade {
 
   // ===== Shared reactive state (same surface for both lanes) =====
 
+  /// 当前共享状态持有者的身份标识（测试注入 fake 状态持有者时用于重订阅）。
+  Object get stateIdentity => _state;
+
+  /// 共享状态读写入口（仅供同模块状态投影层使用，调用方仍应走 Facade 方法）。
   List<AppUpdateInfo> get updateList => _state.updateList;
 
   List<AppUpdateInfo> get updatableApps => _state.updatableApps;
@@ -325,9 +329,11 @@ class UpdateFacade {
   Future<AppUpdateInfo?> checkApp(String appId, {String? channelCode}) async =>
       _coreBackend().checkApp(appId, channelCode: channelCode);
 
-  Future<bool> markUpdated(String appId) async {
+  Future<bool> markUpdated(String appId, {String? channelId}) async {
     final result = await _coreBackend().markUpdated(appId);
-    if (result) _state.removeFacadeUpdated(appId);
+    if (result) {
+      _state.removeFacadeUpdated(appId, channelId: channelId);
+    }
     return result;
   }
 

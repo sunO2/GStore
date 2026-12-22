@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:gstore/core/download/download_pending_hint.dart';
 import 'package:gstore/core/download/model/download_task.dart';
 import 'package:gstore/core/install/install_facade.dart';
+import 'package:gstore/core/install/install_queue.dart';
 import 'package:gstore/core/module/interfaces/service_interfaces.dart';
 import 'package:gstore/core/module/module_manager.dart';
 import 'package:gstore/core/service/download_notification_service.dart';
@@ -25,6 +26,13 @@ class DownloadTaskWatcher {
   DownloadTaskWatcher.debug();
 
   StreamSubscription<DownloadTask>? _sub;
+
+  /// 全仓共享的单条下载任务广播流（复用同一条 `watchAll` 订阅，
+  /// 供更新编排 coordinator 监听下载终态，不再为每个任务新建订阅）。
+  final StreamController<DownloadTask> _taskController =
+      StreamController<DownloadTask>.broadcast();
+
+  Stream<DownloadTask> get taskStream => _taskController.stream;
 
   /// 已经在本进程内触发过自动安装的任务 id（避免同一次 seed/重复事件重复触发）。
   final Set<String> _autoInstallAttempted = <String>{};
@@ -90,6 +98,9 @@ class DownloadTaskWatcher {
   }
 
   void _onUpdate(DownloadTask task) {
+    if (!_taskController.isClosed) {
+      _taskController.add(task);
+    }
     final id = task.id;
     if (id == null) return;
     final title = task.appName.isNotEmpty ? task.appName : task.appId;
@@ -186,7 +197,14 @@ class DownloadTaskWatcher {
       _autoInstallAttempted.remove(key);
     }
 
-    final future = _runAutoInstall(key, coreId, task.filePath);
+    final future = _runAutoInstall(
+      key,
+      coreId,
+      task.filePath,
+      appName: task.appName.isNotEmpty ? task.appName : task.appId,
+      appId: task.appId,
+      forceRetry: forceRetry,
+    );
     _autoInstallFutures[key] = future;
     return future.whenComplete(() {
       if (identical(_autoInstallFutures[key], future)) {
@@ -198,8 +216,11 @@ class DownloadTaskWatcher {
   Future<InstallOutcome?> _runAutoInstall(
     String key,
     String coreId,
-    String filePath,
-  ) async {
+    String filePath, {
+    required String appName,
+    required String appId,
+    required bool forceRetry,
+  }) async {
     // 自动安装是**一次性意图**：同一进程内 pending/installed 视为已消费，
     // 避免 seed/重复事件重放。failed/denied/timeout/unknown 是可重试状态，
     // 用户重新下载或主动点击更新时应再次尝试（forceRetry / 新下载会清标记）。
@@ -230,10 +251,23 @@ class DownloadTaskWatcher {
     }
     debugPrint('DownloadTaskWatcher: 下载完成，触发核心安装 $coreId');
     try {
-      final (outcome, _) = await manager.installTask(coreId, filePath);
-      // 自动安装的另一条入口：核心把 `install.requested` 事件排队，前端在
-      // 既有的「下载完成」路径上一次性排空（不新增常驻定时器）。
-      await manager.consumeInstallRequests();
+      // 统一经全局串行安装队列执行；队列内部已兜底所有异常并记录错误。
+      final outcome = await InstallQueue.instance.enqueue(
+        moduleTaskId: coreId,
+        filePath: filePath,
+        appName: appName,
+        appId: appId,
+        source: InstallQueueSource.autoDownload,
+        forceRetry: forceRetry,
+      );
+      if (outcome == InstallOutcome.failed ||
+          InstallQueue.instance.itemFor(moduleTaskId: coreId)?.error != null) {
+        final error = InstallQueue.instance.itemFor(moduleTaskId: coreId)?.error;
+        debugPrint(
+          'DownloadTaskWatcher: 核心自动安装失败 $coreId'
+          '${error == null || error.isEmpty ? '' : ' - $error'}',
+        );
+      }
       return outcome;
     } catch (e, st) {
       debugPrint(

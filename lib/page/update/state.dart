@@ -1,5 +1,7 @@
 import 'package:gstore/core/download/model/download_task.dart';
 import 'package:gstore/core/update/app_update_info.dart';
+import 'package:gstore/core/update/update_batch_coordinator.dart';
+import 'package:gstore/core/update/update_center.dart';
 import 'package:gstore/core/update/update_log.dart';
 
 export 'package:gstore/core/update/update_log.dart'
@@ -7,6 +9,12 @@ export 'package:gstore/core/update/update_log.dart'
 
 /// 应用更新页状态（Riverpod 不可变 state）。
 class UpdateState {
+  /// UpdateCenter 最新快照（更新列表/流程状态的唯一来源）。
+  ///
+  /// `updateList` / `flowTasks` / `updatingAppKeys` / `downloadTasks` 均由该
+  /// 快照投影而来，便于首帧直接展示与测试断言。
+  final UpdateSnapshot? snapshot;
+
   /// 可更新应用列表
   final List<AppUpdateInfo> updateList;
 
@@ -27,6 +35,9 @@ class UpdateState {
 
   /// 各应用当前的下载任务（`channelId:appId` → 任务；用于并发进度展示）
   final Map<String, DownloadTask> downloadTasks;
+
+  /// coordinator 维护的更新流程状态（`channelId:appId` → 流程快照）
+  final Map<String, UpdateFlowTask> flowTasks;
 
   /// 当前正在检测的应用名（用于滚动动画展示）
   final String? checkingAppName;
@@ -54,6 +65,7 @@ class UpdateState {
   final bool showLog;
 
   const UpdateState({
+    this.snapshot,
     this.updateList = const [],
     this.isLoading = false,
     this.errorMessage,
@@ -61,6 +73,7 @@ class UpdateState {
     this.totalCount = 0,
     this.updatingAppKeys = const {},
     this.downloadTasks = const {},
+    this.flowTasks = const {},
     this.checkingAppName,
     this.checkingIconUrl,
     this.checkList = const [],
@@ -72,6 +85,7 @@ class UpdateState {
   });
 
   UpdateState copyWith({
+    UpdateSnapshot? snapshot,
     List<AppUpdateInfo>? updateList,
     bool? isLoading,
     String? errorMessage,
@@ -80,6 +94,7 @@ class UpdateState {
     int? totalCount,
     Set<String>? updatingAppKeys,
     Map<String, DownloadTask>? downloadTasks,
+    Map<String, UpdateFlowTask>? flowTasks,
     String? checkingAppName,
     String? checkingIconUrl,
     List<String>? checkList,
@@ -90,6 +105,7 @@ class UpdateState {
     bool? showLog,
   }) {
     return UpdateState(
+      snapshot: snapshot ?? this.snapshot,
       updateList: updateList ?? this.updateList,
       isLoading: isLoading ?? this.isLoading,
       errorMessage:
@@ -98,6 +114,7 @@ class UpdateState {
       totalCount: totalCount ?? this.totalCount,
       updatingAppKeys: updatingAppKeys ?? this.updatingAppKeys,
       downloadTasks: downloadTasks ?? this.downloadTasks,
+      flowTasks: flowTasks ?? this.flowTasks,
       checkingAppName: checkingAppName ?? this.checkingAppName,
       checkingIconUrl: checkingIconUrl ?? this.checkingIconUrl,
       checkList: checkList ?? this.checkList,
@@ -109,14 +126,46 @@ class UpdateState {
     );
   }
 
-  /// 该应用是否正在更新（按 `channelId:appId` 复合键判断）
-  bool isUpdating(AppUpdateInfo info) =>
-      updatingAppKeys.contains(updateSelectionKey(info));
+  /// 当前快照 revision（无快照时 null）
+  int? get snapshotRevision => snapshot?.revision;
 
-  /// 该应用当前的下载任务（无则 null）
-  DownloadTask? downloadFor(AppUpdateInfo info) =>
-      downloadTasks[updateSelectionKey(info)];
+  /// 该应用对应的更新流程快照（无则 null）
+  UpdateFlowTask? flowFor(AppUpdateInfo info) {
+    final key = updateSelectionKey(info);
+    return flowTasks[key] ?? snapshot?.flowForKey(key);
+  }
+
+  /// 该应用是否正在更新
+  ///
+  /// 覆盖 coordinator 的全部 active phase（queued/downloading/awaitingInstall/
+  /// installing/waitingUser/reconciling），并兼容旧 `updatingAppKeys` 标记。
+  bool isUpdating(AppUpdateInfo info) {
+    final key = updateSelectionKey(info);
+    if (updatingAppKeys.contains(key)) return true;
+    return flowFor(info)?.isActive ?? false;
+  }
+
+  /// 该应用是否处于“等待系统确认安装”阶段
+  bool isWaitingUser(AppUpdateInfo info) => flowFor(info)?.isWaitingUser ?? false;
+
+  /// 该应用是否处于安装阶段（待安装 / 正在安装 / 等待系统确认）
+  bool isInstalling(AppUpdateInfo info) {
+    final phase = flowFor(info)?.phase;
+    return phase == UpdateFlowPhase.awaitingInstall ||
+        phase == UpdateFlowPhase.installing ||
+        phase == UpdateFlowPhase.waitingUser;
+  }
+
+  /// 该应用当前的下载任务（优先 flow 的实时任务，无则回退旧快照）
+  DownloadTask? downloadFor(AppUpdateInfo info) {
+    final flow = flowFor(info);
+    if (flow?.downloadTask != null) return flow!.downloadTask;
+    return downloadTasks[updateSelectionKey(info)];
+  }
 
   /// 是否有任一应用正在更新（用于禁用“全部更新”按钮）
-  bool get isUpdatingAny => updatingAppKeys.isNotEmpty;
+  bool get isUpdatingAny =>
+      updatingAppKeys.isNotEmpty ||
+      flowTasks.values.any((task) => task.isActive) ||
+      (snapshot?.flows.values.any((task) => task.isActive) ?? false);
 }

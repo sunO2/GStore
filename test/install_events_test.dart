@@ -441,7 +441,8 @@ void main() {
       expect(manager.lastModuleTaskId, '11');
       expect(manager.lastInstallTaskForce, isFalse,
           reason: 'the auto-install watcher must keep the non-forced default');
-      expect(manager.consumeCalls, 1);
+      expect(manager.consumeCalls, 0,
+          reason: '自动安装统一走 InstallQueue，不再由 watcher 直接排空事件');
       expect(manager.installApkCalls, 0,
           reason: 'the cutover default must never route through installApk');
       expect(listenCount, 1,

@@ -102,17 +102,20 @@ class BadgeService {
   /// 是否已订阅 UpdateManager
   bool _subscribed = false;
 
-  /// 订阅 UpdateManager：可更新数量变化 → 同步红点
+  /// 订阅 UpdateCenter：可更新数量变化 → 同步红点
   void _subscribeUpdateFacade() {
     if (_subscribed) return;
     _subscribed = true;
-    UpdateFacade.instance.updateListStream.listen((list) {
-      setBadge(BadgeKey.appUpdate, list.length);
-      appLog.info('BadgeService: 应用更新红点数量 = ${list.length}');
+    final center = UpdateCenter.instance;
+    center.ensureStarted();
+    center.snapshotStream.listen((snapshot) {
+      final count = snapshot.updateList.length;
+      setBadge(BadgeKey.appUpdate, count);
+      appLog.info('BadgeService: 应用更新红点数量 = $count');
     });
-    // 立即同步当前值：updateList.listen 只响应后续变化，
+    // 立即同步当前值：snapshotStream 只响应后续变化，
     // 而启动时缓存恢复（UpdateFacade 启动恢复）可能已在订阅前完成，
     // 否则有可更新应用时红点不亮（直到下一次检测变化才出现）
-    setBadge(BadgeKey.appUpdate, UpdateFacade.instance.updateList.length);
+    setBadge(BadgeKey.appUpdate, center.snapshot.updateList.length);
   }
 }

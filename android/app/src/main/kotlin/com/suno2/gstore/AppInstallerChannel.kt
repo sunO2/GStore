@@ -65,10 +65,24 @@ object AppInstallerChannel {
                     }
                 }
 
+                "installPackage" -> {
+                    installWithBridge(
+                        context = context,
+                        path = call.argument<String>("path"),
+                        requestedSessionId = call.argument<String>("sessionId"),
+                        result = result,
+                        requireXapk = false,
+                    )
+                }
+
                 "installXapk" -> {
-                    val path = call.argument<String>("path")
-                    val sessionId = call.argument<String>("sessionId")
-                    installXapk(context, path, sessionId, result)
+                    installWithBridge(
+                        context = context,
+                        path = call.argument<String>("path"),
+                        requestedSessionId = call.argument<String>("sessionId"),
+                        result = result,
+                        requireXapk = true,
+                    )
                 }
 
                 else -> result.notImplemented()
@@ -77,14 +91,16 @@ object AppInstallerChannel {
     }
 
     /**
-     * XAPK 解压与多 APK 安装可能耗时较长，放到后台线程，避免堵塞 Flutter 主线程。
-     * 返回 InstallerBridge 的稳定回执；pending 的终态由 install_events 回传。
+     * 统一经 [InstallerBridge] 安装 APK / XAPK：
+     * Shizuku → PackageInstaller 会话 → 系统 Intent；`pending` 的终态由
+     * install_events 回传，用户取消/签名冲突等失败会立即产生终态事件。
      */
-    private fun installXapk(
+    private fun installWithBridge(
         context: Context,
         path: String?,
         requestedSessionId: String?,
         result: MethodChannel.Result,
+        requireXapk: Boolean,
     ) {
         if (path.isNullOrBlank()) {
             result.error("ARG", "path required", null)
@@ -92,21 +108,21 @@ object AppInstallerChannel {
         }
         val file = File(path)
         if (!file.isFile) {
-            result.error("FILE_NOT_FOUND", "XAPK not found: $path", null)
+            result.error("FILE_NOT_FOUND", "package not found: $path", null)
             return
         }
-        if (!file.name.endsWith(".xapk", ignoreCase = true)) {
+        val lower = file.name.lowercase()
+        if (requireXapk && !lower.endsWith(".xapk")) {
             result.error("ARG", "XAPK file required", null)
+            return
+        }
+        if (!requireXapk && !lower.endsWith(".apk") && !lower.endsWith(".xapk")) {
+            result.error("ARG", "APK/XAPK file required", null)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {
-            val settings = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(settings)
             result.success(
                 mapOf(
                     "status" to "denied",
@@ -126,7 +142,7 @@ object AppInstallerChannel {
                 val payload = try {
                     JSONObject(InstallerBridge.install(file.absolutePath, sessionId))
                 } catch (t: Throwable) {
-                    Log.e(TAG, "installXapk failed", t)
+                    Log.e(TAG, "installWithBridge failed", t)
                     JSONObject().put("status", "failed")
                         .put("method", "package_installer")
                         .put("error", "CORE_E_INSTALL_XAPK: ${t.message ?: t.javaClass.simpleName}")
@@ -143,7 +159,7 @@ object AppInstallerChannel {
                     )
                 }
             },
-            "gstore-xapk-install",
+            if (requireXapk) "gstore-xapk-install" else "gstore-package-install",
         ).apply { isDaemon = true }.start()
     }
 

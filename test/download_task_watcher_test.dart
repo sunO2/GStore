@@ -150,6 +150,26 @@ void main() {
     expect(service.watchAllCalls, 1);
   });
 
+  test('taskStream broadcasts every update without a second watchAll',
+      () async {
+    final service = _FakeDownloadService();
+    addTearDown(service.close);
+    watcher.start(service);
+
+    final received = <DownloadTask>[];
+    final sub = watcher.taskStream.listen(received.add);
+    addTearDown(sub.cancel);
+
+    service.emit(_task(31, status: DownloadStatusEnum.downloading));
+    await pumpEventQueue();
+
+    expect(received, hasLength(1));
+    expect(received.single.id, 31);
+    expect(received.single.status, DownloadStatusEnum.downloading);
+    expect(service.watchAllCalls, 1,
+        reason: 'taskStream 复用既有 watchAll 订阅，不新增第二条流');
+  });
+
   test('repeating start with the identical implementation is a no-op',
       () async {
     final service = _FakeDownloadService();
@@ -468,7 +488,8 @@ void main() {
 
     expect(outcome, InstallOutcome.installed);
     expect(install.lastModuleTaskId, '15');
-    expect(install.consumeCalls, 1);
+    expect(install.consumeCalls, 0,
+        reason: '自动安装统一走 InstallQueue，不再由 watcher 直接排空事件');
   });
 
   test('同一进程内重复收到 completed 只触发一次自动安装', () async {

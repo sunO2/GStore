@@ -106,10 +106,12 @@ class InstallResultReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_STORAGE,
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
             PackageInstaller.STATUS_FAILURE_TIMEOUT -> {
-                val code = if (status == PackageInstaller.STATUS_FAILURE_TIMEOUT) {
-                    "CORE_E_INSTALL_TIMEOUT"
-                } else {
-                    "CORE_E_INSTALL_FAILED"
+                val mismatch = signatureMismatchError(statusMessage)
+                val code = when {
+                    mismatch != null -> "CORE_E_INSTALL_SIGNATURE_MISMATCH"
+                    status == PackageInstaller.STATUS_FAILURE_TIMEOUT ->
+                        "CORE_E_INSTALL_TIMEOUT"
+                    else -> "CORE_E_INSTALL_FAILED"
                 }
                 InstallerBridge.reportTerminal(
                     sessionId,
@@ -143,6 +145,16 @@ class InstallResultReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(Intent.EXTRA_INTENT)
         }
+    }
+
+    /** Maps Android's signature-conflict install failures to a stable typed code. */
+    private fun signatureMismatchError(statusMessage: String?): String? {
+        val lower = statusMessage.orEmpty().lowercase()
+        val mismatch = lower.contains("install_failed_update_incompatible") ||
+            lower.contains("install_parse_failed_inconsistent_certificates") ||
+            lower.contains("signatures do not match") ||
+            (lower.contains("signature") && lower.contains("mismatch"))
+        return if (mismatch) "signature-mismatch" else null
     }
 
     private companion object {

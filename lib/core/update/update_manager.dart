@@ -353,9 +353,18 @@ class UpdateManagerService {
   }
 
   /// core 通道 markUpdated 成功后同步共享状态（红点/列表立即更新）。
-  void removeFacadeUpdated(String appId) {
+  ///
+  /// 传入 [channelId] 时按 `appId + channelId` 复合键精确移除；未传时保持
+  /// 旧行为（移除该 appId 的所有渠道项），兼容既有调用。
+  void removeFacadeUpdated(String appId, {String? channelId}) {
     final before = _updateList.length;
-    _updateList.removeWhere((e) => e.appId == appId);
+    if (channelId != null && channelId.isNotEmpty) {
+      _updateList.removeWhere(
+        (e) => e.appId == appId && e.channelId == channelId,
+      );
+    } else {
+      _updateList.removeWhere((e) => e.appId == appId);
+    }
     if (_updateList.length != before) _notifyUpdateList();
   }
 

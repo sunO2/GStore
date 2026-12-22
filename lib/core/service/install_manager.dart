@@ -148,15 +148,34 @@ class InstallManager implements IInstallService {
   @visibleForTesting
   static DateTime Function() clock = DateTime.now;
 
-  /// 系统安装器接缝（生产：[AppInstallerChannel.installApk]），测试可注入假件。
-  static Future<void> Function(String path) _appInstaller =
-      AppInstallerChannel.installApk;
+  /// 统一包安装接缝（生产：`AppInstallerChannel.installPackage` → 原生
+  /// `InstallerBridge`）。**普通 APK / XAPK 都走它**，从而获得
+  /// Shizuku / PackageInstaller 会话、用户取消/签名冲突等终端事件。
+  static Future<AppInstallResult> Function(
+    String path, {
+    String? sessionId,
+  }) _packageInstaller = AppInstallerChannel.installPackage;
+
+  /// 兼容旧测试的“仅触发安装器”接缝；非 null 时优先于 [_packageInstaller]，
+  /// 视为已发起 pending 安装。
+  static Future<void> Function(String path)? _legacyAppInstaller;
+
+  @visibleForTesting
+  static set packageInstallerForTest(
+    Future<AppInstallResult> Function(
+      String path, {
+      String? sessionId,
+    }) installer,
+  ) {
+    _packageInstaller = installer;
+    _legacyAppInstaller = null;
+  }
 
   @visibleForTesting
   static set appInstallerForTest(
     Future<void> Function(String path) installer,
   ) =>
-      _appInstaller = installer;
+      _legacyAppInstaller = installer;
 
   /// XAPK 安装接缝。原生侧负责拆包，并返回同步结果或 pending 回执。
   static Future<AppInstallResult> Function(
@@ -236,6 +255,81 @@ class InstallManager implements IInstallService {
     if (value is int) return value;
     if (value is num) return value.toInt();
     return int.tryParse('${value ?? ''}');
+  }
+
+  /// Android 覆盖安装时签名冲突的稳定错误码。
+  static const String signatureMismatchCode =
+      'CORE_E_INSTALL_SIGNATURE_MISMATCH';
+
+  /// 统一调用包安装桥；旧 `appInstallerForTest` 注入时视为已发起 pending。
+  Future<AppInstallResult> _invokePackageInstaller(
+    String apkPath, {
+    String? sessionId,
+  }) async {
+    final legacy = _legacyAppInstaller;
+    if (legacy != null) {
+      await legacy(apkPath);
+      return const AppInstallResult(status: 'pending');
+    }
+    return _packageInstaller(apkPath, sessionId: sessionId);
+  }
+
+  /// 识别 Android/PackageInstaller/pm 返回的签名冲突文本。
+  static bool _isSignatureMismatchText(String? text) {
+    if (text == null || text.isEmpty) return false;
+    final lower = text.toLowerCase();
+    return lower.contains('install_failed_update_incompatible') ||
+        lower.contains('install_parse_failed_inconsistent_certificates') ||
+        lower.contains('signatures do not match') ||
+        (lower.contains('signature') && lower.contains('mismatch'));
+  }
+
+  static String _normalizeInstallError(String error) {
+    if (error.contains(signatureMismatchCode)) return error;
+    if (_isSignatureMismatchText(error)) {
+      return '$signatureMismatchCode: $error';
+    }
+    return error;
+  }
+
+  /// 安装前签名校验守卫（两段）：
+  /// 1. 期望签名者（F-Droid 索引登记）比对；
+  /// 2. 覆盖安装兼容性：下载 APK 签名必须与手机上已安装应用签名兼容。
+  ///
+  /// 返回 `(code, reason)`；null 表示通过/跳过。签名不一致时返回
+  /// [signatureMismatchCode]，调用方必须拒绝安装并上报明确错误。
+  Future<({String code, String reason})?> _verifyInstallSignatures(
+    String apkPath, {
+    String? appId,
+    String? version,
+    String? fileName,
+    String? moduleTaskId,
+  }) async {
+    final expectedReason = await _verifyApkSignatureForInstall(
+      apkPath,
+      appId: appId,
+      version: version,
+      fileName: fileName,
+      moduleTaskId: moduleTaskId,
+    );
+    if (expectedReason != null) {
+      return (code: 'CORE_E_INSTALL_SIGNATURE_FAILED', reason: expectedReason);
+    }
+    if (!_isAndroid || !apkPath.toLowerCase().endsWith('.apk')) return null;
+    final compat = await ApkSignatureVerifier.instance
+        .verifyInstalledCompatibility(apkPath: apkPath);
+    if (compat.allowed) {
+      if (compat.verified) {
+        debugPrint('InstallManager: APK 与已安装应用签名兼容 - path=$apkPath');
+      }
+      return null;
+    }
+    final reason = compat.reason ?? 'APK 签名与已安装应用不一致';
+    appLog.error('InstallManager: 拒绝安装（APK 与已安装应用签名不一致）', data: {
+      'apkPath': apkPath,
+      'reason': reason,
+    });
+    return (code: signatureMismatchCode, reason: reason);
   }
 
   /// 安装前签名校验守卫：仅当本次下载登记了期望签名者（F-Droid 索引）时生效。
@@ -331,6 +425,36 @@ class InstallManager implements IInstallService {
 
   final Map<String, Timer> _installPollers = <String, Timer>{};
   bool _installRecoveryDone = false;
+
+  /// 异步串行锁：保证 public 安装入口（installTask/installApk/silentInstall/
+  /// consumeInstallRequests）不会与队列外的手动安装并发拉起系统安装器。
+  ///
+  /// 用显式 busy 标志 + FIFO waiter 而非链式 Future：锁空闲时同步进入 action，
+  /// 避免在 fakeAsync 测试中等待跨 Zone 的已完成 Future 导致微任务不推进。
+  /// 内部路径 `_installCoreTask` → `_installApkDirect` 直接调用私有方法，
+  /// 不会重入本锁。
+  bool _installLockBusy = false;
+  final List<Completer<void>> _installLockWaiters = <Completer<void>>[];
+
+  Future<T> _withInstallLock<T>(Future<T> Function() action) async {
+    if (_installLockBusy) {
+      final waiter = Completer<void>();
+      _installLockWaiters.add(waiter);
+      await waiter.future;
+    } else {
+      _installLockBusy = true;
+    }
+    try {
+      return await action();
+    } finally {
+      if (_installLockWaiters.isNotEmpty) {
+        final next = _installLockWaiters.removeAt(0);
+        if (!next.isCompleted) next.complete();
+      } else {
+        _installLockBusy = false;
+      }
+    }
+  }
 
   /// `pending` 行 → 该行持有中的安装请求（平台校验兜底使用；终态时移除）。
   final Map<String, InstallRequest> _pendingInstallRequests =
@@ -519,6 +643,14 @@ class InstallManager implements IInstallService {
   static void resetForTest() {
     _instance?._cancelInstallPollers();
     _instance?._detachEventBridge();
+    final pendingLockWaiters = _instance?._installLockWaiters;
+    if (pendingLockWaiters != null) {
+      for (final waiter in pendingLockWaiters) {
+        if (!waiter.isCompleted) waiter.complete();
+      }
+      pendingLockWaiters.clear();
+    }
+    _instance?._installLockBusy = false;
     _instance = null;
     _commandRunner = rustShizukuRunner;
     installFacadeForTest = null;
@@ -527,7 +659,8 @@ class InstallManager implements IInstallService {
     installPollTimeout = const Duration(seconds: 180);
     installPendingDeadline = const Duration(seconds: 90);
     clock = DateTime.now;
-    _appInstaller = AppInstallerChannel.installApk;
+    _packageInstaller = AppInstallerChannel.installPackage;
+    _legacyAppInstaller = null;
     _xapkInstaller = AppInstallerChannel.installXapk;
     _installedVersionCheck = null;
     _installedSnapshotCheck = _defaultInstalledSnapshot;
@@ -658,9 +791,11 @@ class InstallManager implements IInstallService {
     String moduleTaskId,
     String filePath, {
     bool force = false,
-  }) async {
-    await DownloadFacade.instance.importLegacyOnce();
-    return _installCoreTask(moduleTaskId, filePath, force: force);
+  }) {
+    return _withInstallLock(() async {
+      await DownloadFacade.instance.importLegacyOnce();
+      return _installCoreTask(moduleTaskId, filePath, force: force);
+    });
   }
 
   /// 核心在「下载尚未完成」时拒绝安装的稳定错误码。
@@ -781,15 +916,15 @@ class InstallManager implements IInstallService {
       );
       return (InstallOutcome.failed, method);
     }
-    final signatureError = await _verifyApkSignatureForInstall(
+    final signatureFailure = await _verifyInstallSignatures(
       apkPath,
       moduleTaskId: request.moduleTaskId,
     );
-    if (signatureError != null) {
+    if (signatureFailure != null) {
       await _reportRequest(
         request,
         status: InstallReportStatus.failed,
-        error: 'CORE_E_INSTALL_SIGNATURE_FAILED: $signatureError',
+        error: '${signatureFailure.code}: ${signatureFailure.reason}',
       );
       return (InstallOutcome.failed, method);
     }
@@ -814,6 +949,9 @@ class InstallManager implements IInstallService {
           } else if (_isUserRejected(result)) {
             status = InstallReportStatus.denied;
             error = result;
+          } else if (_isSignatureMismatchText(result)) {
+            status = InstallReportStatus.failed;
+            error = _normalizeInstallError(result ?? '');
           } else {
             error = result ?? 'pm install returned no output';
           }
@@ -826,27 +964,65 @@ class InstallManager implements IInstallService {
       }
     }
 
-    if (!ok && status != InstallReportStatus.denied) {
-      // 发起系统安装器前先记录目标包快照：核心 `version` 对 release 来源是
-      // release tag，和安装包的 `version_name` 本就不同，只有 pre/post 差分
-      // 能可靠判定「本次安装是否落地」（见 [_confirmPendingInstall]）。
+    if (!ok &&
+        status != InstallReportStatus.denied &&
+        !_isSignatureMismatchText(error)) {
+      // 普通 APK 统一走 InstallerBridge（Shizuku → PackageInstaller 会话 →
+      // 系统 Intent），用户取消/签名冲突等会立即产生终端事件；不再直接启动
+      // 裸 ACTION_VIEW（否则取消/失败只能等 90s 超时）。
       final preSnapshot = await _capturePreInstallSnapshot(request.packageName);
       try {
-        await _appInstaller(apkPath);
-        // Launching the installer intent is NOT a successful install: the user
-        // may cancel, the system may block it (unknown-sources permission), or
-        // it may fail. Do NOT report a terminal status — leaving the core row
-        // `pending` keeps `install()` idempotent-but-retryable so a second tap
-        // re-executes instead of silently succeeding (the reported
-        // "点击安装无响应"). The terminal result arrives via `install_events`,
-        // bounded by the deadline poller below.
-        _maybeStartInstallPoller(
-          request.moduleTaskId,
-          _pendingInstallStatus,
-          request: request,
-          preSnapshot: preSnapshot,
+        final result = await _invokePackageInstaller(
+          apkPath,
+          sessionId: request.sessionId,
         );
-        return (InstallOutcome.launched, method);
+        final effectiveMethod = (result.method == null || result.method!.isEmpty)
+            ? method
+            : _mapInstallMethod(result.method);
+        if (result.isInstalled) {
+          await _reportRequest(
+            request,
+            status: InstallReportStatus.installed,
+            installedVersion: result.versionName ?? request.versionName,
+          );
+          return (InstallOutcome.installed, effectiveMethod);
+        }
+        if (result.isPending) {
+          _maybeStartInstallPoller(
+            request.moduleTaskId,
+            _pendingInstallStatus,
+            request: request,
+            preSnapshot: preSnapshot,
+          );
+          return (InstallOutcome.launched, effectiveMethod);
+        }
+        if (result.isDenied) {
+          final err = result.error ?? 'CORE_E_INSTALL_USER_REJECTED';
+          await _reportRequest(
+            request,
+            status: InstallReportStatus.denied,
+            error: err,
+          );
+          return (InstallOutcome.failed, effectiveMethod);
+        }
+        if (result.status == 'timeout') {
+          final err = result.error ?? 'CORE_E_INSTALL_TIMEOUT';
+          await _reportRequest(
+            request,
+            status: InstallReportStatus.timeout,
+            error: err,
+          );
+          return (InstallOutcome.failed, effectiveMethod);
+        }
+        final err = _normalizeInstallError(
+          result.error ?? 'CORE_E_INSTALL_FAILED: ${result.status}',
+        );
+        await _reportRequest(
+          request,
+          status: InstallReportStatus.failed,
+          error: err,
+        );
+        return (InstallOutcome.failed, effectiveMethod);
       } catch (e) {
         status = InstallReportStatus.failed;
         error = '$e';
@@ -997,7 +1173,11 @@ class InstallManager implements IInstallService {
   ///
   /// Called from the existing download-done path (`DownloadTaskWatcher`), so no
   /// new always-on timer is introduced. Returns the number of executed requests.
-  Future<int> consumeInstallRequests() async {
+  Future<int> consumeInstallRequests() {
+    return _withInstallLock(_consumeInstallRequestsUnlocked);
+  }
+
+  Future<int> _consumeInstallRequestsUnlocked() async {
     List<String> events;
     try {
       events = await _installFacade.takeEvents();
@@ -1018,13 +1198,19 @@ class InstallManager implements IInstallService {
     return handled;
   }
 
+  /// 只丢弃已消费的 `install.requested` 事件，不再执行其它 session 的请求。
+  ///
+  /// 旧实现在这里执行其它 session 的安装，和 `consumeInstallRequests` /
+  /// 并发安装路径互相抢 `takeEvents()`，会把别的任务重复拉起安装器。
+  /// 真正的排队与执行统一由 `InstallQueue` 负责。
   Future<void> _drainInstallEvents({required String skipSessionId}) async {
     try {
       final events = await _installFacade.takeEvents();
-      for (final raw in events) {
-        final request = parseInstallRequestEvent(raw);
-        if (request == null || request.sessionId == skipSessionId) continue;
-        await _executeInstallRequest(request);
+      if (events.isNotEmpty) {
+        debugPrint(
+          'InstallManager: 已丢弃 ${events.length} 条已消费安装事件'
+          '（skipSessionId=$skipSessionId）',
+        );
       }
     } catch (e) {
       appLog.error('InstallManager: 清理安装事件失败 - $e');
@@ -1324,10 +1510,19 @@ class InstallManager implements IInstallService {
       case InstallReportStatus.timeout:
         AppDialogs.showWarning('$name 安装超时，请重试', title: '安装未完成');
       case InstallReportStatus.failed:
-        AppDialogs.showError(
-          error == null || error.isEmpty ? '$name 安装失败' : '$name 安装失败：$error',
-          title: '安装失败',
-        );
+        final signatureMismatch = _isSignatureMismatchText(error) ||
+            (error?.contains(signatureMismatchCode) ?? false);
+        if (signatureMismatch) {
+          AppDialogs.showError(
+            '$name 签名不一致，无法覆盖安装，请先卸载旧版本后重试',
+            title: '签名不一致',
+          );
+        } else {
+          AppDialogs.showError(
+            error == null || error.isEmpty ? '$name 安装失败' : '$name 安装失败：$error',
+            title: '安装失败',
+          );
+        }
       default:
         // Non-terminal status: no user-visible message.
         break;
@@ -1381,12 +1576,14 @@ class InstallManager implements IInstallService {
     String filePath, {
     bool moduleInstall = false,
     bool force = false,
-  }) async {
-    final coreTaskId = await _findCoreTaskId(filePath);
-    if (coreTaskId != null) {
-      return _installCoreTask(coreTaskId, filePath, force: force);
-    }
-    return _installApkDirect(filePath);
+  }) {
+    return _withInstallLock(() async {
+      final coreTaskId = await _findCoreTaskId(filePath);
+      if (coreTaskId != null) {
+        return _installCoreTask(coreTaskId, filePath, force: force);
+      }
+      return _installApkDirect(filePath);
+    });
   }
 
   /// Direct Shizuku/system install for a user-picked APK or XAPK.
@@ -1414,8 +1611,8 @@ class InstallManager implements IInstallService {
       return (InstallOutcome.failed, _preferredMethod);
     }
 
-    final signatureError = await _verifyApkSignatureForInstall(filePath);
-    if (signatureError != null) {
+    final signatureFailure = await _verifyInstallSignatures(filePath);
+    if (signatureFailure != null) {
       return (InstallOutcome.failed, _preferredMethod);
     }
 
@@ -1449,6 +1646,13 @@ class InstallManager implements IInstallService {
           });
           return (InstallOutcome.failed, InstallMethod.shizuku);
         }
+        if (_isSignatureMismatchText(result)) {
+          appLog.error('InstallManager: 签名不一致，停止安装', data: {
+            'error': _normalizeInstallError(result ?? ''),
+            'filePath': filePath,
+          });
+          return (InstallOutcome.failed, InstallMethod.shizuku);
+        }
         // 失败：记录完整输出（pm 的 Failure [...] 即失败原因），落入回退系统安装
         appLog.error('InstallManager: Shizuku 静默安装失败，回退系统安装', data: {
           'result': result ?? '(命令未执行/无输出)',
@@ -1465,10 +1669,28 @@ class InstallManager implements IInstallService {
       }
     }
 
-    // 回退系统安装：仅"发起"系统安装器 Intent，真正的结果由系统界面决定。
+    // 回退统一走 InstallerBridge（PackageInstaller 会话/Intent）；pending 由事件回传。
     try {
-      await AppInstallerChannel.installApk(filePath);
-      return (InstallOutcome.launched, InstallMethod.system);
+      final result = await _invokePackageInstaller(
+        filePath,
+        sessionId: 'direct-${DateTime.now().microsecondsSinceEpoch}',
+      );
+      final method = (result.method == null || result.method!.isEmpty)
+          ? InstallMethod.system
+          : _mapInstallMethod(result.method);
+      if (result.isInstalled) {
+        await refreshInventoryAfterInstall();
+        return (InstallOutcome.installed, method);
+      }
+      if (result.isPending) {
+        return (InstallOutcome.launched, method);
+      }
+      appLog.error('InstallManager: 直接安装失败', data: {
+        'filePath': filePath,
+        'status': result.status,
+        'error': result.error,
+      });
+      return (InstallOutcome.failed, method);
     } catch (e) {
       appLog.error('InstallManager: 系统安装失败 - $e');
       return (InstallOutcome.failed, InstallMethod.system);
@@ -1507,10 +1729,12 @@ class InstallManager implements IInstallService {
   }
 
   /// 静默安装（仅 Shizuku，返回是否成功）
-  Future<bool> silentInstall(String filePath) async {
-    final signatureError = await _verifyApkSignatureForInstall(filePath);
-    if (signatureError != null) return false;
-    return _runShizukuCommand(_stageAndInstallCommand(filePath));
+  Future<bool> silentInstall(String filePath) {
+    return _withInstallLock(() async {
+      final signatureFailure = await _verifyInstallSignatures(filePath);
+      if (signatureFailure != null) return false;
+      return _runShizukuCommand(_stageAndInstallCommand(filePath));
+    });
   }
 
   /// 校验包名并记录安全日志（不记录原始危险输入或完整命令）。

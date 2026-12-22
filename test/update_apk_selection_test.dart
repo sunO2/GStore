@@ -20,7 +20,10 @@ import 'package:gstore/core/service/badge_service.dart';
 import 'package:gstore/core/service/install_manager.dart';
 import 'package:gstore/core/update/app_update_info.dart';
 import 'package:gstore/core/update/update_facade.dart';
+import 'package:gstore/core/update/update_batch_coordinator.dart';
+import 'package:gstore/core/update/update_center.dart';
 import 'package:gstore/core/update/update_manager.dart';
+import 'package:gstore/core/install/install_queue.dart';
 import 'package:gstore/page/update/logic.dart';
 import 'package:gstore/page/update/view.dart';
 // ignore: depend_on_referenced_packages - 测试需替换 path_provider 平台实现
@@ -559,16 +562,22 @@ void main() {
   late PathProviderPlatform originalPathProvider;
   late _FakePreferenceBackend fakeBackend;
 
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
     originalPathProvider = PathProviderPlatform.instance;
     PathProviderPlatform.instance = _FakePathProvider();
     fakeBackend = _FakePreferenceBackend();
     UpdateFacade.backendOverride = fakeBackend;
+    UpdateCenter.instance.resetForTest();
+    UpdateBatchCoordinator.instance.resetForTest();
+    await InstallQueue.instance.resetForTest();
     ModuleManager.instance.bind<InstallManager>(_FakeInstallManager());
   });
 
   tearDown(() async {
+    UpdateCenter.instance.resetForTest();
+    UpdateBatchCoordinator.instance.resetForTest();
+    await InstallQueue.instance.resetForTest();
     UpdateFacade.backendOverride = null;
     PathProviderPlatform.instance = originalPathProvider;
     await ModuleManager.instance.clear();

@@ -227,16 +227,33 @@ void main() {
     });
 
     group('installApk', () {
-      test('runCommand 返回 Failure [...] → 不误判成功，落入回退系统安装', () async {
-        fakeApi.runResult = 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]';
+      test('runCommand 返回 Failure [...] → 不误判成功，落入回退安装桥', () async {
+        fakeApi.runResult = 'Failure [BOOM]';
+        InstallManager.packageInstallerForTest = (path, {sessionId}) async {
+          return const AppInstallResult(status: 'pending');
+        };
         final result = await InstallManager.instance.installApk(tempApk.path);
 
         // 回归点：此前 result != null 判定会把 Failure 误判为 (true, shizuku)
         expect(result, isNot((InstallOutcome.installed, InstallMethod.shizuku)));
-        // 已落入回退系统安装路径（测试宿主非 Android，AppInstaller no-op 返回成功）
+        // 已落入回退统一安装桥路径
         expect(result.$2, InstallMethod.system);
-        // 启动系统安装器 Intent 绝不等于"已安装"：只允许 launched。
+        // 启动安装器/会话绝不等于"已安装"：只允许 launched。
         expect(result.$1, InstallOutcome.launched);
+      });
+
+      test('runCommand 返回签名冲突 → 快速失败且不再拉起回退安装', () async {
+        fakeApi.runResult =
+            'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]';
+        var bridgeCalls = 0;
+        InstallManager.packageInstallerForTest = (path, {sessionId}) async {
+          bridgeCalls++;
+          return const AppInstallResult(status: 'pending');
+        };
+        final result = await InstallManager.instance.installApk(tempApk.path);
+
+        expect(result.$1, InstallOutcome.failed);
+        expect(bridgeCalls, 0, reason: '签名冲突重试不可能成功，必须快速失败');
       });
 
       test('runCommand 返回 Success → (installed, shizuku)', () async {

@@ -6,6 +6,7 @@ import 'package:gstore/core/download/download_facade.dart';
 import 'package:gstore/core/install/install_facade.dart';
 import 'package:gstore/core/rust/generated/bridge.dart' as rust;
 import 'package:gstore/core/service/apk_signature_verifier.dart';
+import 'package:gstore/core/service/app_installer_channel.dart';
 import 'package:gstore/core/service/install_manager.dart';
 import 'package:shizuku_api/shizuku_api.dart';
 
@@ -244,6 +245,75 @@ void main() {
     });
   });
 
+  group('ApkSignatureVerifier 覆盖安装签名兼容性', () {
+    tearDown(ApkSignatureVerifier.resetForTest);
+
+    test('APK 与已安装应用签名一致 → 允许并标记 verified', () async {
+      ApkSignatureVerifier.apkIdentityReaderOverride = (_) async => ApkIdentity(
+            packageName: 'com.example.app',
+            signerSha256: <String>[_shaA],
+          );
+      ApkSignatureVerifier.installedSignerReaderOverride = (_) async =>
+          <String>[_colonize(_shaA)];
+
+      final result = await ApkSignatureVerifier.instance
+          .verifyInstalledCompatibility(apkPath: '/tmp/app.apk');
+      expect(result.allowed, isTrue);
+      expect(result.verified, isTrue);
+    });
+
+    test('APK 与已安装应用签名不一致 → 拒绝并说明原因', () async {
+      ApkSignatureVerifier.apkIdentityReaderOverride = (_) async => ApkIdentity(
+            packageName: 'com.example.app',
+            signerSha256: <String>[_shaB],
+          );
+      ApkSignatureVerifier.installedSignerReaderOverride = (_) async =>
+          <String>[_shaA];
+
+      final result = await ApkSignatureVerifier.instance
+          .verifyInstalledCompatibility(apkPath: '/tmp/app.apk');
+      expect(result.allowed, isFalse);
+      expect(result.reason, contains('不一致'));
+    });
+
+    test('目标应用未安装（installed=null）→ 跳过兼容校验', () async {
+      ApkSignatureVerifier.apkIdentityReaderOverride = (_) async => ApkIdentity(
+            packageName: 'com.example.new',
+            signerSha256: <String>[_shaB],
+          );
+      ApkSignatureVerifier.installedSignerReaderOverride = (_) async => null;
+
+      final result = await ApkSignatureVerifier.instance
+          .verifyInstalledCompatibility(apkPath: '/tmp/app.apk');
+      expect(result.allowed, isTrue);
+      expect(result.verified, isFalse);
+      expect(result.reason, 'not-installed');
+    });
+
+    test('平台读取失败/元数据缺失 → fail-open 跳过，不因预检阻断安装', () async {
+      ApkSignatureVerifier.apkIdentityReaderOverride = (_) async => null;
+      expect(
+        (await ApkSignatureVerifier.instance
+                .verifyInstalledCompatibility(apkPath: '/tmp/app.apk'))
+            .allowed,
+        isTrue,
+      );
+
+      ApkSignatureVerifier.apkIdentityReaderOverride = (_) async => ApkIdentity(
+            packageName: 'com.example.app',
+            signerSha256: <String>[_shaA],
+          );
+      ApkSignatureVerifier.installedSignerReaderOverride = (_) async =>
+          throw StateError('channel unavailable');
+      expect(
+        (await ApkSignatureVerifier.instance
+                .verifyInstalledCompatibility(apkPath: '/tmp/app.apk'))
+            .allowed,
+        isTrue,
+      );
+    });
+  });
+
   group('InstallManager 安装前签名守卫', () {
     late _FakeShizukuApi fakeApi;
     late File tempApk;
@@ -367,6 +437,49 @@ void main() {
       expect(
         installBackend.calls.any(
           (c) => c.startsWith('reportResult:failed') && c.contains('SIGNATURE'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('核心安装路径：与已安装应用签名不一致 → 拒绝且不走安装桥', () async {
+      final request = InstallRequest(
+        moduleTaskId: 'task-1',
+        sessionId: 'session-1',
+        packageName: 'com.example.app',
+        versionName: '2.0.0',
+        apkPath: tempApk.path,
+        method: 'platform',
+        variant: const InstallVariant(abi: 'arm64-v8a', url: ''),
+      );
+      final installBackend = _RequestInstallBackend(request);
+      InstallManager.installFacadeForTest = InstallFacade(
+        backend: installBackend,
+      );
+      ApkSignatureVerifier.apkIdentityReaderOverride = (_) async => ApkIdentity(
+            packageName: 'com.example.app',
+            signerSha256: <String>[_shaB],
+          );
+      ApkSignatureVerifier.installedSignerReaderOverride = (_) async =>
+          <String>[_shaA];
+      var bridgeCalls = 0;
+      InstallManager.packageInstallerForTest = (path, {sessionId}) async {
+        bridgeCalls++;
+        return const AppInstallResult(status: 'pending');
+      };
+
+      final result = await InstallManager.instance.installTask(
+        'task-1',
+        tempApk.path,
+      );
+
+      expect(result.$1, InstallOutcome.failed);
+      expect(bridgeCalls, 0);
+      expect(
+        installBackend.calls.any(
+          (c) =>
+              c.startsWith('reportResult:failed') &&
+              c.contains('CORE_E_INSTALL_SIGNATURE_MISMATCH'),
         ),
         isTrue,
       );

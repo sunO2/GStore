@@ -59,6 +59,42 @@ class AppInstallerChannel {
     });
   }
 
+  /// 经原生 [InstallerBridge] 统一安装 APK / XAPK（Shizuku → PackageInstaller
+  /// → 系统 Intent），返回稳定回执；`pending` 的终态由 `install_events` 回传。
+  static Future<AppInstallResult> installPackage(
+    String path, {
+    String? sessionId,
+  }) async {
+    if (!Platform.isAndroid) {
+      return const AppInstallResult(
+        status: 'failed',
+        error: 'CORE_E_INSTALL_PLATFORM: package install needs Android',
+      );
+    }
+    try {
+      final result = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'installPackage',
+        <String, Object?>{
+          'path': path,
+          if (sessionId != null) 'sessionId': sessionId,
+        },
+      );
+      return AppInstallResult.fromMap(result ?? const <Object?, Object?>{});
+    } on PlatformException catch (e) {
+      return AppInstallResult(
+        status: 'failed',
+        method: 'package_installer',
+        error: '${e.code}: ${e.message ?? ''}'.trim(),
+      );
+    } on MissingPluginException catch (e) {
+      return AppInstallResult(
+        status: 'failed',
+        method: 'package_installer',
+        error: 'CORE_E_INSTALL_UNIMPLEMENTED: ${e.message ?? ''}'.trim(),
+      );
+    }
+  }
+
   static Future<AppInstallResult> installXapk(
     String path, {
     String? sessionId,
@@ -69,13 +105,27 @@ class AppInstallerChannel {
         error: 'CORE_E_INSTALL_PLATFORM: XAPK install needs Android',
       );
     }
-    final result = await _channel.invokeMethod<Map<Object?, Object?>>(
-      'installXapk',
-      <String, Object?>{
-        'path': path,
-        if (sessionId != null) 'sessionId': sessionId,
-      },
-    );
-    return AppInstallResult.fromMap(result ?? const <Object?, Object?>{});
+    try {
+      final result = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'installXapk',
+        <String, Object?>{
+          'path': path,
+          if (sessionId != null) 'sessionId': sessionId,
+        },
+      );
+      return AppInstallResult.fromMap(result ?? const <Object?, Object?>{});
+    } on PlatformException catch (e) {
+      return AppInstallResult(
+        status: 'failed',
+        method: 'package_installer',
+        error: '${e.code}: ${e.message ?? ''}'.trim(),
+      );
+    } on MissingPluginException catch (e) {
+      return AppInstallResult(
+        status: 'failed',
+        method: 'package_installer',
+        error: 'CORE_E_INSTALL_UNIMPLEMENTED: ${e.message ?? ''}'.trim(),
+      );
+    }
   }
 }

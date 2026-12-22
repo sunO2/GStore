@@ -5,7 +5,6 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gstore/core/design/design_tokens.dart';
 import 'package:gstore/core/download/model/download_task.dart';
-import 'package:gstore/compent/entrance_list.dart';
 import 'package:gstore/compent/pressable_scale.dart';
 import 'package:gstore/core/channel/model/ChannelType.dart';
 import 'package:gstore/core/model/AppDetailInfo.dart';
@@ -13,6 +12,7 @@ import 'package:gstore/core/model/AppDetailRequest.dart';
 import 'package:gstore/core/routers.dart';
 import 'package:gstore/core/update/apk_matcher.dart';
 import 'package:gstore/core/update/app_update_info.dart';
+import 'package:gstore/core/update/update_batch_coordinator.dart';
 import 'package:gstore/core/update/update_facade.dart';
 import 'package:gstore/core/update/update_time_format.dart';
 
@@ -233,38 +233,69 @@ class UpdateManager extends ConsumerWidget {
           ),
         ),
         const Divider(height: 1),
-        Expanded(
-          child: const _UpdateListBody(),
+        const Expanded(
+          child: _UpdateListBody(),
         ),
       ],
     );
   }
 }
 
-/// 更新列表主体：watch updateProvider，selectedApkName 变化即重建刷新勾选
-class _UpdateListBody extends ConsumerWidget {
+/// 更新列表主体：watch updateProvider，按复合键稳定 key 局部更新/移除条目，
+/// 保留滚动位置（不再按列表长度整表重建）。
+class _UpdateListBody extends ConsumerStatefulWidget {
   const _UpdateListBody();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_UpdateListBody> createState() => _UpdateListBodyState();
+}
+
+class _UpdateListBodyState extends ConsumerState<_UpdateListBody> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(updateProvider);
     final logic = ref.read(updateProvider.notifier);
-    return EntranceList(
-      key: ValueKey(state.updateList.length),
-      separated: true,
+    const keyPrefix = 'update_item_';
+    return ListView.separated(
+      controller: _scrollController,
       padding: AppSpacing.onlyBottomXL,
       itemCount: state.updateList.length,
+      findItemIndexCallback: (key) {
+        if (key is ValueKey<String>) {
+          final value = key.value;
+          if (value.startsWith(keyPrefix)) {
+            final selectionKey = value.substring(keyPrefix.length);
+            final index = state.updateList.indexWhere(
+              (info) => updateSelectionKey(info) == selectionKey,
+            );
+            if (index >= 0) return index;
+          }
+        }
+        return null;
+      },
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final info = state.updateList[index];
+        final selectionKey = updateSelectionKey(info);
         // 外层 PressableScale 仅做按压反馈（onTap 传 null；
-        // 更新按钮/APK 选择器由各自内层手势承接）
+        // 更新按钮/APK 选择器由各自内层手势承接）；
+        // 复合键稳定 key：单条乐观移除/恢复只更新对应条目并保留滚动位置。
         return PressableScale(
+          key: ValueKey('update_item_$selectionKey'),
           child: _UpdateTile(
             info: info,
             isUpdating: state.isUpdating(info),
+            flow: state.flowFor(info),
             download: state.downloadFor(info),
-            selectedApkName: state.selectedApkName[updateSelectionKey(info)],
+            selectedApkName: state.selectedApkName[selectionKey],
             onUpdate: () => logic.updateApp(info),
             onSelectApk: (dl) => logic.selectApk(info, dl),
             onTap: () => _openDetail(context, info),
@@ -292,6 +323,9 @@ class _UpdateListBody extends ConsumerWidget {
 class _UpdateTile extends StatelessWidget {
   final AppUpdateInfo info;
   final bool isUpdating;
+
+  /// coordinator 维护的更新流程快照（无则 null）
+  final UpdateFlowTask? flow;
   final DownloadTask? download;
   final VoidCallback onUpdate;
 
@@ -307,6 +341,7 @@ class _UpdateTile extends StatelessWidget {
   const _UpdateTile({
     required this.info,
     required this.isUpdating,
+    required this.flow,
     required this.download,
     required this.onUpdate,
     required this.selectedApkName,
@@ -317,6 +352,18 @@ class _UpdateTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final phase = flow?.phase;
+    // active 阶段（含等待系统确认安装）不展示可点击更新按钮，避免重复触发
+    final active = flow?.isActive ?? isUpdating;
+    final downloadTask = flow?.downloadTask ?? download;
+    final showProgress = downloadTask != null &&
+        (phase == UpdateFlowPhase.queued ||
+            phase == UpdateFlowPhase.downloading ||
+            phase == UpdateFlowPhase.paused ||
+            (phase == null && isUpdating));
+    final statusText = _statusText(phase);
+    final isFailed = phase == UpdateFlowPhase.failed;
     // 展开候选列表：仅 Android 可安装文件（.apk/.aab），候选 >1 时显示
     // （core 结果带 downloadCandidates；旧缓存无候选时回退 detail）
     // zip/txt 等非安装文件不进入候选
@@ -366,20 +413,31 @@ class _UpdateTile extends StatelessWidget {
                       const SizedBox(height: AppSpacing.xs),
                       Text(
                         '${info.installedVersion} → ${info.latestVersion}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        style: textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
                       ),
-                      if (isUpdating && download != null) ...[
+                      if (statusText != null) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          statusText,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: isFailed
+                                ? scheme.error
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      if (showProgress) ...[
                         const SizedBox(height: AppSpacing.sm),
-                        _buildDownloadProgress(context, download!),
+                        _buildDownloadProgress(context, downloadTask),
                       ],
                     ],
                   ),
                 ),
                 const SizedBox(width: AppSpacing.md),
-                // 更新按钮
-                if (isUpdating)
+                // 更新按钮：active 阶段显示 loading 避免重复触发；失败/暂停/取消后可重试
+                if (active)
                   const AppLoading(size: AppLoadingSize.small)
                 else
                   FilledButton.tonal(
@@ -406,6 +464,31 @@ class _UpdateTile extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// 流程阶段文案（null/下载中不额外展示，进度条承载下载态）
+  String? _statusText(UpdateFlowPhase? phase) {
+    switch (phase) {
+      case UpdateFlowPhase.awaitingInstall:
+      case UpdateFlowPhase.installing:
+        return '正在安装';
+      case UpdateFlowPhase.waitingUser:
+        return '等待系统确认安装';
+      case UpdateFlowPhase.paused:
+        return '已暂停';
+      case UpdateFlowPhase.cancelled:
+        return '已取消';
+      case UpdateFlowPhase.failed:
+        return flow?.errorMessage ?? '更新失败，请重试';
+      case UpdateFlowPhase.installed:
+        return '已下载，等待安装完成';
+      case UpdateFlowPhase.reconciling:
+        return '同步更新状态...';
+      case UpdateFlowPhase.queued:
+      case UpdateFlowPhase.downloading:
+      case null:
+        return null;
+    }
   }
 
   /// 下载进度

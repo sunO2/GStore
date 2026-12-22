@@ -422,6 +422,18 @@ object InstallerBridge {
                 "CORE_E_INSTALL_USER_REJECTED"
             )
         }
+        if (isSignatureMismatch(output)) {
+            // Terminal: retrying through PackageInstaller/Intent cannot overcome
+            // a signer mismatch and would only leave the queue waiting.
+            return rememberTerminal(
+                sessionId,
+                "shizuku",
+                "failed",
+                packageName,
+                null,
+                "CORE_E_INSTALL_SIGNATURE_MISMATCH: ${output.take(300)}"
+            )
+        }
         Log.w(TAG, "Shizuku install failed, falling back: ${output.take(300)}")
         return null
     }
@@ -789,6 +801,14 @@ object InstallerBridge {
         val lower = output.lowercase()
         return lower.contains("rejected permissions") ||
             lower.contains("install_failed_aborted")
+    }
+
+    private fun isSignatureMismatch(output: String): Boolean {
+        val lower = output.lowercase()
+        return lower.contains("install_failed_update_incompatible") ||
+            lower.contains("install_parse_failed_inconsistent_certificates") ||
+            lower.contains("signatures do not match") ||
+            (lower.contains("signature") && lower.contains("mismatch"))
     }
 
     private fun safeName(value: String): String =

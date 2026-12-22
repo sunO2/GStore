@@ -10,6 +10,7 @@ import 'package:gstore/core/module/module_manager.dart';
 import 'package:gstore/core/navigation/nav_key.dart';
 import 'package:gstore/core/service/badge_service.dart';
 import 'package:gstore/core/update/app_update_info.dart';
+import 'package:gstore/core/update/update_center.dart';
 import 'package:gstore/core/update/update_log.dart';
 import 'package:gstore/core/update/update_manager.dart';
 import 'package:gstore/page/update/view.dart';
@@ -39,7 +40,12 @@ AppUpdateInfo _sampleInfo() => AppUpdateInfo(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  setUp(() {
+    UpdateCenter.instance.resetForTest();
+  });
+
   tearDown(() async {
+    UpdateCenter.instance.resetForTest();
     await ModuleManager.instance.clear();
   });
 

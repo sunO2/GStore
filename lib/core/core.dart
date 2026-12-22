@@ -23,6 +23,7 @@ export 'package:gstore/core/service/user_manager.dart';
 export 'package:gstore/core/service/user_provider.dart';
 export 'package:gstore/core/service/backup_service.dart';
 export 'package:gstore/core/service/install_manager.dart';
+export 'package:gstore/core/install/install_queue.dart';
 export 'package:gstore/core/service/badge_service.dart';
 export 'package:gstore/core/service/app_version_service.dart';
 export 'package:gstore/core/service/core_version_service.dart';
@@ -87,6 +88,8 @@ export 'package:gstore/core/module/module.dart';
 export 'package:gstore/core/update/app_update_info.dart';
 export 'package:gstore/core/update/update_log.dart';
 export 'package:gstore/core/update/update_facade.dart';
+export 'package:gstore/core/update/update_center.dart';
+export 'package:gstore/core/update/update_batch_coordinator.dart';
 export 'package:gstore/core/update/update_manager.dart';
 
 // 资源管理

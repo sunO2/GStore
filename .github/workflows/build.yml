@@ -12,6 +12,8 @@ env:
   CARGO_INCREMENTAL: '0'
   SCCACHE_CACHE_SIZE: 10G
   CARGO_TERM_COLOR: always
+  # 与 pubspec.lock / 本地工具链对齐：Flutter 3.50.1（Dart 3.14）。
+  FLUTTER_VERSION: '3.50.1'
 jobs:
   flutter-test:
     name: flutter test (host gate + env quarantine report)
@@ -33,7 +35,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.50.1
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Install host test dependencies (sqlite3)
         run: |
@@ -215,7 +217,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.50.1
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Install dependencies
         run: flutter pub get
