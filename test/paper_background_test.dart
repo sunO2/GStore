@@ -10,7 +10,10 @@ import 'package:gstore/core/theme/theme_data_builder.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  tearDown(PaperGrainTile.resetForTest);
+  tearDown(() {
+    PaperGrainTile.resetForTest();
+    PaperCanvasTile.resetForTest();
+  });
 
   group('AppThemeConfig 纸张纹理', () {
     test('默认 canvas + 1.0 强度，JSON 往返，copyWith 保留，非法索引返回 null', () {
@@ -147,11 +150,11 @@ void main() {
   });
 
   group('PaperGrainPainter', () {
-    test('浅色 Multiply、深色 SoftLight，亮度/强度变化才重绘', () {
+    test('统一 srcOver 叠加，亮度/强度变化才重绘', () {
       const light = PaperGrainPainter(brightness: Brightness.light);
       const dark = PaperGrainPainter(brightness: Brightness.dark);
-      expect(light.blendMode, BlendMode.multiply);
-      expect(dark.blendMode, BlendMode.softLight);
+      expect(light.blendMode, BlendMode.srcOver);
+      expect(dark.blendMode, BlendMode.srcOver);
       expect(light.shouldRepaint(dark), isTrue);
       expect(
         light.shouldRepaint(
@@ -167,15 +170,46 @@ void main() {
       );
     });
 
-    test('强度倍率调制有效 alpha 并夹到 0~2', () {
+    test('强度倍率调制有效 srcOver alpha 并夹到 0~2', () {
       const light = PaperGrainPainter(brightness: Brightness.light);
       const dark = PaperGrainPainter(brightness: Brightness.dark);
+      expect(
+        light.effectiveStrength,
+        closeTo(
+          PaperGrainTile.overlayAlpha(
+            brightness: Brightness.light,
+            intensity: 1.0,
+          ),
+          1e-9,
+        ),
+      );
+      expect(
+        dark.effectiveStrength,
+        closeTo(
+          PaperGrainTile.overlayAlpha(
+            brightness: Brightness.dark,
+            intensity: 1.0,
+          ),
+          1e-9,
+        ),
+      );
+      // 浅色标准强度 0.03；深色为 darkStrength * 0.24 的等效 srcOver alpha。
       expect(light.effectiveStrength, closeTo(0.03, 1e-9));
-      expect(dark.effectiveStrength, closeTo(0.035, 1e-9));
+      expect(dark.effectiveStrength, closeTo(0.035 * 0.24, 1e-9));
 
       const lightStrong = PaperGrainPainter(
         brightness: Brightness.light,
         intensity: 2,
+      );
+      expect(
+        lightStrong.effectiveStrength,
+        closeTo(
+          PaperGrainTile.overlayAlpha(
+            brightness: Brightness.light,
+            intensity: 2.0,
+          ),
+          1e-9,
+        ),
       );
       expect(lightStrong.effectiveStrength, closeTo(0.06, 1e-9));
 
@@ -194,6 +228,52 @@ void main() {
     });
   });
 
+  group('PaperCanvasPainter', () {
+    test('颜色/明暗/强度变化才重绘', () {
+      const painter = PaperCanvasPainter(
+        canvasColor: Color(0xFFF5F3EE),
+        brightness: Brightness.light,
+      );
+      expect(
+        painter.shouldRepaint(
+          const PaperCanvasPainter(
+            canvasColor: Color(0xFFF5F3EE),
+            brightness: Brightness.light,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        painter.shouldRepaint(
+          const PaperCanvasPainter(
+            canvasColor: Color(0xFF000000),
+            brightness: Brightness.light,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        painter.shouldRepaint(
+          const PaperCanvasPainter(
+            canvasColor: Color(0xFFF5F3EE),
+            brightness: Brightness.dark,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        painter.shouldRepaint(
+          const PaperCanvasPainter(
+            canvasColor: Color(0xFFF5F3EE),
+            brightness: Brightness.light,
+            intensity: 1.5,
+          ),
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('PaperBackdrop', () {
     testWidgets('off：不渲染纸纹层', (tester) async {
       await tester.pumpWidget(
@@ -207,14 +287,20 @@ void main() {
         ),
       );
       expect(find.byType(PaperGrainOverlay), findsNothing);
+      expect(find.byType(PaperCanvasPainter), findsNothing);
     });
 
-    testWidgets('canvas：纸纹在内容之下，子树 Scaffold/AppBar 透明', (tester) async {
+    testWidgets('canvas：单层预合成纸面绘制，子树 Scaffold/AppBar 透明且读取强度扩展', (
+      tester,
+    ) async {
       ThemeData? captured;
       ThemeData? outer;
       await tester.pumpWidget(
         MaterialApp(
-          theme: ThemeDataBuilder.buildLightTheme(null),
+          theme: ThemeDataBuilder.buildLightTheme(
+            null,
+            config: const AppThemeConfig(paperTextureIntensity: 1.5),
+          ),
           builder: (context, child) {
             outer = Theme.of(context);
             return PaperBackdrop(
@@ -230,20 +316,34 @@ void main() {
           home: const SizedBox(),
         ),
       );
-      expect(find.byType(PaperGrainOverlay), findsOneWidget);
       expect(captured, isNotNull);
       expect(outer, isNotNull);
       expect(captured!.scaffoldBackgroundColor, Colors.transparent);
       expect(captured!.appBarTheme.backgroundColor, Colors.transparent);
       // 内容层外仍保持原画布纸面色。
       expect(outer!.scaffoldBackgroundColor, outer!.colorScheme.surfaceCanvas);
+
+      final canvasPaintFinder = find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint && widget.painter is PaperCanvasPainter,
+      );
+      expect(canvasPaintFinder, findsOneWidget);
+      final canvasPainter =
+          tester.widget<CustomPaint>(canvasPaintFinder).painter!
+              as PaperCanvasPainter;
+      expect(canvasPainter.canvasColor, outer!.colorScheme.surfaceCanvas);
+      expect(canvasPainter.brightness, outer!.brightness);
+      expect(canvasPainter.intensity, 1.5);
+
+      // 回归保护：canvas 模式不再额外嵌套前景叠层或单独 ColoredBox。
+      expect(find.byType(PaperGrainOverlay), findsNothing);
       expect(
         find.byWidgetPredicate(
           (widget) =>
               widget is ColoredBox &&
               widget.color == outer!.colorScheme.surfaceCanvas,
         ),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -390,6 +490,7 @@ void main() {
         ),
       );
       expect(find.byType(PaperGrainOverlay), findsOneWidget);
+      expect(find.byType(PaperCanvasPainter), findsNothing);
       expect(captured!.scaffoldBackgroundColor, isNot(Colors.transparent));
 
       final stack = tester.widget<Stack>(
